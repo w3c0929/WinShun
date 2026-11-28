@@ -755,6 +755,18 @@
         <translation>Where the search bar goes</translation>
     </message>
     <message>
+        <source>对话框旁的搜索框只搜当前文件夹</source>
+        <translation>Dialog search bar: current folder only</translation>
+    </message>
+    <message>
+        <source>对话框旁的搜索框当前文件夹优先</source>
+        <translation>Dialog search bar: current folder first</translation>
+    </message>
+    <message>
+        <source>搜索的范围</source>
+        <translation>Search scope</translation>
+    </message>
+    <message>
         <source>对话框自动转到文件管理器的文件夹</source>
         <translation>File dialogs go to the file manager’s folder by themselves</translation>
     </message>
@@ -2505,6 +2517,14 @@
         <translation>%1 ›</translation>
     </message>
     <message>
+        <source>只搜“%1”里面，按下后也搜其他位置</source>
+        <translation>Only inside “%1”; press to search elsewhere too</translation>
+    </message>
+    <message>
+        <source>只搜这个文件夹，Ctrl+Shift+D 也搜其他位置</source>
+        <translation>Only this folder; Ctrl+Shift+D searches elsewhere too</translation>
+    </message>
+    <message>
         <source>只搜“%1”里面，按下后搜索整个电脑</source>
         <translation>Only inside “%1”; press to search the whole PC</translation>
     </message>
@@ -2762,6 +2782,42 @@
         <source>每次运行都会先弹出系统的权限确认</source>
         <translation>Windows asks for permission each time it runs</translation>
     </message>
+    <message>
+        <source>例如 xj</source>
+        <translation>For example: nf</translation>
+    </message>
+    <message>
+        <source>例如：新建文件夹</source>
+        <translation>For example: New folder</translation>
+    </message>
+    <message>
+        <source>只输入它，按 Enter 执行</source>
+        <translation>Type just this and press Enter</translation>
+    </message>
+    <message>
+        <source>快捷键</source>
+        <translation>Shortcut</translation>
+    </message>
+    <message>
+        <source>正在录制快捷键</source>
+        <translation>Recording a shortcut</translation>
+    </message>
+    <message>
+        <source>点击录制快捷键</source>
+        <translation>Click to record a shortcut</translation>
+    </message>
+    <message>
+        <source>点一下框，再按下组合键，Esc 取消。快捷键会按在打开搜索框前正在用的窗口里；以管理员身份运行的窗口收不到</source>
+        <translation>Click the box, then press the key combination; Esc cancels. The keys go to the window you were using before the search box opened; windows running as administrator don’t receive them</translation>
+    </message>
+    <message>
+        <source>自动使用键盘图标；也可选择 PNG、ICO、SVG，或从其他程序、快捷方式提取</source>
+        <translation>Uses a keyboard icon automatically. Choose a PNG, ICO or SVG, or extract an icon from another program or shortcut.</translation>
+    </message>
+    <message>
+        <source>这个键不能用，换一个试试</source>
+        <translation>This key can’t be used, try another</translation>
+    </message>
 </context>
 <context>
     <name>FavoriteTiles</name>
@@ -2775,6 +2831,14 @@
     <message>
         <source>什么都不输入时，收藏排在最前；只输入关键词再按 Enter 就打开。在搜索结果上右键可以加入收藏，也可以把文件或文件夹拖到这里。</source>
         <translation>Favorites come first when nothing is typed. Type a keyword and press Enter to open it. Right-click a search result to add it, or drop files and folders here.</translation>
+    </message>
+    <message>
+        <source>在文件上按住左键（不用拖动），再按数字 1 左边那个键（一般是 `，中文输入法下是 ·）。朝文件夹的方向拖，松开就放进去：同一个盘里移动，到别的盘复制，按住 Ctrl 复制、按住 Shift 移动。拖到“收藏”上，就把它们加进收藏（都已收藏时是取消收藏）</source>
+        <translation>Hold the left button on files (no need to drag), then press the key left of 1 (usually `). Drag toward a folder and let go to drop the files there: within a drive they move, to another drive they are copied; hold Ctrl to copy, Shift to move. Drop them on Favorite to add them to your favorites (Unfavorite when they all are already)</translation>
+    </message>
+    <message>
+        <source>拖放;拖动;拖拽;圆盘;按键;移动;复制;收藏;drag;drop;pie;key;favorite</source>
+        <translation>drag;drop;drag and drop;pie;key;move;copy;favorite;favorites</translation>
     </message>
     <message>
         <source>文件夹快捷菜单中的收藏</source>
@@ -2901,16 +2965,8 @@
         <translation>Right-click a search result → Add to favorites, click “Add folder”, or drop files and folders here</translation>
     </message>
     <message>
-        <source>在文件上按住左键（不用拖动），再按数字 1 左边那个键（一般是 `，中文输入法下是 ·）。朝文件夹的方向拖，松开就放进去：同一个盘里移动，到别的盘复制，按住 Ctrl 复制、按住 Shift 移动</source>
-        <translation>Hold the left button on files (no need to drag), then press the key left of 1 (usually `). Drag toward a folder and let go to drop the files there: within a drive they move, to another drive they are copied; hold Ctrl to copy, Shift to move</translation>
-    </message>
-    <message>
         <source>拖文件时按 ` 键，弹出收藏圆盘</source>
         <translation>Press ` while dragging files to bring up the favorites pie</translation>
-    </message>
-    <message>
-        <source>拖放;拖动;拖拽;圆盘;按键;移动;复制;drag;drop;pie;key</source>
-        <translation>drag;drop;drag and drop;pie;key;move;copy</translation>
     </message>
     <message>
         <source>%1。文件夹收藏每 8 个一页（现有 %2 个）：按 Tab 翻到下一页，Shift+Tab 翻回上一页</source>
@@ -2968,8 +3024,12 @@
         <translation>Add command</translation>
     </message>
     <message>
-        <source>收藏;常用;书签;固定;关键词;自定义命令;命令;参数;命令图标;自定义图标;command;favorites;bookmark;pin;icon</source>
-        <translation>favorites;bookmark;pin;keyword;custom command;command;arguments;command icon;custom icon;icon</translation>
+        <source>收藏;常用;书签;固定;关键词;自定义命令;命令;参数;命令图标;自定义图标;快捷键;组合键;按键;command;favorites;bookmark;pin;icon;shortcut;keys</source>
+        <translation>favorites;bookmark;pin;keyword;custom command;command;arguments;command icon;custom icon;icon;shortcut;key combination;keys</translation>
+    </message>
+    <message>
+        <source>添加快捷键</source>
+        <translation>Add shortcut</translation>
     </message>
 </context>
 <context>
@@ -3536,6 +3596,13 @@
     </message>
 </context>
 <context>
+    <name>InputBox</name>
+    <message>
+        <source>清空</source>
+        <translation>Clear</translation>
+    </message>
+</context>
+<context>
     <name>Main</name>
     <message>
         <source>没有找到应用</source>
@@ -3548,6 +3615,10 @@
     <message>
         <source>打开过的应用会出现在这里</source>
         <translation>Apps you have opened will show up here</translation>
+    </message>
+    <message>
+        <source>别名（不填就用原来的名字）</source>
+        <translation>Alias (leave it empty for the original name)</translation>
     </message>
     <message>
         <source>新名字</source>
@@ -3640,6 +3711,10 @@
     <message>
         <source>输入名称或拼音，搜索文件、应用和设置</source>
         <translation>Type a name to search files, apps and settings</translation>
+    </message>
+    <message>
+        <source>别名</source>
+        <translation>Alias</translation>
     </message>
     <message>
         <source>按 Ctrl+Tab 换个类型，Tab 切换范围</source>
@@ -4781,13 +4856,6 @@ Installing first renames it to %2, left beside the plugin; no file is deleted.</
     <message>
         <source>不感兴趣：不再显示在插件库里，以后可以找回</source>
         <translation>Not interested: leaves the library list; you can bring it back later</translation>
-    </message>
-</context>
-<context>
-    <name>InputBox</name>
-    <message>
-        <source>清空</source>
-        <translation>Clear</translation>
     </message>
 </context>
 <context>
@@ -7272,8 +7340,8 @@ Double-click grip: expand/collapse search panel</translation>
         <translation>File manager for opening folders</translation>
     </message>
     <message>
-        <source>文件管理器;资源管理器;打开文件夹;打开所在位置;Total Commander;Directory Opus;TC;Opus;XYplorer;Pulse;OneCommander;自定义;其他;Tessoa;custom</source>
-        <translation>file manager;explorer;open folder;open file location;Total Commander;Directory Opus;TC;Opus;XYplorer;Pulse;OneCommander;custom;other;Tessoa</translation>
+        <source>文件管理器;资源管理器;文件浏览器;默认文件管理器;打开文件夹;打开所在位置;Total Commander;Directory Opus;TC;Opus;XYplorer;Pulse;OneCommander;Q-Dir;QDir;自定义;其他;Tessoa;custom</source>
+        <translation>file manager;explorer;file browser;default file manager;open folder;open file location;Total Commander;Directory Opus;TC;Opus;XYplorer;Pulse;OneCommander;Q-Dir;QDir;custom;other;Tessoa</translation>
     </message>
     <message>
         <source>Ctrl+G 转到文件管理器的文件夹</source>
@@ -7617,6 +7685,22 @@ Double-click grip: expand/collapse search panel</translation>
     <message>
         <source>打字;当前文件夹;优先;只搜;其他位置;子文件夹;Listary;Ctrl+Shift+D;current folder;type to search</source>
         <translation>typing;current folder;first;only;elsewhere;subfolders;Listary;Ctrl+Shift+D;current folder;type to search</translation>
+    </message>
+    <message>
+        <source>搜索的范围</source>
+        <translation>Search scope</translation>
+    </message>
+    <message>
+        <source>范围;整个电脑;当前文件夹;优先;只搜;其他位置;子文件夹;Ctrl+Shift+D;current folder;scope</source>
+        <translation>scope;whole PC;current folder;first;only;elsewhere;subfolders;Ctrl+Shift+D;current folder;scope</translation>
+    </message>
+    <message>
+        <source>搜索时可按 Ctrl+Shift+D 切换</source>
+        <translation>Ctrl+Shift+D switches it while searching</translation>
+    </message>
+    <message>
+        <source>整个电脑：和搜索框一样，按匹配程度排。当前文件夹优先：先列出对话框所在文件夹及子文件夹里的结果，再列出其他位置的；收藏的仍在最前。只搜当前文件夹：只列那个文件夹及子文件夹里的</source>
+        <translation>Whole PC: as in the search box, best matches first. Current folder first: what lies in the dialog&apos;s folder and its subfolders comes first, then the rest; favorites stay on top. Current folder only: only that folder and its subfolders</translation>
     </message>
     <message>
         <source>当前文件夹优先</source>
@@ -9159,6 +9243,11 @@ Double-click grip: expand/collapse search panel</translation>
     <message>
         <source>搜索框阴影</source>
         <translation>Search bar shadow</translation>
+    </message>
+    <message>
+        <source>应用</source>
+        <comment>settings tab</comment>
+        <translation>Apps</translation>
     </message>
     <message>
         <source>“浅”阴影更小更淡；“无”不显示阴影，搜索框随之变成直角</source>
@@ -11139,6 +11228,93 @@ Double-click grip: expand/collapse search panel</translation>
     </message>
 </context>
 <context>
+    <name>UserAppsSection</name>
+    <message>
+        <source>便携软件与别名</source>
+        <translation>Portable programs and aliases</translation>
+    </message>
+    <message>
+        <source>便携软件文件夹</source>
+        <translation>Portable program folders</translation>
+    </message>
+    <message>
+        <source>绿色软件;便携;免安装;解压;portable;green;目录;文件夹</source>
+        <translation>portable;green;no install;unzipped;directory;folder;绿色软件;便携;免安装</translation>
+    </message>
+    <message>
+        <source>里面的程序（.exe 和快捷方式）像开始菜单里的软件一样搜得到；每个软件一个文件夹时也看下一层，有和文件夹同名的程序就只取它</source>
+        <translation>Their programs (.exe files and shortcuts) are found like Start menu apps; with a folder per program, the folders inside are looked into too, taking only the program named after its folder where there is one</translation>
+    </message>
+    <message>
+        <source>添加文件夹</source>
+        <translation>Add folder</translation>
+    </message>
+    <message>
+        <source>还没有添加文件夹</source>
+        <translation>No folders added yet</translation>
+    </message>
+    <message>
+        <source>移除</source>
+        <translation>Remove</translation>
+    </message>
+    <message>
+        <source>软件和别名</source>
+        <translation>Programs and aliases</translation>
+    </message>
+    <message>
+        <source>别名;改名;名字;中文名;隐藏;不显示;alias;rename;hide</source>
+        <translation>alias;rename;name;display name;hide;don&apos;t show;别名;改名;隐藏</translation>
+    </message>
+    <message>
+        <source>给软件起个好记的名字，原来的名字照样搜得到；便携软件里不想看到的可以隐藏。在搜索结果里右键软件选“设置别名”（或按 F2）也一样</source>
+        <translation>Give a program a name that is easy to remember; its original name still finds it. Portable programs you do not want to see can be hidden. Set alias on an app&apos;s right-click menu in the results (or F2) does the same</translation>
+    </message>
+    <message>
+        <source>添加文件夹后，找到的软件列在这里；设置了别名的软件也在这里</source>
+        <translation>The programs found in the folders you add are listed here, and so are the apps you gave aliases</translation>
+    </message>
+    <message>
+        <source>找不到了</source>
+        <translation>Not found</translation>
+    </message>
+    <message>
+        <source>已隐藏</source>
+        <translation>Hidden</translation>
+    </message>
+    <message>
+        <source>原名 %1</source>
+        <translation>Originally %1</translation>
+    </message>
+    <message>
+        <source>不填就用原来的名字（%1）</source>
+        <translation>Leave it empty for the original name (%1)</translation>
+    </message>
+    <message>
+        <source>别名</source>
+        <translation>Alias</translation>
+    </message>
+    <message>
+        <source>还原</source>
+        <translation>Restore</translation>
+    </message>
+    <message>
+        <source>用回原来的名字</source>
+        <translation>Use the original name again</translation>
+    </message>
+    <message>
+        <source>改名</source>
+        <translation>Rename</translation>
+    </message>
+    <message>
+        <source>显示</source>
+        <translation>Show</translation>
+    </message>
+    <message>
+        <source>隐藏</source>
+        <translation>Hide</translation>
+    </message>
+</context>
+<context>
     <name>VideoPreview</name>
     <message>
         <source>播放不了这个视频：这台电脑没有它的解码器，或者文件已损坏</source>
@@ -12272,6 +12448,14 @@ Double-click grip: expand/collapse search panel</translation>
     <message>
         <source>请启用对应插件，并在“系统整合 › 任务栏”中重新选择托盘点击操作。</source>
         <translation>Enable the plugin and re-select the tray click action under System integration › Taskbar.</translation>
+    </message>
+    <message>
+        <source>没有按下“%1”</source>
+        <translation>Couldn’t press “%1”</translation>
+    </message>
+    <message>
+        <source>这个快捷键读不了，请在“设置 › 收藏夹”里重新录制。</source>
+        <translation>This shortcut can’t be read. Record it again in Settings › Favorites.</translation>
     </message>
 </context>
 <context>
@@ -13507,6 +13691,10 @@ Content index: %5</translation>
         <translation>Add its folder to favorites</translation>
     </message>
     <message>
+        <source>也搜其他位置</source>
+        <translation>Elsewhere too</translation>
+    </message>
+    <message>
         <source>搜索整个电脑</source>
         <translation>Search the whole PC</translation>
     </message>
@@ -13557,12 +13745,61 @@ Content index: %5</translation>
         <translation>This folder does not take these items.</translation>
     </message>
     <message>
+        <source>已取消收藏</source>
+        <translation>Removed from favorites</translation>
+    </message>
+    <message>
+        <source>已收藏</source>
+        <translation>Added to favorites</translation>
+    </message>
+    <message>
+        <source>没能取消收藏</source>
+        <translation>Couldn&apos;t remove from favorites</translation>
+    </message>
+    <message>
+        <source>没能收藏</source>
+        <translation>Couldn&apos;t add to favorites</translation>
+    </message>
+    <message>
+        <source>取消收藏</source>
+        <translation>Unfavorite</translation>
+    </message>
+    <message>
+        <source>收藏</source>
+        <translation>Favorite</translation>
+    </message>
+    <message numerus="yes">
+        <source>一次最多收藏 %n 项</source>
+        <translation>
+            <numerusform>At most %n item at a time</numerusform>
+            <numerusform>At most %n items at a time</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>只能收藏磁盘上的文件和文件夹</source>
+        <translation>Only files and folders on a disk can be favorites</translation>
+    </message>
+    <message numerus="yes">
+        <source>%n 项</source>
+        <translation>
+            <numerusform>%n item</numerusform>
+            <numerusform>%n items</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>另有 %n 项已在收藏夹里</source>
+        <translation>
+            <numerusform>%n more is already a favorite</numerusform>
+            <numerusform>%n more are already favorites</numerusform>
+        </translation>
+    </message>
+    <message>
         <source>还没有收藏文件夹</source>
         <translation>No favorite folders yet</translation>
     </message>
     <message>
-        <source>在 设置 → 收藏夹 里添加</source>
-        <translation>Add some in Settings → Favorites</translation>
+        <source>把文件夹拖到“收藏”上就加进来</source>
+        <translation>Drop a folder on Favorite to add it here</translation>
     </message>
     <message>
         <source>朝文件夹拖，松开就放进去</source>
@@ -13855,6 +14092,22 @@ Content index: %5</translation>
     <message>
         <source>程序和脚本</source>
         <translation>Programs and scripts</translation>
+    </message>
+    <message>
+        <source>Windows 不允许程序按这个组合键，只能在键盘上按</source>
+        <translation>Windows doesn’t let programs press this combination; only the keyboard can</translation>
+    </message>
+    <message>
+        <source>快捷键 %1</source>
+        <translation>Shortcut %1</translation>
+    </message>
+    <message>
+        <source>要按快捷键，请用“添加快捷键”</source>
+        <translation>To press a shortcut, use “Add shortcut”</translation>
+    </message>
+    <message>
+        <source>请点“快捷键”框，再按下要按的组合键</source>
+        <translation>Click the “Shortcut” box, then press the key combination</translation>
     </message>
 </context>
 <context>
@@ -14245,8 +14498,8 @@ Content index: %5</translation>
         <translation>Last given back: %1, %2 MB</translation>
     </message>
     <message>
-        <source>系统内存已用 %1%，闲着时先不归还，宽裕了再还</source>
-        <translation>%1% of the PC&apos;s memory is in use: idle memory is kept until there is room</translation>
+        <source>系统内存已用 %1%：下次呼出和搜索要用的先留着，其余照常归还</source>
+        <translation>%1% of the PC&apos;s memory is in use: what the next opening and search need stays, the rest is given back as usual</translation>
     </message>
     <message>
         <source>正在建立内容索引</source>
@@ -14263,6 +14516,33 @@ Content index: %5</translation>
     <message>
         <source>；约 %1 MB 当前未驻留，不代表实际磁盘占用</source>
         <translation>; about %1 MB is currently nonresident, not a measure of disk usage</translation>
+    </message>
+</context>
+<context>
+    <name>ws::KeyPresser</name>
+    <message>
+        <source>Windows 不允许程序按这个组合键，只能在键盘上按</source>
+        <translation>Windows doesn’t let programs press this combination; only the keyboard can</translation>
+    </message>
+    <message>
+        <source>原来的窗口没有回到前面。请先点一下要用它的窗口，再试一次</source>
+        <translation>The window you were using didn’t come back to the front. Click the window you want the keys in, then try again</translation>
+    </message>
+    <message>
+        <source>前面的窗口以管理员身份运行，Windows 不允许 Win顺 向它发送按键</source>
+        <translation>The window in front runs as administrator; Windows doesn’t let WinShun send keys to it</translation>
+    </message>
+    <message>
+        <source>有按键一直按着。请松开键盘上的键，再试一次</source>
+        <translation>A key is still held down. Let go of the keys and try again</translation>
+    </message>
+    <message>
+        <source>没有按下“%1”</source>
+        <translation>Couldn’t press “%1”</translation>
+    </message>
+    <message>
+        <source>Windows 没有接受这些按键，请再试一次</source>
+        <translation>Windows didn’t take the keys. Please try again</translation>
     </message>
 </context>
 <context>
@@ -14803,6 +15083,14 @@ Content index: %5</translation>
         <translation>Locate in the original window</translation>
     </message>
     <message>
+        <source>在此文件夹打开</source>
+        <translation>Open in this folder</translation>
+    </message>
+    <message>
+        <source>以管理员身份在此文件夹打开</source>
+        <translation>Open in this folder as administrator</translation>
+    </message>
+    <message>
         <source>正在向插件获取详情…</source>
         <translation>Asking the plugin for details…</translation>
     </message>
@@ -15080,6 +15368,14 @@ Content index: %5</translation>
         <translation>Searches and recent items cleared</translation>
     </message>
     <message>
+        <source>已改回“%1”</source>
+        <translation>Changed back to “%1”</translation>
+    </message>
+    <message>
+        <source>已设为“%1”，搜它就能找到</source>
+        <translation>Named “%1”: searching for it finds the app</translation>
+    </message>
+    <message>
         <source>复制并粘贴</source>
         <translation>Copy and paste</translation>
     </message>
@@ -15108,8 +15404,16 @@ Content index: %5</translation>
         <translation>Delete</translation>
     </message>
     <message>
+        <source>复制文字</source>
+        <translation>Copy text</translation>
+    </message>
+    <message>
         <source>复制链接</source>
         <translation>Copy link</translation>
+    </message>
+    <message>
+        <source>设置别名</source>
+        <translation>Set alias</translation>
     </message>
     <message>
         <source>在此文件夹中搜内容</source>
@@ -15554,6 +15858,14 @@ Content index: %5</translation>
     <message>
         <source>复制路径或窗口标题</source>
         <translation>Copy paths or window titles</translation>
+    </message>
+    <message>
+        <source>已复制快捷键</source>
+        <translation>Shortcut copied</translation>
+    </message>
+    <message>
+        <source>按下快捷键</source>
+        <translation>Press shortcut</translation>
     </message>
 </context>
 <context>
@@ -16894,6 +17206,10 @@ Content index: %5</translation>
         <source>已打开</source>
         <translation>Open</translation>
     </message>
+    <message>
+        <source>快捷键 · %1</source>
+        <translation>Shortcut · %1</translation>
+    </message>
 </context>
 <context>
     <name>ws::Settings</name>
@@ -16979,6 +17295,30 @@ Content index: %5</translation>
     <message>
         <source>无法安装索引服务：不能确认 %1 只有管理员能改，服务放进去不安全。请恢复它的默认权限后再试。</source>
         <translation>Cannot install the index service: %1 could not be confirmed as changeable by administrators only, so the service would not be safe there. Restore its default permissions and try again.</translation>
+    </message>
+    <message>
+        <source>无法安装索引服务：下面几处普通程序也能改动（正常只有管理员能改），服务放进去不安全：</source>
+        <translation>Cannot install the index service: ordinary programs may change these places (normally only administrators can), so the service would not be safe there:</translation>
+    </message>
+    <message>
+        <source>· %1 的所有者是“%2”，不是管理员</source>
+        <translation>· %1 is owned by “%2”, not by administrators</translation>
+    </message>
+    <message>
+        <source>· “%2”可以修改 %1</source>
+        <translation>· “%2” may change %1</translation>
+    </message>
+    <message>
+        <source>· 不能确认 %1 只有管理员能改</source>
+        <translation>· %1 could not be confirmed as changeable by administrators only</translation>
+    </message>
+    <message>
+        <source>复制下面的命令，在“命令提示符（管理员）”里一次运行完，再点一次安装；原来能读取和运行的，仍然可以。</source>
+        <translation>Copy the commands below, run them all in Command Prompt (Admin), then choose Install again. Whoever could read and run things there still can.</translation>
+    </message>
+    <message>
+        <source>不能确认的那几处，请恢复它们的默认权限后再试。</source>
+        <translation>For the places that could not be confirmed, restore their default permissions and try again.</translation>
     </message>
     <message>
         <source>这个快捷键已用来打开结果，请换一个</source>
@@ -18029,6 +18369,22 @@ Content index: %5</translation>
         <translation>The PC stays awake and the screen stays on; closing the lid still sleeps</translation>
     </message>
     <message>
+        <source>电脑不睡眠、屏幕不关</source>
+        <translation>The PC stays awake and the screen stays on</translation>
+    </message>
+    <message>
+        <source>电脑不睡眠、屏幕不关，合盖也不睡眠</source>
+        <translation>The PC stays awake and the screen stays on, with the lid closed too</translation>
+    </message>
+    <message>
+        <source>合盖仍会睡眠：合盖的动作由管理员统一设定</source>
+        <translation>Closing the lid still sleeps: an administrator sets what the lid does</translation>
+    </message>
+    <message>
+        <source>合盖仍会睡眠：Windows 没让改合盖的动作</source>
+        <translation>Closing the lid still sleeps: Windows did not let the lid&apos;s action be changed</translation>
+    </message>
+    <message>
         <source>没能保持唤醒：Windows 没有接受请求</source>
         <translation>Couldn&apos;t keep awake: Windows refused the request</translation>
     </message>
@@ -18255,6 +18611,25 @@ Content index: %5</translation>
     <message>
         <source>%1 还占着 Win顺 的文件。关掉它（关不掉就重启电脑）再试；现在仍是 %2，照常可用。</source>
         <translation>%1 still holds WinShun’s files. Close it (or restart the PC if it won’t close) and try again; it is still %2 and works as before.</translation>
+    </message>
+</context>
+<context>
+    <name>ws::UserAppsSettings</name>
+    <message>
+        <source>Microsoft Store 或 Windows 自带的应用</source>
+        <translation>A Microsoft Store or built-in Windows app</translation>
+    </message>
+    <message>
+        <source>开始菜单里的应用</source>
+        <translation>An app in the Start menu</translation>
+    </message>
+    <message>
+        <source>已卸载</source>
+        <translation>Uninstalled</translation>
+    </message>
+    <message>
+        <source>选择放便携软件的文件夹</source>
+        <translation>Choose a folder of portable programs</translation>
     </message>
 </context>
 <context>

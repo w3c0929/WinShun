@@ -31,7 +31,10 @@ struct Favorite {
     // it to. Also what it is shown as once it is gone (an app uninstalled).
     QString name;
     QString keyword; // one word, matched ignoring case; empty: none
-    QString command; // Command only: executable and arguments; {query} is one quoted argument
+    // Command only: executable and arguments; {query} is one quoted argument.
+    // Or a shortcut to press, "winshun:keys/Ctrl+Shift+T" (KeyChord.h): only
+    // its keyword alone finds it, and none of the options below apply to it.
+    QString command;
     QString workingDirectory; // Command only, optional
     QString icon; // Command only: a normalized PNG data URL; empty: the program's icon
     // Command only (GitHub #112): no console window for a console program, a
@@ -47,6 +50,7 @@ struct Favorite {
     bool fileMenu = false;
 
     bool isFileOrFolder() const noexcept { return kind == Kind::Folder || kind == Kind::File; }
+    bool pressesKeys() const noexcept; // a command that is a shortcut to press
     friend bool operator==(const Favorite&, const Favorite&) = default;
 };
 
@@ -57,6 +61,23 @@ using FavoriteList = QList<Favorite>; // in the order shown
 // plugin's row.
 std::optional<Favorite> favoriteOf(const SearchResult& row);
 
+// A file or folder at `path` as a favorite: the path as the store keeps it
+// (backslashes, none at the end but a drive's), named after its last part.
+Favorite favoriteForPath(QStringView path, bool folder);
+
+// The favorites the drop pie's helper asks for (GitHub #505): it runs as the
+// desktop's user while Win顺 runs as administrator, and hands the change to
+// Win顺 in a file. Files and folders only, made anew from their paths by the
+// one reading it: nothing else (never a command) comes in that way.
+struct FavoriteRequest {
+    FavoriteList add;
+    QStringList remove;
+    bool isEmpty() const noexcept { return add.isEmpty() && remove.isEmpty(); }
+};
+inline constexpr int kMaxRequestItems = 100; // read from the file at most, each way
+QByteArray writeFavoriteRequest(const FavoriteRequest& request);
+FavoriteRequest readFavoriteRequest(QByteArrayView json);
+
 // Whether a scope lists a favorite of this kind: 全部 all, 文件 files and
 // folders, 文件夹 folders, 内容 none.
 bool scopeShows(Scope scope, Favorite::Kind kind) noexcept;
@@ -66,7 +87,8 @@ bool scopeShows(Scope scope, Favorite::Kind kind) noexcept;
 qsizetype typedFavoriteKeyword(const FavoriteList& favorites, QStringView text);
 
 // A command's keyword may be followed by words. Other favorites still match
-// only the complete keyword. The words are passed as one Windows argument.
+// only the complete keyword, and so does a shortcut's (pressesKeys). The
+// words are passed as one Windows argument.
 qsizetype typedCommandKeyword(const FavoriteList& favorites, QStringView text);
 QString commandWords(const Favorite& favorite, QStringView text);
 QString commandArguments(QStringView arguments, QStringView words);
@@ -165,6 +187,14 @@ public:
     Merged merge(const FavoriteList& favorites);
     bool remove(QStringView path);
     int removeAll(const QStringList& paths);
+    // The drop pie's 收藏 (GitHub #505): its files and folders added, and
+    // the file and folder favorites at its remove paths taken away (an app,
+    // a place or a command never). How many were added, how many removed.
+    struct Applied {
+        int added = 0;
+        int removed = 0;
+    };
+    Applied apply(const FavoriteRequest& request);
     // Its name, keyword or path ("重新选择"); false if the path is another
     // favorite's or nothing changed.
     bool update(qsizetype index, const Favorite& favorite);

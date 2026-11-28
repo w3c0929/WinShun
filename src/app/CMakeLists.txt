@@ -123,6 +123,7 @@ qt_add_executable(WinShun WIN32
     BackgroundStatus.cpp BackgroundStatus.h
     HealthMonitor.cpp HealthMonitor.h
     platform/AllocationTrace.cpp platform/AllocationTrace.h
+    platform/MemoryCensus.cpp platform/MemoryCensus.h
     platform/ProcessUsage.cpp platform/ProcessUsage.h
     platform/InputMode.cpp platform/InputMode.h
     platform/Integrity.cpp platform/Integrity.h
@@ -243,6 +244,11 @@ set(qml_files
     qml/Footer.qml
     qml/KeyHint.qml
     qml/Glyph.qml
+    qml/GlyphFont.qml
+    qml/FocusRing.qml
+    qml/ToggleGlow.qml
+    qml/SettingRowMarks.qml
+    qml/SettingRowTip.qml
     qml/SettingsWindow.qml
     qml/OnboardingRail.qml
     qml/OnboardingWindow.qml
@@ -297,6 +303,7 @@ set(qml_files
     qml/AiClientsSection.qml
     qml/AiCommandLineSection.qml
     qml/AiPrivacySection.qml
+    qml/UserAppsSection.qml
     qml/PluginsSection.qml
     qml/OcrPackageRow.qml
     qml/OcrModelRow.qml
@@ -388,8 +395,10 @@ qt_add_qml_module(WinShun
         ColorSwatch.cpp ColorSwatch.h
         DialogBar.cpp DialogBar.h
         FavoritesSettings.cpp FavoritesSettings.h
+        UserAppsSettings.cpp UserAppsSettings.h # 搜索范围 › 应用 (#505)
         FileDropTarget.cpp FileDropTarget.h
         FileFacts.cpp FileFacts.h
+        KeyPresser.cpp KeyPresser.h
         FilePreview.cpp FilePreview.h
         VideoView.cpp VideoView.h # a video in the preview, by Windows' media engine
         LineHighlighter.cpp LineHighlighter.h

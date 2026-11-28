@@ -27,6 +27,7 @@ namespace ws {
 
 class CliSetup;
 class FavoritesSettings;
+class UserAppsSettings;
 class PluginSettings;
 class HealthMonitor;
 class OcrPackage;
@@ -38,6 +39,7 @@ class SystemCatalog;
 class SettingsEditor : public QObject {
     Q_OBJECT
     Q_MOC_INCLUDE("HealthMonitor.h")
+    Q_MOC_INCLUDE("UserAppsSettings.h")
     QML_ELEMENT
     QML_UNCREATABLE("Provided by the application")
     Q_PROPERTY(bool doubleCtrl READ doubleCtrl WRITE setDoubleCtrl NOTIFY changed FINAL)
@@ -70,6 +72,10 @@ class SettingsEditor : public QObject {
     Q_PROPERTY(bool dialogJump READ dialogJump WRITE setDialogJump NOTIFY changed FINAL)
     Q_PROPERTY(bool dialogBar READ dialogBar WRITE setDialogBar NOTIFY changed FINAL)
     Q_PROPERTY(QString dialogBarPlace READ dialogBarPlace WRITE setDialogBarPlace NOTIFY changed FINAL)
+    // What the dialog bar searches: "all" (the whole PC), "first" (the
+    // dialog's folder first, then everywhere else) or "only" (that folder,
+    // GitHub #286). "only" keeps the other one for Ctrl+Shift+D to go back to.
+    Q_PROPERTY(QString dialogBarScope READ dialogBarScope WRITE setDialogBarScope NOTIFY changed FINAL)
     Q_PROPERTY(bool dialogBarSuggestions READ dialogBarSuggestions WRITE setDialogBarSuggestions NOTIFY changed FINAL)
     Q_PROPERTY(bool dialogBarSuggestOpen READ dialogBarSuggestOpen WRITE setDialogBarSuggestOpen NOTIFY changed FINAL)
     Q_PROPERTY(bool dialogBarSuggestClipboard READ dialogBarSuggestClipboard WRITE setDialogBarSuggestClipboard NOTIFY changed FINAL)
@@ -170,6 +176,7 @@ class SettingsEditor : public QObject {
     Q_PROPERTY(bool isElevated READ isElevated NOTIFY indexAccessStateChanged FINAL)
     Q_PROPERTY(bool isPortable READ isPortable NOTIFY indexAccessStateChanged FINAL)
     Q_PROPERTY(bool indexServiceInstalled READ indexServiceInstalled NOTIFY indexAccessStateChanged FINAL)
+    Q_PROPERTY(bool indexServiceShipped READ indexServiceShipped NOTIFY indexAccessStateChanged FINAL)
     Q_PROPERTY(bool indexServiceBusy READ indexServiceBusy NOTIFY indexAccessStateChanged FINAL)
     Q_PROPERTY(QString indexServiceState READ indexServiceState NOTIFY indexAccessStateChanged FINAL)
     Q_PROPERTY(bool indexServiceInstallable READ indexServiceInstallable NOTIFY indexAccessStateChanged FINAL)
@@ -448,6 +455,7 @@ class SettingsEditor : public QObject {
     // 收藏夹: the page's own view-model (FavoritesSettings), on the app's
     // favorites (not in the INI: 恢复默认设置 leaves them).
     Q_PROPERTY(ws::FavoritesSettings* favorites READ favorites CONSTANT FINAL)
+    Q_PROPERTY(ws::UserAppsSettings* userApps READ userApps CONSTANT FINAL) // 搜索范围 › 应用 (#505)
 
 public:
     SettingsEditor(const Settings& settings, const QString& runningRenderer, QObject* parent = nullptr);
@@ -503,6 +511,8 @@ public:
     void setDialogBar(bool on);
     QString dialogBarPlace() const { return m_settings.dialogBarPlace; }
     void setDialogBarPlace(const QString& place);
+    QString dialogBarScope() const;
+    void setDialogBarScope(const QString& scope);
     bool dialogBarSuggestions() const { return m_settings.dialogBarSuggestions; }
     void setDialogBarSuggestions(bool on);
     bool dialogBarSuggestOpen() const { return m_settings.dialogBarSuggestOpen; }
@@ -658,6 +668,7 @@ public:
         bool administrator = false; // the account is an administrator's (direct means something)
         bool portable = false; // a portable copy: the service is installed from here
         bool serviceInstalled = false;
+        bool serviceShipped = false; // WinShunService.exe is beside this copy (an install for one user has none)
         QString serviceState; // the SCM's word: not_installed | disabled | stopped | starting | running | unknown
         bool serviceInstallable = false; // the account can install it (an administrator's); else it is not offered (GitHub #52)
         bool serviceUnsafeLocation = false; // installed from a user-writable folder (an old portable copy): offer to repair
@@ -679,6 +690,7 @@ public:
     bool isElevated() const { return m_indexAccessState.elevated; }
     bool isPortable() const { return m_indexAccessState.portable; }
     bool indexServiceInstalled() const { return m_indexAccessState.serviceInstalled; }
+    bool indexServiceShipped() const { return m_indexAccessState.serviceShipped; }
     bool indexServiceBusy() const { return m_indexAccessState.serviceBusy; }
     QString indexServiceState() const { return m_indexAccessState.serviceState; }
     bool indexServiceInstallable() const { return m_indexAccessState.serviceInstallable; }
@@ -686,8 +698,10 @@ public:
     QString indexServiceMessage() const { return m_indexAccessState.serviceMessage; }
     QString indexServiceRepair() const { return m_indexAccessState.serviceRepair; }
     // Why the service cannot go into a protected folder, said for the user:
-    // which folder, what is wrong with it and who is behind it (GitHub #426).
+    // which folder, what is wrong with it and who is behind it (GitHub #426);
+    // every one of them at once, put right with one set of commands (#504).
     static QString serviceBlockedMessage(const svcloc::Weakness& weak);
+    static QString serviceBlockedMessage(const std::vector<svcloc::Weakness>& weak);
     bool indexServiceUpdatable() const { return m_indexAccessState.serviceUpdate; }
     QString indexServiceVersion() const { return m_indexAccessState.serviceVersion; }
     // The app restarts Win顺 as administrator (UAC asks once), installs or
@@ -749,8 +763,9 @@ public:
     HealthMonitor* monitor() const { return m_monitor; }
     void setMonitor(HealthMonitor* monitor);
     Q_INVOKABLE void giveMemoryBack() { emit giveBackMemoryRequested(); }
-    // The window, open, put away the pages left behind (SettingsWindow.putPagesAway).
-    Q_INVOKABLE void pagesPutAway() { emit pagesPutAwayWhileOpen(); }
+    // The window put pages away (SettingsWindow.putPagesAway): `open`, the ones
+    // left behind while it is on show; closed a while, all but the first.
+    Q_INVOKABLE void pagesPutAway(bool open) { emit pagesWentAway(open); }
     QString contentIndexStatus() const { return m_contentIndexStatus; }
     void setContentIndexStatus(const QString& status); // "已收录 … 个文件"; set by the app
     QString renderer() const { return m_settings.renderer; }
@@ -1318,6 +1333,7 @@ public:
 
     // 收藏夹 page
     FavoritesSettings* favorites() const { return m_favorites; }
+    UserAppsSettings* userApps() const { return m_userApps; }
 
 signals:
     void screenshotPluginChanged();
@@ -1335,7 +1351,7 @@ signals:
     void contentIndexStatusChanged();
     void monitorChanged();
     void giveBackMemoryRequested();
-    void pagesPutAwayWhileOpen();
+    void pagesWentAway(bool open);
     void indexFolderChanged();
     void recordingHotkeyChanged(); // the app suspends its hotkeys meanwhile
     void autostartChanged();
@@ -1389,6 +1405,7 @@ signals:
 private:
     friend class PluginSettings; // edits m_settings' plugin sections and commits
     friend class FavoritesSettings; // reads the web shortcuts' keywords and the window
+    friend class UserAppsSettings; // edits m_settings' [Apps] and commits
     QTimer* m_incubationHurry = nullptr; // hurryIncubation's, made on its first use
     QPointer<QObject> m_incubationWindow;
     void commit();
@@ -1484,6 +1501,7 @@ private:
     PluginSettings* m_plugins = nullptr; // a child
     OcrPackage* m_ocrPackage = nullptr;
     FavoritesSettings* m_favorites = nullptr; // a child
+    UserAppsSettings* m_userApps = nullptr; // a child
     CliSetup* m_cli = nullptr; // a child
 };
 

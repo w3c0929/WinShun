@@ -75,6 +75,7 @@ class FilePreview;
 class DropPie;
 class DropPieHelper;
 class FolderMenu;
+class KeyPresser;
 class SystemCatalog;
 class History;
 class IndexService;
@@ -275,6 +276,9 @@ private:
     void showSettingsNow(const std::function<void(QQuickWindow*)>& at = {});
     bool settingsShown() const; // the settings window on show (it is kept, hidden, once made)
     void settingsFirstFrame(int opening); // after the first frame of an opening: what waited for it
+    // The settings window put pages away: once their objects are gone, what
+    // they held goes back (and, closed, what the window draws with).
+    void settingsPagesWentAway(bool open);
     bool showOnboarding(const StartOptions& options);
     void revealOnboarding(); // the guide's window up and in front
     void finishOnboarding(const StartOptions& options);
@@ -343,8 +347,12 @@ private:
         bool fullScreen = false; // a window covering its monitor in front
         bool exclusive = false; // Direct3D's own full screen
         bool focusTaken = false; // so it opened with the focus, the game out of full screen for it
+        int takenBack = 0; // the front taken back since (takeClipboardFrontBack)
     };
     ClipOver m_clipOver;
+    // It lost the front over a game that left full screen for it, not by its
+    // user's doing (panelTakesFrontBack): takes it back. GitHub #452.
+    bool takeClipboardFrontBack();
     bool clipboardUnderLauncher() const; // opened from the launcher's search box
     bool clipboardInCharge() const; // shown, the keys its own or through KeyRouter
     // Over another program the clipboard leaves it the focus, its keys come
@@ -555,6 +563,9 @@ private:
     // and one of its commands run with the path chosen.
     void applyMenuCommands();
     void runMenuCommand(const QString& id, const QString& path);
+    // A favorite shortcut ("winshun:keys/…", Favorite::pressesKeys) chosen in
+    // the launcher or the folder menu: pressed in `target` (KeyPresser).
+    void pressFavoriteKeys(const QString& command, const QString& name, HWND target);
     void pinText(const QString& text); // copied words on the screen, by the screenshot plugin (GitHub #388)
     void showPluginSettings(const QString& pluginId); // ... on that plugin's card ("winshun:settings")
     void applyHotkey();
@@ -971,6 +982,15 @@ private:
     // GitHub #265, memory short: the pages an opening needs are read back ahead.
     std::shared_ptr<HotPages> m_launcherPages;
     std::shared_ptr<HotPages> m_clipPages;
+    // What a use of the launcher needs past its opening: the search typed,
+    // its rows and their icons, what is opened from them. Learnt as the
+    // launcher goes, the first time since the memory was given back
+    // (learnLauncherUse), and kept only while Windows is short of memory
+    // (IdleTrim::Keep::ShortOfMemory): with room it is back by soft faults,
+    // and kept at all times it would be the memory at rest (GitHub #459).
+    std::shared_ptr<HotPages> m_usePages;
+    bool m_recordUse = false; // this use of the launcher is the first since the memory was given back
+    void learnLauncherUse();
     // How much of them stays when the memory is given back (HotPages::kept);
     // another amount only for a probe (--idle-open-kept). Any thread.
     std::atomic<std::size_t> m_keptMost {HotPages::kKeptBytes};
@@ -1116,8 +1136,9 @@ private:
     qint64 m_entryHotkeyPending = 0; // 设置快捷键 asked for it: listed with no keys yet
     QString m_winSState; // likewise for Win+S
     // In front when the launcher last opened: where a screenshot of the
-    // history (jt, Enter) is pasted.
+    // history (jt, Enter) is pasted, and a favorite shortcut pressed.
     HWND m_launcherTarget = nullptr;
+    std::unique_ptr<KeyPresser> m_keyPresser; // made the first time one is
     QPointer<QQuickWindow> m_window;
     QPointer<QQuickWindow> m_clipWindow; // the clipboard's; created a moment after the start
     // Created on its first opening, then hidden when closed and shown again

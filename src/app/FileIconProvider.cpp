@@ -3,6 +3,7 @@
 #include "AppLogo.h"
 #include "Favorites.h"
 #include "Items.h"
+#include "KeyChord.h"
 #include "Manifest.h"
 #include "Phosphor.h"
 #include "SiteIconImage.h"
@@ -421,7 +422,10 @@ QImage commandImage(const QStringList& parts, int px)
         if (const QImage custom = siteicon::decode(png); !custom.isNull())
             return siteicon::drawn(custom, px, dark);
     }
-    const QString line = QString::fromStdWString(win32::expandEnvironment(decode(parts.value(0)).toStdWString())).trimmed();
+    const QString command = decode(parts.value(0));
+    if (keychord::isCommand(command)) // a shortcut to press (Favorite::pressesKeys): the keyboard
+        return glyphIcon(u"U+E765"_s, px, dark);
+    const QString line = QString::fromStdWString(win32::expandEnvironment(command.toStdWString())).trimmed();
     if (!localIconPath(line.startsWith(u'"') ? line.mid(1) : line))
         return glyphIcon(u"U+E756"_s, px, dark);
     const auto [program, arguments] = splitCommand(line);
@@ -672,6 +676,8 @@ QImage FileIconProvider::requestImage(const QString& id, QSize* size, const QSiz
             image = packagedAppLogo(appId, px, parts.value(1) == u"dark");
         if (image.isNull()) // a desktop program, or a package whose files cannot be read
             image = shellItemIcon((u"shell:AppsFolder\\"_s + appId).toStdWString(), px);
+        if (image.isNull() && QDir::isAbsolutePath(appId)) // a portable program (#505): no AppsFolder item, its file
+            image = shellItemIcon(QDir::toNativeSeparators(appId).toStdWString(), px);
         if (image.isNull()) // uninstalled meanwhile
             image = shellIcon(L"file.exe", FILE_ATTRIBUTE_NORMAL, true, px);
     } else if (id.startsWith(u"place/")) {

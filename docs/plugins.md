@@ -329,7 +329,7 @@ C++ SDK 的 `initialized()` 在回答完 `initialize` 后调一次：`eager` 插
 
 ### 系统开关提供者
 
-随包的 `winshun.switches` 是可关闭的 C++ 常驻插件，新配置默认关闭，旧配置按原有“搜索系统设置”选择迁移一次。它复用主程序的 Qt，只在插件进程中创建硬件监听、COM 工作线程和电源请求。停用或崩溃会释放保持唤醒，重启不恢复。主程序只保留异步界面缓存；关闭时，系统设置搜索仍能打开对应页面。
+随包的 `winshun.switches` 是可关闭的 C++ 常驻插件，新配置默认关闭，旧配置按原有“搜索系统设置”选择迁移一次。它复用主程序的 Qt，只在插件进程中创建硬件监听、COM 工作线程和电源请求。停用或崩溃会释放保持唤醒，重启不恢复；“保持唤醒时合盖也不睡眠”改过的合盖动作在停用时改回，崩溃后下次启动时按插件数据目录里的记录改回。主程序只保留异步界面缓存；关闭时，系统设置搜索仍能打开对应页面。
 
 清单声明 `"systemSwitches": true`，必须是 resident、`start: "eager"`、`idleExitSec: 0`，且包含 `ui` 和 `system:settings` 权限。主程序优先选择已启用的 `winshun.switches`，否则选择目录中第一个已启用的提供者。此能力只使用以下七个 id：`theme`、`hidden-files`、`file-extensions`、`bluetooth`、`wlan`、`volume`、`keep-awake`。
 
@@ -352,7 +352,7 @@ C++ SDK 的 `initialized()` 在回答完 `initialize` 后调一次：`eager` 插
   "match": "notepad 记事本",          // 零代码 items 用它筛选；别的插件自己筛
   "autocomplete": "kill notepad",    // Tab 填进输入框
   "open": {"path": "C:\\…", "args": "…", "cwd": "…"} 或 {"url": "https://…"},   // 声明式默认动作：Win顺 自己打开（普通权限），不往返；url 写 "winshun:settings" 则打开 Win顺 的设置、定位到这个插件的卡片（"还没有填密钥"这类行用），写 "winshun:settings/plugin/<另一个插件的 id>" 则定位到那个插件的卡片、没装时打开插件库里的它（0.49.0 起；`capabilities.settingsLinks` 为 true 时才发，旧版 Win顺 不认识）。没有 processes 权限的插件：path 只能是文件夹或非程序/脚本的文件、url 只能是 http/https/mailto，且不能带 args、cwd；否则不执行，底栏提示（见"权限"）
-  "copy": "1234",                    // Ctrl+C 复制什么；没有就 title
+  "copy": "1234",                    // Ctrl+C 复制什么；没有就 title。open 是一个文件（盘符或 \\服务器\共享 开头的 path，不带 args、cwd，也没有 "details": true）的行，就当那个文件本身：Ctrl+C 复制文件、Ctrl+Shift+C 复制完整路径、能拖出去，动作不到两个时 Ctrl+Enter 打开所在位置；copy 的字（和路径不同时）放进右键菜单的“复制文字”（#448）
   "preview": {"text": "…"},          // 悬停提示
   "actions": [{"id": "kill", "title": "结束", "key": "Enter"}],   // 覆盖命令级的
   "valid": true,                     // false：Enter 无效（提示行）
@@ -469,6 +469,14 @@ manifest 的 `permissions` 是数组：`["processes", "clipboard:read", {"files:
 `text` 写 `"multiline": true` 是多行文本（0.41.0 起）：卡片上标题下面一个和卡片同宽的框，按 Enter 换行，内容多了框跟着长高，最多十来行，再多就在框里滚动。停下输入约一秒、或离开这个框时保存，Esc 撤回还没保存的修改。值里的换行就是 `\n`。更早的 Win顺 照旧显示单行输入框。
 
 设置项写 `"hidden": true`（0.41.0 起，只用于 `text`、`number`、`bool`、`choice`）时，卡片上不画它，设置页的搜索也找不到它，其余照旧：值存在 `WinShun.ini` 的 `[Plugin.<id>] Setting.<key>=`，插件在 `initialize` 和 `settingsChanged` 的 `settings` 里照常收到，也可以用 `winshun/settings/update` 改它（规则不变，只是隐藏的 `text` 最多 65536 个字符，平常的是 4096）。适合只由插件自己的设置窗口编辑的值，比如一大段 JSON。一张卡片上的设置项都是 `hidden` 时，看起来和没有设置项的插件一样。更早的 Win顺 不认识 `hidden`，照旧把它画成一行，所以这样的插件要写 `"minWinShun": "0.41.0"`，或者接受老版本多出这一行。
+
+设置项写 `"showWhen": {"provider": ["deepl", "microsoft"]}`（0.53.0 起）时，只有名为 `provider` 的 `choice` 设置项选的是列出的值之一，卡片上才画这一行；换个选项，这一行马上消失或出现。只写一个设置项，它必须是同一插件的另一个 `choice`，列出的值必须是它的选项，否则清单校验不通过。值照旧保存，也照旧在 `initialize` 和 `settingsChanged` 里交给插件，所以插件要自己只读当前选项用得到的项，比如别的服务留下的接口地址不要拿来用。设置页的搜索照样能按这一行的标题找到卡片。适合“各服务各填各的”：
+
+```json
+{"key": "deeplKey", "type": "password", "title": "DeepL 密钥", "showWhen": {"provider": ["deepl"]}}
+```
+
+更早的 Win顺 不认识 `showWhen`，照旧画出全部设置项，插件不用为此写 `minWinShun`。
 
 `number` 可以再写 `min`、`max`、`step` 和 `unit`（0.33.0 起）：
 

@@ -2,6 +2,7 @@
 
 #include "AppCatalog.h"
 #include "History.h"
+#include "KeyChord.h"
 #include "PathText.h"
 #include "SystemCatalog.h"
 #include "WebShortcut.h"
@@ -83,6 +84,55 @@ QString lastName(const QString& path)
 
 } // namespace
 
+bool Favorite::pressesKeys() const noexcept
+{
+    return kind == Kind::Command && keychord::isCommand(command);
+}
+
+Favorite favoriteForPath(QStringView path, bool folder)
+{
+    Favorite f;
+    f.kind = folder ? Favorite::Kind::Folder : Favorite::Kind::File;
+    f.path = QDir::toNativeSeparators(path.toString());
+    if (f.path.size() > 3 && f.path.endsWith(u'\\'))
+        f.path.chop(1);
+    f.name = lastName(f.path);
+    return f;
+}
+
+QByteArray writeFavoriteRequest(const FavoriteRequest& request)
+{
+    QJsonArray add;
+    for (const Favorite& f : request.add) {
+        if (f.isFileOrFolder())
+            add.append(QJsonObject {{u"path"_s, f.path}, {u"folder"_s, f.kind == Favorite::Kind::Folder}});
+    }
+    return QJsonDocument(QJsonObject {{u"add"_s, add}, {u"remove"_s, QJsonArray::fromStringList(request.remove)}})
+        .toJson(QJsonDocument::Compact);
+}
+
+FavoriteRequest readFavoriteRequest(QByteArrayView json)
+{
+    FavoriteRequest request;
+    const QJsonObject object = QJsonDocument::fromJson(json.toByteArray()).object();
+    // A full path of the file system, and nothing a favorite of another kind has.
+    const auto usable = [](const QString& path) {
+        return path.size() <= 32767 && fits(Favorite::Kind::File, path) && QDir::isAbsolutePath(path);
+    };
+    for (const QJsonValue& value : object.value(u"add"_s).toArray()) {
+        const QJsonObject item = value.toObject();
+        const QString path = item.value(u"path"_s).toString();
+        if (request.add.size() < kMaxRequestItems && usable(path))
+            request.add.append(favoriteForPath(path, item.value(u"folder"_s).toBool()));
+    }
+    for (const QJsonValue& value : object.value(u"remove"_s).toArray()) {
+        const QString path = value.toString();
+        if (request.remove.size() < kMaxRequestItems && usable(path))
+            request.remove.append(QDir::toNativeSeparators(path));
+    }
+    return request;
+}
+
 std::optional<Favorite> favoriteOf(const SearchResult& row)
 {
     if (row.path.isEmpty() || row.isWeb() || row.isPlugin() || row.isWindow())
@@ -152,7 +202,7 @@ qsizetype typedCommandKeyword(const FavoriteList& favorites, QStringView text)
     for (qsizetype i = 0; i < favorites.size(); ++i) {
         const Favorite& f = favorites[i];
         const qsizetype n = f.keyword.size();
-        if (f.kind == Favorite::Kind::Command && n > 0 && typed.size() >= n
+        if (f.kind == Favorite::Kind::Command && !f.pressesKeys() && n > 0 && typed.size() >= n
             && typed.first(n).compare(f.keyword, Qt::CaseInsensitive) == 0
             && (typed.size() == n || typed[n].isSpace()))
             return i;
@@ -164,7 +214,7 @@ QString commandWords(const Favorite& favorite, QStringView text)
 {
     const QStringView typed = text.trimmed();
     const qsizetype n = favorite.keyword.size();
-    return n > 0 && typed.size() > n && typed[n].isSpace()
+    return n > 0 && !favorite.pressesKeys() && typed.size() > n && typed[n].isSpace()
             && typed.first(n).compare(favorite.keyword, Qt::CaseInsensitive) == 0
         ? typed.sliced(n).trimmed().toString() : QString();
 }
@@ -420,6 +470,10 @@ std::optional<FavoritesFile> readFavoritesFile(QByteArrayView json, bool* newer)
                 ++result.skipped;
                 continue;
             }
+            if (f.pressesKeys()) { // a shortcut: no program to run, nothing to hand over
+                f.workingDirectory.clear();
+                f.silent = f.runAsAdmin = f.searchFiles = f.fileMenu = false;
+            }
         }
         if (f.isFileOrFolder()) {
             f.path = QDir::toNativeSeparators(f.path);
@@ -617,6 +671,25 @@ int Favorites::removeAll(const QStringList& paths)
         emit changed();
     }
     return static_cast<int>(removed);
+}
+
+Favorites::Applied Favorites::apply(const FavoriteRequest& request)
+{
+    Applied applied;
+    FavoriteList add;
+    for (const Favorite& f : request.add) {
+        if (f.isFileOrFolder())
+            add.append(f);
+    }
+    applied.added = addAll(add);
+    QStringList remove;
+    for (const QString& path : request.remove) {
+        const qsizetype i = indexOf(path);
+        if (i >= 0 && m_items[i].isFileOrFolder())
+            remove.append(m_items[i].path);
+    }
+    applied.removed = remove.isEmpty() ? 0 : removeAll(remove);
+    return applied;
 }
 
 bool Favorites::update(qsizetype index, const Favorite& favorite)
