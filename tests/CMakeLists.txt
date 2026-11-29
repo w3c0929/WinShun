@@ -426,6 +426,17 @@ add_test(NAME tst_shortcutpanel COMMAND $<TARGET_FILE:WinShun>
 set_tests_properties(tst_shortcutpanel PROPERTIES RUN_SERIAL TRUE TIMEOUT 90
     ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
 
+# 打开即直达 (GitHub #494, #508): the clipboard, the launcher and the dialog bar
+# on throwaway data, keys sent to their own fields; nothing pasted or opened.
+add_test(NAME tst_letterjumpopen COMMAND $<TARGET_FILE:WinShun>
+    --preview-results "${CMAKE_CURRENT_BINARY_DIR}/letter-jump-open" --letter-jump-open --renderer d3d11)
+set_tests_properties(tst_letterjumpopen PROPERTIES RUN_SERIAL TRUE TIMEOUT 60
+    ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
+add_test(NAME tst_letterjumpopen_settings COMMAND $<TARGET_FILE:WinShun>
+    --preview-settings "${CMAKE_CURRENT_BINARY_DIR}/letter-jump-open-settings" --letter-jump-open-settings --renderer d3d11)
+set_tests_properties(tst_letterjumpopen_settings PROPERTIES RUN_SERIAL TRUE TIMEOUT 90
+    ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
+
 # Real QML windows, real name searches, temporary files, process-local input.
 add_test(NAME tst_searchnavigation COMMAND $<TARGET_FILE:WinShun>
     --preview-results "${CMAKE_CURRENT_BINARY_DIR}/search-navigation" --search-navigation --renderer d3d11)
@@ -684,6 +695,17 @@ set_tests_properties(tst_windowvisibility PROPERTIES
 # The launcher pinned as a window of its own (GitHub #418): real windows.
 # Embeds app.rc (IDI_ICON1) so taskbar/frameless window icon wiring is tested
 # against the real executable resource, just like WinShun.exe and plugin hosts.
+# Text another program hands over in the wrong medium, read without Qt's
+# crash (GitHub #513): a data object of the test's own, no system clipboard.
+qt_add_executable(tst_clipboardtext tst_clipboardtext.cpp ${PROJECT_SOURCE_DIR}/src/app/platform/ClipboardTextMime.cpp)
+target_include_directories(tst_clipboardtext PRIVATE ${PROJECT_SOURCE_DIR}/src/app)
+target_link_libraries(tst_clipboardtext PRIVATE winshun_options Qt6::Gui Qt6::Test ole32 shell32)
+set_target_properties(tst_clipboardtext PROPERTIES WIN32_EXECUTABLE FALSE)
+add_test(NAME tst_clipboardtext COMMAND tst_clipboardtext -o -,txt)
+set_tests_properties(tst_clipboardtext PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=windows"
+    ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
+
 qt_add_executable(tst_taskbarwindow tst_taskbarwindow.cpp
     ${PROJECT_SOURCE_DIR}/src/app/platform/WindowEffects.cpp
     ${PROJECT_SOURCE_DIR}/src/app/platform/Foreground.cpp
@@ -1366,6 +1388,12 @@ qt_add_executable(tst_elide tst_elide.cpp ${PROJECT_SOURCE_DIR}/src/app/Elide.cp
 target_include_directories(tst_elide PRIVATE ${PROJECT_SOURCE_DIR}/src/app)
 target_link_libraries(tst_elide PRIVATE Qt6::Gui Qt6::Test)
 
+# When the index is written to its file again: what only a walk brings back
+# within half an hour, what the change journals keep once it is a lot.
+qt_add_executable(tst_savedue tst_savedue.cpp)
+target_include_directories(tst_savedue PRIVATE ${PROJECT_SOURCE_DIR}/src/core)
+target_link_libraries(tst_savedue PRIVATE Qt6::Core Qt6::Test)
+
 # What a click on the "截图已保存" notification shows: file, folder or nothing.
 qt_add_executable(tst_savedfile tst_savedfile.cpp)
 target_include_directories(tst_savedfile PRIVATE ${PROJECT_SOURCE_DIR}/src/app)
@@ -1414,10 +1442,13 @@ set_tests_properties(tst_recentfolders PROPERTIES
     ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
 
 # Backups of the settings: what goes in, unchanged ones skipped, old ones
-# removed, and restoring (a path leaving the folder refused).
-qt_add_executable(tst_backup tst_backup.cpp ${PROJECT_SOURCE_DIR}/src/app/BackupFiles.cpp)
+# removed, and restoring (a path leaving the folder refused), some parts only
+# (GitHub #502); the plugins' passwords sealed with the backup password, in
+# credentials of the test's own.
+qt_add_executable(tst_backup tst_backup.cpp ${PROJECT_SOURCE_DIR}/src/app/BackupFiles.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/BackupSecrets.cpp)
 target_include_directories(tst_backup PRIVATE ${PROJECT_SOURCE_DIR}/src/app)
-target_link_libraries(tst_backup PRIVATE winshun_options miniz Qt6::Core Qt6::Test)
+target_link_libraries(tst_backup PRIVATE winshun_options miniz Qt6::Core Qt6::Test advapi32 bcrypt)
 
 # Sites' icons as read from what a site sends (PNG, ICO), damaged ones too;
 # SVG icons (SvgIcon) drawn, and those naming anything outside turned away.
@@ -1481,6 +1512,8 @@ set_tests_properties(tst_download PROPERTIES
     ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
 add_test(NAME tst_download_cmake COMMAND ${CMAKE_COMMAND}
     "-DTEST_DIR=${CMAKE_CURRENT_BINARY_DIR}/download-cmake" -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/tst_download.cmake")
+add_test(NAME tst_onnxruntime_cmake COMMAND ${CMAKE_COMMAND}
+    "-DTEST_DIR=${CMAKE_CURRENT_BINARY_DIR}/onnxruntime-cmake" -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/tst_onnxruntime.cmake")
 
 # What a drop target gets when results are dragged out of Win顺.
 qt_add_executable(tst_dragout tst_dragout.cpp ${PROJECT_SOURCE_DIR}/src/app/platform/DragOut.cpp)
@@ -1772,15 +1805,17 @@ set_tests_properties(tst_localmodel PROPERTIES
     ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
 
 # The backup service (src/app/Backup) as Win顺's tools backup_export and
-# backup_restore use it for the cloud backup plugin (GitHub #276), on a
-# profile in a temporary folder.
+# backup_restore use it for the cloud backup plugin (GitHub #276), and the
+# restore that waits for the parts to be chosen (GitHub #502), on a profile
+# in a temporary folder and credentials of the test's own.
 qt_add_executable(tst_backupservice tst_backupservice.cpp ${PROJECT_SOURCE_DIR}/src/app/Backup.cpp
-    ${PROJECT_SOURCE_DIR}/src/app/BackupFiles.cpp ${PROJECT_SOURCE_DIR}/src/app/Settings.cpp)
+    ${PROJECT_SOURCE_DIR}/src/app/BackupFiles.cpp ${PROJECT_SOURCE_DIR}/src/app/BackupSecrets.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/Settings.cpp)
 # Backup.h is a QML element: QtQml's headers for the macros, not the module
 # (linking it has CMake scan this target for QML imports, of which it has none).
 target_include_directories(tst_backupservice PRIVATE ${PROJECT_SOURCE_DIR}/src/app
     $<TARGET_PROPERTY:Qt6::Qml,INTERFACE_INCLUDE_DIRECTORIES>)
-target_link_libraries(tst_backupservice PRIVATE wscore miniz Qt6::Gui Qt6::Test)
+target_link_libraries(tst_backupservice PRIVATE wscore miniz Qt6::Gui Qt6::Test advapi32 bcrypt)
 set_target_properties(tst_backupservice PROPERTIES WIN32_EXECUTABLE FALSE)
 add_test(NAME tst_backupservice COMMAND tst_backupservice)
 set_tests_properties(tst_backupservice PROPERTIES
@@ -1866,6 +1901,7 @@ set_tests_properties(tst_winshunuri PROPERTIES
 add_test(NAME tst_color COMMAND tst_color)
 add_test(NAME tst_elide COMMAND tst_elide)
 add_test(NAME tst_savedfile COMMAND tst_savedfile)
+add_test(NAME tst_savedue COMMAND tst_savedue)
 add_test(NAME tst_placement COMMAND tst_placement)
 add_test(NAME tst_dragout COMMAND tst_dragout)
 add_test(NAME tst_siteicon COMMAND tst_siteicon)
@@ -1929,7 +1965,7 @@ add_test(NAME tst_clipselect COMMAND tst_clipselect)
 set_tests_properties(tst_clipselect PROPERTIES
     ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
 # Let ctest find the Qt DLLs without a deploy step.
-set_tests_properties(tst_core tst_service tst_keylistener tst_clipboard tst_favorites tst_backup tst_color tst_elide tst_savedfile tst_placement tst_dragout tst_siteicon tst_ocr tst_tools tst_semantic tst_mcp tst_cli tst_plugin PROPERTIES
+set_tests_properties(tst_core tst_service tst_keylistener tst_clipboard tst_favorites tst_backup tst_color tst_elide tst_savedfile tst_savedue tst_placement tst_dragout tst_siteicon tst_ocr tst_tools tst_semantic tst_mcp tst_cli tst_plugin PROPERTIES
     ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
 
 # The in-app update (Updater): the update service's answer, downloads from

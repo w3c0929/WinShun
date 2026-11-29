@@ -2423,7 +2423,7 @@ Window {
                     objectName: "backupExportRow"
                     title: qsTr("导出设置")
                     keywords: qsTr("备份;导出;迁移;换电脑;ZIP;backup;export;transfer").split(";")
-                    description: qsTr("导出一份 ZIP，带到新电脑后从备份恢复；不用开启自动备份。文件夹路径按原样保留，插件密码需重新填写。")
+                    description: qsTr("导出一份 ZIP，带到新电脑后从备份恢复；不用开启自动备份。插件的密码和密钥要设了备份密码才会一起带上。")
                     bodyShown: window.backup.busy || window.backup.problem.length > 0 || window.backup.message.length > 0
 
                     FlatButton {
@@ -2486,9 +2486,34 @@ Window {
                 }
 
                 SettingRow {
+                    id: restoreRow
+                    objectName: "backupRestoreRow"
+
+                    // The backup chosen to restore, waiting for the word
+                    // (Backup.pending: a file picked here, or one the cloud
+                    // backup plugin fetched), and the parts of it ticked.
+                    readonly property var pending: window.backup.pending
+                    readonly property bool asking: pending.parts !== undefined
+                    readonly property string pendingKey: asking ? pending.from + "|" + pending.when : ""
+                    property var chosen: []
+                    readonly property bool needsPassword: chosen.indexOf("secrets") >= 0 && !pending.unlocked
+
+                    function has(part: string): bool { return asking && pending.parts.indexOf(part) >= 0 }
+                    function choose(part: string, on: bool) {
+                        chosen = on ? chosen.concat(part) : chosen.filter(p => p !== part)
+                    }
+                    // Everything it has, but where another computer searched:
+                    // its drives and folders are seldom this one's.
+                    function reset() {
+                        chosen = asking ? pending.parts.filter(p => p !== "places" || pending.thisComputer) : []
+                        restorePassword.clear()
+                    }
+                    onPendingKeyChanged: reset()
+                    Component.onCompleted: reset()
+
                     title: qsTr("恢复设置")
                     keywords: qsTr("恢复;还原;导入;换电脑;restore;import").split(";")
-                    description: qsTr("选择 ZIP 备份，校验通过后恢复并重启；当前设置先存到本机数据文件夹的 backups 中。换机导出的备份保留本机的备份和索引位置。")
+                    description: qsTr("选一份 ZIP 备份，再选恢复哪些内容；现在的设置先存到本机数据文件夹的 backups 里，然后 Win顺 重启。")
 
                     FlatButton {
                         dpr: window.dpr
@@ -2502,6 +2527,222 @@ Window {
                         enabled: !window.backup.busy
                         text: qsTr("从备份恢复…")
                         onClicked: window.backup.restore(window)
+                    }
+                }
+
+                SettingRow {
+                    objectName: "backupRestoreAsk"
+                    sub: true
+                    shown: restoreRow.asking
+                    title: qsTr("恢复这份备份？")
+                    description: {
+                        const p = restoreRow.pending
+                        if (!restoreRow.asking)
+                            return ""
+                        return [qsTr("%1 的备份").arg(Qt.formatDateTime(p.when, "yyyy-MM-dd HH:mm")),
+                                p.computer.length === 0 ? "" : p.thisComputer ? qsTr("来自这台电脑") : qsTr("来自 %1").arg(p.computer),
+                                p.version.length > 0 ? qsTr("Win顺 %1").arg(p.version) : "",
+                                p.from].filter(s => s.length > 0).join(" · ")
+                    }
+                    bodyShown: (restoreRow.pending.problem ?? "").length > 0
+
+                    FlatButton {
+                        dpr: window.dpr
+                        flat: true
+                        enabled: !window.backup.busy
+                        text: qsTr("取消")
+                        onClicked: window.backup.cancelRestore()
+                    }
+                    FlatButton {
+                        objectName: "backupRestoreConfirm"
+                        dpr: window.dpr
+                        highlighted: true
+                        enabled: !window.backup.busy && restoreRow.chosen.length > 0
+                                 && (!restoreRow.needsPassword || restorePassword.text.length > 0)
+                        text: window.backup.busy ? qsTr("正在恢复…") : qsTr("恢复并重启")
+                        onClicked: window.backup.confirmRestore(restoreRow.chosen, restoreRow.needsPassword ? restorePassword.text : "")
+                    }
+                    body: Text {
+                        width: parent.width
+                        text: restoreRow.pending.problem ?? ""
+                        textFormat: Text.PlainText
+                        color: Theme.danger
+                        font.pixelSize: Theme.fontCaption
+                        wrapMode: Text.Wrap
+                    }
+                }
+
+                // One part of the backup waiting: taken or left.
+                component RestorePart: SettingRow {
+                    id: partRow
+
+                    required property string part
+
+                    objectName: "backupRestorePart-" + part
+                    sub: true
+                    shown: restoreRow.has(part)
+
+                    ToggleSwitch {
+                        dpr: window.dpr
+                        checked: restoreRow.chosen.indexOf(partRow.part) >= 0
+                        onToggled: (on) => restoreRow.choose(partRow.part, on)
+                    }
+                }
+
+                RestorePart {
+                    part: "settings"
+                    title: qsTr("设置")
+                    description: qsTr("外观、快捷键、搜索和剪贴板等选项，还有网页快捷方式")
+                }
+                RestorePart {
+                    part: "places"
+                    title: qsTr("搜索的位置")
+                    description: restoreRow.pending.thisComputer !== false
+                                 ? qsTr("要搜的盘、文件夹和网络共享，排除的文件夹")
+                                 : qsTr("要搜的盘、文件夹和网络共享，排除的文件夹。这份备份来自另一台电脑，路径可能对不上，默认不恢复")
+                }
+                RestorePart {
+                    part: "favorites"
+                    title: qsTr("收藏")
+                    description: qsTr("收藏夹，和“打开/另存为”对话框里固定的文件夹")
+                }
+                RestorePart {
+                    part: "plugins"
+                    title: qsTr("插件")
+                    description: qsTr("添加的插件，和各插件、内置功能的关键字与设置")
+                }
+                RestorePart {
+                    part: "secrets"
+                    title: qsTr("密码和密钥")
+                    description: restoreRow.pending.unlocked
+                                 ? qsTr("插件里填的密码和 API 密钥，已用这台电脑的备份密码解开")
+                                 : qsTr("插件里填的密码和 API 密钥，用备份密码加密着：输入那个密码才能恢复")
+                    bodyShown: restoreRow.needsPassword
+
+                    body: InputBox {
+                        id: restorePassword
+                        objectName: "backupRestorePassword"
+                        dpr: window.dpr
+                        implicitWidth: 260
+                        echoMode: TextInput.Password
+                        placeholder: qsTr("这份备份的备份密码")
+                        onAccepted: if (text.length > 0) window.backup.confirmRestore(restoreRow.chosen, text)
+                    }
+                }
+
+                SettingRow {
+                    id: sealRow
+                    objectName: "backupSealRow"
+
+                    // A new backup password being typed (the row below), and why one was not taken.
+                    property bool editing: false
+                    property string problem
+
+                    function stop() {
+                        editing = false
+                        newPassword.clear()
+                        againPassword.clear()
+                    }
+
+                    title: qsTr("备份插件的密码和密钥")
+                    keywords: qsTr("备份密码;加密;API 密钥;令牌;password;key;token;secret;encrypt").split(";")
+                    description: window.backup.sealing
+                                 ? qsTr("插件里填的密码和 API 密钥用备份密码加密后放进每份备份，恢复时输入这个密码就能带回。忘了密码，其余内容照样能恢复")
+                                 : qsTr("插件里填的密码和 API 密钥默认不进备份。设一个备份密码，它们就加密后一起备份，换电脑时不用重填")
+                    bodyShown: problem.length > 0
+
+                    FlatButton {
+                        dpr: window.dpr
+                        visible: window.backup.sealing && !sealRow.editing
+                        text: qsTr("更改密码")
+                        onClicked: {
+                            sealRow.problem = ""
+                            sealRow.editing = true
+                            newPassword.takeFocus()
+                        }
+                    }
+                    ToggleSwitch {
+                        dpr: window.dpr
+                        checked: window.backup.sealing || sealRow.editing
+                        onToggled: (on) => {
+                            sealRow.problem = ""
+                            if (on) {
+                                sealRow.editing = true
+                                newPassword.takeFocus()
+                            } else if (sealRow.editing) {
+                                sealRow.stop()
+                            } else {
+                                sealRow.problem = window.backup.setPassword("")
+                            }
+                        }
+                    }
+                    body: Text {
+                        width: parent.width
+                        text: sealRow.problem
+                        textFormat: Text.PlainText
+                        color: Theme.danger
+                        font.pixelSize: Theme.fontCaption
+                        wrapMode: Text.Wrap
+                    }
+                }
+
+                SettingRow {
+                    id: newPasswordRow
+                    objectName: "backupNewPasswordRow"
+
+                    readonly property bool longEnough: newPassword.text.length >= 8 // backupsecrets::kShortest
+                    readonly property bool same: newPassword.text === againPassword.text
+
+                    function save() {
+                        if (!longEnough || !same)
+                            return
+                        sealRow.problem = window.backup.setPassword(newPassword.text)
+                        if (sealRow.problem.length === 0)
+                            sealRow.stop()
+                    }
+
+                    sub: true
+                    shown: sealRow.editing
+                    title: window.backup.sealing ? qsTr("新的备份密码") : qsTr("设置备份密码")
+                    description: againPassword.text.length > 0 && !same
+                                 ? qsTr("两次输入的不一样")
+                                 : qsTr("至少 8 个字符。只存在这台电脑的 Windows 凭据管理器里；在别的电脑上恢复时要输入它，请记好")
+
+                    FlatButton {
+                        dpr: window.dpr
+                        flat: true
+                        text: qsTr("取消")
+                        onClicked: sealRow.stop()
+                    }
+                    FlatButton {
+                        dpr: window.dpr
+                        highlighted: true
+                        enabled: newPasswordRow.longEnough && newPasswordRow.same
+                        text: qsTr("保存")
+                        onClicked: newPasswordRow.save()
+                    }
+                    body: Row {
+                        spacing: 8
+
+                        InputBox {
+                            id: newPassword
+                            objectName: "backupNewPassword"
+                            dpr: window.dpr
+                            implicitWidth: 260
+                            echoMode: TextInput.Password
+                            placeholder: qsTr("备份密码")
+                            onAccepted: againPassword.takeFocus()
+                        }
+                        InputBox {
+                            id: againPassword
+                            objectName: "backupAgainPassword"
+                            dpr: window.dpr
+                            implicitWidth: 260
+                            error: text.length > 0 && !newPasswordRow.same
+                            echoMode: TextInput.Password
+                            placeholder: qsTr("再输入一次")
+                            onAccepted: newPasswordRow.save()
+                        }
                     }
                 }
             }
@@ -3798,7 +4039,8 @@ Window {
                                 objectName: "indexFolderInput"
                                 dpr: window.dpr
                                 width: parent.width - addIndexFolderButton.width - 8
-                                placeholder: qsTr("输入或粘贴文件夹路径，例如 D:\\Work 或 %USERPROFILE%\\Documents")
+                                // The paths go in as %1 and %2: lupdate drops a backslash from a QML string, and the entry would never match.
+                                placeholder: qsTr("输入或粘贴文件夹路径，例如 %1 或 %2").arg("D:\\Work").arg("%USERPROFILE%\\Documents")
                                 onTextChanged: if (foldersRow.problem.length > 0) { foldersRow.problem = ""; foldersRow.networkPath = "" }
                                 onAccepted: if (foldersRow.add(text)) clear()
                             }
@@ -3965,7 +4207,7 @@ Window {
                                 objectName: "excludedFolderInput"
                                 dpr: window.dpr
                                 width: parent.width - addExcludedFolderButton.width - 8
-                                placeholder: qsTr("输入或粘贴文件夹路径，例如 D:\\Cache 或 %TEMP%")
+                                placeholder: qsTr("输入或粘贴文件夹路径，例如 %1 或 %2").arg("D:\\Cache").arg("%TEMP%")
                                 onTextChanged: if (excludedFoldersRow.problem.length > 0) excludedFoldersRow.problem = ""
                                 onAccepted: if (excludedFoldersRow.add(text)) clear()
                             }
@@ -5259,6 +5501,31 @@ Window {
                         onActivated: (index) => window.editor.favoriteTiles = index === 1
                     }
                 }
+
+                SettingRow { // feedback 2026-11-28: more than three lines of icons
+                    visible: window.editor.favoriteTiles // only the icons have lines
+                    title: qsTr("收藏图标最多显示行数")
+                    keywords: qsTr("收藏;图标;行数;多行;显示更多;滚轮;favorite;icon;rows").split(";")
+                    description: qsTr("超出的收藏用滚轮翻看，可填 1–10 行，默认 3 行；屏幕放不下时自动减少")
+
+                    InputBox {
+                        objectName: "favoriteTileLinesInput"
+                        dpr: window.dpr
+                        enabled: window.editor.favoritesOnStart
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: 80
+                        horizontalAlignment: TextInput.AlignHCenter
+                        text: String(window.editor.favoriteTileLines)
+                        Accessible.name: qsTr("收藏图标最多显示行数")
+                        validator: IntValidator { bottom: 1; top: 10 }
+                        onEditingFinished: {
+                            const lines = parseInt(text, 10)
+                            if (lines > 0)
+                                window.editor.favoriteTileLines = lines
+                            text = Qt.binding(() => String(window.editor.favoriteTileLines))
+                        }
+                    }
+                }
             }
 
             SettingsSection {
@@ -5283,7 +5550,7 @@ Window {
 
                 SettingRow {
                     title: qsTr("显示底栏按键提示")
-                    description: qsTr("显示 Enter、Ctrl+Enter、Tab 等操作提示；未输入时隐藏 Tab 切换范围提示")
+                    description: qsTr("显示 Enter、Ctrl+Enter 和 Tab 补全、进入文件夹等操作提示")
                     keywords: qsTr("快捷键;底栏;提示;隐藏;Tab;极简").split(";")
 
                     ToggleSwitch {
@@ -5735,7 +6002,8 @@ Window {
                 SettingRow {
                     id: letterJumpRow
                     title: qsTr("字母直达")
-                    unlocks: [letterJumpKeyRow, letterJumpKeysRow, resultNumberHintsRow]
+                    unlocks: [letterJumpKeyRow, letterJumpKeysRow, letterJumpLauncherOnOpenRow, letterJumpClipboardOnOpenRow,
+                        letterJumpDialogBarOnOpenRow, letterJumpOnOpenDelayRow, resultNumberHintsRow]
                     description: qsTr("轻按一下下面选的键再松开，每一行前面出现一个字母，按字母直接打开这一行（剪贴板里是粘贴），第九行以后也有。搜索框里按 Shift+字母是选中这一行，它的按钮（打开所在位置、在终端中打开、复制、复制路径、删除）上再出现字母，按字母就是点那个按钮，删除要按两次；剪贴板和对话框旁的搜索栏里 Shift+字母是选中那一条，剪贴板里可以选几条一起粘贴。再按一下那个键或按 Esc 退出。启动器和剪贴板共用")
                     keywords: qsTr("快捷键;字母;单手;vim;vi;提示;跳转;直达;hint").split(";")
 
@@ -5805,6 +6073,92 @@ Window {
                                 letterJumpKeysBox.text = Qt.binding(() => window.editor.letterJumpKeys)
                                 letterJumpKeysBox.showStart()
                             }
+                        }
+                    }
+                }
+
+                // 打开即直达 (GitHub #494, #508): per window, all off by default.
+                SettingRow {
+                    id: letterJumpLauncherOnOpenRow
+                    objectName: "letterJumpLauncherOnOpenRow"
+                    unlocks: [letterJumpOnOpenDelayRow]
+                    sub: true
+                    shown: window.editor.letterJump
+                    title: qsTr("启动器打开即直达")
+                    description: qsTr("搜索框空着打开时就有字母，按字母打开那一行，Esc 关掉；要打字先轻按一下直达键")
+                    keywords: qsTr("字母直达;打开;默认;直接;启动器;搜索框").split(";")
+
+                    ToggleSwitch {
+                        objectName: "letterJumpLauncherOnOpenSwitch"
+                        dpr: window.dpr
+                        checked: window.editor.letterJumpLauncherOnOpen
+                        onToggled: (on) => window.editor.letterJumpLauncherOnOpen = on
+                    }
+                }
+
+                SettingRow {
+                    id: letterJumpClipboardOnOpenRow
+                    objectName: "letterJumpClipboardOnOpenRow"
+                    unlocks: [letterJumpOnOpenDelayRow]
+                    sub: true
+                    shown: window.editor.letterJump
+                    title: qsTr("剪贴板打开即直达")
+                    description: qsTr("打开就有字母，按字母粘贴那一条，Esc 关掉；要搜索先轻按一下直达键")
+                    keywords: qsTr("字母直达;打开;默认;直接;剪贴板;粘贴").split(";")
+
+                    ToggleSwitch {
+                        objectName: "letterJumpClipboardOnOpenSwitch"
+                        dpr: window.dpr
+                        checked: window.editor.letterJumpClipboardOnOpen
+                        onToggled: (on) => window.editor.letterJumpClipboardOnOpen = on
+                    }
+                }
+
+                SettingRow {
+                    id: letterJumpDialogBarOnOpenRow
+                    objectName: "letterJumpDialogBarOnOpenRow"
+                    unlocks: [letterJumpOnOpenDelayRow]
+                    sub: true
+                    shown: window.editor.letterJump
+                    title: qsTr("对话框搜索栏进入即直达")
+                    // Only the keyboard's way in (DialogBar::enteredByKey): the bar comes with each dialog.
+                    description: window.editor.doubleCtrl
+                                 ? qsTr("双击 %1 进到“打开”“另存为”窗口下的搜索栏时就有字母，按字母转到那一行；用鼠标点进去照常打字").arg(window.tapKey)
+                                 : qsTr("用双击修饰键进到“打开”“另存为”窗口下的搜索栏时才有；双击修饰键现在关着")
+                    keywords: qsTr("字母直达;打开;默认;直接;对话框;另存为;双击").split(";")
+
+                    ToggleSwitch {
+                        objectName: "letterJumpDialogBarOnOpenSwitch"
+                        dpr: window.dpr
+                        checked: window.editor.letterJumpDialogBarOnOpen
+                        onToggled: (on) => window.editor.letterJumpDialogBarOnOpen = on
+                    }
+                }
+
+                SettingRow {
+                    id: letterJumpOnOpenDelayRow
+                    objectName: "letterJumpOnOpenDelayRow"
+                    sub: true
+                    shown: window.editor.letterJump && (window.editor.letterJumpLauncherOnOpen
+                        || window.editor.letterJumpClipboardOnOpen || window.editor.letterJumpDialogBarOnOpen)
+                    title: qsTr("自动直达延迟（毫秒）")
+                    description: qsTr("窗口出来后等这么久才出字母；这期间先打了字或点了鼠标，这次就照常搜索。0 是立即，最多 5000（1000 是 1 秒），上面三项共用")
+                    keywords: qsTr("字母直达;打开;自动;延迟;等待;毫秒;delay").split(";")
+
+                    InputBox {
+                        objectName: "letterJumpOnOpenDelayInput"
+                        dpr: window.dpr
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: 80
+                        horizontalAlignment: TextInput.AlignHCenter
+                        text: String(window.editor.letterJumpOnOpenDelayMs)
+                        Accessible.name: qsTr("自动直达延迟（毫秒）")
+                        validator: IntValidator { bottom: 0; top: 5000 }
+                        onEditingFinished: {
+                            const delay = Number(text)
+                            if (text.length > 0 && Number.isInteger(delay) && delay >= 0 && delay <= 5000)
+                                window.editor.letterJumpOnOpenDelayMs = delay
+                            text = Qt.binding(() => String(window.editor.letterJumpOnOpenDelayMs))
                         }
                     }
                 }
@@ -6662,7 +7016,7 @@ Window {
                     shown: window.editor.folderMenu && window.editor.folderMenuFavorites
                     title: qsTr("收藏夹里显示的类型")
                     description: qsTr("至少保留一项；未勾选的类型不再出现，应用也可在菜单里直接展开或折叠")
-                    keywords: qsTr("文件夹菜单;收藏夹;收藏;类型;隐藏;过滤;文件夹;文件;应用;系统设置;自定义命令;折叠;展开;favorites;apps;hide;fold;collapse").split(";")
+                    keywords: qsTr("文件夹菜单;收藏夹;收藏;类型;隐藏;过滤;文件夹;文件;应用;系统设置;自定义命令;插件功能;折叠;展开;favorites;apps;plugins;hide;fold;collapse").split(";")
 
                     FlatButton {
                         objectName: "folderMenuManageFavoritesButton"
@@ -6683,7 +7037,7 @@ Window {
                                 { title: qsTr("文件"), setting: "folderMenuFavoriteFiles" },
                                 { title: qsTr("应用"), setting: "folderMenuFavoriteApps" },
                                 { title: qsTr("系统设置"), setting: "folderMenuFavoritePlaces" },
-                                { title: qsTr("自定义命令"), setting: "folderMenuFavoriteCommands" }
+                                { title: qsTr("命令和插件功能"), setting: "folderMenuFavoriteCommands" }
                             ]
                             delegate: ScopeTabs {
                                 required property var modelData

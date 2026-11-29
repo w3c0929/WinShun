@@ -4,14 +4,22 @@
 # models into ocr\; the app loads the DLL itself by its full path (Windows
 # has an older onnxruntime.dll in System32), so it only needs the headers.
 set(ORT_VERSION 1.30.0)
-set(ORT_SHA256 c6ba983baf5681af108599675d2a89c2d145512d02de28aed0bff177cd0ba949)
+set(ORT_SHA256 30df119bd9164eaa187666d93147448fdd4a9a1a3caf83f1505daf7af2d1c5d2)
 set(ORT_DIR "${CMAKE_BINARY_DIR}/_deps/onnxruntime-win-x64-${ORT_VERSION}" CACHE INTERNAL "")
 if(NOT EXISTS "${ORT_DIR}/lib/onnxruntime.dll")
-    set(archive "${CMAKE_BINARY_DIR}/_deps/onnxruntime-win-x64-${ORT_VERSION}.zip")
+    # Microsoft's NuGet package of that version (the GitHub release's zip is
+    # gone): its win-x64 onnxruntime.dll is byte for byte the one the zip had.
+    # Only what is used is taken out, laid out as the zip was (include\, lib\).
+    set(archive "${CMAKE_BINARY_DIR}/_deps/microsoft.ml.onnxruntime.${ORT_VERSION}.nupkg")
     winshun_download(
-        "https://github.com/microsoft/onnxruntime/releases/download/v${ORT_VERSION}/onnxruntime-win-x64-${ORT_VERSION}.zip"
+        "https://api.nuget.org/v3-flatcontainer/microsoft.ml.onnxruntime/${ORT_VERSION}/microsoft.ml.onnxruntime.${ORT_VERSION}.nupkg"
         "${archive}" "${ORT_SHA256}")
-    file(ARCHIVE_EXTRACT INPUT "${archive}" DESTINATION "${CMAKE_BINARY_DIR}/_deps")
+    file(ARCHIVE_EXTRACT INPUT "${archive}" DESTINATION "${ORT_DIR}"
+        PATTERNS "build/native/include/*" "runtimes/win-x64/native/onnxruntime.dll" "LICENSE" "ThirdPartyNotices.txt")
+    file(MAKE_DIRECTORY "${ORT_DIR}/lib")
+    file(RENAME "${ORT_DIR}/build/native/include" "${ORT_DIR}/include")
+    file(RENAME "${ORT_DIR}/runtimes/win-x64/native/onnxruntime.dll" "${ORT_DIR}/lib/onnxruntime.dll")
+    file(REMOVE_RECURSE "${ORT_DIR}/build" "${ORT_DIR}/runtimes") # empty folders left by the two moves
     file(REMOVE "${archive}")
 endif()
 add_library(onnxruntime_headers INTERFACE IMPORTED GLOBAL)
@@ -96,6 +104,7 @@ qt_add_executable(WinShun WIN32
     TriggerJournal.cpp TriggerJournal.h
     TrayMenu.cpp TrayMenu.h
     WebSuggester.cpp WebSuggester.h
+    platform/ClipboardTextMime.cpp platform/ClipboardTextMime.h # pasted text in the wrong medium crashed Qt (GitHub #513)
     platform/ClipboardWatcher.cpp platform/ClipboardWatcher.h
     platform/ComWorker.cpp platform/ComWorker.h
     platform/Credentials.cpp platform/Credentials.h
@@ -441,7 +450,7 @@ qt_add_qml_module(WinShun
         PhosphorGlyph.cpp PhosphorGlyph.h
         UiSize.h
         Updater.cpp Updater.h UpdatePackage.cpp UpdatePackage.h UpdateDelta.cpp UpdateDelta.h UninstallCleanup.cpp UninstallCleanup.h
-        Backup.cpp Backup.h BackupFiles.cpp BackupFiles.h
+        Backup.cpp Backup.h BackupFiles.cpp BackupFiles.h BackupSecrets.cpp BackupSecrets.h
         ClipBackupFiles.cpp ClipBackupFiles.h
         WindowFrame.cpp WindowFrame.h
         WindowPlacer.cpp WindowPlacer.h # moved and sized in one go; resized, off the screen until drawn so (GitHub #414)
@@ -519,6 +528,7 @@ target_link_libraries(WinShun PRIVATE
     wsonnx) # PaddleOcr
 target_link_libraries(WinShun PRIVATE advapi32 userenv miniz zstd_decompress comdlg32 gdi32) # native report printing; delta updates
 target_link_libraries(WinShun PRIVATE powrprof) # platform/Power: SetSuspendState, IsPwrHibernateAllowed
+target_link_libraries(WinShun PRIVATE bcrypt) # BackupSecrets: PBKDF2, AES-GCM
 # The execution level (asInvoker, since 0.8.0) comes from app.manifest alone,
 # with the rest of the manifest; the linker's own UAC fragment would be a
 # second one. Media Foundation is loaded only when used (SoundClip): Windows

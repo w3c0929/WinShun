@@ -57,6 +57,34 @@ bool favoriteKeysChordFree();
 bool seedFavoriteKeys(const QString& dataDir); // before the App starts: the one favorite, the shortcut
 bool checkFavoriteKeys(App& app, const QStringList& args, const QDir& output);
 
+// --probe-runtime <folder> --favorite-tiles-check: 30 favorites as icons
+// in the launcher, with 3, 10 and 1 lines of them shown at once
+// (Settings::favoriteTileLines). See the .cpp.
+bool seedFavoriteTiles(Settings& settings, const QString& dataDir, const QDir& output); // before the App starts
+bool checkFavoriteTiles(App& app, const QStringList& args, const QDir& output);
+
+// --probe-runtime <folder> --live-keys-check: by real keys, 打开即直达 in
+// the launcher (a letter, then Esc), a favorite shortcut from the folder
+// menu into File Explorer, and one refused over an administrator's window.
+// The favorite's chord Ctrl+Alt+Shift+F17 and the menu's F16. See the .cpp.
+bool liveKeysChordsFree();
+bool seedLiveKeys(Settings& settings, const QString& dataDir); // before the App starts
+bool checkLiveKeys(App& app, const QStringList& args, const QDir& output);
+
+// --probe-runtime <folder> --dialog-live-check --file-dialog-window <hwnd>
+// --file-dialog-pid <pid> --dialog-files <dir>: the bar under a real Open
+// dialog by real keys: its three 搜索的范围 (GitHub #507), and 打开即直达
+// by double Ctrl (GitHub #508), a letter and Esc. See the .cpp.
+bool seedDialogLive(Settings& settings, const QString& dataDir, const QStringList& args); // before the App starts
+bool checkDialogLive(App& app, const QStringList& args, const QDir& output);
+
+// --probe-runtime <folder> --drop-pie-live-check --explorer-window <hwnd>
+// --drag-file <path> --pie-folders <a;b>: a file dragged for real in File
+// Explorer, the key under Esc, let go on 收藏 (GitHub #505), and again to
+// take it out. See the .cpp.
+bool seedDropPieLive(const QString& dataDir, const QStringList& args); // before the App starts
+bool checkDropPieLive(App& app, const QStringList& args, const QDir& output);
+
 // --probe-runtime <folder> --field-focus-check: the clipboard opened by its
 // own hotkey over a text box of another process (no focus taken, the keys
 // routed), its search field clicked for real: the window takes the focus,

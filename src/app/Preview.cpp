@@ -22,6 +22,8 @@
 #include "ContentPaneProbe.h"
 
 #include "Backup.h"
+#include "BackupFiles.h"
+#include "BackupSecrets.h"
 #include "AiSettings.h"
 #include "App.h"
 #include "Clipboard.h"
@@ -2262,6 +2264,7 @@ int runSettings(const QStringList& args)
     settings.pasteFileEnabled = true; // its card's two ways in
     settings.dialogBar = true; // the rows they keep away when off, whatever the defaults
     settings.folderMenu = u"auto"_s;
+    settings.favoriteTiles = true; // 收藏图标最多显示行数 shows only for the icons
     settings.pluginBuiltinsExpanded = args.contains(u"--builtins"_s); // 内置功能's cards on show
     const QString shareOnline = u"\\\\192.168.1.10\\资料"_s;
     const QString shareSignIn = u"\\\\nas\\photos"_s;
@@ -2424,6 +2427,9 @@ int runSettings(const QStringList& args)
         qWarning("preview: custom command was not saved");
     say(u"loading SettingsWindow.qml"_s);
 
+    // The Credential Manager entries of a preview (--backup-settings sets a
+    // backup password) are its own, never the user's.
+    backupsecrets::useRoot(u"WinShunPreview-%1/"_s.arg(QUuid::createUuid().toString(QUuid::WithoutBraces)));
     Backup backup; // no folder: never backs anything up
     QQmlComponent component(&engine, u"WinShun"_s, u"SettingsWindow"_s);
     QObject* object = component.createWithInitialProperties({
@@ -2838,6 +2844,8 @@ int runSettings(const QStringList& args)
         return finish(window, checkPluginReadmeReading(window, editor, out, valueAfter(args, u"--readme")));
     if (args.contains(u"--logo-position-settings"_s))
         return finish(window, checkLogoPositionSettings(window, editor, out));
+    if (args.contains(u"--letter-jump-open-settings"_s))
+        return finish(window, checkLetterJumpOnOpenSettings(window, editor, out));
     if (args.contains(u"--dialog-rule-settings"_s)) // + --fixture tests\fixtures\wpf-file-window.ps1
         return finish(window, checkDialogRuleSettings(window, editor, out, valueAfter(args, u"--fixture")));
     if (args.contains(u"--optimization-settings"_s))
@@ -3356,9 +3364,108 @@ int runSettings(const QStringList& args)
             "failure was hidden with automatic backups off");
         check(button->isEnabled(), "export did not become available after failure");
         saved = saveGrab(window, out.filePath(u"backup-failure.png"_s)) && saved;
+
+        // GitHub #502. A backup password (this preview's entry), then a backup
+        // whose keys are sealed with another one offered: what it is, a switch
+        // for each part, the box for that password; a wrong one and nothing
+        // chosen said on the row, nothing changed; cancelled, nothing left.
+        auto* seal = window->findChild<QQuickItem*>(u"backupSealRow"_s);
+        auto* newRow = window->findChild<QQuickItem*>(u"backupNewPasswordRow"_s);
+        auto* newPassword = window->findChild<QQuickItem*>(u"backupNewPassword"_s);
+        auto* againPassword = window->findChild<QQuickItem*>(u"backupAgainPassword"_s);
+        auto* restoreRow = window->findChild<QQuickItem*>(u"backupRestoreRow"_s);
+        auto* ask = window->findChild<QQuickItem*>(u"backupRestoreAsk"_s);
+        auto* confirm = window->findChild<QQuickItem*>(u"backupRestoreConfirm"_s);
+        auto* typed = window->findChild<QQuickItem*>(u"backupRestorePassword"_s);
+        auto* secretsRow = window->findChild<QQuickItem*>(u"backupRestorePart-secrets"_s);
+        auto* placesRow = window->findChild<QQuickItem*>(u"backupRestorePart-places"_s);
+        if (!seal || !newRow || !newPassword || !againPassword || !restoreRow || !ask || !confirm || !typed || !secretsRow
+            || !placesRow)
+            return finish(window, false);
+        const auto forget = qScopeGuard([&] { backup.setPassword({}); });
+        window->resize(920, 960); // the question and its five parts at once
+        check(!backup.setPassword(u"short"_s).isEmpty() && !backup.sealing(), "a short backup password was taken");
+        check(backup.setPassword(u"preview-password"_s).isEmpty() && backup.sealing(), "the backup password was not kept");
+        const QByteArray sealed = backupsecrets::seal({{u"winshun.translate/deeplKey"_s, u"preview-key"_s}},
+            u"password-of-that-pc"_s, QByteArray(16, '\x5a'));
+        const backupfiles::Packed packed = backupfiles::pack(backupfiles::collect(Settings::filePath(), Settings::dataDir()),
+            u"0.53.0"_s, QDateTime(QDate(2026, 11, 20), QTime(9, 30)), true, sealed);
+        const QString offered = Settings::dataDir() + u"/offered.zip"_s;
+        const QString waiting = QDir(Settings::dataDir()).filePath(u"restore.pending"_s); // Backup's
+        QFile zip(offered);
+        check(!sealed.isEmpty() && !packed.zip.isEmpty() && zip.open(QIODevice::WriteOnly) && zip.write(packed.zip) == packed.zip.size(),
+            "cannot write the backup to offer");
+        zip.close();
+        std::optional<QString> answer;
+        check(backup.offer(offered, u"WinShun-2026-11-20-093000.zip"_s, [&](const QString& why) { answer = why; }),
+            "the backup was not offered");
+        const auto waitFor = [&](const std::function<bool()>& done) {
+            QElapsedTimer timeout;
+            timeout.start();
+            while (!done() && timeout.elapsed() < 15000)
+                pump(20);
+            settle(window, 3);
+            return done();
+        };
+        check(waitFor([&] { return answer.has_value(); }) && answer->isEmpty(), "the offer was not answered, or refused");
+        const QVariantMap pending = backup.pending();
+        check(pending.value(u"parts"_s).toStringList().contains(u"secrets"_s) && !pending.value(u"unlocked"_s).toBool(),
+            "the keys sealed with another password were not shown as locked");
+        // What App does for a backup a plugin offers (Backup::restoreOffered):
+        // from anywhere, to the row asking, not to 恢复默认设置.
+        QMetaObject::invokeMethod(window, "showPage", Q_ARG(QVariant, window->property("scopePage")), Q_ARG(QVariant, QVariant()));
+        settle(window, 3);
+        QMetaObject::invokeMethod(window, "showSetting", Q_ARG(QVariant, window->property("generalPage")), Q_ARG(QVariant, QVariant(0)),
+            Q_ARG(QVariant, QVariant(QCoreApplication::translate("SettingsWindow", "恢复设置"))));
+        settle(window, 5);
+        {
+            auto* viewport = qobject_cast<QQuickItem*>(flick);
+            const QPointF top = restoreRow->mapToItem(viewport, QPointF());
+            check(!window->property("searching").toBool() && window->property("currentPage") == window->property("generalPage")
+                    && top.y() >= 0 && top.y() + restoreRow->height() <= viewport->height(),
+                "a backup offered did not bring 恢复设置 into view");
+        }
+        QMetaObject::invokeMethod(window, "revealRow", Q_ARG(QVariant, QVariant::fromValue(secretsRow)));
+        settle(window, 3);
+        check(ask->isVisible() && secretsRow->isVisible() && typed->isVisible(), "the question, its parts or the password box is hidden");
+        check(!confirm->isEnabled(), "restoring was possible without the backup's password");
+        saved = saveGrab(window, out.filePath(u"backup-restore-ask.png"_s)) && saved;
+
+        typed->setProperty("text", u"wrong-password"_s);
+        settle(window);
+        check(confirm->isEnabled(), "a password typed did not allow restoring");
+        QMetaObject::invokeMethod(confirm, "clicked");
+        check(waitFor([&] { return !backup.busy(); }), "the restore did not finish");
+        check(backup.pending().value(u"problem"_s).toString().contains(u"备份密码不对"_s) && QFileInfo(waiting).isDir(),
+            "a wrong password was not said, or the backup was let go");
+        check(!QFileInfo::exists(Settings::dataDir() + u"/restore"_s), "a wrong password staged the restore");
+        saved = saveGrab(window, out.filePath(u"backup-restore-wrong.png"_s)) && saved;
+
+        restoreRow->setProperty("chosen", QVariantList {});
+        settle(window);
+        check(!confirm->isEnabled() && !typed->isVisible(), "nothing chosen still allowed restoring, or asked for the password");
+        backup.confirmRestore({}, {});
+        settle(window, 3);
+        check(backup.pending().value(u"problem"_s).toString().contains(u"至少选一项"_s), "nothing chosen was not said");
+        backup.cancelRestore();
+        settle(window, 3);
+        check(backup.pending().isEmpty() && !ask->isVisible() && !placesRow->isVisible() && !QFileInfo::exists(waiting),
+            "cancelling left the question or the unpacked backup");
+
+        QMetaObject::invokeMethod(window, "revealRow", Q_ARG(QVariant, QVariant::fromValue(seal)));
+        seal->setProperty("editing", true);
+        newPassword->setProperty("text", u"new-password-1"_s);
+        againPassword->setProperty("text", u"new-password-2"_s);
+        settle(window, 3);
+        check(newRow->isVisible() && newRow->property("description").toString().contains(u"不一样"_s), "two passwords that differ were not said");
+        saved = saveGrab(window, out.filePath(u"backup-password-edit.png"_s)) && saved;
+        QMetaObject::invokeMethod(seal, "stop");
+        settle(window);
+        check(!newRow->isVisible(), "cancelling the new password left its row");
+
         if (tree)
             writeTree(window, out.filePath(u"backup.tree.txt"_s));
-        say(u"backup worker, success/error feedback and disabled controls checked on an isolated profile"_s);
+        say(u"backup worker, success/error feedback, disabled controls, the restore question with its parts and passwords checked on an isolated profile"_s);
         return finish(window, ok && saved);
     }
 
@@ -4323,6 +4430,108 @@ int runSettings(const QStringList& args)
             favorites.remove(added.path);
             return finish(window, saved);
         }
+        // 收藏夹 with a plugin's functions kept (--plugin-favorite): one whose plugin is installed,
+        // its row named after it and with no 打开 (keys it presses would go to this window); one
+        // whose plugin is gone, dimmed. Both taken away again.
+        if (args.contains(u"--plugin-favorite"_s)) {
+            QObject* section = partOf(window, favoritesPage, "favoritesSection");
+            if (!section) {
+                qWarning("preview: favorites section missing");
+                return finish(window, false);
+            }
+            section->setProperty("editing", -1);
+            editor->favorites()->setPluginNames([](const QString& id) { return id == u"winshun.capture"_s ? u"截图"_s : QString(); });
+            Favorite kept {Favorite::Kind::Plugin, u"winshun-plugin:winshun.capture/capture/translate"_s, {}, u"fy"_s};
+            kept.pluginItem = {{u"id"_s, u"translate"_s}, {u"title"_s, u"截图翻译"_s}};
+            kept.pluginAction = u"run"_s;
+            Favorite gone {Favorite::Kind::Plugin, u"winshun-plugin:example.cleaner/clean/temp"_s, {}, {}};
+            gone.pluginItem = {{u"id"_s, u"temp"_s}, {u"title"_s, u"清理临时文件"_s}};
+            if (!favorites.add(kept) || !favorites.add(gone)) {
+                qWarning("preview: the plugin favorites were not added");
+                return finish(window, false);
+            }
+            settle(window, 3);
+            const auto rowOf = [&](const QString& path) {
+                for (const QVariant& row : editor->favorites()->items()) {
+                    if (row.toMap().value(u"path"_s).toString() == path)
+                        return row.toMap();
+                }
+                return QVariantMap();
+            };
+            const QVariantMap shown = rowOf(kept.path);
+            const QVariantMap away = rowOf(gone.path);
+            say(u"plugin favorites: \"%1\" %2 missing %3; \"%4\" %5 missing %6"_s
+                    .arg(shown.value(u"name"_s).toString(), shown.value(u"shownPath"_s).toString())
+                    .arg(shown.value(u"missing"_s).toBool())
+                    .arg(away.value(u"name"_s).toString(), away.value(u"shownPath"_s).toString())
+                    .arg(away.value(u"missing"_s).toBool()));
+            if (shown.value(u"kind"_s).toString() != u"plugin"_s || shown.value(u"name"_s).toString() != u"截图翻译"_s
+                || shown.value(u"shownPath"_s).toString() != FavoritesSettings::tr("插件功能 · %1").arg(u"截图"_s)
+                || shown.value(u"missing"_s).toBool() || !away.value(u"missing"_s).toBool()
+                || away.value(u"shownPath"_s).toString() != FavoritesSettings::tr("插件功能"))
+                qWarning("preview: the plugin favorites' rows are not as kept");
+            flick->setProperty("contentY", std::max(0.0, flick->property("contentHeight").toDouble()
+                - flick->property("height").toDouble()));
+            settle(window, 3);
+            saved = saveGrab(window, out.filePath(u"plugin-favorites.png"_s)) && saved;
+            section->setProperty("editing", static_cast<int>(favorites.indexOf(kept.path))); // 编辑: its name and keyword
+            settle(window, 3);
+            flick->setProperty("contentY", std::max(0.0, flick->property("contentHeight").toDouble()
+                - flick->property("height").toDouble()));
+            settle(window, 3);
+            saved = saveGrab(window, out.filePath(u"plugin-favorite-form.png"_s)) && saved;
+            section->setProperty("editing", -1);
+            favorites.remove(kept.path);
+            favorites.remove(gone.path);
+
+            // The poster (docs/images/plugin-favorites.jpg): the list as someone
+            // keeps the official plugins' functions, with their own titles and
+            // icons; none of the fixture's (this PC's temporary and build
+            // folders). The fixture's favorites are put back after.
+            const FavoriteList fixture = favorites.items();
+            for (const Favorite& f : fixture)
+                favorites.remove(f.path);
+            editor->favorites()->setPluginNames([](const QString& id) {
+                return id == u"winshun.capture"_s ? u"截图与录屏"_s
+                    : id == u"winshun.break"_s    ? u"休息提醒"_s
+                    : id == u"winshun.topmost"_s  ? u"窗口置顶"_s
+                    : id == u"winshun.explorer-tabs"_s ? u"资源管理器标签页"_s
+                                                       : QString();
+            });
+            struct Kept {
+                const char16_t* path;
+                const char16_t* id;
+                const char16_t* title;
+                const char16_t* icon;
+                const char16_t* keyword;
+            };
+            QStringList posterPaths;
+            for (const Kept& k : {Kept {u"winshun-plugin:winshun.capture/capture/translate", u"translate", u"截图翻译", u"glyph:U+E8C1", u"fy"},
+                     Kept {u"winshun-plugin:winshun.capture/capture/ocr", u"ocr", u"识别屏幕文字", u"glyph:U+E8D2", u"wz"},
+                     Kept {u"winshun-plugin:winshun.capture/capture/last", u"last", u"贴图", u"glyph:U+E718", u"tt"},
+                     Kept {u"winshun-plugin:winshun.break/break/short", u"short", u"现在小休", u"glyph:U+E7B3", u"xx"},
+                     Kept {u"winshun-plugin:winshun.topmost/topmost/none", u"none", u"全部取消置顶", u"ph:push-pin-slash", u""},
+                     Kept {u"winshun-plugin:winshun.explorer-tabs/tabs/restore", u"restore", u"打开上次的标签页", u"glyph:U+E81C", u""}}) {
+                Favorite f {Favorite::Kind::Plugin, QString::fromUtf16(k.path), {}, QString::fromUtf16(k.keyword)};
+                f.pluginItem = {{u"id"_s, QString::fromUtf16(k.id)}, {u"title"_s, QString::fromUtf16(k.title)},
+                    {u"icon"_s, QString::fromUtf16(k.icon)}};
+                f.pluginAction = u"run"_s;
+                if (!favorites.add(f))
+                    qWarning("preview: a poster favorite was not added");
+                posterPaths.append(f.path);
+            }
+            settle(window, 3);
+            flick->setProperty("contentY", std::max(0.0, flick->property("contentHeight").toDouble()
+                - flick->property("height").toDouble()));
+            settle(window, 3);
+            saved = saveGrab(window, out.filePath(u"plugin-favorites-poster.png"_s)) && saved;
+            for (const QString& path : posterPaths)
+                favorites.remove(path);
+            for (const Favorite& f : fixture)
+                favorites.add(f);
+            editor->favorites()->setPluginNames({});
+            return finish(window, saved);
+        }
         if (args.contains(u"--command-form"_s)) {
             if (QObject* section = partOf(window, favoritesPage, "favoritesSection")) {
                 section->setProperty("editing", -1);
@@ -4444,6 +4653,7 @@ int runSettings(const QStringList& args)
         {QCoreApplication::translate("SettingsWindow", "显示修改日期"), resultsPage, 1},
         {QCoreApplication::translate("SettingsWindow", "显示文件大小"), resultsPage, 1},
         {QCoreApplication::translate("SettingsWindow", "选中收藏文件夹时按 Tab"), resultsPage, 1},
+        {QCoreApplication::translate("SettingsWindow", "收藏图标最多显示行数"), resultsPage, 1}, // feedback 2026-11-28
         {QCoreApplication::translate("SettingsWindow", "每次打开时清空搜索"), resultsPage, 2},
         // "File types" also matches preferred types in English; its visible prefix is unambiguous.
         {args.contains(u"--english"_s) ? u":folder"_s : u"文件类型"_s, resultsPage, 3},
@@ -5776,9 +5986,12 @@ bool checkShortcutPanels(QQmlEngine* engine, const QDir& output)
             launcher.results()->assign({}, {});
             launcher.setCurrentRow(-1);
             settle(window);
+            // The scope buttons beside the box carry Tab's 切换范围 (their tip
+            // names the key, GitHub #244): the footer leaves it out, typed or
+            // not, no results included; its other Tab hints stay (补全 …).
             QQuickItem* tab = hints ? visualNamed(hints, u"footerTabHint"_s) : nullptr;
-            check(tab && tab->isVisible() == !query.trimmed().isEmpty(),
-                u"launcher: scope hint follows nonblank input, including no results"_s);
+            check(tab && !tab->isVisible(),
+                u"launcher: the footer leaves 切换范围 to the scope buttons, including no results"_s);
         }
         struct AdminCase {
             QString name;
@@ -5982,16 +6195,24 @@ bool checkShortcutPanels(QQmlEngine* engine, const QDir& output)
                 QMetaObject::invokeMethod(window, "closeContextMenu");
                 settle(window);
             }
-            // Footer's clear-history button uses Phosphor's broom at the same 16 px icon size
-            // as the neighbouring ShortcutsButton (info) and other footer icons.
+            // Footer's clear-history button uses Phosphor's broom at the same icon size
+            // as the neighbouring ShortcutsButton (info): both containers are 18 px.
             history.record(fileA, u"alpha"_s, QDateTime::currentMSecsSinceEpoch());
             emit launcher.historyChanged();
             settle(window);
             if (QQuickItem* clearBtn = visualNamed(window->contentItem(), u"clearHistoryButton"_s)) {
                 check(clearBtn->isVisible(), u"footer: clearHistory shows when history is non-empty"_s);
                 check(clearBtn->property("iconName").toString() == u"broom"_s, u"footer: clearHistory uses broom icon"_s);
-                check(qFuzzyCompare(clearBtn->property("iconSize").toReal(), 16.0),
-                    u"footer: clearHistory iconSize matches info button (16 px)"_s);
+                const QQuickItem* info = visualNamed(window->contentItem(), u"shortcutsButton"_s);
+                const QQuickItem* infoGlyph = nullptr;
+                if (info)
+                    for (QQuickItem* child : info->childItems())
+                        if (QString::fromLatin1(child->metaObject()->className()).startsWith(u"Glyph"_s)) {
+                            infoGlyph = child;
+                            break;
+                        }
+                check(infoGlyph && qFuzzyCompare(clearBtn->property("iconSize").toReal(), infoGlyph->property("size").toReal()),
+                    u"footer: clearHistory iconSize matches the info button's glyph"_s);
                 saveGrab(window, output.filePath(u"footer-clear-history.png"_s));
             }
             QStringList recycledBatch;
@@ -12895,6 +13116,208 @@ bool checkNumberColumn(QQmlEngine* qmlEngine, const QDir& output, int width)
     return ok;
 }
 
+// The footer while a plugin that joins ordinary searches is slow to answer
+// (图片文字搜索 does: a content provider): its wait shows on the divider; the
+// footer's words and key hints stay as they were. A "正在等 图片文字搜索…"
+// there pushed Ctrl+Enter's hint out and back with each key typed. Real
+// Main.qml, Launcher and plugin host, with a resident PowerShell plugin that
+// answers 1.5 s late; nothing of the user's is touched.
+bool checkFooterStatus(QQmlEngine* qmlEngine, const QDir& output, int width)
+{
+    bool ok = true;
+    QStringList failures;
+    const auto check = [&](bool condition, const QString& reason) {
+        ok = condition && ok;
+        if (!condition) {
+            failures.append(reason);
+            qWarning().noquote() << "footer status:" << reason;
+        }
+    };
+    QTemporaryDir temporary;
+    const QString pluginFolder = temporary.filePath(u"plugins/test.slow"_s);
+    QDir().mkpath(pluginFolder);
+    {
+        // Named as the one seen: the width of its name is what pushed the hints.
+        QFile manifest(QDir(pluginFolder).filePath(u"plugin.json"_s));
+        check(manifest.open(QIODevice::WriteOnly), u"could not write the fixture plugin"_s);
+        manifest.write(R"({"manifest":1,"id":"test.slow","name":{"zh":"图片文字搜索","en":"Image text search"},"version":"1.0.0",
+            "runtime":{"mode":"resident","program":"powershell","script":"main.ps1","timeoutMs":10000},
+            "commands":[{"id":"find","keyword":"slowfind","title":"Slow","triggers":[{"regex":".+"}]}]})");
+        QFile script(QDir(pluginFolder).filePath(u"main.ps1"_s));
+        check(script.open(QIODevice::WriteOnly), u"could not write the fixture script"_s);
+        script.write(R"([Console]::OutputEncoding = [Text.Encoding]::UTF8
+[Console]::InputEncoding = [Text.Encoding]::UTF8
+$in = [Console]::In
+$out = [Console]::Out
+function Send($m) { $m.jsonrpc = '2.0'; $out.WriteLine(($m | ConvertTo-Json -Compress -Depth 8)); $out.Flush() }
+while ($null -ne ($line = $in.ReadLine())) {
+    if ($line.Trim() -eq '') { continue }
+    try { $m = $line | ConvertFrom-Json } catch { continue }
+    switch ($m.method) {
+        'initialize' { Send @{ id = $m.id; result = @{ protocolVersion = '1'; name = 'test.slow' } } }
+        'query' { Start-Sleep -Milliseconds 1500; Send @{ id = $m.id; result = @{ items = @() } } }
+        'shutdown' { Send @{ id = $m.id; result = @{} }; exit 0 }
+        default { if ($null -ne $m.id) { Send @{ id = $m.id; result = @{} } } }
+    }
+}
+)");
+    }
+    IndexService index(temporary.path(), IndexService::Options {});
+    AppCatalog apps;
+    SystemCatalog places;
+    apps.setApps(std::make_shared<const AppList>());
+    places.setPlaces(std::make_shared<const PlaceList>());
+    History history(temporary.filePath(u"history.tsv"_s));
+    SearchEngine search(&index, &apps, &places);
+    Launcher launcher(&index, &apps, &places, &search, &history);
+    {
+        const auto files = index.index();
+        const auto lock = files->writeLock();
+        const auto root = files->addRoot(QDir::toNativeSeparators(temporary.path()).toStdString());
+        for (int i = 1; i <= 12; ++i) {
+            const QString name = u"编号_%1"_s.arg(i, 2, 10, QLatin1Char('0'));
+            check(QDir(temporary.path()).mkdir(name), u"could not create isolated folder"_s);
+            files->add(root, name.toStdString(), EntryFlag::Directory);
+        }
+    }
+    QStringList hostLog; // before the host: it logs as it stops
+    plugin::Host host({.userPluginDir = temporary.filePath(u"plugins"_s),
+        .runnerExe = QDir::toNativeSeparators(QCoreApplication::applicationDirPath() + u"/WinShunPluginHost.exe"_s)});
+    QObject::connect(&host, &plugin::Host::logged, &host, [&](const QString& line) { hostLog.append(line); });
+    host.catalog().scan();
+    host.setEnabled(u"test.slow"_s, true);
+    launcher.setPluginHost(&host);
+    const auto detach = qScopeGuard([&] { launcher.setPluginHost(nullptr); });
+    ClipStore store(temporary.filePath(u"clipboard"_s));
+    check(store.open(QDateTime::currentMSecsSinceEpoch()), u"could not open isolated history"_s);
+    ClipboardWatcher watcher({}, {});
+    Clipboard clipboard(&store, &watcher);
+    Placement placement(temporary.filePath(u"state.ini"_s), u"Launcher"_s);
+    WindowFrame frame(false);
+    QQmlComponent component(qmlEngine, u"WinShun"_s, u"Main"_s);
+    std::unique_ptr<QObject> object(component.createWithInitialProperties({
+        {u"launcher"_s, QVariant::fromValue(&launcher)}, {u"clipboard"_s, QVariant::fromValue(&clipboard)},
+        {u"frame"_s, QVariant::fromValue(&frame)}, {u"placement"_s, QVariant::fromValue(&placement)}}));
+    auto* window = qobject_cast<QQuickWindow*>(object.get());
+    if (!window) { qWarning().noquote() << component.errorString(); return false; }
+    window->create();
+    window->resize(width, 620);
+    launcher.setWindow(window);
+    frame.setWindow(window);
+    placement.setWindow(window);
+    showOffScreen(window);
+    launcher.setScope(Launcher::All);
+    auto* status = visualNamed(window->contentItem(), u"footerStatus"_s);
+    auto* hints = visualNamed(window->contentItem(), u"footerKeyHints"_s);
+    if (!status || !hints) {
+        check(false, u"footer status or key hints missing"_s);
+        return false;
+    }
+
+    // Typed as a person types, then left until the plugin has answered:
+    // every 20 ms what the footer says, how many hints gave way, and whether
+    // the divider shows the wait.
+    QJsonArray rounds;
+    QString grabbed;
+    const auto type = [&](const QString& name, const QStringList& keys) {
+        QSet<QString> said;
+        int mostGiven = 0, givenChanges = 0, lastGiven = hints->property("given").toInt();
+        bool busyWhileWaiting = false, waited = false;
+        const auto sample = [&] {
+            if (const QString text = status->property("text").toString(); !text.isEmpty())
+                said.insert(text);
+            const int given = hints->property("given").toInt();
+            mostGiven = std::max(mostGiven, given);
+            givenChanges += given != lastGiven;
+            lastGiven = given;
+        };
+        for (const QString& text : keys) {
+            launcher.setQuery(text);
+            QElapsedTimer between;
+            between.start();
+            while (between.elapsed() < 180) {
+                pump(20);
+                sample();
+            }
+        }
+        QElapsedTimer waiting;
+        waiting.start();
+        while (launcher.searching() && waiting.elapsed() < 8000) {
+            pump(20);
+            sample();
+            if (waiting.elapsed() > 450) { // past the plugin's 150 ms and the divider's 400 ms
+                waited = true;
+                busyWhileWaiting = busyWhileWaiting || launcher.busy();
+                if (grabbed.isEmpty()) {
+                    settle(window, 2);
+                    grabbed = u"footer-status-%1.png"_s.arg(name);
+                    check(saveGrab(window, output.filePath(grabbed)), u"%1: the window did not render"_s.arg(name));
+                }
+            }
+        }
+        check(!launcher.searching(), u"%1: the plugin never answered"_s.arg(name));
+        check(waited, u"%1: the plugin answered before it was slow (fixture too fast)"_s.arg(name));
+        pump(60);
+        sample();
+        QStringList saidList(said.begin(), said.end());
+        saidList.sort();
+        rounds.append(QJsonObject {{u"round"_s, name}, {u"said"_s, QJsonArray::fromStringList(saidList)},
+            {u"mostHintsGivenWay"_s, mostGiven}, {u"hintChanges"_s, givenChanges},
+            {u"dividerBusyWhileWaiting"_s, busyWhileWaiting}, {u"busyAfter"_s, launcher.busy()}});
+        return std::tuple {saidList, givenChanges, busyWhileWaiting};
+    };
+
+    // Once first, as in use: the index has listed something and the plugin's
+    // process is up (no 正在加载索引… of an index that is not loaded).
+    launcher.setQuery(u"编号"_s);
+    {
+        QElapsedTimer warming;
+        warming.start();
+        while ((launcher.searching() || launcher.results()->count() == 0) && warming.elapsed() < 15000)
+            pump(20);
+        check(!launcher.searching() && launcher.results()->count() > 0, u"warming up: the search or the plugin did not settle"_s);
+    }
+    // Ordinary search (the plugin pushes into 全部): the footer says nothing of the wait.
+    {
+        // The same kind of row all along: the hints have no reason to change
+        // (in a narrow window Ctrl+Enter's may be out from the start).
+        const auto [said, changes, busy] = type(u"typing"_s, {u"编号_"_s, u"编号_0"_s, u"编号_01"_s, u"编号_0"_s});
+        check(said.isEmpty(), u"typing: the footer spoke of the wait: %1"_s.arg(said.join(u" | "_s)));
+        check(changes == 0, u"typing: the key hints gave way and came back %1 time(s)"_s.arg(changes));
+        check(busy, u"typing: the divider did not show the plugin being waited for"_s);
+        check(!launcher.busy(), u"typing: the divider still showed work once the plugin answered"_s);
+    }
+    // The plugin's own list (its keyword): the list area says who is being
+    // waited for while it is empty; the footer does not.
+    {
+        QString waitingWords;
+        const auto watch = QObject::connect(&launcher, &Launcher::statusChanged, &launcher, [&] {
+            if (const QString w = launcher.pluginWaiting(); !w.isEmpty())
+                waitingWords = w;
+        });
+        // (Its rows have other key hints: what they change to is not looked at.)
+        const auto [said, changes, busy] = type(u"keyword"_s, {u"slowfind 编号"_s});
+        Q_UNUSED(changes);
+        QObject::disconnect(watch);
+        check(said.isEmpty(), u"keyword: the footer spoke of the wait: %1"_s.arg(said.join(u" | "_s)));
+        check(busy, u"keyword: the divider did not show the plugin being waited for"_s);
+        check(waitingWords.contains(u"图片文字搜索"_s) || waitingWords.contains(u"Slow"_s),
+            u"keyword: the empty list no longer said who is being waited for"_s);
+    }
+    launcher.setQuery({});
+    pump(50);
+    window->hide();
+
+    QFile report(output.filePath(u"footer-status.json"_s));
+    if (report.open(QIODevice::WriteOnly))
+        report.write(QJsonDocument(QJsonObject {{u"passed"_s, ok}, {u"width"_s, width}, {u"rounds"_s, rounds},
+            {u"failures"_s, QJsonArray::fromStringList(failures)}, {u"grab"_s, grabbed},
+            {u"hostLog"_s, QJsonArray::fromStringList(hostLog)}}).toJson());
+    say(ok ? u"footer status: a slow plugin's wait shows on the divider; the footer's words and key hints stay put (width %1)"_s.arg(width)
+           : u"footer status: FAILED (%1)"_s.arg(failures.join(u"; "_s)));
+    return ok;
+}
+
 // #153: exercise the production launcher and search workers over real files,
 // with no background indexing, hooks, clipboard capture or user data.
 bool checkSearchWorkload(QQmlEngine* qml, const QDir& output)
@@ -12987,6 +13410,19 @@ bool checkSearchWorkload(QQmlEngine* qml, const QDir& output)
     const EntryId uncachedDoc = write(u"pending-match.docx"_s, matchingDoc);
     const EntryId dirtyDoc = write(u"changed.docx"_s, matchingDoc);
     const EntryId missingText = write(u"missing-cache.docx"_s, docx);
+    // Written just now: plain text the indexer has not come to is read by the
+    // automatic search all the same (SearchEngine's kFresh*), a document not.
+    const EntryId freshText = write(u"fresh-note.txt"_s, text);
+    const EntryId freshDoc = write(u"fresh-match.docx"_s, matchingDoc);
+    {
+        const auto lock = files->writeLock();
+        const auto now = static_cast<FileTime>(QDateTime::currentSecsSinceEpoch());
+        for (const auto& [id, bytes] : {std::pair {freshText, text.size()}, std::pair {freshDoc, matchingDoc.size()}}) {
+            files->setModified(id, now);
+            files->setCreated(id, now);
+            files->setSize(id, packSize(static_cast<std::uint64_t>(bytes))); // closed: the journal's stat told it
+        }
+    }
     auto content = std::const_pointer_cast<ContentIndex>(index.contentIndex());
     const auto read = ContentIndexer::readFile(QDir::toNativeSeparators(temporary.filePath(u"indexed.txt"_s)).toStdWString(), 0, {}, nullptr);
     doctext::DocText cached;
@@ -13050,6 +13486,8 @@ bool checkSearchWorkload(QQmlEngine* qml, const QDir& output)
     check(u"automatic_defers_uncached_text"_s, !contains(uncachedText));
     check(u"automatic_defers_uncached_document"_s, !contains(uncachedDoc));
     check(u"automatic_defers_changed_document"_s, !contains(dirtyDoc));
+    check(u"automatic_reads_fresh_text"_s, contains(freshText));
+    check(u"automatic_defers_fresh_document"_s, !contains(freshDoc));
     QVariantMap deferred;
     int deferredIndex = -1;
     const QVariantList hints = launcher.leftOutHints();
@@ -13060,7 +13498,7 @@ bool checkSearchWorkload(QQmlEngine* qml, const QDir& output)
         }
     }
     check(u"offers_content_search"_s, !deferred.isEmpty());
-    check(u"counts_unindexed_changed_and_missing_cache"_s, deferred.value(u"text"_s).toString().contains(u"68"));
+    check(u"counts_unindexed_changed_and_missing_cache"_s, deferred.value(u"text"_s).toString().contains(u"69"));
     const int settled = starts;
     const double idleBefore = cpuMs(GetCurrentProcess());
     wait(2000);
@@ -13076,6 +13514,7 @@ bool checkSearchWorkload(QQmlEngine* qml, const QDir& output)
     check(u"explicit_reads_uncached_text"_s, contains(uncachedText));
     check(u"explicit_reads_uncached_document"_s, contains(uncachedDoc));
     check(u"explicit_reads_changed_document"_s, contains(dirtyDoc));
+    check(u"explicit_reads_fresh_document"_s, contains(freshDoc));
     check(u"explicit_keeps_cached_document"_s, contains(cachedDoc));
     settle(window);
     check(u"explicit_screenshot"_s, saveGrab(window, output.filePath(u"search-workload-content.png"_s)));
@@ -14409,6 +14848,8 @@ int runResults(const QStringList& args)
     }
     if (args.contains(u"--navigation-workflows"_s))
         return checkNavigationWorkflows(&engine, out, args.contains(u"--flipped"_s)) ? std::min(g_warnings, 100) : 4;
+    if (args.contains(u"--letter-jump-open"_s))
+        return checkLetterJumpOnOpen(&engine, out) ? std::min(g_warnings, 100) : 4;
     if (args.contains(u"--name-filter-poster"_s))
         return checkNameFilterPoster(&engine, out) ? std::min(g_warnings, 100) : 4;
     if (args.contains(u"--row-states"_s))
@@ -14571,6 +15012,8 @@ int runResults(const QStringList& args)
         return finish(window, checkPinHint(window, out) && saved);
     if (args.contains(u"--number-column"_s))
         return finish(window, checkNumberColumn(&engine, out, valueAfter(args, u"--width", u"760"_s).toInt()) && saved);
+    if (args.contains(u"--footer-status"_s))
+        return finish(window, checkFooterStatus(&engine, out, valueAfter(args, u"--width", u"760"_s).toInt()) && saved);
     if (args.contains(u"--clipboard-send"_s))
         return finish(window, checkClipboardInteractions(&engine, out, {}) && saved);
     if (args.contains(u"--shortcut-panel"_s))
@@ -17958,12 +18401,16 @@ int runRuntime(const QStringList& args)
     const bool typingProbe = args.contains(u"--folder-typing"_s);
     if (settings.dialogBar || typingProbe) {
         // App's data directory is always excluded. Keep the searchable
-        // fixture in a separate owned folder, outside the private profile.
-        dialogFiles = std::make_unique<QTemporaryDir>(QDir::temp().filePath(u"WinShun-dialog-files-XXXXXX"_s));
-        if (!dialogFiles->isValid())
-            return 4;
-        settings.indexFolders = {dialogFiles->path()};
-        settings.selectedDrives = QStringList {QDir::toNativeSeparators(QStorageInfo(dialogFiles->path()).rootPath())};
+        // fixture in a separate owned folder, outside the private profile:
+        // the caller's (--dialog-files, where its dialog shows already), or one made here.
+        const QString givenFiles = valueAfter(args, u"--dialog-files");
+        if (givenFiles.isEmpty()) {
+            dialogFiles = std::make_unique<QTemporaryDir>(QDir::temp().filePath(u"WinShun-dialog-files-XXXXXX"_s));
+            if (!dialogFiles->isValid())
+                return 4;
+        }
+        settings.indexFolders = {givenFiles.isEmpty() ? dialogFiles->path() : QDir::cleanPath(QDir::fromNativeSeparators(givenFiles))};
+        settings.selectedDrives = QStringList {QDir::toNativeSeparators(QStorageInfo(settings.indexFolders.front()).rootPath())};
         settings.excludedPaths = {Settings::profile() + u"/excluded"_s}; // an empty list reloads the TEMP-excluding defaults
     }
     // --idle-open-index: folders with enough in them for an index of a real size.
@@ -18013,7 +18460,7 @@ int runRuntime(const QStringList& args)
     const bool dialogFolder = settings.dialogBar && !args.contains(u"--file-dialog-sample"_s);
     const QString dialogSample = QDir(settings.indexFolders.front()).filePath(
         dialogFolder ? u"WinShun-dialog-验证 文件夹"_s : u"WinShun-dialog-验证.blend"_s);
-    if (settings.dialogBar
+    if (settings.dialogBar && !args.contains(u"--dialog-live-check"_s) // that one's files are the caller's
         && !(dialogFolder ? QDir().mkpath(dialogSample) : QFile::copy(valueAfter(args, u"--file-dialog-sample"), dialogSample)))
         return 4;
     if (args.contains(u"--file-dialog-typing"_s)) { // something to search through
@@ -18115,6 +18562,31 @@ int runRuntime(const QStringList& args)
         settings.clipboard = true;
         settings.clipboardHotkey = QString(kActivationPasteProbeChord);
     }
+    if (args.contains(u"--favorite-tiles-check"_s) && !seedFavoriteTiles(settings, Settings::dataDir(), out))
+        return 4;
+    if (args.contains(u"--tiles-low"_s)) { // the launcher's spot low on the screen: little room under it
+        QSettings state(Settings::dataDir() + u"/state.ini"_s, QSettings::IniFormat);
+        state.setValue(u"Launcher/CenterX"_s, 0.5);
+        bool given = false;
+        const double top = valueAfter(args, u"--tiles-low").toDouble(&given); // a fraction of the work area's height
+        state.setValue(u"Launcher/Top"_s, given ? std::clamp(top, 0.3, 0.9) : 0.55);
+        state.sync();
+    }
+    const bool liveKeys = args.contains(u"--live-keys-check"_s);
+    if (liveKeys) {
+        if (!liveKeysChordsFree()) {
+            qWarning("live keys: Ctrl+Alt+Shift+F17 or F16 is someone else's already");
+            return 4;
+        }
+        if (!seedLiveKeys(settings, Settings::dataDir()))
+            return 4;
+    }
+    const bool dialogLive = args.contains(u"--dialog-live-check"_s);
+    if (dialogLive && !seedDialogLive(settings, Settings::dataDir(), args))
+        return 4;
+    const bool dropPieLive = args.contains(u"--drop-pie-live-check"_s);
+    if (dropPieLive && !seedDropPieLive(Settings::dataDir(), args))
+        return 4;
     settings.save(); // prepared profiles normally skip onboarding
     if (entryHotkey && !seedEntryHotkey(Settings::dataDir() + u"/clipboard"_s))
         return 4;
@@ -18227,6 +18699,8 @@ int runRuntime(const QStringList& args)
                     || args.contains(u"--search-shadow-check"_s) || args.contains(u"--paste-plain-check"_s)
                     || args.contains(u"--activation-paste-check"_s) || args.contains(u"--entry-hotkey-check"_s)
                     || args.contains(u"--command-hotkey-check"_s) || args.contains(u"--favorite-keys-check"_s)
+                    || args.contains(u"--favorite-tiles-check"_s) || args.contains(u"--live-keys-check"_s)
+                    || args.contains(u"--dialog-live-check"_s) || args.contains(u"--drop-pie-live-check"_s)
                     || args.contains(u"--duplicates-check"_s) || args.contains(u"--field-focus-check"_s)
                     || args.contains(u"--full-screen-game-check"_s)
                     || args.contains(u"--launcher-settings-check"_s) || args.contains(u"--launcher-open-check"_s)
@@ -18316,6 +18790,14 @@ int runRuntime(const QStringList& args)
             return checkCommandHotkey(app, args, out) ? 0 : 4; // its profile likewise
         if (args.contains(u"--favorite-keys-check"_s))
             return checkFavoriteKeys(app, args, out) ? 0 : 4; // its profile likewise
+        if (args.contains(u"--favorite-tiles-check"_s))
+            return checkFavoriteTiles(app, args, out) ? 0 : 4; // its profile likewise
+        if (liveKeys)
+            return checkLiveKeys(app, args, out) ? 0 : 4; // its profile likewise
+        if (dialogLive)
+            return checkDialogLive(app, args, out) ? 0 : 4; // its profile likewise
+        if (dropPieLive)
+            return checkDropPieLive(app, args, out) ? 0 : 4; // its profile likewise
         if (args.contains(u"--duplicates-check"_s))
             return checkDuplicates(app, args, out) ? 0 : 4; // its profile likewise
         if (args.contains(u"--settings-reopen-check"_s))

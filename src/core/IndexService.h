@@ -34,6 +34,11 @@
 
 namespace ws {
 
+namespace savedue {
+struct Unsaved; // SaveDue.h
+}
+class MftTree; // NtfsIndexer.h
+
 // Owns the file index and keeps it current:
 //   1. startup: load the snapshot (searchable within a second), keeping the
 //      volumes that are still there and reading the new ones
@@ -382,9 +387,19 @@ private:
         const std::vector<JournalPosition>& journals, const std::vector<bool>& known);
     void setReading(const std::wstring& root, bool reading);
     void setReadingPercent(const std::wstring& root, int percent);
-    // `links`: the paths of the directory links on it (GitHub #350).
-    bool syncFromMft(const VolumeInfo& volume, EntryId root, const Crawler& crawler, bool lowPriority,
+    // A volume the index has nothing of yet, built from its MFT as that is
+    // read (readMftInto). False when the MFT cannot be read whole (the
+    // volume is walked then) or the pass was stopped. `links`: the paths of
+    // the directory links on it (GitHub #350).
+    bool streamFromMft(const VolumeInfo& volume, EntryId root, const Crawler& crawler, bool lowPriority,
         std::stop_token stop, std::vector<std::wstring>& links);
+    // A volume's MFT, read into the index's name storage, to bring what the
+    // index has of it in line; null when it cannot be read (the volume is
+    // walked then) or the pass was stopped.
+    std::unique_ptr<MftTree> readMft(const VolumeInfo& volume, bool lowPriority, std::stop_token stop);
+    // Its part of the index, brought in line with that. False when stopped.
+    bool buildFromTree(const VolumeInfo& volume, EntryId root, const MftTree& tree, const Crawler& crawler,
+        bool lowPriority, std::stop_token stop, std::vector<std::wstring>& links);
     // GitHub #350: whether a directory link is walked under its own path
     // (m_autoLinks), as when its folder is added by hand: what it leads to on
     // a disk not indexed, a volume with no drive letter, a share not among the
@@ -418,8 +433,12 @@ private:
     static std::shared_ptr<const std::vector<std::wstring>> contentSharesOf(const ShareIndexer::Options& shares);
     void compactIfWasteful(bool always = false); // drops removed items once they add up
     // Without `wait`, a save that would have to wait for the files (being
-    // moved, or saved by another thread) is left to the next one.
-    void saveSnapshot(bool wait = true);
+    // moved, or saved by another thread) is left to the next one. True when
+    // the file was written.
+    bool saveSnapshot(bool wait = true);
+    // What the index holds that its file does not (SaveDue.h), the content
+    // index's part taken from it now. GUI thread, or the last one at shutdown.
+    savedue::Unsaved unsaved();
     enum class Save { Written, Skipped, Failed };
     // m_filesMutex held. `segments`: the content index's files it refers to.
     Save writeSnapshot(const QString& path, std::vector<std::uint64_t>& segments);
@@ -457,7 +476,14 @@ private:
     // Which volumes are followed is known (contentVolumes): from a little
     // after a snapshot is loaded, when the index is Ready already.
     std::atomic<bool> m_volumesKnown {false};
+    // What the index's file lacks (savedue::Unsaved, see unsaved()). m_dirty:
+    // what only a walk brings back, saved within savedue::kInterval; the
+    // others: what the change journals keep for the next start (the last two
+    // written under m_journalMutex, with the positions they go with).
     std::atomic<bool> m_dirty {false};
+    std::atomic<std::uint32_t> m_unsavedDocuments {0};
+    std::atomic<bool> m_replayed {false};
+    std::atomic<std::uint64_t> m_unsavedJournal {0};
     // Worker thread only: the chosen folders whose entries prepareScope() made
     // (or found) this pass. One of them walkFolders() cannot find is not
     // looked for again (GitHub #52 review).

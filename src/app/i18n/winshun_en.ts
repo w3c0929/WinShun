@@ -427,6 +427,10 @@
 <context>
     <name>AiSettings</name>
     <message>
+        <source>自动直达延迟（毫秒）</source>
+        <translation>Automatic letter jump delay (milliseconds)</translation>
+    </message>
+    <message>
         <source>类型标签显示数量</source>
         <translation>Counts on the type chips</translation>
     </message>
@@ -1083,6 +1087,10 @@
         <translation>Show favorites as icons</translation>
     </message>
     <message>
+        <source>收藏图标最多显示行数</source>
+        <translation>Most lines of favorite icons</translation>
+    </message>
+    <message>
         <source>双击打开结果</source>
         <translation>Double-click to open results</translation>
     </message>
@@ -1419,6 +1427,18 @@
         <translation>Same as number keys</translation>
     </message>
     <message>
+        <source>启动器打开即直达</source>
+        <translation>Open the launcher in letter jump</translation>
+    </message>
+    <message>
+        <source>剪贴板打开即直达</source>
+        <translation>Open the clipboard in letter jump</translation>
+    </message>
+    <message>
+        <source>对话框搜索栏进入即直达</source>
+        <translation>Enter the dialog search bar in letter jump</translation>
+    </message>
+    <message>
         <source>输入光标旁</source>
         <translation>Beside the caret</translation>
     </message>
@@ -1662,16 +1682,8 @@
         <translation>Hide recent items</translation>
     </message>
     <message>
-        <source>项</source>
-        <translation>items</translation>
-    </message>
-    <message>
         <source>搜索框显示行数</source>
         <translation>Rows in the search box</translation>
-    </message>
-    <message>
-        <source>行</source>
-        <translation>rows</translation>
     </message>
     <message>
         <source>全屏时不响应剪贴板快捷键</source>
@@ -2825,6 +2837,10 @@
         <source>收藏</source>
         <translation>Favorites</translation>
     </message>
+    <message>
+        <source>另有 %1 个，滚轮翻看</source>
+        <translation>%1 more: scroll with the wheel</translation>
+    </message>
 </context>
 <context>
     <name>FavoritesSection</name>
@@ -2879,10 +2895,6 @@
     <message>
         <source>系统设置</source>
         <translation>System settings</translation>
-    </message>
-    <message>
-        <source>自定义命令</source>
-        <translation>Custom commands</translation>
     </message>
     <message>
         <source>全部类型</source>
@@ -2971,6 +2983,10 @@
     <message>
         <source>%1。文件夹收藏每 8 个一页（现有 %2 个）：按 Tab 翻到下一页，Shift+Tab 翻回上一页</source>
         <translation>%1. Folder favorites go 8 to a page (you have %2): Tab turns to the next page, Shift+Tab back to the one before</translation>
+    </message>
+    <message>
+        <source>命令和插件功能</source>
+        <translation>Commands and plugin functions</translation>
     </message>
     <message numerus="yes">
         <source>%n 项，拖动把手或点列头排序</source>
@@ -6194,10 +6210,6 @@ Double-click grip: expand/collapse search panel</translation>
         <translation>Manage favorites</translation>
     </message>
     <message>
-        <source>自定义命令</source>
-        <translation>Custom commands</translation>
-    </message>
-    <message>
         <source>其他功能的快捷键</source>
         <translation>Other feature shortcuts</translation>
     </message>
@@ -6422,8 +6434,8 @@ Double-click grip: expand/collapse search panel</translation>
         <translation>Show footer key hints</translation>
     </message>
     <message>
-        <source>显示 Enter、Ctrl+Enter、Tab 等操作提示；未输入时隐藏 Tab 切换范围提示</source>
-        <translation>Show key hints such as Enter, Ctrl+Enter and Tab. The Tab scope hint appears once you type a query.</translation>
+        <source>显示 Enter、Ctrl+Enter 和 Tab 补全、进入文件夹等操作提示</source>
+        <translation>Show key hints such as Enter, Ctrl+Enter, and Tab to complete a name or open a folder</translation>
     </message>
     <message>
         <source>快捷键;底栏;提示;隐藏;Tab;极简</source>
@@ -6822,14 +6834,6 @@ Double-click grip: expand/collapse search panel</translation>
     <message>
         <source>剪贴板 · 单条内容</source>
         <translation>Clipboard · Single entries</translation>
-    </message>
-    <message>
-        <source>输入或粘贴文件夹路径，例如 D:\Work 或 %USERPROFILE%\Documents</source>
-        <translation>Type or paste a folder path, e.g. D:\Work or %USERPROFILE%\Documents</translation>
-    </message>
-    <message>
-        <source>输入或粘贴文件夹路径，例如 D:\Cache 或 %TEMP%</source>
-        <translation>Type or paste a folder path, e.g. D:\Cache or %TEMP%</translation>
     </message>
     <message>
         <source>在终端中打开</source>
@@ -8507,10 +8511,6 @@ Double-click grip: expand/collapse search panel</translation>
         <translation>backup;export;migrate;new computer;ZIP;transfer</translation>
     </message>
     <message>
-        <source>导出一份 ZIP，带到新电脑后从备份恢复；不用开启自动备份。文件夹路径按原样保留，插件密码需重新填写。</source>
-        <translation>Export a ZIP to restore on another PC, without enabling automatic backups. Folder paths are kept as entered; enter plugin passwords again.</translation>
-    </message>
-    <message>
         <source>导出备份…</source>
         <translation>Export backup…</translation>
     </message>
@@ -8525,10 +8525,6 @@ Double-click grip: expand/collapse search panel</translation>
     <message>
         <source>恢复;还原;导入;换电脑;restore;import</source>
         <translation>restore;import;new computer;move settings</translation>
-    </message>
-    <message>
-        <source>选择 ZIP 备份，校验通过后恢复并重启；当前设置先存到本机数据文件夹的 backups 中。换机导出的备份保留本机的备份和索引位置。</source>
-        <translation>Choose a ZIP to check and restore, then restart. Current settings are saved in backups in the local data folder first. Transfer backups keep this PC&apos;s backup and index locations.</translation>
     </message>
     <message>
         <source>立即备份</source>
@@ -8966,8 +8962,60 @@ Double-click grip: expand/collapse search panel</translation>
         <translation>Letter jump</translation>
     </message>
     <message>
+        <source>启动器打开即直达</source>
+        <translation>Open the launcher in letter jump</translation>
+    </message>
+    <message>
+        <source>搜索框空着打开时就有字母，按字母打开那一行，Esc 关掉；要打字先轻按一下直达键</source>
+        <translation>Opened with an empty box, the letters are already there: a letter opens its row, Esc closes. To type, tap the jump key first</translation>
+    </message>
+    <message>
+        <source>字母直达;打开;默认;直接;启动器;搜索框</source>
+        <translation>letter jump;open;default;directly;launcher;search box</translation>
+    </message>
+    <message>
+        <source>剪贴板打开即直达</source>
+        <translation>Open the clipboard in letter jump</translation>
+    </message>
+    <message>
+        <source>打开就有字母，按字母粘贴那一条，Esc 关掉；要搜索先轻按一下直达键</source>
+        <translation>The letters are there as it opens: a letter pastes its entry, Esc closes. To search, tap the jump key first</translation>
+    </message>
+    <message>
+        <source>字母直达;打开;默认;直接;剪贴板;粘贴</source>
+        <translation>letter jump;open;default;directly;clipboard;paste</translation>
+    </message>
+    <message>
+        <source>对话框搜索栏进入即直达</source>
+        <translation>Enter the dialog search bar in letter jump</translation>
+    </message>
+    <message>
+        <source>双击 %1 进到“打开”“另存为”窗口下的搜索栏时就有字母，按字母转到那一行；用鼠标点进去照常打字</source>
+        <translation>Going into the search bar under Open and Save dialogs with %1 twice brings the letters: a letter goes to its row. Clicked into, the box takes typing as usual</translation>
+    </message>
+    <message>
+        <source>用双击修饰键进到“打开”“另存为”窗口下的搜索栏时才有；双击修饰键现在关着</source>
+        <translation>Only when the search bar under Open and Save dialogs is entered with a double tap, which is off now</translation>
+    </message>
+    <message>
+        <source>字母直达;打开;默认;直接;对话框;另存为;双击</source>
+        <translation>letter jump;open;default;directly;dialog;save as;double tap</translation>
+    </message>
+    <message>
         <source>快捷键;字母;单手;vim;vi;提示;跳转;直达;hint</source>
         <translation>shortcut;letter;one hand;vim;vi;hint;jump</translation>
+    </message>
+    <message>
+        <source>自动直达延迟（毫秒）</source>
+        <translation>Automatic letter jump delay (milliseconds)</translation>
+    </message>
+    <message>
+        <source>窗口出来后等这么久才出字母；这期间先打了字或点了鼠标，这次就照常搜索。0 是立即，最多 5000（1000 是 1 秒），上面三项共用</source>
+        <translation>How long after the window appears the letters come; type or click before then and this time it is a search as usual. 0 is at once, 5000 at most (1000 is 1 second), shared by the three above</translation>
+    </message>
+    <message>
+        <source>字母直达;打开;自动;延迟;等待;毫秒;delay</source>
+        <translation>letter jump;open;automatic;delay;wait;milliseconds</translation>
     </message>
     <message>
         <source>启动器、剪贴板和对话框搜索栏共用；关闭数字键时提前预览各行字母，轻按直达键后高亮触发</source>
@@ -9433,8 +9481,24 @@ Double-click grip: expand/collapse search panel</translation>
         <translation>With nothing typed, favorites are one per row, like the recently opened ones</translation>
     </message>
     <message>
+        <source>收藏图标最多显示行数</source>
+        <translation>Most lines of favorite icons</translation>
+    </message>
+    <message>
+        <source>收藏;图标;行数;多行;显示更多;滚轮;favorite;icon;rows</source>
+        <translation>favorites;icons;lines;rows;more lines;show more;wheel</translation>
+    </message>
+    <message>
+        <source>超出的收藏用滚轮翻看，可填 1–10 行，默认 3 行；屏幕放不下时自动减少</source>
+        <translation>The rest scroll with the wheel. 1–10, 3 by default; fewer where the screen has no room.</translation>
+    </message>
+    <message>
         <source>列表</source>
         <translation>List</translation>
+    </message>
+    <message>
+        <source>输入或粘贴文件夹路径，例如 %1 或 %2</source>
+        <translation>Type or paste a folder path, e.g. %1 or %2</translation>
     </message>
     <message>
         <source>图标</source>
@@ -9543,6 +9607,14 @@ Double-click grip: expand/collapse search panel</translation>
     <message>
         <source>代替 OneCommander 自带的“按首字母筛选”；符号键、侧栏、重命名和地址栏输入不受影响</source>
         <translation>Replaces OneCommander&apos;s own filter by first letters; symbol keys, the sidebar, renaming and the address bar are not affected</translation>
+    </message>
+    <message>
+        <source>文件夹菜单;收藏夹;收藏;类型;隐藏;过滤;文件夹;文件;应用;系统设置;自定义命令;插件功能;折叠;展开;favorites;apps;plugins;hide;fold;collapse</source>
+        <translation>folder menu;favorites;types;hide;filter;folders;files;apps;system settings;custom commands;plugin functions;plugins;collapse;expand;fold</translation>
+    </message>
+    <message>
+        <source>命令和插件功能</source>
+        <translation>Commands and plugin functions</translation>
     </message>
     <message>
         <source>在 Directory Opus 的空白处也弹出</source>
@@ -10329,10 +10401,6 @@ Double-click grip: expand/collapse search panel</translation>
         <translation>Keep at least one selected; unchecked types are hidden, and apps can also be expanded or collapsed right in the menu</translation>
     </message>
     <message>
-        <source>文件夹菜单;收藏夹;收藏;类型;隐藏;过滤;文件夹;文件;应用;系统设置;自定义命令;折叠;展开;favorites;apps;hide;fold;collapse</source>
-        <translation>folder menu;favorites;types;hide;filter;folders;files;apps;system settings;custom commands;collapse;expand;fold</translation>
-    </message>
-    <message>
         <source>文件</source>
         <translation>Files</translation>
     </message>
@@ -10583,6 +10651,126 @@ Double-click grip: expand/collapse search panel</translation>
     <message>
         <source>Logo;图标;简洁;隐藏;搜索框;logo;icon;hide;minimal</source>
         <translation>logo;icon;plain;hide;search box;minimal</translation>
+    </message>
+    <message>
+        <source>%1 的备份</source>
+        <translation>Backup of %1</translation>
+    </message>
+    <message>
+        <source>两次输入的不一样</source>
+        <translation>The two do not match</translation>
+    </message>
+    <message>
+        <source>保存</source>
+        <translation>Save</translation>
+    </message>
+    <message>
+        <source>再输入一次</source>
+        <translation>Type it again</translation>
+    </message>
+    <message>
+        <source>备份插件的密码和密钥</source>
+        <translation>Back up the plugins&apos; passwords and keys</translation>
+    </message>
+    <message>
+        <source>备份密码</source>
+        <translation>Backup password</translation>
+    </message>
+    <message>
+        <source>备份密码;加密;API 密钥;令牌;password;key;token;secret;encrypt</source>
+        <translation>backup password;encrypt;API key;token;password;key;secret;备份密码;密钥</translation>
+    </message>
+    <message>
+        <source>外观、快捷键、搜索和剪贴板等选项，还有网页快捷方式</source>
+        <translation>Appearance, shortcuts, search, clipboard and the other options, and the web shortcuts</translation>
+    </message>
+    <message>
+        <source>密码和密钥</source>
+        <translation>Passwords and keys</translation>
+    </message>
+    <message>
+        <source>导出一份 ZIP，带到新电脑后从备份恢复；不用开启自动备份。插件的密码和密钥要设了备份密码才会一起带上。</source>
+        <translation>Saves a ZIP to restore on a new PC; automatic backup need not be on. The plugins&apos; passwords and keys go with it once a backup password is set.</translation>
+    </message>
+    <message>
+        <source>恢复并重启</source>
+        <translation>Restore and restart</translation>
+    </message>
+    <message>
+        <source>恢复这份备份？</source>
+        <translation>Restore this backup?</translation>
+    </message>
+    <message>
+        <source>插件里填的密码和 API 密钥用备份密码加密后放进每份备份，恢复时输入这个密码就能带回。忘了密码，其余内容照样能恢复</source>
+        <translation>The passwords and API keys typed into plugins go into every backup, encrypted with the backup password; type it when restoring to bring them back. Without it, everything else still restores</translation>
+    </message>
+    <message>
+        <source>插件里填的密码和 API 密钥默认不进备份。设一个备份密码，它们就加密后一起备份，换电脑时不用重填</source>
+        <translation>The passwords and API keys typed into plugins stay out of backups. Set a backup password and they are backed up too, encrypted, so a new PC does not need them typed in again</translation>
+    </message>
+    <message>
+        <source>插件里填的密码和 API 密钥，已用这台电脑的备份密码解开</source>
+        <translation>The passwords and API keys typed into plugins, opened with this PC&apos;s backup password</translation>
+    </message>
+    <message>
+        <source>插件里填的密码和 API 密钥，用备份密码加密着：输入那个密码才能恢复</source>
+        <translation>The passwords and API keys typed into plugins, encrypted with a backup password: type it to restore them</translation>
+    </message>
+    <message>
+        <source>搜索的位置</source>
+        <translation>Places searched</translation>
+    </message>
+    <message>
+        <source>收藏夹，和“打开/另存为”对话框里固定的文件夹</source>
+        <translation>The favorites, and the folders pinned in Open and Save As dialogs</translation>
+    </message>
+    <message>
+        <source>新的备份密码</source>
+        <translation>New backup password</translation>
+    </message>
+    <message>
+        <source>更改密码</source>
+        <translation>Change password</translation>
+    </message>
+    <message>
+        <source>来自 %1</source>
+        <translation>from %1</translation>
+    </message>
+    <message>
+        <source>正在恢复…</source>
+        <translation>Restoring…</translation>
+    </message>
+    <message>
+        <source>添加的插件，和各插件、内置功能的关键字与设置</source>
+        <translation>The plugins added, and the keywords and settings of each plugin and built-in feature</translation>
+    </message>
+    <message>
+        <source>至少 8 个字符。只存在这台电脑的 Windows 凭据管理器里；在别的电脑上恢复时要输入它，请记好</source>
+        <translation>At least 8 characters. Kept only in this PC&apos;s Windows Credential Manager; restoring on another PC asks for it, so keep it safe</translation>
+    </message>
+    <message>
+        <source>要搜的盘、文件夹和网络共享，排除的文件夹</source>
+        <translation>The drives, folders and network shares searched, and the folders left out</translation>
+    </message>
+    <message>
+        <source>要搜的盘、文件夹和网络共享，排除的文件夹。这份备份来自另一台电脑，路径可能对不上，默认不恢复</source>
+        <translation>The drives, folders and network shares searched, and the folders left out. This backup is from another computer whose paths may differ, so they are off unless you turn them on</translation>
+    </message>
+    <message>
+        <source>设置备份密码</source>
+        <translation>Set a backup password</translation>
+    </message>
+    <message>
+        <source>这份备份的备份密码</source>
+        <translation>The backup password of this backup</translation>
+    </message>
+    <message>
+        <source>来自这台电脑</source>
+        <translation>from this computer</translation>
+    </message>
+    <message>
+        <source>选一份 ZIP 备份，再选恢复哪些内容；现在的设置先存到本机数据文件夹的 backups 里，然后 Win顺 重启。</source>
+        <translation>Choose a ZIP backup, then what of it to restore; the present settings are saved to backups in this PC&apos;s data folder first, then WinShun restarts.</translation>
     </message>
 </context>
 <context>
@@ -12532,14 +12720,6 @@ Double-click grip: expand/collapse search panel</translation>
         <translation>Export settings backup</translation>
     </message>
     <message>
-        <source>备份已导出：%1</source>
-        <translation>Backup exported: %1</translation>
-    </message>
-    <message>
-        <source>备份已保存到：%1</source>
-        <translation>Backup saved to: %1</translation>
-    </message>
-    <message>
         <source>选择要恢复的备份</source>
         <translation>Choose a backup to restore</translation>
     </message>
@@ -12558,6 +12738,30 @@ Double-click grip: expand/collapse search panel</translation>
     <message>
         <source>写不进 %1</source>
         <translation>Cannot write to %1</translation>
+    </message>
+    <message>
+        <source>至少选一项要恢复的内容</source>
+        <translation>Choose at least one part to restore</translation>
+    </message>
+    <message>
+        <source>这份备份已经不在了，请重新选择</source>
+        <translation>This backup is gone; choose it again</translation>
+    </message>
+    <message>
+        <source>请输入这份备份的备份密码</source>
+        <translation>Type the backup password of this backup</translation>
+    </message>
+    <message>
+        <source>备份密码不对</source>
+        <translation>The backup password is wrong</translation>
+    </message>
+    <message>
+        <source>备份已导出：%1</source>
+        <translation>Backup exported: %1</translation>
+    </message>
+    <message>
+        <source>备份已保存到：%1</source>
+        <translation>Backup saved to: %1</translation>
     </message>
 </context>
 <context>
@@ -14014,6 +14218,14 @@ Content index: %5</translation>
         <translation>Can&apos;t read this file</translation>
     </message>
     <message>
+        <source>插件功能</source>
+        <translation>Plugin function</translation>
+    </message>
+    <message>
+        <source>插件功能 · %1</source>
+        <translation>Plugin function · %1</translation>
+    </message>
+    <message>
         <source>这个文件是更新版本的 Win顺 导出的，请先更新 Win顺</source>
         <translation>This file was exported by a newer WinShun. Update WinShun first</translation>
     </message>
@@ -15454,6 +15666,22 @@ Content index: %5</translation>
     <message>
         <source>%1：%2</source>
         <translation>%1: %2</translation>
+    </message>
+    <message>
+        <source>%1 · 关键词 %2</source>
+        <translation>%1 · keyword %2</translation>
+    </message>
+    <message>
+        <source>“%1”的插件“%2”没有启用，可在设置的“插件”里打开</source>
+        <translation>The plugin “%2” behind “%1” is off; turn it on in Settings › Plugins</translation>
+    </message>
+    <message>
+        <source>“%1”的插件已不在（卸载了，或新版本没有这项）；右键可从收藏夹移除</source>
+        <translation>The plugin behind “%1” is gone (uninstalled, or its new version has no such item); right-click it to remove it from favorites</translation>
+    </message>
+    <message>
+        <source>收藏夹</source>
+        <translation>Favorites</translation>
     </message>
     <message>
         <source>已复制</source>
@@ -18673,6 +18901,29 @@ Content index: %5</translation>
     <message>
         <source>备份文件已损坏</source>
         <translation>The backup file is damaged</translation>
+    </message>
+</context>
+<context>
+    <name>ws::backupsecrets</name>
+    <message>
+        <source>备份里的密码和密钥不完整</source>
+        <translation>The passwords and keys in the backup are incomplete</translation>
+    </message>
+    <message>
+        <source>密码和密钥写不进 Windows 凭据管理器</source>
+        <translation>The passwords and keys could not be written to Windows Credential Manager</translation>
+    </message>
+    <message>
+        <source>备份密码删不掉</source>
+        <translation>The backup password could not be removed</translation>
+    </message>
+    <message>
+        <source>备份密码至少要 %1 个字符</source>
+        <translation>The backup password needs at least %1 characters</translation>
+    </message>
+    <message>
+        <source>备份密码存不进 Windows 凭据管理器</source>
+        <translation>The backup password could not be saved in Windows Credential Manager</translation>
     </message>
 </context>
 <context>

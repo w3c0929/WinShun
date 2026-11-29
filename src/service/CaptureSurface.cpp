@@ -1,5 +1,6 @@
 #include "CaptureSurface.h"
 
+#include "CaptureSurfaceMirror.h"
 #include "CaptureSurfaceProtocol.h"
 #include "Log.h"
 #include "Win32Util.h"
@@ -529,12 +530,8 @@ private:
                 ::DestroyWindow(w.hwnd);
                 return sendFailure(static_cast<DWORD>(hrReg));
             }
-            DWM_THUMBNAIL_PROPERTIES props {};
-            props.dwFlags = DWM_TNP_RECTDESTINATION | DWM_TNP_VISIBLE | DWM_TNP_OPACITY | DWM_TNP_SOURCECLIENTAREAONLY;
-            props.rcDestination = {0, 0, spec.w, spec.h};
-            props.fVisible = TRUE;
-            props.opacity = 255;
-            props.fSourceClientAreaOnly = TRUE;
+            // The overlay's monitor-sized corner, pixel for pixel (GitHub #510).
+            const DWM_THUMBNAIL_PROPERTIES props = mirrorProperties(spec.w, spec.h);
             const HRESULT hrUpd = ::DwmUpdateThumbnailProperties(thumb, &props);
             if (FAILED(hrUpd)) {
                 ::DwmUnregisterThumbnail(thumb);

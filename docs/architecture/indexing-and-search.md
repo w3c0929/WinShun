@@ -17,7 +17,7 @@
 ### 1.2 `Snapshot` 持久化与索引位置
 
 - **分列压缩格式**：`ws::snapshot::save` / `load` 当前版本 `kVersion = 10`（兼容读 v2–v10，缺时间列的旧快照立即可搜并后台补读 MFT）。先序遍历写出：去重名表 → 按 `kGroup = 65536` 分列存放父偏移、标志、名字号、修改时间差、大小、创建时间差 → zigzag 差分 `RecordTable` → 扫描规则（v10 含 `keptPaths`）→ 内容索引文档表附件。
-- **并行压缩与保存节律**：主体按 1 MB 块用 Windows Compression API（XPRESS + Huffman）并行压／解压并附字节校验和（魔数 `QFINDEZX`），经 `QSaveFile` 原子替换 `index.bin`。有改动时最多每 30 分钟保存一次（间隔变动下次启动靠 USN 补齐；内容索引滞留旧段达 32 MB 提前保存）。普通用户遍历模式的范围与核对状态独立存于 `scope.json`。
+- **并行压缩与保存节律**：主体按 1 MB 块用 Windows Compression API（XPRESS + Huffman）并行压／解压并附字节校验和（魔数 `QFINDEZX`），经 `QSaveFile` 原子替换 `index.bin`。退出时有改动必存；运行中的保存只为意外结束（闪退、断电）准备，按“丢了这次保存、下次启动要补多少”决定（`core/SaveDue.h` 的 `savedue::reason`，最多每 30 分钟一次）：只有重新遍历才补得回的改动（遍历、网络共享、文件夹监视、规则与范围）到 30 分钟就存；USN 日志能补回的改动攒到日志累计 8 MB 或新读文档满 100 份才存，否则一直等；内容索引滞留旧段达 32 MB 立即保存，有滞留即到 30 分钟保存。每次后台保存记一条 `index-save`。普通用户遍历模式的范围与核对状态独立存于 `scope.json`。
 - **自定义索引位置与 HDD 预热**：`[Index] Folder` 经 `indexfolder::onExternalDisk` 仅接受内置盘（拒绝可移动盘、USB/SD/MMC/1394 总线及控制器可热拔的外置盒）。`IndexService::moveTo` 后台复制刷盘并切换段文件，失败自动回退。机械硬盘上的内容索引段文件由 `IndexService::prewarmSoon` 在启动 90 秒、搬迁后、休眠唤醒 30 秒或单次查询超 50 ms 后以 `IoPriorityHintLow` 分片预读（不进 `THREAD_MODE_BACKGROUND_BEGIN` 避免内存页被优先回收）。
 
 ### 1.3 `Pinyin`、`AppCatalog` 与 `SystemCatalog`
@@ -37,14 +37,17 @@
 
 ### 2.2 `VolumeProtocol` 协议与能力协商
 
-- `ws::volproto`（无 Qt）当前版本 `kMajor = 1`、`kMinor = 8`。每操作一条管道连接，服务端按 `GetNamedPipeClientProcessId` 认证（每进程 ≤16 连接、单卷同时仅 1 次 MFT 读取，帧载荷 ≤4 MiB）。
+- `ws::volproto`（无 Qt）当前版本 `kMajor = 1`、`kMinor = 10`。每操作一条管道连接，服务端按 `GetNamedPipeClientProcessId` 认证（每进程 ≤16 连接、单卷同时仅 1 次 MFT 读取，帧载荷 ≤4 MiB）。
+- **直读字节走共享内存环（minor 10）**：两端都 ≥10 时，`OpenBulkRead::ring` 请求后服务为该会话建 8 MB 页面文件区段，`DuplicateHandle` 只以 `FILE_MAP_READ` 交给客户端进程（先开进程句柄、再确认管道仍连着，防 PID 复用），`BulkReady` 带回 `BulkRingReady`。文件按位置顺序写入、不跨环尾；管道只传 `BulkRing` 位置通知（约 1 MB 或 256 个文件一批）和客户端逐帧的 `BulkRingFree` 回执，服务等回执腾出空间，未回执帧过多（>64）也先收回执，越界回执按协议错误断开。服务只写不读环，客户端改它只影响自己的副本。超过环一半的文件、老版本任一端或建环失败仍走 `BulkData` 帧；`WINSHUN_BULK_RING=0` 强制帧路径以便对比，服务日志记“经环多少 MB”。
 - **能力位分层**：`kCapabilityBulkRead`（内容直读）；`kCapabilityKeyListener`（UIAccess 双击监听，仅回传心跳与修饰键双击）；`kCapabilityDialogNav` / `DialogNavName` / `HotkeyRelay` / `PasteRelay`（仅授予同目录或 `--installed-from` 匹配的同会话 `WinShun.exe`）；`kCapabilityClipboardDisplay`（仅授予同目录受保护 `WinShun.exe`）。UIAccess 助手均以非提权用户令牌（`TokenIsElevated=0`）+ uiAccess + 高完整性在净化环境中运行。
 - **访问模式与重连**：`Index/Access=auto|service|direct|walk`。开机服务晚到时含快照卷最多等 30 秒，之后每 5 分钟重试，连上无缝接续 USN。服务空闲零卷句柄；日志断线后在 30 秒窗口内从同一 USN 重连，服务重启/升级不触发 MFT 重扫。开发测试支持 `WinShunService.exe --console --pipe NAME [--no-privileges] [--no-bulk]` 配 `WINSHUN_PIPE=NAME`。
 
 ### 2.3 `Ntfs`、`NtfsIndexer`、`UsnApplier` 与 HDD 串行化
 
-- `ntfs::MftReader` 先解析 `$MFT` `$BITMAP` 跳过空闲记录，按 4 MB 块维持 4 路异步在途读取，支持任意簇/记录大小；`MftTree` 收集全部非 DOS 硬链接（不用仅返单路径的 `FSCTL_ENUM_USN_DATA`）。
-- 依据 `StorageDeviceSeekPenaltyProperty` 与 `IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS`，同一物理机械盘上的分区串行读 MFT，SSD 并发读。
+- `ntfs::MftReader` 先解析 `$MFT` `$BITMAP` 跳过空闲记录，按 4 MB 块维持 4 路异步在途读取，支持任意簇/记录大小；收录全部非 DOS 硬链接（不用仅返单路径的 `FSCTL_ENUM_USN_DATA`），块解析由 `NtfsIndexer.cpp` 的 `MftScan` 统一完成，扩展记录里的名字读完后按基记录补齐标志、时间与大小。
+- **索引里还没有这个卷（首次建立、新加的盘）**：`readMftInto` 边读边建，不保留整卷名字。名字所在文件夹的记录号已在 `RecordTable` 就直接入索引（规则同 `Crawler::addToListing` + `reconcile`：排除、低优先/隐藏继承、`keptPaths` 只留通路）；记录号会复用，文件夹可能晚于其内容出现，先到的名字暂存在本地等候表（按父记录号串链，名字文本另存、过半失效即压紧），文件夹一入索引就连同等候的子孙一起放入。被排除的文件夹按记录号记进位图，其下的名字（含已在等候的）一律丢弃、从不进名字池，因此读完不必强制压实。读到底仍找不到文件夹的名字（父记录未在用或成环）计为孤儿丢弃。中途失败保留已读部分，由回退遍历补齐。
+- **卷里已有内容（USN 断链后重读）**：`MftTree::read` 读完整卷名字再经 `Crawler::sync` 以 `MftTree::list` 对账（删去已不存在的项），名字池里会留下被排除文件夹的名字，结束后强制压实一次。
+- **读取分组**：依据 `StorageDeviceSeekPenaltyProperty` 与 `IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS`（`readingGroups`），同一物理盘（机械盘与 SSD 都是）上的分区依次读，不同物理盘同时读；同一 SSD 上并发读几个卷总时间不变，反而拖慢每个卷首块（`$BITMAP`）到达。不知在哪块盘的卷：已知不寻道的各自单读，其余轮流读。走 `MftTree` 的卷边读下一个卷边对账上一个，最多同时持有两棵树。
 - `UsnApplier` 分小批幂等回放日志；改名旧名缓存于 `m_oldNames`，`safePosition()` 将快照游标卡在最老未配对旧名之前。`USN_REASON_BASIC_INFO_CHANGE` / 写入关闭出锁后以 `GetFileAttributesEx` 补读时间与大小（不触发杀毒/云盘下载）。
 
 ### 2.4 磁盘范围、热插拔、目录链接与普通用户模式
@@ -75,9 +78,11 @@
 ## 5. 内容索引与文档提取
 
 - **倒排存储与合并（`ContentIndex`）**：提取 CJK 单/双字与含空格标点的 3 字符 ASCII gram（`kStateVersion = 8`）；按 96 位 SHA-256 指纹去重；合并经 MinHash 聚类 + 多线程递归图二分重排 + Moffat-Stuiver 二分插值编码。写段（约 8 MB）移交 `m_writing` 脱锁并行排序编码；查询先 `pinIds()` 脱出 `FileIndex` 读锁执行。
-- **调度与 NTFS 卷直读（`ContentIndexer` / `NtfsBulk`）**：常规轮次仅扫 `takeChanges()`、`dueEntries()`、上轮残留与 `Intake`。按活跃状态限流（使用中 1/4 核、空闲 1/2 核；HDD 使用中单盘单文件极低 I/O；搜索框打开及关闭 5 秒内暂停）。首次或重建待读 ≥2,000 文件时开启服务直读（按 LCN 顺序大块读卷绕开 Defender 逐文件扫描，单批 ≤16 MB、总队列 ≤64 MB）；服务端先经 `ImpersonateNamedPipeClient` + `OpenFileById(READ_CONTROL)` + `AccessCheck(FILE_GENERIC_READ)`（`AccessGate` 单连接按 `security_id` 缓存 10 秒）严守权限，5 分钟内修改与压缩/加密/云占位/文档回退普通路径。
+- **段文件落盘时机**：`SegmentWriter` 直接写新编号的段文件（不用 `QSaveFile`，不逐段刷盘；没写完的由析构删除），新写或合并出的段标为未落盘；`serialize()`（写快照前）先在锁外、再在锁内对快照要列出的未落盘段 `Segment::makeDurable()`（`FlushFileBuffers`）。多数小段在下一次快照前已被合并掉，从不需要刷盘；快照没列出的段文件崩溃后由 `restore` 清掉。
+- **新写的文件何时进内容索引**：`UsnApplier` 把数据写入报给 `ContentIndex::markChanged` 的 `written`（文档标脏），把写入、新建、改名或移入后的**关闭**记录报给 `closed`（改名保存时目标名下没有写入记录，只有关闭）；`closed` 里无文档或文档已脏、类型在读取范围内的文件唤醒 `ContentIndexer`。唤醒后静默 2 秒（`Timing::settle`，最多等 2 分钟）开轮，相邻两个被唤醒的轮次相隔至少 2 分钟（`gather`，不让每隔几秒写一次的文件频繁开轮）；一直开着写的文件、从索引外移入的文件夹靠 15 分钟一次的定时轮次（`interval`）。同一文件 10 分钟内最多读一次（`cooldown`）。
+- **调度与 NTFS 卷直读（`ContentIndexer` / `NtfsBulk`）**：常规轮次仅扫 `takeChanges()`、`dueEntries()`、上轮残留与 `Intake`。按活跃状态限流（使用中 1/4 核、空闲 1/2 核；HDD 使用中单盘单文件极低 I/O；搜索框打开及关闭 5 秒内暂停）。首次或重建待读 ≥2,000 文件时开启服务直读（按 LCN 顺序大块读卷绕开 Defender 逐文件扫描，单批 ≤16 MB、总队列 ≤64 MB；字节经共享内存环，见 §2.2；服务端读缓冲在一次 `readAll` 内复用，非 `quiet` 会话的线程关闭执行速度节流以拿到性能核）；服务端先经 `ImpersonateNamedPipeClient` + `OpenFileById(READ_CONTROL)` + `AccessCheck(FILE_GENERIC_READ)`（`AccessGate` 单连接按 `security_id` 缓存 10 秒）严守权限，5 分钟内修改与压缩/加密/云占位/文档回退普通路径。
 - **文档提取沙箱（`DocExtractor` / `WinShunExtract.exe`）**：按魔数识别 OOXML/Office 97–2003/WPS/PDF/HTML 伪 `.xls`，先按文件大小+SHA-256 去重同字节副本（`addCopy`），`.texts` 按压缩后 SHA-256 去重。`WinShunExtract.exe` 以受限令牌、低完整性、作业限制（2 GB 内存、禁子进程、隔离 UI）及缓解措施运行，**不打开路径，仅读主进程复制的只读句柄**；≥16 MB 大文档走 `alone` 串行独占并在提取后立即结束该进程释放高水位内存。
-- **正则、目录范围与自动搜索边界**：`ContentPattern` 最多 32 根 `ContentNeedle` / 16 条合取路径；`RegexNeed::of` 静态抽取必含字面树缩减候选，正则始终在解码行上实跑核验（加 `(*ANYCRLF)`、`(*LIMIT_MATCH)`、`(*LIMIT_DEPTH)`）。目录范围经 `splitContentQuery` → `UnderFolders` 预筛。**全部**范围的自动内容补充置 `contentIndexedOnly`，仅单线程查已有索引与 `.texts` 缓存、绝不拉起 `WinShunExtract.exe`，跳过项由 `deferred` 引导切到**内容**范围完整扫描。
+- **正则、目录范围与自动搜索边界**：`ContentPattern` 最多 32 根 `ContentNeedle` / 16 条合取路径；`RegexNeed::of` 静态抽取必含字面树缩减候选，正则始终在解码行上实跑核验（加 `(*ANYCRLF)`、`(*LIMIT_MATCH)`、`(*LIMIT_DEPTH)`）。目录范围经 `splitContentQuery` → `UnderFolders` 预筛。**全部**范围的自动内容补充置 `contentIndexedOnly`，仅单线程查已有索引与 `.texts` 缓存、绝不拉起 `WinShunExtract.exe`，跳过项由 `deferred` 引导切到**内容**范围完整扫描。例外是刚写的纯文本（`kFreshSeconds`/`kFreshFiles`/`kFreshBytes`）：15 分钟内修改或新建（复制件按建立时间）、索引还没读到、已关闭（大小已知）且不超过 1 MB 与该类上限、不隐藏也不在 AppData/系统/程序目录（应用在那里反复改写配置和日志，每次按键都会重读）的非文档文件，按新到旧最多直接读 16 个，被跟踪卷上的经 `Intake` 交给索引；其余照计入 `deferred`，被写入者占着打不开的也计入它。
 
 ## 6. 已知边界与测试入口
 

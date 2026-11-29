@@ -324,6 +324,9 @@ struct Settings {
     // Those favorites as a grid of icons over the rows, their names under
     // them (feedback 2026-11-12/15); off: rows like the rest.
     bool favoriteTiles = false;
+    // How many lines of those icons show at once, 1..10 (feedback 2026-11-28);
+    // more by the wheel, fewer where the screen has no room.
+    int favoriteTileLines = 3;
     // Each time the launcher opens, nothing is typed and the scope is 全部, as
     // at its first opening (GitHub #24); else it keeps the words, selected.
     bool clearOnOpen = false;
@@ -356,6 +359,15 @@ struct Settings {
     // every row in view of the search box and the clipboard; the letter
     // opens or pastes its row. Off: a tap of Ctrl or Alt means nothing.
     bool letterJump = false;
+    // 打开即直达 (GitHub #494, #508), each window on its own, all off by
+    // default: the launcher opened with an empty box, the clipboard, and the
+    // dialog bar gone into with the double tap show the letters at once, as
+    // if the key had been tapped (NumberHints.startOnOpen).
+    bool letterJumpLauncherOnOpen = false;
+    bool letterJumpDialogBarOnOpen = false;
+    bool letterJumpClipboardOnOpen = false;
+    // Shared delay after the panel becomes visible; 0 keeps immediate entry.
+    int letterJumpOnOpenDelayMs = 0;
     // The key tapped for the letters (GitHub #357): auto (the number keys'
     // modifier, Ctrl when they are off) | ctrl | alt | shift.
     QString letterJumpKey = QStringLiteral("auto");

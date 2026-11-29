@@ -8,6 +8,7 @@
 #include "TestJunction.h"
 #include "Catalog.h"
 #include "Details.h"
+#include "Favorites.h"
 #include "Gallery.h"
 #include "Host.h"
 #include "IndexService.h"
@@ -50,6 +51,8 @@
 #include <QTimeZone>
 #include <QTest>
 #include <QtEndian>
+
+#include <functional>
 
 #include <miniz.h>
 
@@ -2915,6 +2918,118 @@ private slots:
         QVERIFY(row == again);
     }
 
+    // A plugin's row kept in the favorites (截图翻译 a click away): only an
+    // item that says so; made again as its plugin would show it now, its
+    // Enter as when kept; a command kept puts its keyword of now in the box;
+    // its plugin off or gone: missing. In the list its plugin's answer never
+    // takes its row over, drops it or lists it twice.
+    void mergeFavoriteRows()
+    {
+        Fixture f;
+        Spec spec;
+        spec.id = u"test.row"_s;
+        spec.mode.clear();
+        spec.commandExtra = {{u"icon"_s, u"glyph:U+E711"_s}, {u"run"_s, QJsonObject {{u"items"_s, QJsonArray {QJsonObject {{u"title"_s, u"x"_s}}}}}},
+            {u"actions"_s, QJsonArray {QJsonObject {{u"id"_s, u"kill"_s}, {u"title"_s, u"结束"_s}, {u"key"_s, u"Enter"_s}},
+                                 QJsonObject {{u"id"_s, u"tree"_s}, {u"title"_s, u"连同子进程"_s}}}}};
+        QVERIFY(!f.install(spec).isEmpty());
+        const Catalog& catalog = f.host->catalog();
+        const plugin::Entry* entry = catalog.find(u"test.row"_s);
+        QVERIFY(entry && entry->manifest);
+        const Command& command = entry->manifest->commands.first();
+
+        const Item item = parseItem(parseObject(R"({"id": "ocr", "title": "识别", "subtitle": "快捷键 X", "favorite": true, "data": {"n": 1}})"));
+        QVERIFY(item.favorite);
+        const SearchResult row = toRow(*entry, command, item, 0, u"zh"_s);
+        QVERIFY(row.plugin->favorite);
+        for (const auto& unkept : {std::function<void(Item&)>([](Item& i) { i.id.clear(); }), std::function<void(Item&)>([](Item& i) { i.valid = false; }),
+                 std::function<void(Item&)>([](Item& i) { i.favorite = false; })}) {
+            Item other = item;
+            unkept(other);
+            QVERIFY(!toRow(*entry, command, other, 0, u"zh"_s).plugin->favorite);
+        }
+
+        std::optional<Favorite> kept = favoriteOf(row);
+        QVERIFY(kept);
+        QCOMPARE(kept->pluginAction, u"kill"_s);
+        kept->name = u"我的识别"_s;
+        const auto made = [&](const Favorite& favorite) {
+            SearchResult r = pluginFavoriteRow(favorite);
+            r.favorite = true; // as SearchEngine marks it
+            fillFavoriteRow(r, catalog, u"zh"_s);
+            return r;
+        };
+        const SearchResult again = made(*kept);
+        QCOMPARE(again.name, u"我的识别"_s);
+        QVERIFY(!again.missing);
+        QCOMPARE(again.plugin->source, u"假插件"_s);
+        QCOMPARE(again.plugin->subtitle, u"假插件"_s); // not the hotkey's words it had
+        QCOMPARE(again.plugin->icon, u"glyph:U+E711"_s);
+        QCOMPARE(again.plugin->actions.size(), 2);
+        QCOMPARE(again.plugin->actions[0].id, u"kill"_s);
+        QCOMPARE(again.plugin->item, kept->pluginItem); // sent back as kept
+        QVERIFY(favoriteOf(again)); // its menu: kept
+        Favorite second = *kept;
+        second.pluginAction = u"tree"_s;
+        SearchResult r = made(second);
+        QCOMPARE(r.plugin->actions[0].id, u"tree"_s);
+        QCOMPARE(r.plugin->actions[1].id, u"kill"_s);
+        second.pluginAction = u"old"_s; // one the command no longer names
+        r = made(second);
+        QCOMPARE(r.plugin->actions.size(), 3);
+        QCOMPARE(r.plugin->actions[0].id, u"old"_s);
+        QCOMPARE(r.plugin->actions[0].title, u"打开"_s);
+
+        f.host->setEnabled(u"test.row"_s, false);
+        QVERIFY(made(*kept).missing);
+        f.host->setEnabled(u"test.row"_s, true);
+        QVERIFY(!made(*kept).missing);
+        Favorite gone = *kept;
+        gone.path = u"winshun-plugin:test.none/main/ocr"_s;
+        r = made(gone);
+        QVERIFY(r.missing);
+        QCOMPARE(r.plugin->source, u"test.none"_s);
+        QCOMPARE(r.name, u"我的识别"_s);
+
+        Match hint;
+        hint.entry = entry;
+        hint.command = &command;
+        hint.keyword = u"fk"_s;
+        const SearchResult hintRow = plugin::hintRow(hint, u"按空格进入"_s, u"zh"_s);
+        QVERIFY(hintRow.plugin->favorite);
+        const std::optional<Favorite> commandKept = favoriteOf(hintRow);
+        QVERIFY(commandKept);
+        QCOMPARE(commandKept->name, u"主命令"_s);
+        SearchResult commandRow = pluginFavoriteRow(*commandKept);
+        commandRow.favorite = true;
+        fillFavoriteRow(commandRow, catalog, u"zh"_s, {u"打开"_s, u"%1 · 关键词 %2"_s});
+        QVERIFY(!commandRow.missing);
+        QCOMPARE(commandRow.name, u"主命令"_s);
+        QCOMPARE(commandRow.plugin->setQuery, u"fk "_s);
+        QCOMPARE(commandRow.plugin->subtitle, u"假插件 · 关键词 fk"_s);
+
+        ListSink sink;
+        Merge merge(sink, catalog);
+        merge.begin(1, u"识别"_s);
+        sink.assign({again, appRow(u"app"_s, 60)});
+        merge.namesShown();
+        const auto listed = [&](const QString& path) {
+            return std::ranges::count_if(sink.rows, [&](const SearchResult& s) { return s.path == path; });
+        };
+        merge.results(1, u"test.row"_s, u"main"_s, {item, scoredItem(u"x2"_s, u"识别二"_s, 90)}, false, true);
+        QCOMPARE(listed(again.path), 1);
+        QVERIFY(sink.rows[0].favorite);
+        QCOMPARE(sink.rows[0].name, u"我的识别"_s);
+        QCOMPARE(listed(u"winshun-plugin:test.row/main/x2"_s), 1);
+        merge.begin(2, u"识别"_s); // answered again without it
+        sink.assign({again, appRow(u"app"_s, 60)});
+        merge.namesShown();
+        merge.results(2, u"test.row"_s, u"main"_s, {scoredItem(u"x2"_s, u"识别二"_s, 90)}, false, true);
+        merge.results(2, u"test.row"_s, u"main"_s, {}, false, true);
+        QCOMPARE(sink.count(), 2);
+        QVERIFY(sink.rows[0].favorite && sink.rows[0].path == again.path);
+    }
+
     void mergePushQuotaAndOrder()
     {
         Fixture f;
@@ -3525,6 +3640,21 @@ private slots:
         QCOMPARE(report.tone, u"idle"_s);
         QCOMPARE(report.progress, 1.0);
         QVERIFY(!notices.contains(u"status resume"_s));
+
+        // A button's link (a key's page, 0.54.0): an http(s) page is opened; a
+        // file or Win顺's own address is not a card button's to open. Its
+        // setQuery (查看备份, GitHub #502) shows the launcher; one of blanks, not.
+        QStringList links;
+        QStringList queries;
+        QObject::connect(f.host.get(), &Host::statusLink, f.host.get(), [&](const QString&, const QString& url) { links.append(url); });
+        QObject::connect(f.host.get(), &Host::statusQuery, f.host.get(), [&](const QString& id, const QString& text) {
+            queries.append(id + u'|' + text);
+        });
+        f.host->statusAction(spec.id, u"page"_s);
+        QVERIFY(QTest::qWaitFor([&] { return notices.contains(u"status page"_s); }, 5000));
+        QCOMPARE(links, QStringList {u"https://example.invalid/key"_s});
+        QCOMPARE(queries, QStringList {spec.id + u"|fake "_s});
+        QCOMPARE(changes, 2); // the same report still
 
         f.host->statusAction(spec.id, u"clear"_s); // an empty text: nothing to show
         QVERIFY(QTest::qWaitFor([&] { return changes == 3; }, 5000));

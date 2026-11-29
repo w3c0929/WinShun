@@ -548,6 +548,15 @@ void SettingsEditor::setFavoriteTiles(bool on)
     commit();
 }
 
+void SettingsEditor::setFavoriteTileLines(int lines)
+{
+    lines = std::clamp(lines, 1, 10);
+    if (m_settings.favoriteTileLines == lines)
+        return;
+    m_settings.favoriteTileLines = lines;
+    commit();
+}
+
 void SettingsEditor::setClearOnOpen(bool on)
 {
     if (m_settings.clearOnOpen == on)
@@ -610,6 +619,38 @@ void SettingsEditor::setLetterJump(bool on)
     if (m_settings.letterJump == on)
         return;
     m_settings.letterJump = on;
+    commit();
+}
+
+void SettingsEditor::setLetterJumpLauncherOnOpen(bool on)
+{
+    if (m_settings.letterJumpLauncherOnOpen == on)
+        return;
+    m_settings.letterJumpLauncherOnOpen = on;
+    commit();
+}
+
+void SettingsEditor::setLetterJumpDialogBarOnOpen(bool on)
+{
+    if (m_settings.letterJumpDialogBarOnOpen == on)
+        return;
+    m_settings.letterJumpDialogBarOnOpen = on;
+    commit();
+}
+
+void SettingsEditor::setLetterJumpClipboardOnOpen(bool on)
+{
+    if (m_settings.letterJumpClipboardOnOpen == on)
+        return;
+    m_settings.letterJumpClipboardOnOpen = on;
+    commit();
+}
+
+void SettingsEditor::setLetterJumpOnOpenDelayMs(int delayMs)
+{
+    if (m_settings.letterJumpOnOpenDelayMs == delayMs || delayMs < 0 || delayMs > 5000)
+        return;
+    m_settings.letterJumpOnOpenDelayMs = delayMs;
     commit();
 }
 

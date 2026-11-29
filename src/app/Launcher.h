@@ -82,6 +82,8 @@ class Launcher : public QObject {
     // (Main.qml), which leaves them out; favoriteTiles holds their copies.
     Q_PROPERTY(ws::ResultModel* favoriteTiles READ favoriteTiles CONSTANT FINAL)
     Q_PROPERTY(int tileRows READ tileRows NOTIFY tileRowsChanged FINAL)
+    // How many lines of those tiles show at once (Settings::favoriteTileLines).
+    Q_PROPERTY(int favoriteTileLines READ favoriteTileLines NOTIFY resultOptionsChanged FINAL)
     Q_PROPERTY(ws::PanelColumns* panelColumns READ panelColumns CONSTANT FINAL)
     Q_PROPERTY(ws::ContentPane* contentPane READ contentPane CONSTANT FINAL)
     Q_PROPERTY(QString statusText READ statusText NOTIFY statusChanged FINAL)
@@ -158,6 +160,8 @@ class Launcher : public QObject {
     Q_PROPERTY(QString numberKeys READ numberKeys NOTIFY resultOptionsChanged FINAL)
     Q_PROPERTY(QString numberHints READ numberHints NOTIFY resultOptionsChanged FINAL)
     Q_PROPERTY(bool letterJump READ letterJump NOTIFY resultOptionsChanged FINAL) // Settings::letterJump
+    Q_PROPERTY(bool letterJumpOnOpen READ letterJumpOnOpen NOTIFY resultOptionsChanged FINAL)
+    Q_PROPERTY(int letterJumpOnOpenDelayMs READ letterJumpOnOpenDelayMs NOTIFY resultOptionsChanged FINAL)
     Q_PROPERTY(QString letterJumpKey READ letterJumpKey NOTIFY resultOptionsChanged FINAL) // auto | ctrl | alt | shift
     Q_PROPERTY(QString letterJumpKeys READ letterJumpKeys NOTIFY resultOptionsChanged FINAL)
     // A row's buttons: which show, in which order (the settings, rowactions::kKnown).
@@ -457,6 +461,15 @@ public:
 
     QString query() const { return m_query; }
     void setQuery(const QString& query);
+    // A plugin favorite chosen outside the list (the folder menu), its row as
+    // plugin::fillFavoriteRow made it: done as Enter on that row, what goes
+    // wrong told by a notification (unseenNotice: the window is away). One
+    // that puts words in the box (a command kept): not done, the words
+    // returned for the window to be shown with.
+    QString performPluginFavorite(const SearchResult& row);
+    // The plugin favorites' rows made as their plugins make them now
+    // (plugin::fillFavoriteRow); `missing` with no plugins at all.
+    void fillPluginFavorites(SearchResults& rows) const;
     Scope scope() const { return m_scope; }
     void setScope(Scope scope);
     // The user's own choice of it (a tab of the strip or of the panel, Tab,
@@ -474,6 +487,8 @@ public:
     ResultModel* results() { return &m_results; }
     ResultModel* favoriteTiles() { return &m_tiles; }
     void setFavoriteTiles(bool on);
+    int favoriteTileLines() const { return m_favoriteTileLines; }
+    void setFavoriteTileLines(int lines);
     int tileRows() const { return m_tileRows; }
     // A tile held and dropped on another's place: the favorites' order
     // changed so (Favorites::move).
@@ -641,6 +656,10 @@ public:
     Q_INVOKABLE bool isOpenKey(int key, int modifiers) const;
     void setNumberHints(const QString& hints);
     bool letterJump() const { return m_letterJump; }
+    bool letterJumpOnOpen() const { return m_letterJumpOnOpen; }
+    void setLetterJumpOnOpen(bool on);
+    int letterJumpOnOpenDelayMs() const { return m_letterJumpOnOpenDelayMs; }
+    void setLetterJumpOnOpenDelayMs(int delayMs);
     // Settings::letterJump, letterJumpKey, letterJumpKeys (GitHub #357).
     void setLetterJump(bool on, const QString& key, const QString& keys);
     QString letterJumpKey() const { return m_letterJumpKey; }
@@ -1035,6 +1054,9 @@ signals:
     // Not started: it would have needed administrator rights to start at all
     // (see shell::open). The launcher is closed by then.
     void openFailed(const QString& name);
+    // What the footer would say, the window being away (a plugin favorite
+    // chosen in the folder menu): for a notification, the plugin's name its title.
+    void unseenNotice(const QString& title, const QString& text);
     // A favorite shortcut chosen (Favorite::pressesKeys): `command` is its
     // "winshun:keys/…", to press where its user was before this window came.
     void keysRequested(const QString& command, const QString& name);
@@ -1170,6 +1192,7 @@ private:
     void pluginSettled(const QString& pluginId); // answered, or failed
     QString pluginName(const QString& pluginId) const;
     void performPlugin(const SearchResult& result, Action action);
+    QString pluginFavoriteMissing(const SearchResult& result) const;
     void applyEffects(const QString& pluginId, const QList<ws::plugin::Effect>& effects);
     // The files a plugin's `files` command gets from the menu of `row`: the
     // selection's when the row is in one, else the row's; false when any of
@@ -1419,6 +1442,7 @@ private:
     ResultModel m_results;
     ResultModel m_tiles; // the favorites as tiles (setFavoriteTiles); empty otherwise
     bool m_favoriteTilesOn = false;
+    int m_favoriteTileLines = 3;
     int m_tileRows = 0;
     std::unique_ptr<ContentPane> m_contentPane;
     QPointer<QWindow> m_window;
@@ -1698,6 +1722,8 @@ private:
     QString m_numberKeys = QStringLiteral("ctrl");
     QString m_numberHints = QStringLiteral("always");
     bool m_letterJump = false;
+    bool m_letterJumpOnOpen = false;
+    int m_letterJumpOnOpenDelayMs = 0;
     QString m_letterJumpKey = QStringLiteral("auto");
     QString m_letterJumpKeys = QStringLiteral("ASDFGHJKLQWERTYUIOPZXCVBNM");
     QStringList m_rowActions = rowactions::defaults();

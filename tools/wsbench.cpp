@@ -8,9 +8,10 @@
 //                      every entry one by one (exit code: the queries that differ)
 //   wsbench --mft [--no-compare] [--depth N] [--no-skip] [D: ...]
 //                      (as administrator) reads every NTFS volume's MFT (or
-//                      those named), compares the result with a directory
-//                      walk, and tests following the change journal on the
-//                      build folder's volume
+//                      those named), builds the index from it both ways (as
+//                      it is read, and from the whole tree) and compares the
+//                      two, then the result with a directory walk, and tests
+//                      following the change journal on the build folder's volume
 //   wsbench --mft-time D: ...
 //                      (as administrator) times reading those MFTs with 2 or 4
 //                      reads in flight, leaving out free stretches or not
@@ -80,6 +81,14 @@
 //                      which it would not read that way and why, and the
 //                      speed; --verify reads them through ReadFile too (T
 //                      threads) and compares byte for byte
+//   wsbench [snapshot] --bulk-fetch [D: ...] [--sample N] [--batch MB]
+//                      (as administrator) the same files through the index
+//                      service's bulk read (WINSHUN_PIPE: another one's, a
+//                      console service's say), a session per volume at once,
+//                      fetched in batches of MB (16) and thrown away: the
+//                      service's and the pipe's speed, without the readers.
+//                      WINSHUN_BULK_RING=0: the bytes in the pipe's frames
+//                      rather than the ring (minor 10), to compare
 //   wsbench --dirty-window [D:] [--seconds S] [--big MB]
 //                      (as administrator) writes files on that volume
 //                      (default: %TEMP%'s) with their handles kept open (new
@@ -128,7 +137,8 @@
 //                      volumes as hard disks, WINSHUN_USER=present|away fixes
 //                      whether someone is at the computer, WINSHUN_CROWDED=0
 //                      reads crowded folders' files when their turn comes
-//                      instead of last (the 50-100% lines compare).
+//                      instead of last (the 50-100% lines compare). Memory:
+//                      the most private of each second, and the heap's.
 //   wsbench [snapshot] --extract [--threads N] [--memory] [--sandbox [--background]] [--dump] [path ...]
 //                      reads documents (Word, Excel, PowerPoint, PDF) as the
 //                      extractor does, in this process: the files or folders
@@ -434,7 +444,26 @@ int crawlThreads()
     return std::clamp(static_cast<int>(std::thread::hardware_concurrency()), 2, 8);
 }
 
-// Builds one volume's index from its MFT, as the app does.
+// Builds one volume's index as the MFT is read, as the app does for a volume new to the index.
+bool streamFromMft(ws::FileIndex& index, const ws::Crawler& crawler, const std::wstring& root, double* ms,
+    ws::MftIntoStats* stats)
+{
+    const ws::EntryId r = index.addRoot(narrow(ws::wtf8::view(root)));
+    index.setInterning(true);
+    QElapsedTimer t;
+    t.start();
+    std::wstring error;
+    std::vector<std::wstring> links;
+    ws::ntfs::MftReader reader(root);
+    const bool read = ws::readMftInto(reader, index, crawler, r, root, {}, links, &error, {}, stats);
+    index.setInterning(false);
+    *ms = msSince(t);
+    if (!read)
+        std::printf("  MFT read failed: %s\n", narrow(ws::wtf8::view(error)).c_str());
+    return read;
+}
+
+// Builds one volume's index from the whole of its MFT, as the app does to bring one in line.
 bool buildFromMft(ws::FileIndex& index, const ws::Crawler& crawler, const std::wstring& root, double* readMs, double* syncMs)
 {
     const ws::EntryId r = index.addRoot(narrow(ws::wtf8::view(root)));
@@ -806,6 +835,21 @@ int runMftCheck(bool compare, const QStringList& only, ws::ntfs::ReadOptions opt
             mft.liveCount(), readMs, syncMs, privateMB() - before, peakCommitMB());
         const ws::RecordTable* records = mft.folderRecords(mft.roots().front());
         std::printf("  folder records %zu\n", records ? records->size() : 0);
+        {
+            const double streamBefore = privateMB();
+            ws::FileIndex streamed;
+            double streamMs = 0;
+            ws::MftIntoStats stats;
+            if (streamFromMft(streamed, crawler, v.root, &streamMs, &stats)) {
+                ::HeapCompact(::GetProcessHeap(), 0);
+                std::printf("  index built as the MFT is read: %zu items in %.0f ms, %.1f MB; of %zu names %zu in, "
+                            "at most %zu waiting for their folder, %zu never found it\n",
+                    streamed.liveCount(), streamMs, privateMB() - streamBefore, stats.names, stats.added,
+                    stats.mostWaiting, stats.orphans);
+                std::printf("  compared with the one from the tree (\"MFT\": built as read, \"walk\": from the tree)\n");
+                compareIndexes(streamed, mft);
+            }
+        }
         if (!compare)
             continue;
         ws::FileIndex walked;
@@ -917,7 +961,7 @@ int runService(const QStringList& paths)
             percents[r.root].insert(r.percent);
         }
         if (roots != shown) {
-            std::printf("  %7.0f ms  reading:", msSince(t));
+            std::printf("  %7.0f ms  %4.0f MB  reading:", msSince(t), privateMB());
             for (const auto& r : reading)
                 std::printf(r.percent >= 0 ? " %s %d%%" : " %s", narrow(ws::wtf8::view(r.root)).c_str(), r.percent);
             std::printf("\n");
@@ -928,8 +972,30 @@ int runService(const QStringList& paths)
     });
     service.start();
     poll.start();
+    const double privateBefore = privateMB();
+    std::atomic<double> peakMB = 0, peakAt = 0;
+    std::jthread sampler([&](std::stop_token stop) {
+        while (!stop.stop_requested()) {
+            if (const double mb = privateMB(); mb > peakMB) {
+                peakMB = mb;
+                peakAt = msSince(t);
+            }
+            ::Sleep(2);
+        }
+    });
     QCoreApplication::exec();
-    std::printf("index built in %.0f ms: %zu items\n", msSince(t), service.itemCount());
+    sampler.request_stop();
+    sampler.join();
+    std::printf("index built in %.0f ms: %zu items, %.0f MB private (peak commit %.0f MB at %.0f ms, %.0f MB at start)\n",
+        msSince(t), service.itemCount(), privateMB(), peakMB.load(), peakAt.load(), privateBefore);
+    {
+        const auto index = service.index();
+        const auto lock = index->readLock();
+        const ws::FileIndex::MemoryUse use = index->memoryUse();
+        const auto mb = [](std::size_t bytes) { return static_cast<double>(bytes) / (1024.0 * 1024.0); };
+        std::printf("index parts  entries %.1f, times %.1f, names %.1f (%.1f used), folder records %.1f, intern %.1f MB\n",
+            mb(use.entries), mb(use.times), mb(use.names), mb(use.nameBytes), mb(use.folderRecords), mb(use.intern));
+    }
     for (const auto& [root, seen] : percents)
         std::printf("  %s: %zu different percentages seen, %d to %d\n", narrow(ws::wtf8::view(root)).c_str(),
             seen.size(), *seen.begin(), *seen.rbegin());
@@ -1244,10 +1310,37 @@ int runServiceContent(const QStringList& args)
         if (idlePolls >= 2)
             QCoreApplication::quit();
     });
+    // The most private memory the build took, and when; the most of each second.
+    std::atomic<double> peakMB = 0, peakAt = 0;
+    std::vector<double> bySecond; // the sampler's alone until it is joined
+    std::vector<double> heapBySecond; // the process heap's, at the start of each second
+    std::jthread sampler([&](std::stop_token stop) {
+        while (!stop.stop_requested()) {
+            const double mb = privateMB();
+            const double at = msSince(t);
+            if (mb > peakMB) {
+                peakMB = mb;
+                peakAt = at;
+            }
+            const auto second = static_cast<std::size_t>(at / 1000);
+            if (bySecond.size() <= second) {
+                bySecond.resize(second + 1, 0);
+                HEAP_SUMMARY hs {};
+                hs.cb = sizeof hs;
+                heapBySecond.resize(second + 1, 0);
+                if (::HeapSummary(::GetProcessHeap(), 0, &hs))
+                    heapBySecond[second] = static_cast<double>(hs.cbAllocated) / 1048576.0;
+            }
+            bySecond[second] = std::max(bySecond[second], mb);
+            ::Sleep(5);
+        }
+    });
     service.start();
     poll.start();
     QCoreApplication::exec();
     poll.stop();
+    sampler.request_stop();
+    sampler.join();
     const double doneMs = msSince(t) - 2 * poll.interval(); // two polls ago
     const CpuTimes cpuAtEnd = cpuTimes();
     const ws::ContentIndex::Stats stats = service.contentIndex()->stats();
@@ -1277,6 +1370,14 @@ int runServiceContent(const QStringList& args)
         bulk.verified > 0 ? qPrintable(u"; WINSHUN_BULK_VERIFY: %1 read both ways, %2 DIFFER"_s.arg(bulk.verified).arg(bulk.verifyMismatches))
                           : "");
     std::printf("checks: %zu files unchanged by their MFT records\n", bulk.confirmed);
+    std::printf("memory: %.0f MB private now, at most %.0f MB (at %.1f s)\n", privateMB(), peakMB.load(), peakAt.load() / 1000);
+    std::printf("memory by second (most, MB):");
+    for (const double mb : bySecond)
+        std::printf(" %.0f", mb);
+    std::printf("\nheap by second (allocated, MB):");
+    for (const double mb : heapBySecond)
+        std::printf(" %.0f", mb);
+    std::printf("\n");
     const auto content = std::const_pointer_cast<ws::ContentIndex>(service.contentIndex());
     const auto markUnsure = [&] {
         const auto index = service.index();
@@ -3610,6 +3711,125 @@ int runRawRead(const ws::FileIndex& index, QStringList args)
             std::printf("%-44s %8zu %10.1f\n", bucketNames[b], c.files, static_cast<double>(c.bytes) / 1048576.0);
     }
     return mismatched == 0 ? 0 : 1;
+}
+
+// --bulk-fetch [D: ...] [--sample N] [--seed N] [--batch MB]: the content
+// index's text files fetched through the index service's bulk read, as the
+// content indexer does (batches of 16 MB), the bytes thrown away: how fast
+// the service and the pipe hand them over, all volumes at once.
+int runBulkFetch(const ws::FileIndex& index, QStringList args)
+{
+    ws::Settings settings;
+    settings.load();
+    const ws::ContentFilter filter {ws::ExtensionFilter(settings.contentExtensions), false};
+    const ws::ContentSizeLimits limits = settings.contentSizeLimits();
+    std::size_t sample = 1'000'000;
+    if (const qsizetype at = args.indexOf(u"--sample"_s); at >= 0 && at + 1 < args.size())
+        sample = args[at + 1].toULongLong();
+    std::uint64_t batchBytes = 16ull << 20;
+    if (const qsizetype at = args.indexOf(u"--batch"_s); at >= 0 && at + 1 < args.size())
+        batchBytes = std::max<std::uint64_t>(1, args[at + 1].toULongLong()) << 20;
+    std::vector<std::wstring> only; // "D:"
+    for (const QString& a : args) {
+        if (a.size() == 2 && a[1] == u':' && a[0].isLetter())
+            only.push_back(a.toUpper().toStdWString());
+    }
+    auto access = std::make_shared<ws::ntfs::ServiceVolumeAccess>();
+    if (!access->probe()) {
+        std::printf("index service: %s\n", narrow(ws::wtf8::view(access->lastError())).c_str());
+        return 1;
+    }
+    std::unordered_map<ws::EntryId, std::wstring> rootNames;
+    for (const ws::EntryId r : index.roots())
+        rootNames.emplace(r, wideName(index, r));
+    const auto rootOf = [&](ws::EntryId id) {
+        while (index.entry(id).parent != ws::kNoEntry)
+            id = index.entry(id).parent;
+        return id;
+    };
+    const std::vector<ws::EntryId> files = contentCandidates(index, filter, sample, 20261007, [&](ws::EntryId id) {
+        if (ws::isDocumentPath(wideName(index, id)))
+            return false;
+        const auto root = rootNames.find(rootOf(id));
+        return root != rootNames.end() && (only.empty() || std::ranges::find(only, root->second) != only.end());
+    });
+    std::map<ws::EntryId, std::vector<ws::EntryId>> byRoot;
+    for (const ws::EntryId id : files)
+        byRoot[rootOf(id)].push_back(id);
+    const std::vector<ws::VolumeInfo> volumes = ws::listLocalVolumes(true);
+    std::printf("bulk fetch   %zu text files on %zu volumes through the index service, batches of %llu MB\n", files.size(),
+        byRoot.size(), static_cast<unsigned long long>(batchBytes >> 20));
+
+    std::mutex printing;
+    QElapsedTimer all;
+    all.start();
+    std::atomic<std::uint64_t> totalBytes {0};
+    std::vector<std::jthread> sessions;
+    for (const auto& [root, members] : byRoot) {
+        const std::wstring rootName = rootNames[root];
+        const auto volume = std::ranges::find(volumes, rootName, &ws::VolumeInfo::root);
+        if (volume == volumes.end())
+            continue;
+        std::vector<ws::ntfs::BulkWant> wants;
+        std::unordered_map<ws::EntryId, std::uint32_t> folderRecord;
+        if (const ws::RecordTable* table = index.folderRecords(root))
+            table->forEach([&](std::uint32_t record, ws::EntryId folder) { folderRecord[folder] = record; });
+        for (const ws::EntryId id : members) {
+            const auto parent = folderRecord.find(index.entry(id).parent);
+            if (parent == folderRecord.end())
+                continue;
+            std::u16string name;
+            ws::wtf8::decodeAppend(name, index.name(id));
+            wants.push_back({parent->second, std::move(name),
+                static_cast<std::uint64_t>(std::max<std::int64_t>(0, limits.of(index.wpath(id))))});
+        }
+        sessions.emplace_back([&, rootName, serial = volume->serial, wants = std::move(wants)] {
+            QElapsedTimer t;
+            t.start();
+            const std::unique_ptr<ws::ntfs::BulkSource> session = access->openBulkRead(rootName, serial, false);
+            std::vector<ws::ntfs::BulkFile> found;
+            if (!session || !session->valid() || !session->want(wants) || !session->scan(found)) {
+                std::lock_guard lock(printing);
+                std::printf("%ls: %ls\n", rootName.c_str(), session ? session->error().c_str() : L"no session");
+                return;
+            }
+            const double scanned = msSince(t);
+            std::vector<const ws::ntfs::BulkFile*> data;
+            for (const ws::ntfs::BulkFile& f : found) {
+                if (f.status == ws::ntfs::BulkStatus::Data)
+                    data.push_back(&f);
+            }
+            std::uint64_t bytes = 0;
+            std::size_t got = 0;
+            for (std::size_t at = 0; at < data.size();) {
+                std::vector<std::uint32_t> tickets;
+                std::uint64_t batch = 0;
+                while (at < data.size() && (tickets.empty() || batch + data[at]->size <= batchBytes)) {
+                    tickets.push_back(data[at]->ticket);
+                    batch += data[at]->size;
+                    ++at;
+                }
+                if (!session->fetch(tickets, [&](std::uint32_t, std::vector<std::byte>&& b) {
+                        bytes += b.size();
+                        ++got;
+                    })) {
+                    std::lock_guard lock(printing);
+                    std::printf("%ls: fetch failed: %ls\n", rootName.c_str(), session->error().c_str());
+                    return;
+                }
+            }
+            totalBytes += bytes;
+            const double fetched = msSince(t) - scanned;
+            std::lock_guard lock(printing);
+            std::printf("%ls  %zu wanted, scanned in %.0f ms; %zu files, %.1f MB fetched in %.0f ms: %.0f MB/s, %.0f files/s\n",
+                rootName.c_str(), wants.size(), scanned, got, static_cast<double>(bytes) / 1048576.0, fetched,
+                static_cast<double>(bytes) / 1048576.0 / std::max(fetched / 1000, 1e-6),
+                static_cast<double>(got) * 1000 / std::max(fetched, 1e-3));
+        });
+    }
+    sessions.clear(); // joins
+    std::printf("all          %.1f MB in %.0f ms\n", static_cast<double>(totalBytes.load()) / 1048576.0, msSince(all));
+    return 0;
 }
 
 // ---- how long until a write is on the disk (--dirty-window) --------------------------
@@ -7388,6 +7608,8 @@ int main(int argc, char* argv[])
         return runOpenProbe(*index, args);
     if (args.contains(u"--raw-read"_s))
         return runRawRead(*index, args);
+    if (args.contains(u"--bulk-fetch"_s))
+        return runBulkFetch(*index, args);
     if (args.contains(u"--content-search"_s))
         return runContentSearchBench(*index, contents->attachment, QFileInfo(path).absolutePath() + u"/content"_s, args);
     if (const qsizetype at = args.indexOf(u"--resave"_s); at >= 0 && at + 1 < args.size()) {

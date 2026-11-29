@@ -1188,6 +1188,7 @@ void Settings::load()
     recentItems = std::clamp(readOrDefault(s, u"Results/RecentItems"_s, d.recentItems), 1, 200);
     favoritesOnStart = readOrDefault(s, u"Results/FavoritesOnStart"_s, d.favoritesOnStart);
     favoriteTiles = readOrDefault(s, u"Results/FavoriteTiles"_s, d.favoriteTiles);
+    favoriteTileLines = std::clamp(readOrDefault(s, u"Results/FavoriteTileLines"_s, d.favoriteTileLines), 1, 10);
     if (startList != u"modified" && startList != u"none")
         startList = d.startList;
     clearOnOpen = readOrDefault(s, u"Launcher/ClearOnOpen"_s, d.clearOnOpen);
@@ -1203,6 +1204,10 @@ void Settings::load()
     if (numberHints != u"held" && numberHints != u"always" && numberHints != u"off")
         numberHints = d.numberHints;
     letterJump = readOrDefault(s, u"Results/LetterJump"_s, d.letterJump);
+    letterJumpLauncherOnOpen = readOrDefault(s, u"Results/LetterJumpLauncherOnOpen"_s, d.letterJumpLauncherOnOpen);
+    letterJumpDialogBarOnOpen = readOrDefault(s, u"Results/LetterJumpDialogBarOnOpen"_s, d.letterJumpDialogBarOnOpen);
+    letterJumpClipboardOnOpen = readOrDefault(s, u"Results/LetterJumpClipboardOnOpen"_s, d.letterJumpClipboardOnOpen);
+    letterJumpOnOpenDelayMs = std::clamp(readOrDefault(s, u"Results/LetterJumpOnOpenDelayMs"_s, d.letterJumpOnOpenDelayMs), 0, 5000);
     letterJumpKey = readOrDefault(s, u"Results/LetterJumpKey"_s, d.letterJumpKey).trimmed().toLower();
     if (letterJumpKey != u"ctrl" && letterJumpKey != u"alt" && letterJumpKey != u"shift")
         letterJumpKey = d.letterJumpKey;
@@ -1688,6 +1693,7 @@ bool Settings::saveChecked() const
     s.setValue(u"Launcher/LogoRightClick"_s, logoRightClick);
     s.setValue(u"Results/FavoritesOnStart"_s, favoritesOnStart);
     s.setValue(u"Results/FavoriteTiles"_s, favoriteTiles);
+    s.setValue(u"Results/FavoriteTileLines"_s, favoriteTileLines);
     s.setValue(u"Launcher/ClearOnOpen"_s, clearOnOpen);
     s.setValue(u"Launcher/ReopenWhereLeft"_s, reopenWhereLeft);
     s.setValue(u"Launcher/PinnedOnTop"_s, pinnedOnTop);
@@ -1697,6 +1703,10 @@ bool Settings::saveChecked() const
     s.setValue(u"Results/NumberKeys"_s, numberKeys);
     s.setValue(u"Results/NumberHints"_s, numberHints);
     s.setValue(u"Results/LetterJump"_s, letterJump);
+    s.setValue(u"Results/LetterJumpLauncherOnOpen"_s, letterJumpLauncherOnOpen);
+    s.setValue(u"Results/LetterJumpDialogBarOnOpen"_s, letterJumpDialogBarOnOpen);
+    s.setValue(u"Results/LetterJumpClipboardOnOpen"_s, letterJumpClipboardOnOpen);
+    s.setValue(u"Results/LetterJumpOnOpenDelayMs"_s, letterJumpOnOpenDelayMs);
     s.setValue(u"Results/LetterJumpKey"_s, letterJumpKey);
     s.setValue(u"Results/LetterJumpKeys"_s, letterJumpKeys);
     s.setValue(u"Results/ShortcutHelp"_s, shortcutHelp);

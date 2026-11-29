@@ -1,11 +1,12 @@
 // WinShunTranslate.exe: the winshun.translate plugin ("翻译") in the plugin
 // library. "tr sentence" translates Chinese to English and anything else to
-// Chinese (or into the language the settings name) with the user's own
-// DeepL, Microsoft or OpenAI-compatible chat service, or with the model on
-// this computer (the 本地模型 plugin, winshun.localmodel). A service's key is
+// Chinese (or into the language the settings name) with a free model (Zhipu
+// GLM, the default; SiliconFlow's Hunyuan-MT), the user's own DeepL,
+// Microsoft or OpenAI-compatible chat service, or the model on this
+// computer (the 本地模型 plugin, winshun.localmodel). A service's key is
 // the one Win顺 keeps in the Credential Manager and hands over in the
 // settings; without a service (or a key, where one is needed) nothing goes
-// online and one row says what to set.
+// online, and the rows and the card say what to set and where the key is got.
 //
 // The decisions and the wording are in Translate.cpp, the WinHTTP POST in
 // Http.cpp. Win顺 drops a launcher query after 10 s (and restarts a plugin
@@ -50,6 +51,23 @@ constexpr int kLocalJobBudgetMs = 180000;
 // has come: a quick service's translation comes in the first answer.
 constexpr auto kFirstWait = 1500ms;
 constexpr auto kUpdateWait = 600ms;
+// Typed in the launcher: nothing is sent until the words have stood this
+// long. Each key otherwise sent a request, and a free plan takes one at a
+// time (Zhipu's), counting a dropped one until its model is done: the
+// sentence typed last then got "429, too many requests".
+constexpr auto kSettle = 500ms;
+
+// Waits `time` unless `canceled` comes first (false then).
+bool sleepUnlessCanceled(std::chrono::milliseconds time, const std::atomic_bool& canceled)
+{
+    const auto until = Clock::now() + time;
+    while (Clock::now() < until) {
+        if (canceled)
+            return false;
+        std::this_thread::sleep_for(20ms);
+    }
+    return !canceled;
+}
 
 struct Outcome {
     Items items;
@@ -69,6 +87,7 @@ struct Job {
     std::condition_variable changed;
     std::string sofar;
     int version = 0; // up by one at each change
+    bool busy = false; // the service said it was busy: asked again in a moment
     bool done = false;
     Clock::time_point finished;
     Outcome outcome;
@@ -130,14 +149,33 @@ protected:
         }
     }
 
-    void initialized() override { publishUntried(); }
+    void initialized() override
+    {
+        m_keyButton = statusLinks(); // read here, before any query thread runs
+        m_service = serviceOf(tr::settingsFrom(settings()));
+        publishUntried();
+    }
 
     void settingsChanged(const Json&) override
     {
         stopWorker();
         stopJob();
+        // Another service, key, address or model: what the last test said is
+        // not about it. One that can be asked is tested at once, so a key
+        // just pasted says straight away whether it works (no button to
+        // find); the target language alone changes nothing on the card.
+        const tr::Settings s = tr::settingsFrom(settings());
+        const std::string service = serviceOf(s);
+        if (service == m_service)
+            return;
+        m_service = service;
         stopTest();
-        publishUntried(); // another service, key or model: what the last test said is not about it
+        winshun::Query probe;
+        probe.text = kTestWord;
+        if (gate(probe, s, chinese()))
+            publishUntried(); // nothing to test yet: what is missing
+        else
+            startTest();
     }
     void shuttingDown() override
     {
@@ -146,16 +184,29 @@ protected:
         stopTest();
     }
 
-    // 测试连接 on the plugin's card (winshun/status's button, GitHub #495).
+    // 测试连接 on the plugin's card (winshun/status's button, GitHub #495),
+    // and 获取密钥 there: the service's key page in the browser (Win顺 0.54.0
+    // opens a status button's link: capability statusLinks).
     winshun::Effects action(const winshun::ActionRequest& a) override
     {
         if (a.trigger == "status" && a.action == "test")
             startTest();
+        if (a.trigger == "status" && a.action == "key") {
+            if (const std::string page = tr::keyPage(tr::settingsFrom(settings())); !page.empty())
+                return {winshun::effect::openUrl(page)};
+        }
         return {};
     }
 
 private:
     bool links() const { return capabilities()["settingsLinks"].toBool(); }
+    bool statusLinks() const { return capabilities()["statusLinks"].toBool(); }
+
+    // What a connection test is about: the service, its key, address and model.
+    static std::string serviceOf(const tr::Settings& s)
+    {
+        return s.provider + '\n' + s.key + '\n' + s.endpoint + '\n' + s.model + '\n' + s.region;
+    }
 
     static Json itemsAnswer(const Outcome& o)
     {
@@ -202,15 +253,27 @@ private:
         const bool dictionary = q.command == "dict";
         if (text.empty())
             return Items {dictionary ? Item("hint", zh ? "输入要查的单词" : "Type a word to look up").invalid() : tr::hintRow(zh)};
-        if (settings.provider == "none" || (tr::needsKey(settings) && settings.key.empty()))
-            return Items {tr::setupRow(zh)};
+        if (unset(settings))
+            return tr::setupRows(settings, zh, m_keyButton);
         if (dictionary && !tr::chatService(settings))
             return Items {Item("setup", zh ? "AI 词典需要 OpenAI 兼容的模型服务" : "AI dictionary needs an OpenAI-compatible model",
                 zh ? "Enter 打开翻译设置，选择模型服务" : "Enter opens the translation settings")
                     .withUrl("winshun:settings")};
+        // A translation model at a service (Hunyuan-MT) translates and does nothing else.
+        if (dictionary && tr::translationModel(settings) && settings.provider != "local")
+            return Items {Item("setup", zh ? "这个模型只会翻译，AI 词典要用通用模型" : "This model only translates: the dictionary needs a general model",
+                zh ? "Enter 打开翻译设置：选“智谱 GLM”（免费），或在“模型”里填一个通用模型"
+                   : "Enter opens the translation settings: choose Zhipu GLM (free), or enter a general model")
+                    .withUrl("winshun:settings")};
         if (settings.provider == "doubao" && settings.model.empty())
             return Items {Item("setup", zh ? "请填写方舟模型或推理接入点 ID" : "Enter the Ark model or endpoint ID").withUrl("winshun:settings")};
         return std::nullopt;
+    }
+
+    // Nothing can be sent yet: no service, or its key not given.
+    static bool unset(const tr::Settings& settings)
+    {
+        return settings.provider == "none" || (tr::needsKey(settings) && settings.key.empty());
     }
 
     Json respond(const winshun::Query& q, const tr::Settings& settings, bool zh, bool settingsLinks)
@@ -266,9 +329,12 @@ private:
         const std::string target = tr::targetOf(text, settings.target);
         if (q.source != "command")
             partial(q.queryId, {tr::workingRow(text, zh)});
-        const tr::Request request = tr::buildRequest(settings, text, target, q.command == "dict");
         const auto started = Clock::now();
-        const tr::Response response = tr::post(request.url, request.body, request.authorization, budgetMs, &m_canceled, request.headers);
+        if (q.source != "command" && !sleepUnlessCanceled(kSettle, m_canceled)) // typed: wait for the typing to pause
+            return {};
+        const tr::Request request = tr::buildRequest(settings, text, target, q.command == "dict");
+        const int left = budgetMs - static_cast<int>(std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - started).count());
+        const tr::Response response = tr::postRetrying(request.url, request.body, request.authorization, left, &m_canceled, request.headers);
         logRequest(settings, started, response);
         if (m_canceled)
             return {};
@@ -338,18 +404,30 @@ private:
             return answer;
         }
         const bool waiting = job->local && job->sofar.empty() && Clock::now() - job->started > 1500ms;
-        Json::Object answer {{"items", winshun::itemsJson({tr::streamingRow(text, job->sofar, job->target, waiting, zh)})}, {"rerun", 2}};
+        Json::Object answer {{"items", winshun::itemsJson({tr::streamingRow(text, job->sofar, job->target, waiting, zh, job->busy)})}, {"rerun", 2}};
         return Json(std::move(answer));
     }
 
     void runJob(Job& job, const winshun::Query& q, const tr::Settings& settings, bool zh, bool settingsLinks)
     {
         const bool dictionary = q.command == "dict";
+        if (!sleepUnlessCanceled(kSettle, job.canceled)) // other words typed meanwhile: this job is not wanted
+            return;
         const tr::Request request = tr::buildRequest(settings, job.text, job.target, dictionary, !dictionary);
         tr::StreamReader stream;
         auto told = Clock::now();
         const auto started = Clock::now();
-        const tr::Response response = tr::post(request.url, request.body, request.authorization,
+        // Busy (a free plan's one request at a time): the row says it waits.
+        const auto busy = [&] {
+            {
+                const std::lock_guard lock(job.mutex);
+                job.busy = true;
+                ++job.version;
+            }
+            job.changed.notify_all();
+            refresh();
+        };
+        const tr::Response response = tr::postRetrying(request.url, request.body, request.authorization,
             job.local ? kLocalJobBudgetMs : kJobBudgetMs, &job.canceled, request.headers, [&](std::string_view chunk) {
                 stream.feed(chunk);
                 bool tell = false;
@@ -357,6 +435,7 @@ private:
                     const std::lock_guard lock(job.mutex);
                     if (stream.text() != job.sofar) {
                         job.sofar = stream.text();
+                        job.busy = false;
                         ++job.version;
                         tell = Clock::now() - told >= 250ms;
                     }
@@ -366,7 +445,7 @@ private:
                     told = Clock::now();
                     refresh(); // the launcher asks again now
                 }
-            });
+            }, 1000, busy);
         logRequest(settings, started, response);
         if (job.canceled)
             return;
@@ -393,12 +472,20 @@ private:
         return {{"test", zh ? "测试连接" : "Test connection"}};
     }
 
-    // Nothing tested yet for these settings; no line while there is nothing
-    // to test (no service chosen, its key missing: the card's rows say so).
+    // Nothing tested yet for these settings. Nothing to test yet (no
+    // service chosen, its key missing): what is missing, and a button to the
+    // page where the key is got (free for a free service).
     void publishUntried()
     {
         const tr::Settings s = tr::settingsFrom(settings());
         const bool zh = chinese();
+        if (unset(s)) {
+            const bool button = statusLinks() && s.provider != "none" && !tr::keyPage(s).empty();
+            status(tr::setupStatus(s, zh, button), -1, "idle",
+                button ? std::vector<std::pair<std::string, std::string>> {{"key", zh ? "获取密钥" : "Get a key"}}
+                       : std::vector<std::pair<std::string, std::string>> {});
+            return;
+        }
         winshun::Query q;
         q.text = kTestWord;
         if (gate(q, s, zh))
@@ -433,7 +520,7 @@ private:
             } else {
                 const std::string target = tr::targetOf(q.text, s.target);
                 const tr::Request request = tr::buildRequest(s, q.text, target);
-                const tr::Response response = tr::post(request.url, request.body, request.authorization,
+                const tr::Response response = tr::postRetrying(request.url, request.body, request.authorization,
                     s.provider == "local" ? kLocalJobBudgetMs : kCommandBudgetMs, &m_testCanceled, request.headers);
                 logRequest(s, started, response);
                 if (m_testCanceled)
@@ -445,7 +532,8 @@ private:
             if (outcome.cacheable) { // a translation came
                 char seconds[32];
                 std::snprintf(seconds, sizeof seconds, "%.1f", std::chrono::duration<double>(Clock::now() - started).count());
-                status(zh ? std::string("连接正常，用时 ") + seconds + " 秒" : std::string("Reached in ") + seconds + " s", -1, "ok", testButton(zh));
+                status(zh ? std::string("连接正常，用时 ") + seconds + " 秒，可以翻译了" : std::string("Reached in ") + seconds + " s: ready to translate",
+                    -1, "ok", testButton(zh));
                 return;
             }
             // The row a translation would have shown: what is wrong, and what to do.
@@ -457,6 +545,8 @@ private:
     }
 
     static constexpr const char* kTestWord = "hello";
+    std::string m_service; // serviceOf the settings last seen
+    bool m_keyButton = false; // the card can open the key page (statusLinks): the rows say to use it
     std::thread m_tester;
     std::atomic_bool m_testCanceled = false;
     std::thread m_worker;

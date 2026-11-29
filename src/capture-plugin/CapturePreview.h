@@ -23,6 +23,10 @@
 //     --pick-windows: Tab's 只检测窗口 (#360) in the real overlay over a made-up desktop
 //     (pick-*.png): control / whole window with the pointer still, the size label's mark,
 //     the notice and hint row, the taskbar, Tab to the toolbar with a selection, 识别屏幕文字.
+//     --overlay-pixels (#510, on the screen for a few seconds): the real overlays over monitors
+//     of random pixels, a selection on each in turn, read back off the screen; each must show
+//     its frozen picture pixel for pixel up to its last column and row, and an overlay made a
+//     pixel larger must not cover the monitor next to it. Each monitor's own scale unless --scale.
 //   --preview-capture-settings <folder> [--english] [--dark] [--scale 1.5]
 //     Real settings QML at minimum width; checks the full-screen toggle,
 //     binding and persistence in a temporary profile. Registers no hotkeys.
@@ -63,5 +67,6 @@ void note(const QString& line); // a line into the log, from the start on
 int run(const QStringList& args); // after it; the exit code
 int runLongCapture(const QStringList& args); // generated scroll fixture through real WGC (LongCapturePreview.cpp)
 int runCaptureSave(const QStringList& args); // isolated native save and QML menu checks
+int runOverlayPixels(const QStringList& args); // the overlay's picture read back off the screen (OverlayPixelsPreview.cpp)
 
 } // namespace ws::captureplugin::preview

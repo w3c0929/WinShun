@@ -60,9 +60,14 @@ Window {
     // the list's margins, footer. Budget the full strip in every scope so
     // opening it does not change the row count. At the taskbar the list
     // gives the strip its room instead.
-    readonly property int chromeHeight: searchBar.implicitHeight + (fullHeight || folderMode ? 0 : typeStrip.fullHeight) + 1 + 8
-                                        + footer.implicitHeight + (showScopeBar ? scopeBar.implicitHeight : 0)
-                                        + favoriteTiles.height // the favorites as icons, over the rows
+    readonly property int chromeHeight: chromeBesideTiles + favoriteTiles.height // the favorites as icons, over the rows
+    readonly property int chromeBesideTiles: searchBar.implicitHeight + (fullHeight || folderMode ? 0 : typeStrip.fullHeight) + 1 + 8
+                                             + footer.implicitHeight + (showScopeBar ? scopeBar.implicitHeight : 0)
+    // The favorites' lines as icons: the user's number (Settings::favoriteTileLines),
+    // fewer where the screen would not leave the fewest rows under them.
+    readonly property int favoriteTileLines: placement.room <= 0 ? launcher.favoriteTileLines
+        : Math.max(1, Math.min(launcher.favoriteTileLines, Math.floor((placement.room - chromeBesideTiles - minRows * rowHeight
+                                                                       - Theme.labelRowHeight - 4) / favoriteTiles.tileHeight)))
     // TypeStrip's animated height sizes this window through the column, so
     // its outer edge, rows and footer follow the same animation. At the
     // taskbar the list gives the strip its room and the window stays full height.
@@ -628,6 +633,8 @@ Window {
         const total = launcher.moreAvailable && knownTotal <= listCount ? knownTotal + "+" : String(knownTotal)
         return from === to ? from + " / " + total : from + "–" + to + " / " + total
     }
+    function presentNumberHints() { numberHints.presented() }
+
     NumberHints {
         id: numberHints
         objectName: "launcherNumberHints"
@@ -638,8 +645,28 @@ Window {
         listening: window.visible && (window.active || window.launcher.keysRouted) && !window.menuOpen && !window.clipboardBelow
         // 字母直达 (GitHub #175): the plain list only (its rows have the room for a letter).
         jumpEnabled: window.launcher.letterJump && window.gridColumns === 1 && !window.panel
+        // 打开即直达 (Settings::letterJumpLauncherOnOpen): only on an empty box. Opened
+        // with words in it (typed in a folder, what was just copied, --query, left
+        // as it was) the next keys are more words; so is anything typed meanwhile.
+        startOnOpen: window.launcher.letterJumpOnOpen && window.launcher.query.length === 0
+        openDelayMs: window.launcher.letterJumpOnOpenDelayMs
+        composing: searchBar.composition.length > 0
+        hasRows: view.count > window.tileRows // rows of the list, not only the favorites' tiles
         trigger: window.launcher.letterJumpKey
         letters: window.launcher.letterJumpKeys
+    }
+    // A click while an opening waits for its letters (自动直达延迟): done by
+    // hand, as a key typed; the letters do not come after it. Over everything
+    // (the box takes a press, and a handler under it never sees one) and
+    // passive: the press goes on to what is under it.
+    Item {
+        parent: window.contentItem
+        anchors.fill: parent
+        z: 1000
+        PointHandler {
+            acceptedButtons: Qt.LeftButton | Qt.RightButton | Qt.MiddleButton
+            onActiveChanged: if (active) numberHints.cancelOpen()
+        }
     }
     // The rows the letters are on: from the first at least half in view to the last, one letter each.
     readonly property int lastLetterRow: Math.min(view.count - 1, firstShownRow + numberHints.letters.length - 1,
@@ -652,7 +679,8 @@ Window {
     // picks the row and puts the letters on its buttons (GitHub #357), where
     // a letter is that button's click (delete: twice, as with the mouse).
     // The letter is taken; anything else puts the numbers back and is that
-    // key as ever (Esc only puts them back).
+    // key as ever (Esc only puts them back, unless they came with the
+    // opening: then Esc closes, as it would have).
     function letterKey(event) {
         if ((!numberHints.jumping && !numberHints.picking)
                 || [Qt.Key_Shift, Qt.Key_Control, Qt.Key_Alt, Qt.Key_Meta].includes(event.key))
@@ -671,6 +699,7 @@ Window {
         }
         const row = firstShownRow + offset
         const last = lastLetterRow
+        const escTaken = !numberHints.jumpedOnOpen
         numberHints.leave()
         if (offset >= 0) {
             if (row <= last && !event.isAutoRepeat) {
@@ -688,7 +717,7 @@ Window {
             }
             return true
         }
-        return event.key === Qt.Key_Escape
+        return event.key === Qt.Key_Escape && escTaken
     }
     Connections { // the row picked for its buttons' letters is no longer the one under the keyboard
         target: view
@@ -841,6 +870,7 @@ Window {
     // Hidden: also free the menu window until it is needed again.
     onVisibleChanged: {
         if (!visible) {
+            numberHints.closed()
             arriving = false
             leftPath = launcher.results.pathAt(view.currentIndex)
             leftRowY = view.currentItem ? view.currentItem.y - view.contentY : 0
@@ -1264,6 +1294,9 @@ Window {
             window.homeIndex = -1
             window.selectFirst()
             searchBar.focusAndSelect()
+            // Each opening, also one that comes back from on its way out or a
+            // pinned window brought forward empty: none of them changes `visible`.
+            numberHints.opened()
         }
         function onBroughtForward() { // pinned, back in front: the rows and the row as left
             nameTip.dismiss()
@@ -1311,6 +1344,7 @@ Window {
         function onClosingChanged() { // fading out: dismiss tooltips and popups at once
             if (!window.launcher.closing)
                 return
+            numberHints.cancelOpen() // no letters coming onto a window going away
             window.closeContextMenu()
             footer.sortMenuOpen = false
             nameTip.dismiss()
@@ -1580,6 +1614,7 @@ Window {
             visible: shown
             launcher: window.launcher
             dpr: window.dpr
+            maxLines: window.favoriteTileLines
             viewY: layout.y + y
             currentRow: window.isTileRow(view.currentIndex) ? view.currentIndex : -1
             selectedCount: window.selectedCount

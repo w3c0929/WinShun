@@ -141,7 +141,7 @@ Item {
         pictureViewOpen = false
         closePreview(clipboard.previewRestore) // kept for next time, if asked to (Settings::clipboardPreviewRestore)
         list.stopScrolling()
-        numberHints.reset()
+        numberHints.closed()
         closeContextMenu()
         menuLoader.active = false
         tabs.stopNaming()
@@ -178,6 +178,9 @@ Item {
     // their hints never changes which keys paste them.
     readonly property int numberKey: clipboard.numberKeys === "alt" ? Qt.Key_Alt
                                    : clipboard.numberKeys === "ctrl" ? Qt.Key_Control : -1
+    function presentNumberHints() { numberHints.presented() }
+    function cancelNumberHints() { numberHints.cancelOpen() }
+
     NumberHints {
         id: numberHints
         objectName: "clipboardNumberHints"
@@ -187,8 +190,26 @@ Item {
         listening: page.visible && (page.Window.active || page.clipboard.keysRouted) && !page.menuOpen
         // 字母直达 (GitHub #175); not while a group is looked for or an entry's words are changed.
         jumpEnabled: page.clipboard.letterJump && !page.findingGroup && page.editingId === 0
+        // 打开即直达 (Settings::letterJumpClipboardOnOpen): it opens emptied (onShown);
+        // anything typed before the letters come is a search.
+        startOnOpen: page.clipboard.letterJumpOnOpen && page.clipboard.query.length === 0
+        openDelayMs: page.clipboard.letterJumpOnOpenDelayMs
+        composing: input.preeditText.length > 0
+        hasRows: list.count > 0
         trigger: page.clipboard.letterJumpKey
         letters: page.clipboard.letterJumpKeys
+    }
+    // A click while an opening waits for its letters (自动直达延迟): done by
+    // hand, as a key typed; the letters do not come after it. Over everything
+    // (the box takes a press, and a handler under it never sees one) and
+    // passive: the press goes on to what is under it.
+    Item {
+        anchors.fill: parent
+        z: 1000
+        PointHandler {
+            acceptedButtons: Qt.LeftButton | Qt.RightButton | Qt.MiddleButton
+            onActiveChanged: if (active) numberHints.cancelOpen()
+        }
     }
     ShownRows {
         id: shownRows
@@ -201,7 +222,8 @@ Item {
     // Shift+letter picks its row or lets it go, as Ctrl+click, and the
     // letters stay for the next one: rows put together with the keyboard
     // alone (GitHub #357), then pasted with Enter. Anything else puts the
-    // numbers back and is that key as ever (Esc only puts them back).
+    // numbers back and is that key as ever (Esc only puts them back, unless
+    // they came with the opening: then Esc closes, as it would have).
     function letterKey(event) {
         if (!numberHints.jumping || [Qt.Key_Shift, Qt.Key_Control, Qt.Key_Alt, Qt.Key_Meta].includes(event.key))
             return false
@@ -213,6 +235,7 @@ Item {
                 toggleRow(row)
             return true
         }
+        const escTaken = !numberHints.jumpedOnOpen
         numberHints.leave()
         if (offset >= 0) {
             if (row >= 0 && !event.isAutoRepeat) {
@@ -227,7 +250,7 @@ Item {
             }
             return true
         }
-        return event.key === Qt.Key_Escape
+        return event.key === Qt.Key_Escape && escTaken
     }
     // A chord that is one of Win顺's own shortcuts stays that (Clipboard.numberKeysLeft):
     // the row still shows it, struck through (ClipRow.hintTaken).
@@ -800,6 +823,7 @@ Item {
             page.previewOpen = false // the list alone as it is put in place ...
             page.selectFirst()
             page.focusSearch()
+            numberHints.opened() // each showing, also a pinned window called again: the search emptied above
         }
         function onPlaced() { // ... then the preview, if it was left open and is to come back
             // Placed only now (over the caret, maybe upside down, its rows):

@@ -35,6 +35,22 @@ Response post(const std::string& url, const std::string& body, const std::string
     const std::atomic_bool* canceled = nullptr, const std::map<std::string, std::string>& extraHeaders = {},
     const OnData& onData = {});
 
+// A 429 that says "busy, ask again" (too many requests at once, too often,
+// the service overloaded), not one that says the quota or the balance is
+// gone (OpenAI's insufficient_quota, Zhipu's 1113 and 1304–1314), which no
+// waiting mends.
+bool busyAnswer(const Response& response);
+
+// As post, but a busy answer (busyAnswer) is asked again every `retryMs`, up
+// to kBusyRetries times, while the budget leaves room for an answer after the
+// pause: a free plan takes one request at a time (Zhipu's GLM-4.7-Flash),
+// and the one just dropped for newer words still counts there until its
+// model is done. `onRetry` is called before each pause.
+inline constexpr int kBusyRetries = 8;
+Response postRetrying(const std::string& url, const std::string& body, const std::string& authorization, int budgetMs,
+    const std::atomic_bool* canceled = nullptr, const std::map<std::string, std::string>& extraHeaders = {},
+    const OnData& onData = {}, int retryMs = 1000, const std::function<void()>& onRetry = {});
+
 // A readable reason for a failed request.
 std::string networkError(const Response& response, bool chinese);
 

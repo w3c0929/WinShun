@@ -3709,6 +3709,74 @@ private slots:
         }
     }
 
+    // A file saved while Win顺 runs, as the volume's change journal tells of
+    // it: in place, or by writing another file and renaming it over this one
+    // (as Word and many editors save). Its text is in the content index within
+    // seconds (ContentIndexer::Timing::settle), not at the indexer's next look
+    // at every file (Timing::interval). Reads the volume of %TEMP%: opt in,
+    // elevated.
+    void contentFollowsSavesWithLiveJournal_data()
+    {
+        QTest::addColumn<bool>("byRename");
+        QTest::newRow("in place") << false;
+        QTest::newRow("by a rename") << true;
+    }
+
+    void contentFollowsSavesWithLiveJournal()
+    {
+        if (!qEnvironmentVariableIsSet("WINSHUN_TEST_REAL_VOLUMES"))
+            QSKIP("Opt in to reading the real MFT with WINSHUN_TEST_REAL_VOLUMES=1");
+        QFETCH(bool, byRename);
+        QTemporaryDir tree;
+        QTemporaryDir store;
+        QVERIFY(tree.isValid() && store.isValid());
+        const QString t = QDir::toNativeSeparators(tree.path());
+        const std::wstring root = t.left(2).toStdWString();
+        const auto access = std::make_shared<ntfs::DirectVolumeAccess>();
+        const auto volumes = listLocalVolumes(false, {}, std::vector<std::wstring> {root});
+        QVERIFY(!volumes.empty() && volumes.front().ntfs);
+        if (!access->queryJournal(root, volumes.front().serial))
+            QSKIP("Direct NTFS journal access requires an elevated test process");
+        auto options = walkedOptions(std::nullopt, branchRules(t)); // the test's folder only: no links of the disk to walk
+        options.selectedDrives = std::vector<std::wstring> {root};
+        options.volumeAccess = access;
+        options.content.enabled = true;
+        options.content.extensions = {u"wsfresh"_s}; // these files only: no first build of the whole disk
+        options.content.documents = false;
+        IndexService service(store.path(), options);
+        service.start();
+        QTRY_VERIFY_WITH_TIMEOUT(allReady(service), 180'000);
+        const QString path = t + u"\\note.wsfresh"_s;
+        const auto found = [&](const QString& word) {
+            const auto index = service.index();
+            EntryId id = kNoEntry;
+            {
+                const auto lock = index->readLock();
+                id = index->findPath(path.toStdWString());
+            }
+            const std::vector<EntryId> matches = matchesOf(*service.contentIndex(), word);
+            return id != kNoEntry && std::ranges::find(matches, id) != matches.end();
+        };
+        const auto write = [](const QString& file, const QByteArray& bytes) {
+            QFile f(file);
+            return f.open(QIODevice::WriteOnly) && f.write(bytes) == bytes.size();
+        };
+        QElapsedTimer timer;
+        timer.start();
+        if (byRename) {
+            const QString saved = path + u".tmp"_s;
+            QVERIFY(write(saved, "预算 by a rename"));
+            QVERIFY(::MoveFileExW(reinterpret_cast<LPCWSTR>(saved.utf16()), reinterpret_cast<LPCWSTR>(path.utf16()),
+                MOVEFILE_REPLACE_EXISTING));
+        } else {
+            QVERIFY(write(path, "预算 in place"));
+        }
+        QTRY_VERIFY_WITH_TIMEOUT(found(u"预算"_s), 30'000);
+        qInfo("saved %s: its text in the content index after %lld ms", byRename ? "by a rename" : "in place",
+            static_cast<long long>(timer.elapsed()));
+        service.shutdown();
+    }
+
     void explicitDirectoryLinksWithLiveMft()
     {
         if (!qEnvironmentVariableIsSet("WINSHUN_TEST_REAL_VOLUMES"))
@@ -5767,6 +5835,200 @@ private slots:
         QVERIFY(::GetProcessMemoryInfo(::GetCurrentProcess(), reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&after), sizeof after));
         QVERIFY(after.PrivateUsage < before.PrivateUsage + (64u << 20));
         QCOMPARE(index.slotCount(), std::size_t(0));
+
+        FileIndex streamed;
+        const EntryId root = streamed.addRoot("C:");
+        std::vector<std::wstring> links;
+        QVERIFY(::GetProcessMemoryInfo(::GetCurrentProcess(), reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&before), sizeof before));
+        QVERIFY(readMftInto(source, streamed, Crawler({}), root, L"C:", {}, links));
+        QVERIFY(::GetProcessMemoryInfo(::GetCurrentProcess(), reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&after), sizeof after));
+        QVERIFY(after.PrivateUsage < before.PrivateUsage + (16u << 20));
+        QCOMPARE(streamed.liveCount(), std::size_t(1));
+    }
+
+    // A volume new to the index is built as its MFT is read (readMftInto):
+    // the same entries as a sync of the whole MFT's listings, though record
+    // numbers are given out again (a folder can come after what it holds),
+    // and nothing kept of what an excluded folder holds.
+    void mftReadIntoIndexMatchesTreeSync()
+    {
+        struct Rec {
+            std::uint32_t number;
+            std::vector<std::pair<std::uint32_t, std::u16string>> names; // parent record, name
+            bool folder = false;
+            std::uint32_t attributes = 0;
+            std::uint32_t base = 0; // an extension record of that one
+            bool link = false;
+            bool attributeList = false;
+            std::optional<std::uint64_t> size;
+        };
+        // Parsed records, four to a block, in record order; a read that fails at `failAt`.
+        class Mft final : public ntfs::RecordSource {
+        public:
+            explicit Mft(const std::vector<Rec>& records, std::uint64_t failAt = ~std::uint64_t {0})
+                : m_records(records)
+                , m_failAt(failAt)
+            {
+                for (const Rec& r : m_records)
+                    m_count = std::max<std::uint64_t>(m_count, r.number + 1);
+            }
+            bool valid() const noexcept override { return m_problem.empty(); }
+            const std::wstring& error() const noexcept override { return m_problem; }
+            std::uint64_t recordCount() const noexcept override { return m_count; }
+            std::uint64_t bytes() const noexcept override { return m_count * 1024; }
+            std::uint64_t bytesDone() const noexcept override { return std::min(m_first + m_block, m_count) * 1024; }
+            bool next() override
+            {
+                m_first = m_started ? m_first + m_block : 0;
+                m_started = true;
+                if (m_first >= m_failAt) {
+                    m_problem = L"read failed";
+                    return false;
+                }
+                return m_first < m_count;
+            }
+            std::uint32_t firstRecord() const noexcept override { return static_cast<std::uint32_t>(m_first); }
+            std::size_t blockRecords() const noexcept override { return static_cast<std::size_t>(std::min(m_block, m_count - m_first)); }
+            bool parse(std::size_t i, ntfs::FileRecord& out) override
+            {
+                out = {};
+                const auto it = std::ranges::find(m_records, m_first + i, &Rec::number);
+                if (it == m_records.end())
+                    return true; // not in use
+                out.inUse = true;
+                out.directory = it->folder;
+                out.baseRecord = it->base;
+                out.attributes = it->attributes | (it->link ? FILE_ATTRIBUTE_REPARSE_POINT : 0);
+                out.nameSurrogate = it->link;
+                out.hasAttributeList = it->attributeList;
+                out.modified = 133'000'000'000'000'000 + std::int64_t {it->number} * 10'000'000;
+                out.created = out.modified - 1'000'000'000;
+                out.sizeKnown = it->size.has_value();
+                out.size = it->size.value_or(0);
+                for (const auto& [parent, name] : it->names)
+                    out.names.push_back({parent | (std::uint64_t {1} << 48), name}); // sequence number 1
+                return true;
+            }
+
+        private:
+            std::uint64_t m_block = 4; // records
+            std::vector<Rec> m_records;
+            std::uint64_t m_failAt;
+            std::uint64_t m_count = 0;
+            std::uint64_t m_first = 0;
+            bool m_started = false;
+            std::wstring m_problem;
+        };
+        const std::vector<Rec> records {
+            {11, {{5, u"$Extend"}}, true},
+            {17, {{102, u"early.dll"}}}, // before the folder it is in, and that one's
+            {18, {{50, u"x.txt"}}}, // in an excluded folder read later
+            {19, {{50, u"sub"}}, true},
+            {20, {{40, u"late"}}, true},
+            {21, {{19, u"deep.txt"}}},
+            {25, {{20, u"deeper"}}, true},
+            {26, {{25, u"f.txt"}}, false, 0, 0, false, false, 26},
+            {30, {{11, u"$J"}}}, // NTFS's own
+            {40, {{5, u"Users"}}, true},
+            {41, {{5, u"hello.txt"}}, false, 0, 0, false, false, 41},
+            {50, {{40, u"skipme"}}, true},
+            {55, {{50, u"after.txt"}}},
+            {56, {{50, u"afterdir"}}, true},
+            {57, {{56, u"y.txt"}}},
+            {60, {{40, u"AppData"}}, true},
+            {61, {{60, u"cache.bin"}}},
+            {62, {{60, u"Local"}}, true},
+            {63, {{62, u"z.txt"}}},
+            {64, {{40, u"Secret"}}, true, FILE_ATTRIBUTE_HIDDEN},
+            {65, {{64, u"s.txt"}}},
+            {70, {{40, u"a.txt"}, {60, u"b.txt"}}, false, 0, 0, false, false, 70}, // two hard links
+            {71, {{40, u"many0"}}, false, 0, 0, false, true}, // its $DATA and a name in an extension record
+            {72, {{64, u"many1"}}, false, 0, 71, false, false, 1234},
+            {80, {{40, u"junction"}}, true, 0, 0, true},
+            {90, {{85, u"lost.txt"}}}, // its folder is not in use
+            {100, {{40, u"data"}}, true}, // excluded, but holds the way to a kept folder
+            {101, {{100, u"settings.ini"}}},
+            {102, {{100, u"plugins"}}, true},
+            {103, {{102, u"p.dll"}}},
+            {104, {{100, u"other"}}, true},
+            {105, {{104, u"o.txt"}}},
+        };
+        const Crawler crawler(CrawlRules {.excludedPaths = {L"C:\\Users\\data"}, .excludedNames = {L"skipme"},
+            .lowPriorityNames = {L"AppData"}, .keptPaths = {L"C:\\Users\\data\\plugins"}});
+        using Entry = std::tuple<std::uint8_t, FileSize, FileTime, FileTime>;
+        const auto entries = [](const FileIndex& index) {
+            std::map<std::u16string, Entry> out;
+            for (std::size_t i = 0; i < index.slotCount(); ++i) {
+                const auto id = static_cast<EntryId>(i);
+                if (!index.entry(id).isDeleted())
+                    out.emplace(index.path16(id), Entry {index.entry(id).flags, index.size(id), index.modified(id), index.created(id)});
+            }
+            return out;
+        };
+
+        FileIndex tree;
+        const EntryId treeRoot = tree.addRoot("C:");
+        tree.setFolderRecord(treeRoot, ntfs::kRootRecord, treeRoot);
+        tree.setInterning(true);
+        {
+            Mft source(records);
+            MftTree mft;
+            QVERIFY(mft.read(source, tree, {}));
+            QVERIFY(crawler.sync(tree, {{treeRoot, L"C:", 0, treeRoot, ntfs::kRootRecord}}, 1, false, {},
+                [&](const Crawler::Root& dir, DirListing& out) { return mft.list(tree, crawler, dir, out); }));
+        }
+
+        FileIndex streamed;
+        const EntryId root = streamed.addRoot("C:");
+        streamed.setInterning(true);
+        Mft source(records);
+        std::vector<std::wstring> links;
+        MftIntoStats stats;
+        std::wstring error;
+        QVERIFY(readMftInto(source, streamed, crawler, root, L"C:", {}, links, &error, {}, &stats));
+
+        const auto got = entries(streamed);
+        QCOMPARE(got, entries(tree));
+        const auto has = [&](std::u16string_view path) { return got.contains(std::u16string(path)); };
+        QVERIFY(has(u"C:\\Users\\late\\deeper\\f.txt"));
+        QCOMPARE(std::get<1>(got.at(u"C:\\Users\\late\\deeper\\f.txt")), packSize(26));
+        QVERIFY(has(u"C:\\hello.txt"));
+        QVERIFY(has(u"C:\\Users\\a.txt") && has(u"C:\\Users\\AppData\\b.txt"));
+        QCOMPARE(std::get<1>(got.at(u"C:\\Users\\many0")), packSize(1234));
+        QCOMPARE(std::get<1>(got.at(u"C:\\Users\\Secret\\many1")), packSize(1234));
+        QVERIFY(std::get<0>(got.at(u"C:\\Users\\AppData\\Local\\z.txt")) & EntryFlag::LowPriority);
+        QVERIFY(std::get<0>(got.at(u"C:\\Users\\Secret\\s.txt")) & EntryFlag::Hidden);
+        QVERIFY(has(u"C:\\Users\\data\\plugins\\early.dll") && has(u"C:\\Users\\data\\plugins\\p.dll"));
+        QVERIFY(!has(u"C:\\Users\\data\\settings.ini") && !has(u"C:\\Users\\data\\other"));
+        for (const auto& [path, entry] : got) {
+            QVERIFY2(!path.starts_with(u"C:\\Users\\skipme") && !path.starts_with(u"C:\\$Extend")
+                    && !path.ends_with(u"lost.txt"),
+                qPrintable(QString::fromStdU16String(path)));
+        }
+        QCOMPARE(links, std::vector<std::wstring> {L"C:\\Users\\junction"});
+        QCOMPARE(stats.added, streamed.liveCount() - 1);
+        QCOMPARE(stats.orphans, std::size_t(1));
+        QVERIFY(stats.mostWaiting >= 5); // early.dll, x.txt, sub, late, deep.txt...
+        const EntryId deeper = streamed.folderByRecord(root, 25);
+        QVERIFY(deeper != kNoEntry);
+        QCOMPARE(streamed.path16(deeper), std::u16string(u"C:\\Users\\late\\deeper"));
+        QCOMPARE(streamed.folderByRecord(root, 50), kNoEntry); // excluded
+
+        // A read that fails halfway, or is stopped: false, and why. What
+        // was read stays (a walk brings it in line); links come only whole.
+        FileIndex partial;
+        const EntryId partialRoot = partial.addRoot("C:");
+        Mft failing(records, 64);
+        links.clear();
+        QVERIFY(!readMftInto(failing, partial, crawler, partialRoot, L"C:", {}, links, &error));
+        QCOMPARE(error, std::wstring(L"read failed"));
+        QVERIFY(links.empty());
+        QVERIFY(partial.liveCount() > 5);
+        std::stop_source stopping;
+        stopping.request_stop();
+        Mft stopped(records);
+        QVERIFY(!readMftInto(stopped, partial, crawler, partialRoot, L"C:", stopping.get_token(), links, &error));
+        QCOMPARE(error, std::wstring(L"stopped"));
     }
 
     void indexSizesSurviveTreeChanges()
@@ -7399,17 +7661,31 @@ private slots:
             rec(1007, 100, USN_REASON_FILE_CREATE | USN_REASON_CLOSE, 0x40000 | FILE_ATTRIBUTE_ARCHIVE, u"signed.dll"),
         };
         std::vector<EntryId> written;
-        UsnApplier applier(index, crawler, rootName, [&](std::span<const EntryId> ids) {
+        std::vector<EntryId> closed;
+        UsnApplier applier(index, crawler, rootName, [&](std::span<const EntryId> ids, std::span<const EntryId> done) {
             written.insert(written.end(), ids.begin(), ids.end());
+            closed.insert(closed.end(), done.begin(), done.end());
         });
+        const auto namesOf = [&](const std::vector<EntryId>& ids) {
+            std::vector<std::string> names;
+            for (const EntryId id : ids)
+                names.emplace_back(index.name(id));
+            return names;
+        };
         applier.apply(batch, {});
         QVERIFY(!written.empty());
         QVERIFY(std::all_of(written.begin(), written.end(), [&](EntryId id) { return index.name(id) == "new.txt"; }));
+        // Closed after a write or getting the name: made (empty too), moved
+        // here; not the folders, nor what the index leaves out.
+        QCOMPARE(namesOf(closed), (std::vector<std::string> {"new.txt", "inner.txt", "b.txt", "signed.dll"}));
         written.clear();
+        closed.clear();
         applier.apply(std::vector {rec(1007, 100, USN_REASON_DATA_OVERWRITE | USN_REASON_CLOSE, 0, u"signed.dll"),
-                          rec(1008, 100, USN_REASON_DATA_EXTEND, 0, u"unknown.txt")}, {});
+                          rec(1008, 100, USN_REASON_DATA_EXTEND, 0, u"unknown.txt"),
+                          rec(1007, 100, USN_REASON_CLOSE, 0, u"signed.dll")}, {}); // opened, nothing changed
         QCOMPARE(written.size(), std::size_t {1}); // not the file the index does not have
         QCOMPARE(index.name(written[0]), std::string_view("signed.dll"));
+        QCOMPARE(namesOf(closed), std::vector<std::string> {"signed.dll"});
         const EntryId sub = index.folderByRecord(root, 300);
         QVERIFY(sub != kNoEntry);
         QCOMPARE(index.path(sub), QString::fromStdWString(rootPath + L"\\dst\\Sub2"));
@@ -14781,9 +15057,10 @@ private slots:
         QCOMPARE(knownOf(*content, u"报告"_s), (std::vector<EntryId> {a, b, c}));
         QCOMPARE(matchesOf(*content, u"english"_s), std::vector<EntryId> {b});
 
-        // Written to (the journal says so): read again.
+        // Written to and closed (the journal says so): read again.
         QVERIFY(write(u"a.txt"_s, u"新的内容"_s));
-        content->markChanged(std::vector<EntryId> {a});
+        const EntryId wrote[] {a};
+        content->markChanged(wrote, wrote);
         QVERIFY(waitFor([&] { return matchesOf(*content, u"内容"_s) == std::vector<EntryId> {a}; }));
         QVERIFY(matchesOf(*content, u"合同"_s).empty());
 
@@ -14817,6 +15094,170 @@ private slots:
         options.enabled = false;
         indexer.setOptions(options);
         QCOMPARE(content->stats().documents, std::size_t {0});
+    }
+
+    // A file made and closed (the journal tells of it: ContentIndex::markChanged)
+    // is read once no other has come for Timing::settle, not when the indexer
+    // next looks at every file (Timing::interval); one of a type not read
+    // wakes nothing. Passes woken one after another start Timing::gather apart.
+    void contentIndexerReadsNewFiles()
+    {
+        QTemporaryDir tmp;
+        QVERIFY(tmp.isValid());
+        const std::string rootName = wtf8::fromUtf16(wtf8::view(QDir::toNativeSeparators(tmp.path())));
+        auto index = std::make_shared<FileIndex>();
+        EntryId root = kNoEntry;
+        {
+            auto lock = index->writeLock();
+            root = index->addRoot(rootName);
+        }
+        const auto make = [&](const QString& name, const QString& text) {
+            QFile f(tmp.filePath(name));
+            if (!f.open(QIODevice::WriteOnly) || f.write(text.toUtf8()) < 0)
+                return kNoEntry;
+            auto lock = index->writeLock();
+            return index->add(root, name.toStdString(), 0);
+        };
+        const EntryId first = make(u"first.txt"_s, u"旧的笔记"_s);
+        auto content = std::make_shared<ContentIndex>(tmp.filePath(u"content"_s));
+        ContentIndexer::Source source;
+        source.index = [&] { return index; };
+        source.volumes = [&] { return std::vector<ContentIndexer::Volume> {{rootName, false}}; };
+        source.ready = [] { return true; };
+        ContentIndexer::Options options;
+        options.extensions = {u"txt"_s};
+        using namespace std::chrono_literals;
+        ContentIndexer::Timing timing {0ms, 3s, 1h, 0ms};
+        timing.settle = 50ms;
+        ContentIndexer indexer(content, source, options, timing);
+        const auto waitFor = [](const auto& done) {
+            for (int i = 0; i < 1000 && !done(); ++i)
+                std::this_thread::sleep_for(10ms);
+            return done();
+        };
+        QVERIFY(waitFor([&] { return content->knows(first) && !indexer.reading(); }));
+        const auto closedNow = [&](EntryId id) {
+            const EntryId ids[] {id};
+            content->markChanged(ids, ids);
+        };
+
+        // Not told of: what shows that a pass ran (it reads what changed).
+        const EntryId untold = make(u"untold.txt"_s, u"没人提起"_s);
+        closedNow(make(u"data.bin"_s, u"不读的类型"_s));
+        std::this_thread::sleep_for(400ms);
+        QVERIFY(!content->knows(untold)); // no pass
+
+        const EntryId note = make(u"note.txt"_s, u"新建的会议纪要"_s);
+        closedNow(note);
+        QVERIFY(waitFor([&] { return matchesOf(*content, u"纪要"_s) == std::vector<EntryId> {note}; }));
+        QVERIFY(content->knows(untold));
+
+        const EntryId next = make(u"next.txt"_s, u"第二份纪要"_s);
+        closedNow(next);
+        std::this_thread::sleep_for(1s);
+        QVERIFY(!content->knows(next)); // gather after the pass before
+        QVERIFY(waitFor([&] { return content->knows(next); }));
+    }
+
+    // The automatic content search (全部: Request::contentIndexedOnly) answers
+    // from the content index, but reads the plain-text files written lately
+    // that the indexer has not come to (someone searches right after saving
+    // one; the indexer waits while the search box is open): the newest few. A
+    // copy counts by when it was made. Documents never: an automatic search
+    // starts no WinShunExtract.exe (#153). Nor files out of sight (hidden; in
+    // AppData, system and program folders, where apps rewrite settings and
+    // logs all the time), over 1 MB, or still open (no size known yet). The
+    // rest are counted as left for later.
+    void contentAutoSearchReadsFreshText()
+    {
+        QTemporaryDir tmp;
+        QTemporaryDir store;
+        QVERIFY(tmp.isValid() && store.isValid());
+        const QString top = QDir::toNativeSeparators(tmp.path());
+        const QByteArray docx = makeZip({{"[Content_Types].xml", "<Types/>"},
+            {"word/document.xml",
+                "<w:document xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><w:body><w:p><w:r>"
+                "<w:t>needle</w:t></w:r></w:p></w:body></w:document>"}});
+        IndexService::Options options;
+        options.content.enabled = false; // no indexer: nothing is handed over, each search reads anew
+        IndexService service(store.path() + u"/index"_s, options);
+        const auto index = service.index();
+        EntryId folder = kNoEntry;
+        {
+            const auto lock = index->writeLock();
+            folder = index->addRoot(top.left(2).toStdString());
+            for (const QString& name : top.mid(3).split(u'\\', Qt::SkipEmptyParts))
+                folder = index->add(folder, name.toStdString(), EntryFlag::Directory);
+        }
+        const auto now = static_cast<FileTime>(QDateTime::currentSecsSinceEpoch());
+        const FileTime daysAgo = now - 2 * 24 * 3600;
+        // sizeAs: what the index says (the journal's stat on close); 0 for the file's own.
+        const auto make = [&](const QString& name, const QByteArray& bytes, FileTime modified, FileTime created,
+                              std::uint8_t flags = 0, FileSize sizeAs = 0) {
+            QFile f(tmp.filePath(name));
+            if (!f.open(QIODevice::WriteOnly) || f.write(bytes) != bytes.size())
+                return false;
+            const auto lock = index->writeLock();
+            const EntryId id = index->add(folder, name.toStdString(), flags);
+            index->setModified(id, modified);
+            index->setCreated(id, created);
+            index->setSize(id, sizeAs ? sizeAs : packSize(static_cast<std::uint64_t>(bytes.size())));
+            return true;
+        };
+        QVERIFY(make(u"fresh.txt"_s, "needle\n", now, now));
+        QVERIFY(make(u"copied.txt"_s, "needle\n", daysAgo, now - 60));
+        QVERIFY(make(u"old.txt"_s, "needle\n", daysAgo, daysAgo));
+        QVERIFY(make(u"fresh.docx"_s, docx, now, now));
+        QVERIFY(make(u"hidden.txt"_s, "needle\n", now, now, EntryFlag::Hidden));
+        QVERIFY(make(u"settings.txt"_s, "needle\n", now, now, EntryFlag::LowPriority));
+        QVERIFY(make(u"big.txt"_s, "needle\n", now, now, 0, packSize(1536 * 1024)));
+        QVERIFY(make(u"open.txt"_s, "needle\n", now, now, 0, kUnknownSize));
+
+        SearchEngine engine(&service);
+        quint64 asked = 0;
+        QStringList found;
+        ContentLeftOut leftOut;
+        bool done = false;
+        QObject::connect(&engine, &SearchEngine::contentResults, this, [&](quint64 id, const SearchResults& rows) {
+            if (id == asked)
+                for (const SearchResult& r : rows)
+                    found.append(r.name);
+        });
+        QObject::connect(&engine, &SearchEngine::contentLeftOut, this, [&](quint64 id, const ContentLeftOut& value) {
+            if (id == asked)
+                leftOut = value;
+        });
+        QObject::connect(&engine, &SearchEngine::contentProgress, this, [&](quint64 id, int, int, bool finished) {
+            if (id == asked && finished)
+                done = true;
+        });
+        const auto search = [&] {
+            SearchEngine::Request request;
+            request.scope = Scope::Content;
+            request.text = u"needle"_s;
+            request.contentExtensions = {u"txt"_s};
+            request.contentIndexedOnly = true;
+            request.contentThreads = 1;
+            found.clear();
+            leftOut = {};
+            done = false;
+            asked = engine.submit(request);
+            [&] { QTRY_VERIFY_WITH_TIMEOUT(done, 15'000); }();
+            found.sort();
+            return found;
+        };
+        QCOMPARE(search(), (QStringList {u"copied.txt"_s, u"fresh.txt"_s}));
+        QCOMPARE(leftOut.deferred, 5); // old.txt, fresh.docx, hidden.txt, big.txt, open.txt
+        QCOMPARE(leftOut.lowPriority, 1); // settings.txt
+
+        // More than kFreshFiles: the newest are read.
+        for (int i = 0; i < 16; ++i)
+            QVERIFY(make(u"more%1.txt"_s.arg(i, 2, 10, QChar(u'0')), "needle\n", now - 1 - i, now - 1 - i));
+        const QStringList many = search();
+        QCOMPARE(many.size(), qsizetype(16));
+        QVERIFY(many.contains(u"fresh.txt"_s) && many.contains(u"more14.txt"_s));
+        QVERIFY(!many.contains(u"more15.txt"_s) && !many.contains(u"copied.txt"_s));
+        QCOMPARE(leftOut.deferred, 7);
     }
 
     // GitHub #36: after a lost journal every document is to be checked; with

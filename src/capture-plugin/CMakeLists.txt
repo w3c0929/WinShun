@@ -59,7 +59,7 @@ qt_add_library(WinShunCaptureApp SHARED
     PluginMain.cpp
     CaptureApp.cpp CaptureApp.h
     PinImage.cpp PinImage.h
-    CapturePreview.cpp CapturePreview.h LongCapturePreview.cpp CaptureSavePreview.cpp PinKeyLook.h
+    CapturePreview.cpp CapturePreview.h LongCapturePreview.cpp CaptureSavePreview.cpp OverlayPixelsPreview.cpp PinKeyLook.h
     RawClicks.cpp RawClicks.h
     Protocol.cpp Protocol.h
     PluginShell.cpp PluginShell.h
@@ -68,6 +68,7 @@ qt_add_library(WinShunCaptureApp SHARED
     ${app_dir}/PhosphorAliases.h ${app_dir}/PhosphorIcons.generated.h
     ${app_dir}/TrayMenu.cpp ${app_dir}/TrayMenu.h
     ${app_dir}/PictureFile.cpp ${app_dir}/PictureFile.h
+    ${app_dir}/platform/ClipboardTextMime.cpp ${app_dir}/platform/ClipboardTextMime.h
     ${app_dir}/ClipImage.cpp ${app_dir}/ClipImage.h
     ${app_dir}/platform/DragOut.cpp ${app_dir}/platform/DragOut.h
     ${app_dir}/platform/Foreground.cpp ${app_dir}/platform/Foreground.h

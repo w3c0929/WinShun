@@ -258,6 +258,7 @@ class SettingsEditor : public QObject {
     Q_PROPERTY(bool searchLogo READ searchLogo WRITE setSearchLogo NOTIFY changed FINAL)
     Q_PROPERTY(bool favoritesOnStart READ favoritesOnStart WRITE setFavoritesOnStart NOTIFY changed FINAL)
     Q_PROPERTY(bool favoriteTiles READ favoriteTiles WRITE setFavoriteTiles NOTIFY changed FINAL)
+    Q_PROPERTY(int favoriteTileLines READ favoriteTileLines WRITE setFavoriteTileLines NOTIFY changed FINAL) // 1..10
     Q_PROPERTY(bool clearOnOpen READ clearOnOpen WRITE setClearOnOpen NOTIFY changed FINAL)
     Q_PROPERTY(bool reopenWhereLeft READ reopenWhereLeft WRITE setReopenWhereLeft NOTIFY changed FINAL)
     Q_PROPERTY(bool pinnedOnTop READ pinnedOnTop WRITE setPinnedOnTop NOTIFY changed FINAL)
@@ -267,6 +268,10 @@ class SettingsEditor : public QObject {
     Q_PROPERTY(QString numberKeys READ numberKeys WRITE setNumberKeys NOTIFY changed FINAL) // ctrl | alt | off
     Q_PROPERTY(QString numberHints READ numberHints WRITE setNumberHints NOTIFY changed FINAL) // held | always | off
     Q_PROPERTY(bool letterJump READ letterJump WRITE setLetterJump NOTIFY changed FINAL)
+    Q_PROPERTY(bool letterJumpLauncherOnOpen READ letterJumpLauncherOnOpen WRITE setLetterJumpLauncherOnOpen NOTIFY changed FINAL)
+    Q_PROPERTY(bool letterJumpDialogBarOnOpen READ letterJumpDialogBarOnOpen WRITE setLetterJumpDialogBarOnOpen NOTIFY changed FINAL)
+    Q_PROPERTY(bool letterJumpClipboardOnOpen READ letterJumpClipboardOnOpen WRITE setLetterJumpClipboardOnOpen NOTIFY changed FINAL)
+    Q_PROPERTY(int letterJumpOnOpenDelayMs READ letterJumpOnOpenDelayMs WRITE setLetterJumpOnOpenDelayMs NOTIFY changed FINAL)
     Q_PROPERTY(QString letterJumpKey READ letterJumpKey WRITE setLetterJumpKey NOTIFY changed FINAL) // auto | ctrl | alt | shift
     Q_PROPERTY(QString letterJumpKeys READ letterJumpKeys WRITE setLetterJumpKeys NOTIFY changed FINAL)
     Q_PROPERTY(QString defaultLetterJumpKeys READ defaultLetterJumpKeys CONSTANT FINAL)
@@ -978,6 +983,8 @@ public:
     void setFavoritesOnStart(bool on);
     bool favoriteTiles() const { return m_settings.favoriteTiles; }
     void setFavoriteTiles(bool on);
+    int favoriteTileLines() const { return m_settings.favoriteTileLines; }
+    void setFavoriteTileLines(int lines);
     bool clearOnOpen() const { return m_settings.clearOnOpen; }
     void setClearOnOpen(bool on);
     bool reopenWhereLeft() const { return m_settings.reopenWhereLeft; }
@@ -996,6 +1003,14 @@ public:
     void setNumberHints(const QString& hints);
     bool letterJump() const { return m_settings.letterJump; }
     void setLetterJump(bool on);
+    bool letterJumpLauncherOnOpen() const { return m_settings.letterJumpLauncherOnOpen; }
+    void setLetterJumpLauncherOnOpen(bool on);
+    bool letterJumpDialogBarOnOpen() const { return m_settings.letterJumpDialogBarOnOpen; }
+    void setLetterJumpDialogBarOnOpen(bool on);
+    bool letterJumpClipboardOnOpen() const { return m_settings.letterJumpClipboardOnOpen; }
+    void setLetterJumpClipboardOnOpen(bool on);
+    int letterJumpOnOpenDelayMs() const { return m_settings.letterJumpOnOpenDelayMs; }
+    void setLetterJumpOnOpenDelayMs(int delayMs);
     QString letterJumpKey() const { return m_settings.letterJumpKey; }
     void setLetterJumpKey(const QString& key);
     QString letterJumpKeys() const { return m_settings.letterJumpKeys; }

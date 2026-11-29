@@ -9,6 +9,21 @@ import QtQuick
 // any other key puts the numbers back. Which key (`trigger`) and which
 // letters (`letters`, digits allowed) are the user's (GitHub #357); a key
 // counts by its place on the keyboard (the virtual key), so Shift+1 is 1.
+//
+// 打开即直达 (GitHub #494, #508; `startOnOpen`, off unless set per panel):
+// the panel calls opened() as it comes up, and the letters are there as if
+// the key had been tapped, once it takes keys (`listening`) with rows to put
+// them on (`hasRows`). A key pressed before that means words: the panel opens
+// as ever. Esc then closes the panel (`jumpedOnOpen`), the letters being how
+// it opened, where after a tap it only puts the numbers back.
+// 自动直达延迟 (PR #511, `openDelayMs`, shared by the three panels): above 0,
+// the wait starts once the native window is revealed (the panel's root calls
+// presented(): App's showLauncher/revealLauncher and uncloakClipboard,
+// DialogBarVisibility::reveal, the clipboard display process's own show), once
+// per opening. Meanwhile any key but a modifier, an input method composing, a
+// click (the panels' PointHandler), a tap of the key, the keys going elsewhere
+// or closing cancel this opening's letters (cancelOpen); a pause does not
+// rearm them. 0 enters as before, with no presentation needed.
 Item {
     id: hints
 
@@ -34,6 +49,15 @@ Item {
     readonly property string jumpKeyName: jumpKey === Qt.Key_Alt ? "Alt"
                                         : jumpKey === Qt.Key_Shift ? "Shift" : "Ctrl"
     property bool jumping: false
+    property bool startOnOpen: false
+    property int openDelayMs: 0 // 自动直达延迟: how long a revealed panel waits for words first
+    property bool composing: false // the input method has words not yet in the box
+    property bool openPresented: false // this opening's window was revealed (presented())
+    property bool openDelayElapsed: true // this opening's wait is over (at once for 0)
+    property bool hasRows: true
+    property bool openPending: false // opened, the letters still to come
+    property bool openWaited: false // keys were available during this opening's wait
+    property bool jumpedOnOpen: false // jumping since the panel opened, not since a tap
     // Shift+letter in the search box (GitHub #357): the letters are on the
     // buttons of the row it picked (the current one), not on the rows.
     property bool picking: false
@@ -52,6 +76,53 @@ Item {
         delay.stop()
         held = false
         ready = false
+    }
+    // The panel came up (its shown): the letters, if it is to open with them.
+    function opened() {
+        cancelOpen()
+        reset()
+        leave()
+        openWaited = false
+        openPresented = false
+        openDelayElapsed = openDelayMs <= 0 // zero preserves the existing immediate-entry behavior
+        openPending = startOnOpen && !composing
+        startOpened()
+    }
+    // The native window has been revealed, not merely shown while still cloaked.
+    function presented() {
+        if (!openPending || openPresented)
+            return
+        openPresented = true
+        if (openDelayMs > 0) {
+            openDelay.interval = openDelayMs
+            openDelay.start()
+        } else {
+            openDelayElapsed = true
+            startOpened()
+        }
+    }
+    function cancelOpen() {
+        openDelay.stop()
+        openPending = false
+    }
+    function closed() {
+        cancelOpen()
+        reset()
+        leave()
+    }
+    function startOpened() {
+        if (!openPending || !listening)
+            return
+        openWaited = true
+        if (!jumpEnabled || composing) { // a list without letters, or words already being composed
+            cancelOpen()
+            return
+        }
+        if (!hasRows || !openDelayElapsed || tapArmed)
+            return
+        cancelOpen()
+        jumping = true
+        jumpedOnOpen = true
     }
     // The letter of the row that many rows after the first in view; "" for none.
     function letterOf(offset: int): string {
@@ -75,6 +146,8 @@ Item {
         return c.length > 0 ? letters.indexOf(c) : -1
     }
     function press(event) {
+        if (openPending && ![Qt.Key_Shift, Qt.Key_Control, Qt.Key_Alt, Qt.Key_Meta].includes(event.key))
+            cancelOpen() // typing chooses search for this opening; a later pause does not rearm it
         if (!event.isAutoRepeat) {
             const tapModifier = jumpKey === Qt.Key_Control ? Qt.ControlModifier
                               : jumpKey === Qt.Key_Shift ? Qt.ShiftModifier : Qt.AltModifier
@@ -102,32 +175,54 @@ Item {
             return
         if (event.key === jumpKey) {
             if (tapArmed && jumpEnabled && listening && Date.now() - tapAt <= tapMs) {
-                if (picking)
+                cancelOpen() // an explicit tap takes precedence over the opening timer
+                if (!jumpEnabled || picking) {
                     leave()
-                else
+                } else {
                     jumping = !jumping
+                    jumpedOnOpen = false // tapped into (or out of): Esc only puts the numbers back
+                }
             }
             tapArmed = false
         }
         if (event.key === hintKey)
             reset()
+        startOpened()
     }
     function leave() {
         jumping = false
         picking = false
         tapArmed = false
+        jumpedOnOpen = false
     }
     function pick() {
         jumping = false
         picking = true
     }
 
-    onListeningChanged: { reset(); leave() }
+    onListeningChanged: {
+        reset()
+        leave()
+        if (!listening && openWaited && (openPresented || openDelayMs <= 0))
+            cancelOpen() // a presented panel lost the keys; pre-presentation routing may still change
+        startOpened()
+    }
+    onStartOnOpenChanged: if (!startOnOpen) cancelOpen()
+    onComposingChanged: if (composing) cancelOpen()
+    onHasRowsChanged: startOpened()
     onModeChanged: reset()
     onKeyChanged: { reset(); leave() }
     onTriggerChanged: { reset(); leave() }
     onLettersChanged: leave()
-    onJumpEnabledChanged: { reset(); leave() }
+    onJumpEnabledChanged: { reset(); leave(); startOpened() }
+
+    Timer {
+        id: openDelay
+        onTriggered: {
+            hints.openDelayElapsed = true
+            hints.startOpened()
+        }
+    }
 
     Timer {
         id: delay

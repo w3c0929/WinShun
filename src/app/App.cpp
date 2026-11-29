@@ -956,6 +956,9 @@ bool App::startRuntime(const StartOptions& options, bool firstRun, bool clipboar
     connect(m_launcher.get(), &Launcher::keysRequested, this, [this](const QString& command, const QString& name) {
         pressFavoriteKeys(command, name, m_launcherTarget); // asked for before the launcher goes: it has the front to give
     });
+    connect(m_launcher.get(), &Launcher::unseenNotice, this, [this](const QString& title, const QString& text) {
+        m_messages->showNotification(title, text);
+    });
     connect(m_launcher.get(), &Launcher::namesShown, this, [this] {
         if ((m_typedRows == TypedRows::FirstFrame || m_typedRows == TypedRows::Awaited) && !m_launcher->typingAwaited())
             typedRowsShown(); // the rows of the key typed in a folder: seen with the frame that has them
@@ -1214,6 +1217,13 @@ bool App::startRuntime(const StartOptions& options, bool firstRun, bool clipboar
     connect(m_index.get(), &IndexService::activityChanged, m_health.get(), &HealthMonitor::poke);
     m_backup = std::make_unique<Backup>();
     connect(m_backup.get(), &Backup::restartRequested, this, [this] { restart({u"--settings"_s}); });
+    // A plugin's backup (the cloud's) waits for the user's choice under 恢复设置.
+    connect(m_backup.get(), &Backup::restoreOffered, this, [this] {
+        showSettings([](QQuickWindow* window) {
+            QMetaObject::invokeMethod(window, "showSetting", Q_ARG(QVariant, window->property("generalPage")),
+                Q_ARG(QVariant, QVariant(0)), Q_ARG(QVariant, QVariant(QCoreApplication::translate("SettingsWindow", "恢复设置"))));
+        });
+    });
     m_updater->setChinese(m_language == u"zh");
     connect(m_updater.get(), &Updater::found, this, [this](bool manual) {
         // Asked for, or the settings window is open: show it there. Otherwise
@@ -1734,6 +1744,7 @@ bool App::createClipWindow()
         win::setCloaked(m_clipWindow, false);
         ::SetWindowPos(reinterpret_cast<HWND>(m_clipWindow->winId()), HWND_TOPMOST, 0, 0, 0, 0,
             SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+        QMetaObject::invokeMethod(m_clipWindow, "presentNumberHints");
     });
     m_clipDisplay->start();
     connect(window, &QWindow::activeChanged, this, [this] {
@@ -2340,6 +2351,7 @@ void App::applySettings(bool initial)
                                                                  : Launcher::RecentlyOpened);
     m_launcher->setStartOptions(m_settings.recentItems, m_settings.favoritesOnStart);
     m_launcher->setFavoriteTiles(m_settings.favoriteTiles);
+    m_launcher->setFavoriteTileLines(m_settings.favoriteTileLines);
     m_preview->setBuiltInOnly(m_settings.previewWith == u"builtin");
     m_launcher->setPreviewHotkey(m_settings.previewHotkey);
     m_launcher->setOpenHotkey(m_settings.openHotkey);
@@ -2357,6 +2369,8 @@ void App::applySettings(bool initial)
     m_clipboard->setNumberKeys(m_settings.clipboardNumberKeys);
     m_launcher->setNumberHints(m_settings.numberHints);
     m_launcher->setLetterJump(m_settings.letterJump, m_settings.letterJumpKey, m_settings.letterJumpKeys);
+    m_launcher->setLetterJumpOnOpen(m_settings.letterJumpLauncherOnOpen);
+    m_launcher->setLetterJumpOnOpenDelayMs(m_settings.letterJumpOnOpenDelayMs);
     watchCopies();
     m_launcher->setRowActions(m_settings.rowActions);
     m_launcher->setScopeButton(m_settings.scopeButton);
@@ -2371,6 +2385,8 @@ void App::applySettings(bool initial)
     tellLauncherFolders();
     m_clipboard->setNumberHints(m_settings.numberHints);
     m_clipboard->setLetterJump(m_settings.letterJump, m_settings.letterJumpKey, m_settings.letterJumpKeys);
+    m_clipboard->setLetterJumpOnOpen(m_settings.letterJumpClipboardOnOpen);
+    m_clipboard->setLetterJumpOnOpenDelayMs(m_settings.letterJumpOnOpenDelayMs);
     const QString clipboardSize = m_settings.clipboardUiSize == u"follow" ? m_settings.uiSize : m_settings.clipboardUiSize;
     const bool clipboardResized = clipboardSize != m_clipboard->uiSize();
     m_clipboard->setRowOptions(m_settings.clipboardClickToPaste, m_settings.clipboardPictureSize, clipboardSize);
@@ -3081,8 +3097,9 @@ void App::setUpAppTools()
     // The cloud backup plugin (GitHub #276; winshun:backup): a backup of the
     // settings as 导出备份 makes it, into the plugin's data folder ({hash,
     // when, written}; nothing written when it is what the plugin has, `unless`);
-    // and the backup in a file there checked, what there is now saved to this
-    // computer's "backups", and Win顺 restarted with it, as 从备份恢复 does.
+    // and the backup in a file there checked and shown on the settings page,
+    // as 从备份恢复 shows one, for the user to choose what of it to restore
+    // (GitHub #502; Backup::restoreOffered).
     const auto backupTool = [](std::function<void(mcp::ToolResult)> done) {
         return [done = std::move(done)](const QJsonObject& result, const QString& error) {
             done(error.isEmpty() ? mcp::ToolResult {result} : toolError(error));
@@ -3093,8 +3110,11 @@ void App::setUpAppTools()
             m_backup->exportTool(dataDir, arguments, backupTool(std::move(done)));
         }});
     tools.push_back({u"backup_restore"_s, plugin::Permission::WinshunBackup,
-        [this, backupTool](const QString&, const QString& dataDir, const QJsonObject& arguments, std::function<void(mcp::ToolResult)> done) {
-            m_backup->restoreTool(dataDir, arguments, backupTool(std::move(done)));
+        [this, backupTool](const QString& pluginId, const QString& dataDir, const QJsonObject& arguments,
+            std::function<void(mcp::ToolResult)> done) {
+            const plugin::Entry* e = m_pluginHost ? m_pluginHost->catalog().find(pluginId) : nullptr;
+            const QString from = e && e->manifest ? e->manifest->name.pick(m_language) : pluginId;
+            m_backup->restoreTool(dataDir, arguments, from, backupTool(std::move(done)));
         }});
     // UIAccess Band-2 DWM mirror surface for winshun.capture over full-screen
     // Band-8 Store apps (e.g. Media Player): the plugin stays ordinary
@@ -5096,6 +5116,10 @@ void App::showSettingsNow(const std::function<void(QQuickWindow*)>& at)
         connect(editor->plugins(), &PluginSettings::elevatedRestartRequested, this,
             [this] { restart({u"--settings"_s}, Elevation::Elevated); });
         editor->favorites()->setCatalogs(m_apps.get(), m_places.get());
+        editor->favorites()->setPluginNames([this](const QString& id) {
+            const plugin::Entry* e = m_pluginHost ? m_pluginHost->catalog().find(id) : nullptr;
+            return e && e->manifest ? e->manifest->name.pick(m_language) : QString();
+        });
         editor->userApps()->setCatalog(m_apps.get());
         editor->favorites()->setStore(m_favorites.get());
         m_settingsWindow = window;
@@ -5810,6 +5834,18 @@ void App::applyFolderMenu()
         connect(menu.get(), &FolderMenu::keysRequested, this, [this](const QString& command, const QString& name, quintptr window) {
             pressFavoriteKeys(command, name, reinterpret_cast<HWND>(window));
         });
+        connect(menu.get(), &FolderMenu::pluginFavoriteRequested, this, [this](const QString& path) {
+            const qsizetype at = m_favorites ? m_favorites->indexOf(path) : -1;
+            if (at < 0 || !m_launcher)
+                return;
+            SearchResults rows {pluginFavoriteRow(m_favorites->items()[at])};
+            m_launcher->fillPluginFavorites(rows);
+            // A command kept: the launcher with its keyword typed, as its row's Enter.
+            if (const QString words = m_launcher->performPluginFavorite(rows.first()); !words.isEmpty()) {
+                m_launcher->setScope(Launcher::All);
+                showLauncher(words);
+            }
+        });
         connect(menu.get(), &FolderMenu::appsExpandedRequested, this, [this](bool expanded) {
             if (std::exchange(m_settings.folderMenuAppsExpanded, expanded) == expanded)
                 return;
@@ -5994,6 +6030,8 @@ void App::applyDialogs()
         m_dialogBar->setResultOptions(m_settings.showModified, m_settings.thumbnails, m_settings.numberKeys);
         m_dialogBar->setNumberHints(m_settings.numberHints);
         m_dialogBar->setLetterJump(m_settings.letterJump, m_settings.letterJumpKey, m_settings.letterJumpKeys);
+        m_dialogBar->setLetterJumpOnOpen(m_settings.letterJumpDialogBarOnOpen);
+        m_dialogBar->setLetterJumpOnOpenDelayMs(m_settings.letterJumpOnOpenDelayMs);
         m_dialogBar->results()->setShowModifiedTime(m_settings.showModifiedTime);
         m_dialogBar->setAskAutoJump(!m_settings.dialogAutoJump && !m_settings.dialogAutoJumpAsked);
         m_dialogBar->setCopyOnlyHint(copyOnlyHint(m_serviceNav ? m_serviceNav->reach() : ServiceDialogNav::Reach::NoService));
@@ -6885,6 +6923,7 @@ void App::showLauncher(const QString& asked, const std::optional<taskbar::Spot>&
             m_launcher->handleBroughtForward();
         else
             m_launcher->handleShown();
+        QMetaObject::invokeMethod(m_window, "presentNumberHints");
         if (!query.isEmpty())
             emit m_launcher->caretRequested(static_cast<int>(query.size()), false);
         if (m_triggers)
@@ -6978,6 +7017,8 @@ void App::showLauncher(const QString& asked, const std::optional<taskbar::Spot>&
     else
         m_index->shares().lookedAt();
     m_launcher->handleShown(cloakedReveal); // selects all that is typed; defers cold background refresh while cloaked
+    if (!cloakedReveal)
+        QMetaObject::invokeMethod(m_window, "presentNumberHints");
     if (!query.isEmpty() && !filled) // typed for the user (a folder, --query): words go after it
         emit m_launcher->caretRequested(static_cast<int>(query.size()), false);
     if (m_triggers)
@@ -7856,6 +7897,8 @@ void App::uncloakClipboard()
     if (m_clipDisplayWanted && m_clipDisplay && m_clipDisplay->ready()) {
         m_clipWindow->setProperty("controllerEventsEnabled", false);
         if (m_clipDisplay->show()) {
+            // The peer owns this opening; a fallback must not rearm input it may have cancelled.
+            QMetaObject::invokeMethod(m_clipWindow, "cancelNumberHints");
             m_clipboard->setSeen(false); // this process's window stays cloaked: no file shown over it
             m_clipRevealedAt = ::GetTickCount64();
             openingSeen(TriggerWindow::Clipboard, false, m_clipReveal.timedOut());
@@ -7884,6 +7927,7 @@ void App::uncloakClipboard()
     if (m_clipWindow->isVisible() && !m_clipPrewarming.load()) {
         m_clipRevealedAt = ::GetTickCount64(); // there to be seen from now on (seenBy)
         m_clipboard->setSeen(true); // a copied file beside the list, a document's handler over it
+        QMetaObject::invokeMethod(m_clipWindow, "presentNumberHints");
         openingSeen(TriggerWindow::Clipboard, m_clipPlacement->sliding(), m_clipReveal.timedOut());
     }
 }
@@ -8111,6 +8155,7 @@ void App::revealLauncher()
     win::setCloaked(m_window, false);
     if (launcherShown()) {
         m_launcherRevealedAt = ::GetTickCount64(); // there to be seen from now on (seenBy)
+        QMetaObject::invokeMethod(m_window, "presentNumberHints");
         openingSeen(TriggerWindow::Launcher, m_placement->sliding(), m_launcherReveal.timedOut());
     }
     deliverTyping(); // asked for by typing elsewhere: the keys, if they waited for its first frame
@@ -10108,6 +10153,12 @@ void App::createPluginHost()
             }
             m_messages->showNotification(title, text, std::move(onClick), id);
         });
+    // A button on its card that shows its list (云备份's 查看备份): the
+    // launcher with those words, over the settings window it was clicked in.
+    connect(m_pluginHost.get(), &plugin::Host::statusQuery, this, [this](const QString& id, const QString& text) {
+        if (m_pluginHost && m_pluginHost->catalog().enabled(id))
+            showLauncher(text);
+    });
     // Its winshun/tool calls: the plugins' own tools, made when first asked.
     plugin::ToolBridge bridge;
     bridge.call = [this](std::uint64_t callId, const QString& client, const QString& tool, const QJsonObject& arguments,

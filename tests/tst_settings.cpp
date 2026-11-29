@@ -941,6 +941,37 @@ private slots:
         QCOMPARE(uninstalled, pinned);
     }
 
+    void letterJumpOnOpenDelay()
+    {
+        QTemporaryDir profile;
+        QVERIFY(profile.isValid());
+        ws::Settings::useProfile(profile.path());
+        ws::Settings settings;
+        QCOMPARE(settings.letterJumpOnOpenDelayMs, 0);
+        settings.load();
+        QCOMPARE(settings.letterJumpOnOpenDelayMs, 0);
+        for (const int delayMs : {1000, 5000, 0}) {
+            settings.letterJumpOnOpenDelayMs = delayMs;
+            QVERIFY(settings.saveChecked());
+            QSettings ini(ws::Settings::filePath(), QSettings::IniFormat);
+            QCOMPARE(ini.value(u"Results/LetterJumpOnOpenDelayMs"_s).toInt(), delayMs);
+            ws::Settings restored;
+            restored.load();
+            QCOMPARE(restored.letterJumpOnOpenDelayMs, delayMs);
+        }
+        QSettings ini(ws::Settings::filePath(), QSettings::IniFormat);
+        const struct {
+            int stored;
+            int expected;
+        } cases[] = {{-1, 0}, {5001, 5000}};
+        for (const auto& value : cases) {
+            ini.setValue(u"Results/LetterJumpOnOpenDelayMs"_s, value.stored);
+            ini.sync();
+            settings.load();
+            QCOMPARE(settings.letterJumpOnOpenDelayMs, value.expected);
+        }
+    }
+
     void startListOptions()
     {
         QTemporaryDir profile;
@@ -985,6 +1016,13 @@ private slots:
             ini.sync();
             restored.load();
             QCOMPARE(restored.maxRows, std::clamp(invalid, 4, 20));
+        }
+        // The favorites' lines as icons (feedback 2026-11-28): 1..10.
+        for (const int invalid : {-1, 0, 11, 10000}) {
+            ini.setValue(u"Results/FavoriteTileLines"_s, invalid);
+            ini.sync();
+            restored.load();
+            QCOMPARE(restored.favoriteTileLines, std::clamp(invalid, 1, 10));
         }
     }
 
@@ -2273,6 +2311,7 @@ private slots:
         QVERIFY(!fresh.clickPreviews);
         QVERIFY(!fresh.defaultSystemMenu);
         QVERIFY(!fresh.favoriteTiles);
+        QCOMPARE(fresh.favoriteTileLines, 3);
         QVERIFY(fresh.pinnedOnTop);
         QVERIFY(!fresh.keepPinned);
         QVERIFY(!fresh.clipboardKeepPinned);
@@ -2289,6 +2328,7 @@ private slots:
             s.clickPreviews = true;
             s.defaultSystemMenu = true;
             s.favoriteTiles = true;
+            s.favoriteTileLines = 6;
             s.pinnedOnTop = false;
             s.keepPinned = true;
             s.clipboardKeepPinned = true;
@@ -2304,6 +2344,7 @@ private slots:
             QVERIFY(back.clickPreviews);
             QVERIFY(back.defaultSystemMenu);
             QVERIFY(back.favoriteTiles);
+            QCOMPARE(back.favoriteTileLines, 6);
             QVERIFY(!back.pinnedOnTop);
             QVERIFY(back.keepPinned);
             QVERIFY(back.clipboardKeepPinned);

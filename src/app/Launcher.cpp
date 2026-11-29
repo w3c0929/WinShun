@@ -747,6 +747,8 @@ void Launcher::setPluginHost(plugin::Host* host)
     connect(host, &plugin::Host::queryFailed, this, &Launcher::onPluginFailed);
     connect(host, &plugin::Host::progress, this, &Launcher::onPluginProgress);
     connect(host, &plugin::Host::notice, this, [this](const QString&, const QString& text) { flash(text); });
+    // A card's button (获取密钥): an http(s) page, opened as a row's link is.
+    connect(host, &plugin::Host::statusLink, this, [](const QString&, const QString& url) { shell::openUrl(url); });
     connect(host, &plugin::Host::actionDone, this, &Launcher::onPluginActionDone);
 }
 
@@ -1065,7 +1067,10 @@ bool Launcher::busy() const
 {
     const auto state = m_index->state();
     return state == IndexService::State::Loading || state == IndexService::State::Building
-        || (m_contentRunning && !m_quiet) || m_walkRunning;
+        || (m_contentRunning && !m_quiet) || m_walkRunning
+        // Past a moment (m_slowSearch, m_pluginWait): the search, or the plugins
+        // still to answer it. The footer's words leave these to the divider.
+        || (m_searchSlow && m_replacePending) || (m_pluginSlow && !m_pluginPending.isEmpty());
 }
 
 qreal Launcher::progress() const
@@ -2196,6 +2201,22 @@ void Launcher::setLetterJump(bool on, const QString& key, const QString& keys)
     emit resultOptionsChanged();
 }
 
+void Launcher::setLetterJumpOnOpen(bool on)
+{
+    if (m_letterJumpOnOpen == on)
+        return;
+    m_letterJumpOnOpen = on;
+    emit resultOptionsChanged();
+}
+
+void Launcher::setLetterJumpOnOpenDelayMs(int delayMs)
+{
+    if (m_letterJumpOnOpenDelayMs == delayMs)
+        return;
+    m_letterJumpOnOpenDelayMs = delayMs;
+    emit resultOptionsChanged();
+}
+
 void Launcher::setNumberHints(const QString& hints)
 {
     if (m_numberHints == hints)
@@ -2344,6 +2365,15 @@ void Launcher::setStartList(StartList list)
     emit startListChanged();
     if (m_window && m_window->isVisible() && showsStartList())
         search();
+}
+
+void Launcher::setFavoriteTileLines(int lines)
+{
+    lines = std::clamp(lines, 1, 10);
+    if (m_favoriteTileLines == lines)
+        return;
+    m_favoriteTileLines = lines;
+    emit resultOptionsChanged();
 }
 
 void Launcher::setFavoriteTiles(bool on)
@@ -3839,6 +3869,7 @@ void Launcher::showRows(SearchResults rows, QStringList highlights, QStringList 
             }
         }
     }
+    fillPluginFavorites(rows);
     if (m_rememberAdmin && m_recordHistory) {
         for (SearchResult& r : rows) {
             if (adminRemembered(r))
@@ -5254,29 +5285,23 @@ void Launcher::refreshStatus()
         // Nothing to say: the divider shows the scan, and more matches than
         // listed come as the list is scrolled (loadMore).
     } else if (m_keyword) {
-        // The command's list: nothing of the wait for the first 150 ms, then
-        // who is being waited for; its failure for a few seconds.
+        // The command's list: its failure for a few seconds, or what its
+        // plugin says it is doing (winshun/progress). Who is being waited for
+        // is the divider's (busy()), and the empty list's (pluginWaiting).
         if (!m_pluginError.isEmpty())
             s = m_pluginError;
         else if (!m_pluginPending.isEmpty() && m_pluginSlow)
-            s = pluginWaiting();
+            s = m_pluginProgress;
     } else {
+        // Not the work going on (a search slower than a moment, plugins yet
+        // to answer, 图片文字搜索 among them): that is the divider's. Words
+        // that came and went with each key typed pushed the key hints out
+        // and back.
         QStringList parts;
-        if (m_searchSlow && m_replacePending)
-            parts.append(tr("正在搜索…")); // the rows on screen are the last query's
         if (state == IndexService::State::Building)
             parts.append(tr("索引尚未建完"));
-        // Plugins pushing into the list: who is still being waited for
-        // (once it takes a while), who gave up.
-        if (!m_pluginPending.isEmpty() && m_pluginSlow) {
-            QStringList names;
-            for (const QString& id : m_pluginPending)
-                names.append(pluginName(id));
-            names.sort();
-            parts.append(tr("正在等 %1…").arg(names.join(tr("、"))));
-        }
         if (!m_pluginError.isEmpty())
-            parts.append(m_pluginError);
+            parts.append(m_pluginError); // a plugin that gave up
         s = parts.join(u" · "_s);
     }
     // The panel says how many there are in all (a browse of 3 million files
@@ -6394,6 +6419,8 @@ std::optional<FilePreview::Item> Launcher::previewItem(const SearchResult* r, bo
 // command whose keyword was typed alone, else the text typed.
 QString Launcher::pluginWords(const SearchResult& row) const
 {
+    if (row.favorite)
+        return {}; // a favorite does what it did when kept, whatever is typed (its keyword)
     if (m_keyword)
         return m_keyword->words;
     return m_merge && m_merge->keywordAlone(row) ? QString() : searchText();
@@ -8283,6 +8310,7 @@ QVariantList Launcher::menuItems(int row) const
                 items.append(entry(CopyText, tr("复制文字"), QString(), u"\uE8D2"_s)); // Font: text-aa
         }
         items.append(entry(CopyName, tr("复制名称"), QString(), u"\uE8AC"_s));
+        favoriteItems(); // one its plugin lets be kept (PluginRow::favorite), or kept already
         return items;
     }
     if (r->isWeb()) {
@@ -9299,9 +9327,53 @@ void Launcher::pluginSettled(const QString& pluginId)
 // setQuery, search: no round trip, and no process needed); every other
 // goes to the plugin, whose effects come back (onPluginActionDone). Never
 // as administrator: a plugin's rows open with the user's rights, always.
+void Launcher::fillPluginFavorites(SearchResults& rows) const
+{
+    std::optional<plugin::FavoriteTexts> texts; // made for the first such row
+    for (SearchResult& r : rows) {
+        if (!r.isPlugin() || !r.favorite || !r.plugin)
+            continue;
+        if (!m_plugins) {
+            r.missing = true;
+            continue;
+        }
+        if (!texts)
+            texts = plugin::FavoriteTexts {tr("打开"), tr("%1 · 关键词 %2")};
+        plugin::fillFavoriteRow(r, m_plugins->catalog(), uiLocale(), *texts);
+    }
+}
+
+QString Launcher::performPluginFavorite(const SearchResult& row)
+{
+    if (!row.isPlugin() || !row.plugin)
+        return {};
+    if (!row.plugin->setQuery.isEmpty())
+        return row.plugin->setQuery;
+    performPlugin(row, Open);
+    return {};
+}
+
+// Why a plugin favorite's row does nothing (`missing`): its plugin off, or
+// gone (uninstalled, its command dropped by an update).
+QString Launcher::pluginFavoriteMissing(const SearchResult& result) const
+{
+    const QString name = pluginName(result.plugin->pluginId);
+    if (m_plugins && m_plugins->catalog().find(result.plugin->pluginId) && !m_plugins->catalog().enabled(result.plugin->pluginId))
+        return tr("“%1”的插件“%2”没有启用，可在设置的“插件”里打开").arg(result.name, name);
+    return tr("“%1”的插件已不在（卸载了，或新版本没有这项）；右键可从收藏夹移除").arg(result.name);
+}
+
 void Launcher::performPlugin(const SearchResult& result, Action action)
 {
     const PluginRow& p = *result.plugin;
+    if (result.missing && result.favorite && (action == Open || action == Reveal || action == Alternate || action >= PluginAction)) {
+        const QString why = pluginFavoriteMissing(result);
+        if (m_window && m_window->isVisible())
+            flash(why);
+        else
+            emit unseenNotice(m_plugins && m_plugins->catalog().find(p.pluginId) ? pluginName(p.pluginId) : tr("收藏夹"), why);
+        return;
+    }
     const QString text = p.copy.isEmpty() ? result.name : p.copy;
     // A row that stands for a file (图片文字搜索's) is copied, its path copied
     // and its folder opened as the file's own row; its text is the menu's
@@ -9416,7 +9488,11 @@ void Launcher::onPluginActionDone(std::uint64_t requestId, const QString& plugin
 {
     (void)requestId;
     if (!ok) {
-        flash(error.isEmpty() ? tr("插件没有完成这个操作") : error);
+        const QString why = error.isEmpty() ? tr("插件没有完成这个操作") : error;
+        if (m_window && m_window->isVisible())
+            flash(why);
+        else
+            emit unseenNotice(pluginName(pluginId), why); // a favorite chosen in the folder menu, or the window closed meanwhile
         return;
     }
     applyEffects(pluginId, effects);
@@ -9517,7 +9593,10 @@ void Launcher::applyEffects(const QString& pluginId, const QList<ws::plugin::Eff
             setQuery(e.text);
             break;
         case plugin::Effect::Kind::Notify:
-            flash(e.text);
+            if (m_window && m_window->isVisible())
+                flash(e.text);
+            else if (!e.text.isEmpty())
+                emit unseenNotice(pluginName(pluginId), e.text); // a favorite chosen in the folder menu
             break;
         case plugin::Effect::Kind::Copy:
             copyText(e.text);

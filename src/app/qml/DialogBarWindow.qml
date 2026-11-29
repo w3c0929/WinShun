@@ -43,6 +43,7 @@ Window {
     // Hidden: also free the menu window until it is needed again.
     onVisibleChanged: {
         if (!visible) {
+            numberHints.closed()
             closeMenu()
             menuLoader.active = false
             nameTip.dismiss()
@@ -144,15 +145,43 @@ Window {
                                            ? (shownFrom === shownTo ? shownFrom + " / " + list.count
                                                                     : shownFrom + "–" + shownTo + " / " + list.count)
                                            : ""
+    function presentNumberHints() { numberHints.presented() }
+
     NumberHints {
         id: numberHints
         objectName: "dialogNumberHints"
         mode: window.bar.numberHints
         key: window.numberKey
         listening: window.active && !window.menuOpen
-        jumpEnabled: window.bar.letterJump && list.visible
+        // Letters only on the list as it shows (a tap with it closed would
+        // take the next letter from the box); an opening waits for it.
+        jumpEnabled: window.bar.letterJump && (list.visible || numberHints.openPending)
+        // 打开即直达 (Settings::letterJumpDialogBarOnOpen): the bar comes with every
+        // dialog, so it opens as the keyboard goes into it (DialogBar::enteredByKey,
+        // double Ctrl), with the box empty; a click into the box is for typing.
+        startOnOpen: window.bar.letterJumpOnOpen && input.text.length === 0
+        openDelayMs: window.bar.letterJumpOnOpenDelayMs
+        composing: input.preeditText.length > 0
+        // The list opens a moment after the bar takes the keys (DialogBar
+        // holds it for a click that may come): the rows are there once it shows.
+        hasRows: list.visible
         trigger: window.bar.letterJumpKey
         letters: window.bar.letterJumpKeys
+    }
+    // A click while an opening waits for its letters (自动直达延迟): a click
+    // into the box is for typing, as ever. Over everything (the box takes a
+    // press, and a handler under it never sees one) and passive: the press
+    // goes on to what is under it.
+    Item {
+        objectName: "letterJumpClickWatch"
+        parent: window.contentItem
+        width: window.width // the window's, as the rest of the bar: not the content item's
+        height: window.height
+        z: 1000
+        PointHandler {
+            acceptedButtons: Qt.LeftButton | Qt.RightButton | Qt.MiddleButton
+            onActiveChanged: if (active) numberHints.cancelOpen()
+        }
     }
     function letterOf(index) {
         return numberHints.lettersShown && index >= firstShownRow && index <= lastLetterRow
@@ -161,13 +190,15 @@ Window {
     // A key while the letters show: a letter takes the dialog to its row, as
     // Enter does; Shift+letter only makes it the current row (for Tab,
     // Ctrl+Enter, the menu). The letter is taken; anything else puts the
-    // numbers back and is that key as ever (Esc only puts them back).
+    // numbers back and is that key as ever (Esc only puts them back, unless
+    // they came as the keyboard went in: then Esc goes back, as it would have).
     function letterKey(event) {
         if (!numberHints.jumping || [Qt.Key_Shift, Qt.Key_Control, Qt.Key_Alt, Qt.Key_Meta].includes(event.key))
             return false
         const plain = (event.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier)) === 0
         const offset = plain ? numberHints.offsetOf(event) : -1
         const row = firstShownRow + offset
+        const escTaken = !numberHints.jumpedOnOpen
         numberHints.leave()
         if (offset >= 0) {
             if (row <= lastLetterRow && !event.isAutoRepeat) {
@@ -177,7 +208,7 @@ Window {
             }
             return true
         }
-        return event.key === Qt.Key_Escape
+        return event.key === Qt.Key_Escape && escTaken
     }
     // As the launcher's (Main.qml): a chord that is one of Win顺's own
     // shortcuts stays that, its row's chord struck through.
@@ -297,6 +328,7 @@ Window {
 
     Connections {
         target: window.bar
+        function onEnteredByKey() { numberHints.opened() } // 打开即直达: the letters once it is in front
         function onNumberPressed(number) { window.openNumber(number) }
         function onHeldKey(number, open) {
             if (number > 0)

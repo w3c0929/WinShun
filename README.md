@@ -69,7 +69,7 @@
 | 📋 | [剪贴板历史](docs/使用说明.md#剪贴板历史) ¹ | 代替 `Win+V`，保存文字、图片和文件，支持分组查找、悬停预览和单条快捷键 |
 | 📂 | [“打开”“另存为”对话框](docs/使用说明.md#打开另存为对话框) ² | 对话框旁多一个搜索框；`Ctrl+G` 转到文件管理器正开着的文件夹 |
 | 🖱️ | [在资源管理器里](docs/使用说明.md#在资源管理器里) ² | 双击空白处弹出常用文件夹，可一层层走进子文件夹；在文件列表里直接打字就搜 |
-| ⭐ | [收藏夹](docs/使用说明.md#收藏夹) | 给常用的文件、文件夹、应用起个关键词，一打就开；点列头按名称、日期、类型、大小排好；还能自定义命令（也可放进文件的右键菜单）、收藏快捷键 |
+| ⭐ | [收藏夹](docs/使用说明.md#收藏夹) | 给常用的文件、文件夹、应用起个关键词，一打就开；点列头按名称、日期、类型、大小排好；还能自定义命令（也可放进文件的右键菜单）、收藏快捷键和插件的功能 |
 | 🔎 | [任务栏搜索框](docs/使用说明.md#任务栏搜索框) ² | 在 Windows 11 任务栏上放一个 Win顺 的搜索框 |
 | 🤖 | [AI 助手和命令行](docs/使用说明.md#给-ai-助手用mcp) ² | 让 Claude、Cursor 等 AI 搜你的文件（默认只读）；终端里用 `ws` 命令搜 |
 | 🎨 | [外观和备份](docs/使用说明.md#外观设置和备份) | 四种界面风格（含液态玻璃），自选字体与界面大小；设置自动备份，换电脑一键迁移，也可以用云备份插件传到 WebDAV 或 GitHub 私有仓库 |
@@ -90,7 +90,7 @@
 | [截图与录屏](docs/使用说明.md#截图) | 截图、标注、打码、聚光灯、长截图、贴图（可分组）、截图翻译、录屏和 GIF、演示白板 | 随安装包附带，插件库更新 |
 | [图片文字搜索](docs/使用说明.md#图片文字搜索) | 搜图片和扫描件里的字，或 `ocr 关键词` | 插件库 |
 | 按意思找 | `? 去年报销的规定` | 插件库 |
-| 翻译 | `tr 句子` 翻译，`dict 单词` 查词典；截图翻译也用它 | 插件库 |
+| 翻译 | `tr 句子` 翻译，`dict 单词` 查词典；默认用智谱 GLM 的免费模型，注册拿个免费密钥就能用；截图翻译也用它 | 插件库 |
 | 本地模型 | 在这台电脑上跑 AI 模型，“翻译”和“按意思找”选它就能离线用，内容不出本机；`llm` 看状态 | 插件库 |
 | [网页搜索](docs/使用说明.md#网页搜索) | `baidu 天气`、`zhihu 显卡` | 插件库 |
 | 浏览器书签 | `bm 关键词`，搜 Chrome、Edge 的书签，拼音也行；打开开关后 `bh 关键词` 搜浏览历史 | 插件库 |
@@ -102,7 +102,7 @@
 | 资源管理器标签页 | 新开的资源管理器窗口并成标签页，还能在下次登录后打开上次的标签页（Windows 11 22H2 起） | 插件库 |
 | 窗口置顶 | `Win+Ctrl+T` 让当前窗口一直显示在其他窗口上面，再按一次取消；打 `置顶` 从打开的窗口里挑一个 | 插件库 |
 | [压缩包搜索](src/archive-plugin/package/README.md) | 按文件名找 zip、7z、rar、tar.gz 等压缩包里的文件：直接搜，或打 `zip 名字` 只看压缩包里的；后台只读文件列表，不解压 | 插件库 |
-| [云备份](docs/使用说明.md#外观设置和备份) | 设置自动备份到 WebDAV（坚果云、NAS）或 GitHub 私有仓库，`cloud` 立即备份或恢复 | 插件库 |
+| [云备份](docs/使用说明.md#外观设置和备份) | 设置自动备份到 WebDAV（坚果云、NAS）或 GitHub 私有仓库，`cloud` 立即备份；云端的备份可选内容恢复、存到本机或删除 | 插件库 |
 | 开发工具 | `json` 格式化、压缩、转义剪贴板里的 JSON，`Enter` 打开树形窗口查看、搜索键名和值；直接粘贴 JSON 也认 | 插件库 |
 
 想自己写插件：零代码的 `plugin.json`、任意语言的脚本都行，附 Python / PowerShell / C++ SDK，见 [插件文档](docs/plugins.md)。
@@ -202,6 +202,22 @@ winget install LingCore.WinShun
 
 ### 最近更新
 
+**0.55.0**
+
+- ⭐ 插件里常用的功能（截图翻译、贴图、现在小休、全部取消置顶……）可以**像应用一样收藏**，点一下就用，不用记快捷键。
+- 📄 **刚保存的文件按内容几秒就能搜到**，Word 那样改名保存的也一样；🚀 第一次**建索引更快、更省内存**，闲着时少写盘；⏱️ “打开即直达”可以**设延迟**（感谢 hhuimie 的 PR #511）。
+- 🛠️ **修复** 粘贴某些程序复制的文字时 Win顺 闪退（#513）；窗口置顶的列表只剩一个窗口。
+
+详见 [0.55.0 发布说明](docs/release-notes/v0.55.0.md)。
+
+**0.54.0**
+
+- 🔤 字母直达可以设成**一打开就有字母**：搜索框、剪贴板、对话框旁的搜索栏分别打开（感谢 hhuimie 的 PR #508）；⭐ 收藏显示成图标时**最多显示几行**可以自己定。
+- 🗄️ **恢复备份时选恢复哪些**，插件的**密码和密钥也能加密备份**；☁️ 云备份能在搜索框里查看、恢复、下载、删除云端的备份（#502）；🌐 翻译插件默认用**免费的智谱 GLM**，填个免费密钥就能用。
+- 🛠️ **修复** 150% 这类缩放下，按下截图的一瞬间画面变模糊（#510）。
+
+详见 [0.54.0 发布说明](docs/release-notes/v0.54.0.md)。
+
 **0.53.0**
 
 - ⌨️ 收藏夹能**收藏快捷键**，打关键词就按下一组键；📦 解压就用的**便携软件也能搜到**，应用可以**起别名**（#505）；⭐ 拖文件时的圆盘上拖到“收藏”就收藏（#505）。
@@ -216,23 +232,7 @@ winget install LingCore.WinShun
 - 🧠 **设置窗口少占内存**，关掉后内存真的还回去；Windows 内存紧张时闲着的 Win顺 也让出内存（#500）。
 - 🛠️ **改进** 索引服务装不上时给的修复命令改对了（#504）；品牌色彩、轻拟物质感在 125% 下光标不见了（#501）；模糊匹配时猜中的收藏不再排最前；在文件夹里搜到 `pwsh.exe` 按 `Enter` 也开在这个文件夹（#430）。
 
-详见 [0.52.0 发布说明](docs/release-notes/v0.52.0.md)。
-
-**0.51.0**
-
-- 📌 剪贴板可以设成**打开时就钉住**，连着粘贴好几条；💻 在文件夹里打 `cmd`、`wt` 这类终端，按 `Enter` 就**开在这个文件夹里**（#430）。
-- 🔍 **预览里搜的词垫上底色**，第一处所在的行整行衬出（#482）；🖼️ 面板**大图模式可以排序**（#483）；🔌 翻译、按意思找、云备份的卡片上有**“测试连接”**（#495）。
-- 🛠️ **改进** 模糊匹配打 `tim` 先出 TIM；截图打码点一行字更准（#499）；演示时黑板不再变白（#485）；便携版的 Total Commander 关着也能用。
-
-详见 [0.51.0 发布说明](docs/release-notes/v0.51.0.md)。
-
-**0.50.0**
-
-- 🧮 截图**公式识别**：框住公式按 `Shift+F`，转成 LaTeX，复制成 Word 公式、Markdown 或 Typst，模型在本机运行；⌨️ 鼠标手势可以**按住 Ctrl、Alt、Shift 画**出另外的手势（#472）。
-- 🗂️ 文件类型的扩展名填 `*`，就**只分文件和文件夹**；⏻ 关机、重启这些命令归到“系统开关”插件（#477）；🎨 四种外观里**选中的行更醒目**（#474）。
-- 🛠️ **改进** 内存紧张时呼出搜索框和第一次搜索不再卡几秒（#471）；反作弊保护的游戏里“不响应的程序”照常生效（#121）；Photoshop 里粘贴剪贴板选中的那张图（#432）。
-
-详见 [0.50.0 发布说明](docs/release-notes/v0.50.0.md)；以往版本见 [Releases](https://github.com/LingCore/WinShun/releases)。
+详见 [0.52.0 发布说明](docs/release-notes/v0.52.0.md)；以往版本见 [Releases](https://github.com/LingCore/WinShun/releases)。
 
 ### 常见问题
 
@@ -353,7 +353,7 @@ No installer, or Scoop and WinGet? See [Download and install](#download-and-inst
 | 📋 | [Clipboard history](docs/features.en.md#clipboard-history) ¹ | Replaces `Win+V` with text, pictures and files, group search, hover previews and per-entry shortcuts |
 | 📂 | [Open / Save dialogs](docs/features.en.md#open-and-save-dialogs) ² | A search bar beside the dialog; `Ctrl+G` jumps to the folder open in your file manager |
 | 🖱️ | [In File Explorer](docs/features.en.md#in-file-explorer) ² | Double-click empty space for your folders and the folders inside them; type in a file list to search |
-| ⭐ | [Favorites](docs/features.en.md#favorites) | Give files, folders and apps a keyword to open them; sort them by name, date, type or size with a click; your own commands too, also in the right-click menu of files, and key combinations pressed by a keyword |
+| ⭐ | [Favorites](docs/features.en.md#favorites) | Give files, folders and apps a keyword to open them; sort them by name, date, type or size with a click; your own commands too, also in the right-click menu of files, key combinations pressed by a keyword, and plugins' functions |
 | 🔎 | [Taskbar search box](docs/features.en.md#taskbar-search-box) ² | A WinShun search box on the Windows 11 taskbar |
 | 🤖 | [AI assistants and the command line](docs/features.en.md#ai-assistants-mcp) ² | Let Claude, Cursor and others search your files (read-only by default); `ws` searches from a terminal |
 | 🎨 | [Looks and backup](docs/features.en.md#looks-and-settings) | Four interface styles (including Liquid Glass), your font and interface size; settings backups and migration, to WebDAV or a private GitHub repository with the Cloud Backup plugin |
@@ -374,7 +374,7 @@ Some plugins come with WinShun; the rest are installed when you want them from *
 | [Screenshot and recording](docs/features.en.md#screenshots-and-recording) | Capture, mark up, redact, spotlight, scrolling screenshots, pins (in groups), translating a capture in place, MP4 and GIF recording, presenter and whiteboard | Comes with the setup; updated from the plugin library |
 | Image text search | Search the words in pictures and scans, or `ocr words` | Plugin library |
 | Search by meaning | `? last year's expense rules` | Plugin library |
-| Translate | `tr sentence` to translate, `dict word` for a dictionary; screenshot translation uses it too | Plugin library |
+| Translate | `tr sentence` to translate, `dict word` for a dictionary; Zhipu GLM's free model by default, a free sign-up key away; screenshot translation uses it too | Plugin library |
 | Local models | Runs an AI model on this PC: Translate and Search by meaning work offline with it and nothing leaves the computer; `llm` shows its state | Plugin library |
 | Web search | `baidu 天气`, `zhihu 显卡` | Plugin library |
 | Browser bookmarks | `bm words` searches Chrome and Edge bookmarks, pinyin too; once turned on, `bh words` searches the browsing history | Plugin library |
@@ -386,7 +386,7 @@ Some plugins come with WinShun; the rest are installed when you want them from *
 | Explorer tabs | New File Explorer windows open as tabs, and the tabs from last time come back after a logon (Windows 11 22H2 or newer) | Plugin library |
 | Always on top | `Win+Ctrl+T` keeps the window in front above the others and takes it off again; `top` lists the open windows to pick one | Plugin library |
 | [Archive search](src/archive-plugin/package/README.md) | Finds files by name inside zip, 7z, rar, tar.gz and other archives: just search, or type `zip name` for archives only; only the lists of files are read, nothing is unpacked | Plugin library |
-| [Cloud backup](docs/features.en.md#looks-and-settings) | Keeps the settings backup on a WebDAV server or in a private GitHub repository; `cloud` backs up or restores | Plugin library |
+| [Cloud backup](docs/features.en.md#looks-and-settings) | Keeps the settings backup on a WebDAV server or in a private GitHub repository; `cloud` backs up; the cloud's backups restore with a choice of parts, save to this PC or are removed | Plugin library |
 | Developer tools | `json` formats, minifies or escapes the JSON on the clipboard, `Enter` opens a tree to browse and search it; JSON pasted into the box works too | Plugin library |
 
 Write your own: a zero-code `plugin.json` or scripts in any language, with SDKs for Python, PowerShell and C++. See [docs/plugins.en.md](docs/plugins.en.md).
@@ -486,6 +486,22 @@ Standard and portable packages install enhanced text recognition on demand. Open
 
 ### What's new
 
+**0.55.0**
+
+- ⭐ A plugin's everyday functions (translate a screenshot, pin, take a short break now, clear always-on-top…) can be **kept as favorites like apps**, a click away with no hotkey to remember.
+- 📄 **Just-saved files are found by their text within seconds**, saved Word's way by a rename too; 🚀 the **first index builds faster with less memory**, and an idle PC writes less; ⏱️ letters on open can **wait a moment** (thanks to hhuimie's PR #511).
+- 🛠️ **Fixed** a crash when pasting text some programs copy (#513); Always on top listing just one window.
+
+See the [0.55.0 release notes](docs/release-notes/v0.55.0.md).
+
+**0.54.0**
+
+- 🔤 Letter jump can **show the letters as a window opens**: the search box, the clipboard and the bar beside file dialogs, each on its own (thanks to hhuimie's PR #508); ⭐ choose **how many lines of favorite icons** show.
+- 🗄️ **Choose what to restore** from a backup, and **back up the plugins' passwords and keys**, encrypted; ☁️ Cloud backup lists, restores, saves and removes the cloud's backups from the search box (#502); 🌐 Translate starts with **Zhipu GLM's free model**, a free key away.
+- 🛠️ **Fixed** the screen going soft the moment a capture began at scales such as 150 % (#510).
+
+See the [0.54.0 release notes](docs/release-notes/v0.54.0.md).
+
 **0.53.0**
 
 - ⌨️ Favorites can hold **key combinations pressed by a keyword**; 📦 **portable programs** you only unzipped are found too, and apps take **aliases** (#505); ⭐ drop files on Favorite in the drop pie to add them (#505).
@@ -500,23 +516,7 @@ See the [0.53.0 release notes](docs/release-notes/v0.53.0.md).
 - 🧠 **The settings window takes less memory** and really gives it back when closed; an idle WinShun gives memory back while Windows is short of it (#500).
 - 🛠️ **Improved** the commands offered when the index service cannot be installed now fix it (#504); the caret shows again in Brand colours and Soft tactile at 125 % (#501); a favorite only guessed by fuzzy matching is not put first; `Enter` on `pwsh.exe` found while typing in a folder opens it there (#430).
 
-See the [0.52.0 release notes](docs/release-notes/v0.52.0.md).
-
-**0.51.0**
-
-- 📌 The clipboard can **open pinned**, for pasting several entries in a row; 💻 typing `cmd`, `wt` and the like in a folder, `Enter` **opens the terminal in that folder** (#430).
-- 🔍 **Searched words get a fill in the preview**, the first one's line a band (#482); 🖼️ the panel's **large icons can be ordered** (#483); 🔌 Translate, Search by meaning and Cloud backup have **Test connection** on their cards (#495).
-- 🛠️ **Improved** `tim` with fuzzy matching finds TIM first; a click to hide a line of text in a capture is surer (#499); the presenter's black board stays black (#485); a portable Total Commander works while closed.
-
-See the [0.51.0 release notes](docs/release-notes/v0.51.0.md).
-
-**0.50.0**
-
-- 🧮 **Formula recognition** in captures: select a formula, press `Shift+F`, and copy it as LaTeX, a Word equation, Markdown or Typst, with the model running on your PC; ⌨️ mouse gestures **drawn with Ctrl, Alt or Shift held** can do something else (#472).
-- 🗂️ A file kind whose extension is `*` makes the strip **just files and folders**; ⏻ shut down, restart and the like come with the System switches plugin (#477); 🎨 **the chosen row stands out** in all four styles (#474).
-- 🛠️ **Improved** no seconds-long wait at the hotkey and the first search when memory is tight (#471); the programs to leave alone work in games guarded by anti-cheat (#121); Photoshop pastes the picture chosen in the clipboard (#432).
-
-See the [0.50.0 release notes](docs/release-notes/v0.50.0.md); earlier versions are on [Releases](https://github.com/LingCore/WinShun/releases).
+See the [0.52.0 release notes](docs/release-notes/v0.52.0.md); earlier versions are on [Releases](https://github.com/LingCore/WinShun/releases).
 
 ### FAQ
 
