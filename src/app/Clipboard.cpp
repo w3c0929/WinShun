@@ -189,8 +189,8 @@ Clipboard::Clipboard(ClipStore* store, ClipboardWatcher* watcher, QObject* paren
             return;
         m_keysTimer.stop();
         // On the clipboard first (the watcher's thread), then into the window.
-        m_watcher->write(m_write, [this](bool ok) {
-            QMetaObject::invokeMethod(this, [this, ok] { onWritten(ok); }, Qt::QueuedConnection);
+        m_watcher->write(m_write, [this](std::optional<DWORD> sequence) {
+            QMetaObject::invokeMethod(this, [this, sequence] { onWritten(sequence); }, Qt::QueuedConnection);
         });
         m_write.image = {}; // the watcher's from here: a full screen's pixels are not kept until the next paste
     });
@@ -221,6 +221,11 @@ Clipboard::Clipboard(ClipStore* store, ClipboardWatcher* watcher, QObject* paren
             return;
         m_focusTimer.stop();
         const std::unique_ptr<paste::Guard> guard = std::move(m_pasteGuard); // done with either way
+        const DWORD current = ::GetClipboardSequenceNumber();
+        if (current != m_pasteSequence) {
+            cancelOverwrittenPaste(current);
+            return;
+        }
         // File lists go into an upload dialog's name field, even if its folder
         // list held focus. Never send Ctrl+V there: it could copy files into
         // that folder. Leave Open to the user, as a normal paste would (#57).
@@ -240,15 +245,21 @@ Clipboard::Clipboard(ClipStore* store, ClipboardWatcher* watcher, QObject* paren
         }
         if (dialogKind == filedialog::Kind::Open || dialogKind == filedialog::Kind::Legacy) {
             const HWND target = m_pasteWindow;
+            const DWORD expected = m_pasteSequence;
             const QString names = clipfiles::fileNames(m_write.files);
             if (!m_filePasteWorker)
                 m_filePasteWorker = std::make_unique<ComWorker>();
-            m_filePasteWorker->post([this, target, names] {
-                const bool ok = !names.isEmpty() && paste::isForeground(target)
+            m_filePasteWorker->post([this, target, names, expected] {
+                const DWORD current = ::GetClipboardSequenceNumber();
+                const bool ok = current == expected && !names.isEmpty() && paste::isForeground(target)
                     && filedialog::setFileName(target, names.toStdWString());
                 QMetaObject::invokeMethod(
                     this,
-                    [this, ok] {
+                    [this, ok, current, expected] {
+                        if (current != expected) {
+                            cancelOverwrittenPaste(current);
+                            return;
+                        }
                         m_pasting = false;
                         if (!ok)
                             flash(tr("已复制文件，但未能填写上传窗口的文件名，请重试"));
@@ -259,10 +270,15 @@ Clipboard::Clipboard(ClipStore* store, ClipboardWatcher* watcher, QObject* paren
         }
         m_pasting = false;
         if (front) {
-            const auto result = paste::sendPasteKeys(m_pasteWindow, guard.get());
+            const auto result = paste::sendPasteKeys(m_pasteWindow, guard.get(), &::SendInput, m_pasteSequence);
+            if (result.error == ERROR_REVISION_MISMATCH) {
+                cancelOverwrittenPaste(::GetClipboardSequenceNumber());
+                return;
+            }
             diagnostics::record(u"clipboard-paste"_s,
                 {{u"sent"_s, int(result.sent)}, {u"requested"_s, int(result.requested)},
                  {u"error"_s, qint64(result.error)}, {u"reactivated"_s, m_reactivated},
+                 {u"sequence_written"_s, qint64(m_pasteSequence)}, {u"sequence_before_delivery"_s, qint64(current)},
                  // Photoshop and the like: whether the keys waited for its read (#432).
                  {u"route"_s, QString::fromLatin1(m_route)},
                  {u"reads_on_activation"_s, paste::readsClipboardOnActivation(m_pasteWindow)},
@@ -413,6 +429,29 @@ void Clipboard::setNumberKeys(const QString& keys)
         return;
     m_numberKeys = held;
     emit numberKeysChanged();
+}
+
+QVariantMap Clipboard::actionKeys() const
+{
+    QVariantMap map;
+    for (const clipkeys::ActionInfo& a : clipkeys::kActions) {
+        const QKeyCombination k = m_keys.key(a.action);
+        const bool set = k.key() != Qt::Key_unknown;
+        map.insert(QString::fromLatin1(a.id), QVariantMap {
+            {u"text"_s, set ? m_keys.text(a.action) : QString()},
+            {u"key"_s, set ? int(k.key()) : 0},
+            {u"modifiers"_s, set ? int(k.keyboardModifiers().toInt()) : 0},
+        });
+    }
+    return map;
+}
+
+void Clipboard::setActionKeys(const ClipboardKeys& keys)
+{
+    if (m_keys == keys)
+        return;
+    m_keys = keys;
+    emit actionKeysChanged();
 }
 
 void Clipboard::setRowOptions(bool clickToPaste, const QString& pictureSize, const QString& uiSize)
@@ -881,16 +920,21 @@ void Clipboard::pasteThroughService(HWND target)
     if (!m_elevatedPasteWorker)
         m_elevatedPasteWorker = std::make_unique<ComWorker>(ComWorker::Apartment::MultiThreaded);
     // Still pasting until it answers: the helper is started and waited for.
-    m_elevatedPasteWorker->post([this, target] {
-        const servicepaste::Result result = servicepaste::paste(target);
+    const DWORD expected = m_pasteSequence;
+    m_elevatedPasteWorker->post([this, target, expected] {
+        const servicepaste::Result result = servicepaste::paste(target, expected);
         QMetaObject::invokeMethod(
             this,
             [this, result] {
+                if (result.error == ERROR_REVISION_MISMATCH) {
+                    cancelOverwrittenPaste(::GetClipboardSequenceNumber());
+                    return;
+                }
                 m_pasting = false;
                 diagnostics::record(u"clipboard-paste"_s,
                     {{u"method"_s, u"service"_s},
                      {u"outcome"_s, QString::fromLatin1(servicepaste::name(result.outcome))},
-                     {u"error"_s, qint64(result.error)}});
+                     {u"error"_s, qint64(result.error)}, {u"sequence_written"_s, qint64(m_pasteSequence)}});
                 switch (result.outcome) {
                 case servicepaste::Outcome::Pasted:
                     break;
@@ -907,6 +951,15 @@ void Clipboard::pasteThroughService(HWND target)
             },
             Qt::QueuedConnection);
     });
+}
+
+void Clipboard::cancelOverwrittenPaste(DWORD current)
+{
+    diagnostics::record(u"clipboard-paste"_s,
+        {{u"method"_s, u"cancelled"_s}, {u"reason"_s, u"clipboard-changed"_s},
+         {u"route"_s, QString::fromLatin1(m_route)}, {u"sequence_written"_s, qint64(m_pasteSequence)},
+         {u"sequence_before_delivery"_s, qint64(current)}});
+    failPaste(tr("剪贴板已有新内容，已取消自动粘贴"));
 }
 
 void Clipboard::setPasteElevated(bool on)
@@ -1223,12 +1276,12 @@ void Clipboard::startPaste(ClipWrite write, Into into, std::vector<qint64> touch
     m_keysTimer.start();
 }
 
-void Clipboard::onWritten(bool ok)
+void Clipboard::onWritten(std::optional<DWORD> sequence)
 {
     // A field of Win顺's own gets its text from here, not through the
     // clipboard (which is written only to hold it after, as any paste
     // leaves it): no reason to stop.
-    if (!ok && m_into != Into::Field) {
+    if (!sequence && m_into != Into::Field) {
         failPaste(tr("剪贴板正被别的程序占用，请再试一次"));
         return;
     }
@@ -1257,6 +1310,11 @@ void Clipboard::onWritten(bool ok)
     }
     if (m_into == Into::Field) {
         returnToField(std::exchange(m_fieldText, {})); // m_pasting until it is in
+        return;
+    }
+    m_pasteSequence = *sequence;
+    if (const DWORD current = ::GetClipboardSequenceNumber(); current != m_pasteSequence) {
+        cancelOverwrittenPaste(current);
         return;
     }
     if (m_into != Into::CurrentProgram)
@@ -1684,9 +1742,12 @@ void Clipboard::copyFormula(const QString& text, ClipFormula formula, const QByt
         write.id = m_store->add(capture, now());
         historyChanged();
     }
-    // Named in the status line: its first line, cut short (a picture's words run to many).
+    // Named in the status line: its first line, cut short (a picture's words
+    // run to many); a formula by its form (a Markdown one's first line is "$$").
     QString shown = text.trimmed().section(u'\n', 0, 0).trimmed();
-    if (shown.size() > 40 || shown.size() < text.trimmed().size())
+    if (formula != ClipFormula::None)
+        shown = ClipModel::formulaName(formula);
+    else if (shown.size() > 40 || shown.size() < text.trimmed().size())
         shown = shown.left(40) + u'…';
     startPaste(std::move(write), Into::Clipboard, {}, tr("已复制 %1").arg(shown));
 }
@@ -2262,23 +2323,26 @@ QVariantList Clipboard::menuItems(int row) const
         const QString title = count == 1 ? (shown.front().animated ? tr("贴首帧到屏幕") : tr("贴到屏幕"))
             : count <= kPinAtOnce ? tr("贴 %Ln 张到屏幕", nullptr, count)
                                   : tr("贴前 %Ln 张到屏幕", nullptr, kPinAtOnce);
-        items.append(entry(PinImage, title, u"F3"_s, u"\uE718"_s));
+        items.append(entry(PinImage, title, m_keys.text(ClipKeyAction::PinImage), u"\uE718"_s));
     } else if (!many && m_pictureVerbs.pin && clips.front()->kind != ClipKind::Image
                && clips.front()->kind != ClipKind::Files && !clips.front()->masked) {
         // Words as a card on the screen (GitHub #388), by the same plugin; not what is kept from view.
-        items.append(entry(PinImage, tr("贴到屏幕"), u"F3"_s, u"\uE718"_s));
+        items.append(entry(PinImage, tr("贴到屏幕"), m_keys.text(ClipKeyAction::PinImage), u"\uE718"_s));
     }
     if (shown.size() == 1 && m_pictureVerbs.edit)
-        items.append(entry(EditImage, shown.front().animated ? tr("编辑首帧") : tr("编辑"), u"Ctrl+E"_s, u"\uE70F"_s));
+        items.append(entry(EditImage, shown.front().animated ? tr("编辑首帧") : tr("编辑"),
+            m_keys.text(ClipKeyAction::Edit), u"\uE70F"_s));
     if (!many && clips.front()->kind == ClipKind::Image)
         items.append(entry(OpenImage, tr("打开图片"), QString(), u""_s));
     {
         // Kept from view: a password copied, a screen being shared or recorded (GitHub #260).
         const bool masked = std::all_of(clips.begin(), clips.end(), [](const Clip* c) { return c->masked; });
-        items.append(entry(Mask, masked ? tr("显示内容") : tr("遮住内容"), QString(), masked ? u"\uE890"_s : u"\uED1A"_s)); // View, Hide
+        items.append(entry(Mask, masked ? tr("显示内容") : tr("遮住内容"),
+            m_keys.text(ClipKeyAction::Mask), masked ? u"\uE890"_s : u"\uED1A"_s)); // View, Hide
     }
     if (!many) // a line of the user's own before it, found by the search
-        items.append(entry(EditNote, clips.front()->note.isEmpty() ? tr("加备注…") : tr("改备注…"), QString(), u"\uE70F"_s)); // Edit
+        items.append(entry(EditNote, clips.front()->note.isEmpty() ? tr("加备注…") : tr("改备注…"),
+            m_keys.text(ClipKeyAction::EditNote), u"\uE70F"_s)); // Edit
     // Its own shortcut, pressed in any program (as Ditto's), recorded in the
     // settings. Its keys in the words, not as the menu's shortcut: pressed
     // here those would act on the current row (ClipboardPage.menuShortcut).
@@ -2292,9 +2356,9 @@ QVariantList Clipboard::menuItems(int row) const
     // Its own words changed where the preview is: text all of which is listed, not kept from view.
     if (!many && clips.front()->kind != ClipKind::Files && clips.front()->kind != ClipKind::Image
         && !clips.front()->truncated() && !clips.front()->masked)
-        items.append(entry(EditText, tr("修改文字…"), u"Ctrl+E"_s, u"\uE70F"_s)); // Edit
-    items.append(entry(SaveFiles, many ? tr("保存 %Ln 条为文件…", nullptr, n) : tr("保存为文件…"), u"Ctrl+S"_s,
-        u"\uE74E"_s));
+        items.append(entry(EditText, tr("修改文字…"), m_keys.text(ClipKeyAction::Edit), u"\uE70F"_s)); // Edit
+    items.append(entry(SaveFiles, many ? tr("保存 %Ln 条为文件…", nullptr, n) : tr("保存为文件…"),
+        m_keys.text(ClipKeyAction::SaveFiles), u"\uE74E"_s));
     items.append(entry(SendLan, m_lanSendAvailable ? tr("用局域网发送…")
         : m_lanSendUpdate ? tr("更新局域网传输…") : tr("启用局域网传输…"), QString(), u"\uE724"_s));
     if (many && std::all_of(clips.begin(), clips.end(), [](const Clip* c) {
@@ -2303,7 +2367,7 @@ QVariantList Clipboard::menuItems(int row) const
         items.append(entry(SaveMerged, tr("合并保存为一个文件…"), QString(), QString()));
     items.append(separator);
     const bool pinned = std::all_of(clips.begin(), clips.end(), [](const Clip* c) { return c->group == ClipStore::kPinned; });
-    items.append(entry(Pin, pinned ? tr("取消固定") : tr("固定"), u"Ctrl+P"_s, pinned ? u""_s : u""_s));
+    items.append(entry(Pin, pinned ? tr("取消固定") : tr("固定"), m_keys.text(ClipKeyAction::Pin), pinned ? u""_s : u""_s));
     if (!many && canMove(row, row - 1))
         items.append(entry(MoveUp, tr("上移"), u"Ctrl+↑"_s, u""_s));
     if (!many && canMove(row, row + 1))

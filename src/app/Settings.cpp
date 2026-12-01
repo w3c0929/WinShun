@@ -1357,6 +1357,7 @@ void Settings::load()
     indexFoldersChosen = s.contains(u"Index/Folders"_s);
     indexFolders = indexFoldersChosen ? s.value(u"Index/Folders"_s).value<QStringList>() : d.indexFolders;
     folderVerifyHours = std::clamp(readOrDefault(s, u"Index/FolderVerifyHours"_s, d.folderVerifyHours), 0, 24 * 7);
+    followIndexedLinks = readOrDefault(s, u"Index/FollowIndexedLinks"_s, d.followIndexedLinks);
     folderHintDismissed = readOrDefault(s, u"Index/FolderHintDismissed"_s, d.folderHintDismissed);
 
     contentSearch = readOrDefault(s, u"Content/Enabled"_s, d.contentSearch);
@@ -1400,6 +1401,7 @@ void Settings::load()
     contentIndexPaused = readOrDefault(s, u"Content/IndexPaused"_s, d.contentIndexPaused);
     contentIndexWhenIdle = readOrDefault(s, u"Content/IndexWhenIdle"_s, d.contentIndexWhenIdle);
     contentInLowPriority = readOrDefault(s, u"Content/IncludeSystemFolders"_s, d.contentInLowPriority);
+    contentFolders = readOrDefault(s, u"Content/Folders"_s, d.contentFolders);
     contentDocuments = readOrDefault(s, u"Content/Documents"_s, d.contentDocuments);
 
     clipboard = readOrDefault(s, u"Clipboard/Enabled"_s, d.clipboard);
@@ -1458,6 +1460,22 @@ void Settings::load()
     clipboardQuickPaste = readOrDefault(s, u"Clipboard/QuickPaste"_s, d.clipboardQuickPaste).trimmed().toLower();
     if (clipboardQuickPaste != u"ctrl" && clipboardQuickPaste != u"alt")
         clipboardQuickPaste = d.clipboardQuickPaste;
+    // Customizable keys inside the clipboard panel (#530): missing -> default,
+    // empty -> none, invalid or clashing -> default (or none if taken too).
+    for (const clipkeys::ActionInfo& a : clipkeys::kActions)
+        clipboardKeys.set(a.action, {});
+    for (const clipkeys::ActionInfo& a : clipkeys::kActions) {
+        const QString name = u"Clipboard/Keys/"_s + QLatin1StringView(a.id);
+        QKeyCombination key = a.key;
+        if (s.contains(name)) {
+            const QVariant raw = s.value(name);
+            const QString text = raw.metaType().id() == QMetaType::QStringList ? raw.toStringList().join(u',') : raw.toString();
+            key = ClipboardKeys::parse(text).value_or(a.key);
+        }
+        if (clipboardKeys.problem(a.action, key, clipboardNumberKeys))
+            key = clipboardKeys.problem(a.action, a.key, clipboardNumberKeys) ? QKeyCombination() : a.key;
+        clipboardKeys.set(a.action, key);
+    }
 
     taskbarWinS = readOrDefault(s, u"Taskbar/WinS"_s, d.taskbarWinS);
     taskbarStartTyping = readOrDefault(s, u"Taskbar/StartMenuTyping"_s, d.taskbarStartTyping);
@@ -1528,7 +1546,10 @@ void Settings::load()
     pluginGalleryHidden = s.value(u"Plugins/GalleryHidden"_s).toStringList();
     pluginGalleryHidden.removeAll(QString());
     pluginGalleryHidden.removeDuplicates();
-    pluginMaxResident = std::clamp(readOrDefault(s, u"Plugins/MaxResident"_s, d.pluginMaxResident), 0, 64);
+    pluginGalleryOrder = readOrDefault(s, u"Plugins/GalleryOrder"_s, d.pluginGalleryOrder).trimmed().toLower();
+    if (pluginGalleryOrder != u"newest" && pluginGalleryOrder != u"updated")
+        pluginGalleryOrder = d.pluginGalleryOrder;
+    pluginMaxResident =std::clamp(readOrDefault(s, u"Plugins/MaxResident"_s, d.pluginMaxResident), 0, 64);
     plugins = readPlugins(s);
     // The former built-in and the old URL sample become one optional plugin.
     // Keep the old section for rollback, but read it only during this migration.
@@ -1793,6 +1814,7 @@ void Settings::writeTo(QSettings& s) const
     else
         s.remove(u"Index/Folders"_s);
     s.setValue(u"Index/FolderVerifyHours"_s, folderVerifyHours);
+    s.setValue(u"Index/FollowIndexedLinks"_s, followIndexedLinks);
     s.setValue(u"Index/FolderHintDismissed"_s, folderHintDismissed);
     s.setValue(u"Index/Folder"_s, indexFolder);
     s.setValue(u"Content/Enabled"_s, contentSearch);
@@ -1803,6 +1825,7 @@ void Settings::writeTo(QSettings& s) const
     s.setValue(u"Content/IndexPaused"_s, contentIndexPaused);
     s.setValue(u"Content/IndexWhenIdle"_s, contentIndexWhenIdle);
     s.setValue(u"Content/IncludeSystemFolders"_s, contentInLowPriority);
+    s.setValue(u"Content/Folders"_s, contentFolders);
     s.setValue(u"Content/Documents"_s, contentDocuments);
     s.setValue(u"Clipboard/Enabled"_s, clipboard);
     s.setValue(u"Clipboard/WinV"_s, clipboardWinV);
@@ -1835,6 +1858,13 @@ void Settings::writeTo(QSettings& s) const
     s.setValue(u"Clipboard/ExcludedApps"_s, clipboardExcludedApps);
     s.setValue(u"Clipboard/NumberKeys"_s, clipboardNumberKeys);
     s.setValue(u"Clipboard/QuickPaste"_s, clipboardQuickPaste);
+    for (const clipkeys::ActionInfo& a : clipkeys::kActions) {
+        const QString name = u"Clipboard/Keys/"_s + QLatin1StringView(a.id);
+        if (clipboardKeys.key(a.action) == a.key)
+            s.remove(name);
+        else
+            s.setValue(name, clipboardKeys.portable(a.action));
+    }
     s.setValue(u"Taskbar/WinS"_s, taskbarWinS);
     s.setValue(u"Taskbar/StartMenuTyping"_s, taskbarStartTyping);
     s.setValue(u"Taskbar/SearchBox"_s, taskbarSearchBox);
@@ -1872,6 +1902,7 @@ void Settings::writeTo(QSettings& s) const
         s.remove(u"Plugins/GalleryHidden"_s);
     else
         s.setValue(u"Plugins/GalleryHidden"_s, pluginGalleryHidden);
+    s.setValue(u"Plugins/GalleryOrder"_s, pluginGalleryOrder);
     s.setValue(u"Plugins/MaxResident"_s, pluginMaxResident);
     auto pluginConfigs = plugins;
     auto web = std::find_if(pluginConfigs.begin(), pluginConfigs.end(), [](const PluginConfig& c) { return c.id == webplugin::kId; });

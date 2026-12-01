@@ -29,6 +29,14 @@
 <context>
     <name>AnnotateStylePanel</name>
     <message>
+        <source>空心</source>
+        <translation>Outline</translation>
+    </message>
+    <message>
+        <source>空心箭头</source>
+        <translation>Outline arrow</translation>
+    </message>
+    <message>
         <source>马赛克</source>
         <translation>Mosaic</translation>
     </message>
@@ -980,8 +988,28 @@
         <translation>Show a card with the result</translation>
     </message>
     <message>
-        <source>在选区旁显示识别出的文字，可点“编辑”修改。关闭后识别完直接复制，不弹出任何窗口；没识别到文字时仍会提示</source>
-        <translation>Shows the text that was read beside the region, with Edit to change it. When off, the text is copied with no window at all; you are still told when no text is found.</translation>
+        <source>识别屏幕文字，或截图、贴图按 Shift+C 复制文字后，在选区旁显示结果卡片（可编辑或钉住）。关闭后直接复制不弹窗口；没识别到文字时仍会提示</source>
+        <translation>Shows a result card beside the region after quick OCR or pressing Shift+C on a screenshot or pin (with Edit and Pin). When off, text is copied with no card; you are still told when no text is found.</translation>
+    </message>
+    <message>
+        <source>结果卡片自动消失</source>
+        <translation>Result card auto-hide</translation>
+    </message>
+    <message>
+        <source>点卡片外部或切换窗口时立即消失，移开鼠标后短暂消失；点卡片上的钉住按钮可一直保持显示</source>
+        <translation>Closes at once when you click outside or switch windows, and shortly after the mouse leaves; click the pin button on the card to keep it up.</translation>
+    </message>
+    <message>
+        <source>2 秒</source>
+        <translation>2 s</translation>
+    </message>
+    <message>
+        <source>4 秒</source>
+        <translation>4 s</translation>
+    </message>
+    <message>
+        <source>不限时</source>
+        <translation>No limit</translation>
     </message>
     <message>
         <source>全部按键</source>
@@ -1977,7 +2005,7 @@
     </message>
     <message>
         <source>已复制识别的文字</source>
-        <translation>Copied the text that was read</translation>
+        <translation>Copied recognized text</translation>
     </message>
     <message>
         <source>没识别到文字</source>
@@ -1986,6 +2014,14 @@
     <message>
         <source>编辑</source>
         <translation>Edit</translation>
+    </message>
+    <message>
+        <source>钉住</source>
+        <translation>Pin</translation>
+    </message>
+    <message>
+        <source>取消钉住</source>
+        <translation>Unpin</translation>
     </message>
     <message>
         <source>关闭</source>
@@ -3000,8 +3036,12 @@ click here to cancel</translation>
         <translation>No new frame for 5 seconds</translation>
     </message>
     <message>
-        <source>到上限了（3 万像素）</source>
-        <translation>At the limit (30,000 px)</translation>
+        <source>已到图像或存储上限。点“完成”保留已截取的部分，或按 Esc 取消</source>
+        <translation>Image or storage limit reached. Choose Done to keep the captured portion, or press Esc to cancel.</translation>
+    </message>
+    <message>
+        <source>无法生成长截图。请检查可用内存和系统临时文件夹的剩余空间</source>
+        <translation>Could not create the scrolling screenshot. Check available memory and free space in your system's temporary folder.</translation>
     </message>
     <message>
         <source>诊断信息已复制</source>

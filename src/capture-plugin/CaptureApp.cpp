@@ -4,6 +4,7 @@
 #include "platform/OcrFiles.h"
 #include "platform/PaddleOcr.h"
 
+#include "OcrBubbleWatch.h"
 #include "Protocol.h"
 
 #include "Capture.h"
@@ -142,34 +143,6 @@ QImage readPicture(const QString& path)
     if (image.isNull()) // not a PNG (Win顺's folder has no Qt image plugins): Windows' own codecs
         image = decodePictureFile(path, 0);
     return image;
-}
-
-// A picture for Win顺 to take into the clipboard history: its pixels as they
-// are, behind a small header (no PNG to encode here and decode there). Marked
-// temporary, so Windows keeps it in memory: Win顺 reads and deletes it at once.
-bool writePicture(const QString& path, const QImage& image)
-{
-    const HANDLE file = ::CreateFileW(reinterpret_cast<LPCWSTR>(QDir::toNativeSeparators(path).utf16()), GENERIC_WRITE, 0,
-        nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_TEMPORARY | FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
-    if (file == INVALID_HANDLE_VALUE)
-        return false;
-    const QImage pixels = image.convertToFormat(QImage::Format_ARGB32_Premultiplied);
-    const qint32 header[6] {0x474D4957 /* "WIMG" */, 1, pixels.width(), pixels.height(), static_cast<qint32>(pixels.bytesPerLine()),
-        static_cast<qint32>(pixels.format())};
-    DWORD written = 0;
-    bool ok = ::WriteFile(file, header, sizeof header, &written, nullptr) && written == sizeof header;
-    const uchar* bits = pixels.constBits();
-    qsizetype left = pixels.sizeInBytes();
-    while (ok && left > 0) {
-        const DWORD chunk = static_cast<DWORD>(std::min<qsizetype>(left, 64 << 20));
-        ok = ::WriteFile(file, bits, chunk, &written, nullptr) && written == chunk;
-        bits += chunk;
-        left -= chunk;
-    }
-    ::CloseHandle(file);
-    if (!ok)
-        QFile::remove(path);
-    return ok;
 }
 
 QString hotkeyProblem(const QString& hotkey)
@@ -323,6 +296,7 @@ CaptureApp::~CaptureApp()
     m_editFrame.reset();
     closeCaptureOcr(true);
     closeFormula(true);
+    m_bubbleWatch.reset();
     delete m_bubbleWindow.data();
     m_bubbleFrame.reset();
     delete m_settingsWindow.data();
@@ -778,6 +752,8 @@ void CaptureApp::apply()
         m_editor->setKeys(o.keys);
         m_editor->setSaveDirect(!o.saveFolder.isEmpty());
     }
+    if (m_bubbleWindow)
+        m_bubbleWindow->setProperty("hideSeconds", o.ocrBubbleSeconds);
 
     // PrtScn: taken from the Snipping Tool while it is wanted, the value
     // found then kept in PrintScreenBefore and put back after. GitHub #322:
@@ -1587,6 +1563,7 @@ void CaptureApp::showOcrBubble(const QString& phase, const QString& words, const
         QObject* object = component.createWithInitialProperties({
             {u"frame"_s, QVariant::fromValue(m_bubbleFrame.get())},
             {u"host"_s, QVariant::fromValue<QObject*>(this)},
+            {u"hideSeconds"_s, m_settings.options().ocrBubbleSeconds},
         });
         auto* window = qobject_cast<QQuickWindow*>(object);
         if (!window) {
@@ -1601,26 +1578,62 @@ void CaptureApp::showOcrBubble(const QString& phase, const QString& words, const
         m_bubbleFrame->setWindow(window);
         m_bubbleFrame->setNoActivate(true);
         m_bubbleWindow = window;
+        m_bubbleWatch = std::make_unique<OcrBubbleWatch>(this);
+        connect(m_bubbleWatch.get(), &OcrBubbleWatch::outsideActivated, this, [this] { closeOcrBubble(); });
+        connect(window, SIGNAL(dismissOnOutsideChanged()), this, SLOT(syncOcrBubbleWatch()));
+        const auto markMoved = [this, window] {
+            if (!m_placingBubble && window->isVisible())
+                m_bubbleMoved = true;
+        };
+        connect(window, &QWindow::xChanged, window, markMoved);
+        connect(window, &QWindow::yChanged, window, markMoved);
         // Its size follows the words a frame later (the Column lays out on
         // polish): placed again then, so it stays on the work area and off the region.
         const auto place = [this, window] {
-            if (window->isVisible())
-                placeNear(window, m_quickOcrWhere);
+            if (window->isVisible() && !m_bubbleMoved)
+                placeOcrBubble();
         };
         connect(window, &QWindow::heightChanged, window, place);
         connect(window, &QWindow::widthChanged, window, place);
     }
     QQuickWindow* window = m_bubbleWindow;
+    window->setProperty("hideSeconds", m_settings.options().ocrBubbleSeconds);
+    if (!window->isVisible() || phase == u"reading")
+        m_bubbleMoved = false;
     QMetaObject::invokeMethod(window, "present", Q_ARG(QVariant, phase), Q_ARG(QVariant, words), Q_ARG(QVariant, detail));
-    placeNear(window, m_quickOcrWhere);
+    if (!m_bubbleMoved)
+        placeOcrBubble();
     window->setProperty("_q_showWithoutActivating", true);
     window->show();
     window->setProperty("_q_showWithoutActivating", QVariant());
     ::SetWindowPos(reinterpret_cast<HWND>(window->winId()), HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+    syncOcrBubbleWatch();
+}
+
+void CaptureApp::placeOcrBubble()
+{
+    if (!m_bubbleWindow)
+        return;
+    m_placingBubble = true;
+    placeNear(m_bubbleWindow, m_quickOcrWhere);
+    m_placingBubble = false;
+}
+
+void CaptureApp::syncOcrBubbleWatch()
+{
+    if (!m_bubbleWatch)
+        return;
+    if (m_bubbleWindow && m_bubbleWindow->property("dismissOnOutside").toBool())
+        m_bubbleWatch->start(reinterpret_cast<HWND>(m_bubbleWindow->winId()));
+    else
+        m_bubbleWatch->stop();
 }
 
 bool CaptureApp::closeOcrBubble()
 {
+    if (m_bubbleWatch)
+        m_bubbleWatch->stop();
+    m_bubbleMoved = false;
     if (!m_bubbleWindow || !m_bubbleWindow->isVisible())
         return false;
     QMetaObject::invokeMethod(m_bubbleWindow.data(), "dismiss");
@@ -2625,7 +2638,7 @@ void CaptureApp::copyImage(const QImage& image, const QByteArray& project, bool 
     QPointer<CaptureApp> self(this);
     std::thread([self, image, project, copy, screenshot, base, imageOrigin, words] {
         const QString file = base + u".wimg"_s;
-        bool ok = writePicture(file, image);
+        bool ok = capture::writeClipboardImageFile(file, image);
         QString projectFile;
         if (ok && !project.isEmpty()) {
             projectFile = base + u".wsproj"_s;

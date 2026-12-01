@@ -13,7 +13,7 @@ A plugin is a folder with a `plugin.json` (the manifest). It adds keyword comman
 | `once` script | any language; the query comes in environment variables, rows go to stdout | small tools used now and then |
 | `resident` | any language; JSON-RPC 2.0 on stdio, one message a line | every-keystroke queries, caches, PowerShell (slow to start) |
 
-Pick the simplest kind that does the job. Do not guess the protocol: read the reference first.
+Pick the simplest kind that does the job. Do not guess the protocol: read the reference first. If a resident plugin needs a settings or tool window, prefer WinShun's host-rendered native UI (`capabilities.hostUi` via `ui_open` / `ui_update` / `ui_close` and `ui/event`, needing only the `ui` permission and zero GUI SDK) over bundling Tkinter/Qt/Electron.
 
 ## Read these before writing code
 
@@ -72,7 +72,7 @@ Without `ws` (an older WinShun): the user picks the folder in Settings > Plugins
 
 1. Put the plugin in a public GitHub repository of its own: `plugin.json`, `README.md`, `LICENSE`, the code and the SDK files at its top level.
 2. Bump `version`, tag `v<version>`, and attach `<id>-<version>.wsplugin` (a zip of the folder's files) to that release. The plugin library's `template/release.yml` workflow builds and attaches it for you.
-3. Open a pull request to https://github.com/LingCore/WinShun-plugins that adds one file, `plugins/<id>.json`, generated with its `tools/entry.py <release asset URL>`. With `"autoUpdate": true` later versions are picked up without another pull request.
-4. A package with an exe or dll is listed as "unreviewed native": WinShun asks the user at every install and update. It needs public source and `minWinShun` 0.22.0 or later.
+3. Open a pull request to https://github.com/LingCore/WinShun-plugins that adds one file, `plugins/<id>.json`, generated with its `tools/entry.py <release asset URL> --category <key>` (one or two of `images` `ai` `search` `files` `windows` `system` `developer` `productivity`; the library's category row filters by them). With `"autoUpdate": true` later versions are picked up without another pull request.
+4. A package with an exe or dll is listed as "unreviewed native": WinShun asks the user once, at install; later updates go in like any other. It needs public source and `minWinShun` 0.22.0 or later.
 
 When done, tell the user what changed, what you verified in WinShun, and what is still unverified.

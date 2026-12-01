@@ -1586,6 +1586,10 @@
         <translation>Only at startup</translation>
     </message>
     <message>
+        <source>自动收录指向已索引磁盘的目录链接</source>
+        <translation>Also index directory links to indexed disks</translation>
+    </message>
+    <message>
         <source>面板内数字键粘贴</source>
         <translation>Number keys inside the panel</translation>
     </message>
@@ -2163,6 +2167,14 @@
         <translation>Paste into %1</translation>
     </message>
     <message>
+        <source>取消钉住</source>
+        <translation>Unpin</translation>
+    </message>
+    <message>
+        <source>钉住：一直显示在最上面，粘贴后也不收起</source>
+        <translation>Pin: stays on top and stays open after pasting</translation>
+    </message>
+    <message>
         <source>取消钉住（Ctrl+T）</source>
         <translation>Unpin (Ctrl+T)</translation>
     </message>
@@ -2293,6 +2305,10 @@
 </context>
 <context>
     <name>ContentPaneView</name>
+    <message>
+        <source>关闭预览</source>
+        <translation>Close preview</translation>
+    </message>
     <message>
         <source>本次内容搜索</source>
         <translation>This content search</translation>
@@ -2507,6 +2523,30 @@
     <message>
         <source>更多</source>
         <translation>More</translation>
+    </message>
+    <message>
+        <source>收藏</source>
+        <translation>Favorites</translation>
+    </message>
+    <message>
+        <source>收藏 · 再点返回全部</source>
+        <translation>Favorites · Click again for all</translation>
+    </message>
+    <message>
+        <source>最近</source>
+        <translation>Recent</translation>
+    </message>
+    <message>
+        <source>最近 · 再点返回全部</source>
+        <translation>Recent · Click again for all</translation>
+    </message>
+    <message>
+        <source>收藏 · 直接打字即可搜索</source>
+        <translation>Favorites · Type to search</translation>
+    </message>
+    <message>
+        <source>最近 · 直接打字即可搜索</source>
+        <translation>Recent · Type to search</translation>
     </message>
     <message>
         <source>Enter 打开 · Ctrl+Enter 转到</source>
@@ -2857,12 +2897,20 @@
         <source>另有 %1 个，滚轮翻看</source>
         <translation>%1 more: scroll with the wheel</translation>
     </message>
+    <message>
+        <source>添加或管理收藏</source>
+        <translation>Add or manage favorites</translation>
+    </message>
+    <message>
+        <source>关键词 %1</source>
+        <translation>Keyword %1</translation>
+    </message>
 </context>
 <context>
     <name>FavoritesSection</name>
     <message>
-        <source>什么都不输入时，收藏排在最前；只输入关键词再按 Enter 就打开。在搜索结果上右键可以加入收藏，也可以把文件或文件夹拖到这里。</source>
-        <translation>Favorites come first when nothing is typed. Type a keyword and press Enter to open it. Right-click a search result to add it, or drop files and folders here.</translation>
+        <source>什么都不输入时，收藏排在最前（可切换为图标平铺）；只输入关键词再按 Enter 就打开。支持应用、文件、文件夹、命令和系统位置，也可以把文件或文件夹拖到这里。</source>
+        <translation>Favorites come first when nothing is typed (can switch to icon tiles). Type a keyword and press Enter to open it. Supports apps, files, folders, commands and system locations, or drop files and folders here.</translation>
     </message>
     <message>
         <source>在文件上按住左键（不用拖动），再按数字 1 左边那个键（一般是 `，中文输入法下是 ·）。朝文件夹的方向拖，松开就放进去：同一个盘里移动，到别的盘复制，按住 Ctrl 复制、按住 Shift 移动。拖到“收藏”上，就把它们加进收藏（都已收藏时是取消收藏）</source>
@@ -2909,12 +2957,20 @@
         <translation>Apps</translation>
     </message>
     <message>
-        <source>系统设置</source>
-        <translation>System settings</translation>
+        <source>系统位置</source>
+        <translation>System locations</translation>
     </message>
     <message>
         <source>全部类型</source>
         <translation>All types</translation>
+    </message>
+    <message>
+        <source>添加系统位置</source>
+        <translation>Add system location</translation>
+    </message>
+    <message>
+        <source>%1（已收藏）</source>
+        <translation>%1 (already added)</translation>
     </message>
     <message>
         <source>、</source>
@@ -2933,16 +2989,12 @@
         <translation>Favorites in the search bar</translation>
     </message>
     <message>
-        <source>不输入时以%1显示 · 选中收藏文件夹按 Tab %2</source>
-        <translation>Shown as %1 when empty · Tab on a favorite folder: %2</translation>
+        <source>不输入时以图标平铺显示（最多 %1 行）· 选中收藏文件夹按 Tab %2</source>
+        <translation>Shown as icon tiles when empty (up to %1 lines) · Tab on a favorite folder: %2</translation>
     </message>
     <message>
-        <source>图标样式</source>
-        <translation>icons</translation>
-    </message>
-    <message>
-        <source>列表样式</source>
-        <translation>list</translation>
+        <source>不输入时以列表显示（可切换为图标平铺）· 选中收藏文件夹按 Tab %1</source>
+        <translation>Shown as a list when empty (can switch to icon tiles) · Tab on a favorite folder: %1</translation>
     </message>
     <message>
         <source>进入文件夹</source>
@@ -2953,8 +3005,8 @@
         <translation>switch scope</translation>
     </message>
     <message>
-        <source>不输入时不显示收藏；仍可用名称或关键词搜到</source>
-        <translation>Hidden when empty; still searchable by name or keyword</translation>
+        <source>不输入时不显示收藏（开启后可切换为列表或图标平铺）；仍可用名称或关键词搜到</source>
+        <translation>Hidden when empty (can show as a list or icon tiles once enabled); still searchable by name or keyword</translation>
     </message>
     <message>
         <source>结果列表 › 显示与预览</source>
@@ -2985,12 +3037,56 @@
         <translation>Add file</translation>
     </message>
     <message>
+        <source>添加应用</source>
+        <translation>Add app</translation>
+    </message>
+    <message>
+        <source>按名称、拼音或缩写筛选应用</source>
+        <translation>Filter apps by name, pinyin or abbreviation</translation>
+    </message>
+    <message>
+        <source>选择程序…</source>
+        <translation>Choose program…</translation>
+    </message>
+    <message>
+        <source>找到 %1 个应用，收藏夹已有 %2 个应用；点击加入或移出</source>
+        <translation>%1 matching apps · %2 apps in favorites; click to add or remove</translation>
+    </message>
+    <message>
+        <source>共 %1 个应用，收藏夹已有 %2 个应用；点击加入或移出</source>
+        <translation>%1 apps · %2 apps in favorites; click to add or remove</translation>
+    </message>
+    <message>
+        <source>没有匹配的应用；绿色软件可点右上角“选择程序…”添加</source>
+        <translation>No matching apps; click “Choose program…” above for portable programs</translation>
+    </message>
+    <message>
+        <source>正在读取应用列表…</source>
+        <translation>Loading apps…</translation>
+    </message>
+    <message>
+        <source>已收藏</source>
+        <translation>Favorited</translation>
+    </message>
+    <message>
+        <source>添加</source>
+        <translation>Add</translation>
+    </message>
+    <message>
+        <source>从收藏夹移除 %1</source>
+        <translation>Remove %1 from favorites</translation>
+    </message>
+    <message>
+        <source>将 %1 加入收藏夹</source>
+        <translation>Add %1 to favorites</translation>
+    </message>
+    <message>
         <source>重新选择</source>
         <translation>Choose again</translation>
     </message>
     <message>
-        <source>在搜索结果上右键“加入收藏夹”，或点“添加文件夹”，或把文件、文件夹拖到这里</source>
-        <translation>Right-click a search result → Add to favorites, click “Add folder”, or drop files and folders here</translation>
+        <source>在搜索结果上右键“加入收藏夹”，或点“添加应用”“添加文件夹”，或把文件、文件夹拖到这里</source>
+        <translation>Right-click a search result → Add to favorites, click “Add app” or “Add folder”, or drop files and folders here</translation>
     </message>
     <message>
         <source>拖文件时按 ` 键，弹出收藏圆盘</source>
@@ -3701,8 +3797,8 @@
         <translation>Press Tab to go back to searching names</translation>
     </message>
     <message>
-        <source>按 Shift+Tab 改搜文件名，Esc 清空关键字后面的文字</source>
-        <translation>Press Shift+Tab to search names instead, Esc to clear the words after the keyword</translation>
+        <source>按 Shift+Tab %1，Esc 清空关键字后面的文字</source>
+        <translation>Shift+Tab: %1; Esc clears the words after the keyword</translation>
     </message>
     <message>
         <source>文件名、%1的内容里都没有</source>
@@ -4537,6 +4633,10 @@
         <source>确认</source>
         <translation>Confirm</translation>
     </message>
+    <message>
+        <source>重试启动</source>
+        <translation>Retry</translation>
+    </message>
 </context>
 <context>
     <name>PluginDevSection</name>
@@ -4580,8 +4680,16 @@
         <translation>%1 ms</translation>
     </message>
     <message>
-        <source>模板;新建;创建;PowerShell;Python;零代码;template;new</source>
-        <translation>template;new;create;PowerShell;Python;zero-code</translation>
+        <source>模板;新建;创建;PowerShell;Python;界面;零代码;template;new;ui</source>
+        <translation>template;new;create;PowerShell;Python;UI;zero-code</translation>
+    </message>
+    <message>
+        <source>按模板在插件文件夹里建一个，SDK 文件一起放进去：PowerShell、Python、Python 主程序界面、C++ 常驻，Python 一次性，或零代码</source>
+        <translation>Create a runnable plugin in your plugins folder with the SDK included: resident PowerShell, Python, Python Host UI, or C++, one-shot Python, or zero-code</translation>
+    </message>
+    <message>
+        <source>Python 界面</source>
+        <translation>Python (Host UI)</translation>
     </message>
     <message>
         <source>名字，如 hello</source>
@@ -4758,6 +4866,10 @@ Installing first renames it to %2, left beside the plugin; no file is deleted.</
 <context>
     <name>PluginGalleryEntry</name>
     <message>
+        <source>约 %1（按插件包的下载次数估算）</source>
+        <translation>About %1 (estimated from package downloads)</translation>
+    </message>
+    <message>
         <source>说明</source>
         <translation>Readme</translation>
     </message>
@@ -4892,6 +5004,34 @@ Installing first renames it to %2, left beside the plugin; no file is deleted.</
 </context>
 <context>
     <name>PluginGallerySection</name>
+    <message>
+        <source>安装最多</source>
+        <translation>Most installed</translation>
+    </message>
+    <message>
+        <source>最新上架</source>
+        <translation>Newest</translation>
+    </message>
+    <message>
+        <source>最近更新</source>
+        <translation>Recently updated</translation>
+    </message>
+    <message>
+        <source>排序</source>
+        <translation>Sort</translation>
+    </message>
+    <message>
+        <source>分类</source>
+        <translation>Categories</translation>
+    </message>
+    <message>
+        <source>全部</source>
+        <translation>All</translation>
+    </message>
+    <message>
+        <source>这一类的插件都标了不感兴趣</source>
+        <translation>Every plugin of this kind is marked Not interested</translation>
+    </message>
     <message>
         <source>%1，筛选后显示 %2 个</source>
         <translation>%1, %2 shown by the filter</translation>
@@ -5111,6 +5251,10 @@ Installing first renames it to %2, left beside the plugin; no file is deleted.</
     <message>
         <source>设置</source>
         <translation>Settings</translation>
+    </message>
+    <message>
+        <source>重试启动</source>
+        <translation>Retry</translation>
     </message>
 </context>
 <context>
@@ -5926,6 +6070,34 @@ Send suggestions and problems on our website</translation>
 </context>
 <context>
     <name>SearchBar</name>
+    <message>
+        <source>收藏夹</source>
+        <translation>Favorites</translation>
+    </message>
+    <message>
+        <source>在文件夹中搜索…</source>
+        <translation>Search in folder…</translation>
+    </message>
+    <message>
+        <source>清除文件夹范围</source>
+        <translation>Clear folder filter</translation>
+    </message>
+    <message>
+        <source>剪切</source>
+        <translation>Cut</translation>
+    </message>
+    <message>
+        <source>复制</source>
+        <translation>Copy</translation>
+    </message>
+    <message>
+        <source>粘贴</source>
+        <translation>Paste</translation>
+    </message>
+    <message>
+        <source>全选</source>
+        <translation>Select All</translation>
+    </message>
     <message>
         <source>模糊匹配</source>
         <translation>Fuzzy matching</translation>
@@ -7231,6 +7403,14 @@ Double-click grip: expand/collapse search panel</translation>
         <translation>Hidden; you can restore it in taskbar settings</translation>
     </message>
     <message>
+        <source>右键任务栏空白处，在“搜索”里选“隐藏”</source>
+        <translation>Right-click an empty spot on the taskbar and pick “Search” › “Hidden”</translation>
+    </message>
+    <message>
+        <source>已隐藏；右键任务栏空白处，在“搜索”里可恢复</source>
+        <translation>Hidden; right-click an empty spot on the taskbar and pick “Search” to restore it</translation>
+    </message>
+    <message>
         <source>打开任务栏设置</source>
         <translation>Taskbar settings</translation>
     </message>
@@ -8062,8 +8242,120 @@ Double-click grip: expand/collapse search panel</translation>
         <translation>Restart as administrator</translation>
     </message>
     <message>
-        <source>便携;安装服务;更新服务;卸载服务;索引服务;没有管理员权限;装不了;portable;service</source>
-        <translation>portable;install service;update service;uninstall service;index service;no administrator rights;cannot install</translation>
+        <source>便携;安装服务;更新服务;卸载服务;索引服务;启动服务;停用;修复;服务状态;运行中;只为我安装;没有管理员权限;装不了;portable;service</source>
+        <translation>portable;install service;update service;uninstall service;index service;start service;disabled;repair;service status;running;for me only;no administrator rights;cannot install</translation>
+    </message>
+    <message>
+        <source>处理中…</source>
+        <translation>Working…</translation>
+    </message>
+    <message>
+        <source>位置不安全</source>
+        <translation>Unsafe location</translation>
+    </message>
+    <message>
+        <source>已停用</source>
+        <translation>Disabled</translation>
+    </message>
+    <message>
+        <source>未运行</source>
+        <translation>Stopped</translation>
+    </message>
+    <message>
+        <source>正在启动…</source>
+        <translation>Starting…</translation>
+    </message>
+    <message>
+        <source>连接异常</source>
+        <translation>Connection issue</translation>
+    </message>
+    <message>
+        <source>有新版本</source>
+        <translation>Update available</translation>
+    </message>
+    <message>
+        <source>已安装 · 运行中</source>
+        <translation>Installed · Running</translation>
+    </message>
+    <message>
+        <source>未安装</source>
+        <translation>Not installed</translation>
+    </message>
+    <message>
+        <source>启用并启动</source>
+        <translation>Enable &amp; start</translation>
+    </message>
+    <message>
+        <source>启动服务</source>
+        <translation>Start service</translation>
+    </message>
+    <message>
+        <source>修复并重启</source>
+        <translation>Repair &amp; restart</translation>
+    </message>
+    <message>
+        <source>索引服务装在一个别的程序能改动的位置，有安全风险。请从安装该服务的 Win顺 点“修复”，或改用为所有用户安装</source>
+        <translation>The index service is installed in a folder another program could change, which is a security risk. Click Repair from the copy of WinShun that installed it, or switch to an all-users install</translation>
+    </message>
+    <message>
+        <source>“Win顺 索引服务”已被停用（可能被优化或安全软件关闭）。点“启用并启动”恢复它（需要管理员权限一次）</source>
+        <translation>The &quot;WinShun Index Service&quot; is disabled (often turned off by optimizer or security software). Click Enable &amp; start to restore it (asks for administrator rights once)</translation>
+    </message>
+    <message>
+        <source>“Win顺 索引服务”已被停用。可在 Windows“服务”里改回自动启动并启动它</source>
+        <translation>The &quot;WinShun Index Service&quot; is disabled. Set it back to Automatic and start it in Windows Services</translation>
+    </message>
+    <message>
+        <source>“Win顺 索引服务”已被停用。需要管理员重新启用它</source>
+        <translation>The &quot;WinShun Index Service&quot; is disabled. An administrator is needed to re-enable it</translation>
+    </message>
+    <message>
+        <source>已安装“Win顺 索引服务”，但当前未运行。点“启动服务”重新启动（需要管理员权限一次）</source>
+        <translation>The &quot;WinShun Index Service&quot; is installed but not running. Click Start service to start it again (asks for administrator rights once)</translation>
+    </message>
+    <message>
+        <source>已安装“Win顺 索引服务”，但当前未运行。可在 Windows“服务”里启动它</source>
+        <translation>The &quot;WinShun Index Service&quot; is installed but not running. You can start it in Windows Services</translation>
+    </message>
+    <message>
+        <source>已安装“Win顺 索引服务”，但当前未运行。需要管理员启动它</source>
+        <translation>The &quot;WinShun Index Service&quot; is installed but not running. An administrator is needed to start it</translation>
+    </message>
+    <message>
+        <source>“Win顺 索引服务”正在启动，就绪后自动接管磁盘索引</source>
+        <translation>The &quot;WinShun Index Service&quot; is starting and will take over disk indexing once ready</translation>
+    </message>
+    <message>
+        <source>“Win顺 索引服务”正在运行，但无法连接或版本不匹配。点“修复并重启”重新注册并启动（需要管理员权限一次）</source>
+        <translation>The &quot;WinShun Index Service&quot; is running, but cannot be reached or its version does not match. Click Repair &amp; restart to re-register and start it (asks for administrator rights once)</translation>
+    </message>
+    <message>
+        <source>“Win顺 索引服务”正在运行，但无法连接或版本不匹配。请重新运行安装程序修复</source>
+        <translation>The &quot;WinShun Index Service&quot; is running, but cannot be reached or its version does not match. Run the installer again to repair it</translation>
+    </message>
+    <message>
+        <source>“Win顺 索引服务”正在运行，但无法连接或版本不匹配。请让管理员修复或重装 Win顺</source>
+        <translation>The &quot;WinShun Index Service&quot; is running, but cannot be reached or its version does not match. Ask an administrator to repair or reinstall WinShun</translation>
+    </message>
+    <message>
+        <source>已随安装版装好并运行，无需手动安装；上方选“自动”或“索引服务”时生效</source>
+        <translation>Installed and running with WinShun; no manual setup needed. Used when Index access above is Auto or Index service</translation>
+    </message>
+    <message>
+        <source>已随安装版装好并运行（%1），无需手动安装；随 Win顺 卸载时一并移除</source>
+        <translation>Installed and running with WinShun (%1); no manual setup needed. Removed automatically when WinShun is uninstalled</translation>
+    </message>
+    <message>
+        <source>已随安装版装好并运行，无需手动安装；随 Win顺 卸载时一并移除</source>
+        <translation>Installed and running with WinShun; no manual setup needed. Removed automatically when WinShun is uninstalled</translation>
+    </message>
+    <message>
+        <source>当前目录缺少 WinShunService.exe，无法安装索引服务，请重新解压完整便携版</source>
+        <translation>WinShunService.exe is missing from this folder, so the index service cannot be installed. Extract the full portable archive again</translation>
+    </message>
+    <message>
+        <source>当前为“只为我安装”，不含索引服务。如需全盘高速索引，请先卸载此份 Win顺，再重装并选“为所有用户安装”</source>
+        <translation>Installed for you only, without the index service. For fast whole-disk indexing, uninstall this copy first, then run Setup again and choose Install for all users</translation>
     </message>
     <message>
         <source>已安装 Windows 服务“Win顺 索引服务”，它替普通权限的 Win顺 读取主文件表</source>
@@ -8976,8 +9268,8 @@ Double-click grip: expand/collapse search panel</translation>
         <translation>You can set “Search” to “Hide” in taskbar settings</translation>
     </message>
     <message>
-        <source>在后台记下文件里的文字，搜索快得多。只用于 NTFS 磁盘，约占一两百 MB。关掉会清空索引；建立时可以暂停，之后接着读</source>
-        <translation>Notes the text in files in the background, which makes searches much faster. NTFS disks only; takes about 100–200 MB. Turning it off clears the index; while it is being built you can pause it and carry on later</translation>
+        <source>在后台记下文件里的文字，搜索快得多，约占一两百 MB。关掉会清空索引；建立时可以暂停，之后接着读</source>
+        <translation>Notes the text in files in the background, which makes searches much faster; takes about 100–200 MB. Turning it off clears the index; while it is being built you can pause it and carry on later</translation>
     </message>
     <message>
         <source>只在电脑空闲时建立索引</source>
@@ -9635,6 +9927,22 @@ Double-click grip: expand/collapse search panel</translation>
     <message>
         <source>定时核对</source>
         <translation>Regular checks</translation>
+    </message>
+    <message>
+        <source>自动收录指向已索引磁盘的目录链接</source>
+        <translation>Also index directory links to indexed disks</translation>
+    </message>
+    <message>
+        <source>默认只按真实位置收录，不重复显示别名路径；指向未索引磁盘或共享的链接仍会自动收录。需要个别别名路径时，在上方“索引的文件夹”单独添加即可</source>
+        <translation>By default, files are indexed at their real path only, avoiding duplicate results; links to unindexed drives or shares are still indexed automatically. To include a specific alias path, add it under &quot;Indexed folders&quot; above</translation>
+    </message>
+    <message>
+        <source>打开后，mklink 等创建的目录联接和符号链接会同时按链接路径收录（不含系统隐藏链接、循环链接和 node_modules 等工具目录）；不额外占用目标目录句柄</source>
+        <translation>When enabled, directory junctions and symbolic links (such as mklink) are also indexed under their link paths (excluding hidden system links, loops, and tool folders such as node_modules), without holding handles on target folders</translation>
+    </message>
+    <message>
+        <source>链接;联接;目录链接;符号链接;别名;重复;mklink;junction;symlink;reparse</source>
+        <translation>link;junction;directory link;symlink;symbolic link;alias;duplicate;mklink;reparse</translation>
     </message>
     <message>
         <source>核对;重新扫描;每天;每小时;定时;verify;rescan</source>
@@ -10313,6 +10621,22 @@ Double-click grip: expand/collapse search panel</translation>
         <translation>Full-text search and content indexing</translation>
     </message>
     <message>
+        <source>本地内容搜索范围</source>
+        <translation>Local content search scope</translation>
+    </message>
+    <message>
+        <source>目录;文件夹;全文;索引范围;folders</source>
+        <translation>directories;folders;full text;index scope</translation>
+    </message>
+    <message>
+        <source>添加文件夹后，只在列出的本地文件夹及其子文件夹中搜索正文和建立内容索引。留空时，沿用文件名搜索的本地范围</source>
+        <translation>Search and index file contents only in the listed local folders and their subfolders. Leave empty to use the local file name search scope.</translation>
+    </message>
+    <message>
+        <source>移除 %1</source>
+        <translation>Remove %1</translation>
+    </message>
+    <message>
         <source>单文件读取上限</source>
         <translation>Single file size limit</translation>
     </message>
@@ -10661,8 +10985,8 @@ Double-click grip: expand/collapse search panel</translation>
         <translation>Apps</translation>
     </message>
     <message>
-        <source>系统设置</source>
-        <translation>System settings</translation>
+        <source>系统位置</source>
+        <translation>System locations</translation>
     </message>
     <message>
         <source>收藏夹显示方式</source>
@@ -11023,6 +11347,70 @@ Double-click grip: expand/collapse search panel</translation>
     <message>
         <source>选一份 ZIP 备份，再选恢复哪些内容；现在的设置先存到本机数据文件夹的 backups 里，然后 Win顺 重启。</source>
         <translation>Choose a ZIP backup, then what of it to restore; the present settings are saved to backups in this PC&apos;s data folder first, then WinShun restarts.</translation>
+    </message>
+    <message>
+        <source>面板内快捷键</source>
+        <translation>In-panel shortcuts</translation>
+    </message>
+    <message>
+        <source>打开剪贴板面板后使用。支持带 Ctrl 或 Alt 的组合键，或 F1–F24 功能键；清除后仍可从窗口按钮或右键菜单操作。</source>
+        <translation>Used while the clipboard panel is open. Supports combinations with Ctrl or Alt, or F1–F24; once cleared, you can still use the window buttons or context menu.</translation>
+    </message>
+    <message>
+        <source>快捷键;按键;自定义;贴图;贴到屏幕;F3;钉住;Ctrl+T;预览;Alt+P;分组;Ctrl+G;固定;Ctrl+P;编辑;Ctrl+E;保存;Ctrl+S;备注;遮住;clipboard;shortcut;hotkey</source>
+        <translation>shortcut;hotkey;custom;pin;F3;Ctrl+T;preview;Alt+P;group;Ctrl+G;Ctrl+P;edit;Ctrl+E;save;Ctrl+S;note;mask;clipboard</translation>
+    </message>
+    <message>
+        <source>一直显示在最上面，粘贴后也不收起</source>
+        <translation>Keep the window on top and open after pasting</translation>
+    </message>
+    <message>
+        <source>光标在搜索框末尾时，按 → 也能打开预览</source>
+        <translation>Pressing → at the end of the search box also opens the preview</translation>
+    </message>
+    <message>
+        <source>输入分组名称，回车进入</source>
+        <translation>Type a group name and press Enter to open it</translation>
+    </message>
+    <message>
+        <source>把选中的图片或文字贴到屏幕（需安装截图插件）</source>
+        <translation>Pin the selected image or text to the screen (requires the screenshot plugin)</translation>
+    </message>
+    <message>
+        <source>固定后的条目不会过期</source>
+        <translation>Pinned entries never expire</translation>
+    </message>
+    <message>
+        <source>图片打开编辑器，文字在预览区直接修改</source>
+        <translation>Opens the editor for images, or edits text in the preview</translation>
+    </message>
+    <message>
+        <source>把选中的条目导出为文件</source>
+        <translation>Export the selected entries as files</translation>
+    </message>
+    <message>
+        <source>给当前条目添加或修改备注，搜索备注也能找到</source>
+        <translation>Add or edit a note on the current entry; notes are searchable too</translation>
+    </message>
+    <message>
+        <source>在列表和预览里用圆点隐藏敏感内容</source>
+        <translation>Hide sensitive content behind dots in the list and preview</translation>
+    </message>
+    <message>
+        <source>请按下按键…</source>
+        <translation>Press a key…</translation>
+    </message>
+    <message>
+        <source>恢复所有面板内快捷键</source>
+        <translation>Reset all in-panel shortcuts</translation>
+    </message>
+    <message>
+        <source>将上方按键全部恢复为默认设置</source>
+        <translation>Restore every shortcut above to its default</translation>
+    </message>
+    <message>
+        <source>全部恢复默认</source>
+        <translation>Reset all</translation>
     </message>
 </context>
 <context>
@@ -11395,6 +11783,14 @@ Double-click grip: expand/collapse search panel</translation>
         <source>在任何程序里粘贴为纯文本</source>
         <translation>Paste as plain text, in any program</translation>
     </message>
+    <message>
+        <source>加备注或改备注</source>
+        <translation>Add or edit a note</translation>
+    </message>
+    <message>
+        <source>遮住或显示内容</source>
+        <translation>Mask or reveal content</translation>
+    </message>
 </context>
 <context>
     <name>ShortcutsButton</name>
@@ -11500,8 +11896,8 @@ Double-click grip: expand/collapse search panel</translation>
         <translation>Notes the text in files in the background, which makes content searches much faster. Turning it off clears the content index of this PC&apos;s files</translation>
     </message>
     <message>
-        <source>打开后在后台记下文件里的文字，内容搜索快得多。只用于 NTFS 磁盘，约占一两百 MB。网络位置在设置里另有开关</source>
-        <translation>Turned on, it notes the text in files in the background, which makes content searches much faster. NTFS disks only; takes about 100–200 MB. Network locations have their own switch in the settings</translation>
+        <source>打开后在后台记下文件里的文字，内容搜索快得多，约占一两百 MB。网络位置在设置里另有开关</source>
+        <translation>Turned on, it notes the text in files in the background, which makes content searches much faster; takes about 100–200 MB. Network locations have their own switch in the settings</translation>
     </message>
     <message>
         <source>内容索引</source>
@@ -11725,12 +12121,56 @@ Double-click grip: expand/collapse search panel</translation>
         <translation>Programs and aliases</translation>
     </message>
     <message>
-        <source>别名;改名;名字;中文名;隐藏;不显示;alias;rename;hide</source>
-        <translation>alias;rename;name;display name;hide;don&apos;t show;别名;改名;隐藏</translation>
+        <source>别名;改名;名字;中文名;隐藏;忽略;不显示;排序;alias;rename;hide;ignore;sort</source>
+        <translation>alias;rename;name;display name;hide;ignore;don&apos;t show;sort;order;别名;改名;隐藏;忽略;排序</translation>
     </message>
     <message>
-        <source>给软件起个好记的名字，原来的名字照样搜得到；便携软件里不想看到的可以隐藏。在搜索结果里右键软件选“设置别名”（或按 F2）也一样</source>
-        <translation>Give a program a name that is easy to remember; its original name still finds it. Portable programs you do not want to see can be hidden. Set alias on an app&apos;s right-click menu in the results (or F2) does the same</translation>
+        <source>设置别名后，原名仍可搜索。在搜索结果中右键应用或按 F2 也能设置别名。</source>
+        <translation>You can still search by the original name. To set an alias from the search results, right-click an app or press F2.</translation>
+    </message>
+    <message>
+        <source>未隐藏（%1）</source>
+        <translation>Not hidden (%1)</translation>
+    </message>
+    <message>
+        <source>已隐藏（%1）</source>
+        <translation>Hidden (%1)</translation>
+    </message>
+    <message>
+        <source>没有已隐藏的应用</source>
+        <translation>No hidden apps</translation>
+    </message>
+    <message>
+        <source>按名称、别名或路径筛选</source>
+        <translation>Filter by name, alias or path</translation>
+    </message>
+    <message>
+        <source>原名升序</source>
+        <translation>Original name A–Z</translation>
+    </message>
+    <message>
+        <source>原名降序</source>
+        <translation>Original name Z–A</translation>
+    </message>
+    <message>
+        <source>显示名称升序</source>
+        <translation>Display name A–Z</translation>
+    </message>
+    <message>
+        <source>显示名称降序</source>
+        <translation>Display name Z–A</translation>
+    </message>
+    <message>
+        <source>应用排序</source>
+        <translation>Sort apps</translation>
+    </message>
+    <message>
+        <source>当前列表没有匹配的应用</source>
+        <translation>No matching apps in this list</translation>
+    </message>
+    <message>
+        <source>应用都在“已隐藏”列表中</source>
+        <translation>All apps are in the Hidden list</translation>
     </message>
     <message>
         <source>添加文件夹后，找到的软件列在这里；设置了别名的软件也在这里</source>
@@ -11739,10 +12179,6 @@ Double-click grip: expand/collapse search panel</translation>
     <message>
         <source>找不到了</source>
         <translation>Not found</translation>
-    </message>
-    <message>
-        <source>已隐藏</source>
-        <translation>Hidden</translation>
     </message>
     <message>
         <source>原名 %1</source>
@@ -11757,8 +12193,8 @@ Double-click grip: expand/collapse search panel</translation>
         <translation>Alias</translation>
     </message>
     <message>
-        <source>还原</source>
-        <translation>Restore</translation>
+        <source>清除别名</source>
+        <translation>Clear alias</translation>
     </message>
     <message>
         <source>用回原来的名字</source>
@@ -11769,8 +12205,8 @@ Double-click grip: expand/collapse search panel</translation>
         <translation>Rename</translation>
     </message>
     <message>
-        <source>显示</source>
-        <translation>Show</translation>
+        <source>恢复显示</source>
+        <translation>Show again</translation>
     </message>
     <message>
         <source>隐藏</source>
@@ -12040,8 +12476,12 @@ Double-click grip: expand/collapse search panel</translation>
         <translation>Starts building as soon as the file index is ready</translation>
     </message>
     <message>
-        <source>没有能建立内容索引的磁盘：只收录 NTFS 磁盘，而且要用索引服务或管理员身份来读（磁盘 → 索引方式）</source>
-        <translation>No drive can be content-indexed: only NTFS drives are, read through the index service or as administrator (Drives → Index access)</translation>
+        <source>没有已收录的文件夹，先在“磁盘”里添加要索引的文件夹</source>
+        <translation>No folders are indexed yet; add folders to index under Drives first</translation>
+    </message>
+    <message>
+        <source>没有已勾选的本机磁盘，先在“磁盘”里勾选要索引的磁盘</source>
+        <translation>No local drives are selected; select drives to index under Drives first</translation>
     </message>
     <message>
         <source>Windows 没能打开它。请稍后再试，或按 Ctrl+Shift+Enter 以管理员身份运行。</source>
@@ -12188,6 +12628,10 @@ Double-click grip: expand/collapse search panel</translation>
     <message>
         <source>%1 · 保持唤醒</source>
         <translation>%1 · Keep awake</translation>
+    </message>
+    <message>
+        <source>%1 · 有新版本 %2</source>
+        <translation>%1 · %2 available</translation>
     </message>
     <message>
         <source>保持唤醒（到 %1）</source>
@@ -12472,6 +12916,18 @@ Double-click grip: expand/collapse search panel</translation>
         <translation>Updating the index service…</translation>
     </message>
     <message>
+        <source>正在修复索引服务…</source>
+        <translation>Repairing the index service…</translation>
+    </message>
+    <message>
+        <source>正在启用并启动索引服务…</source>
+        <translation>Enabling and starting the index service…</translation>
+    </message>
+    <message>
+        <source>正在启动索引服务…</source>
+        <translation>Starting the index service…</translation>
+    </message>
+    <message>
         <source>正在卸载索引服务…</source>
         <translation>Uninstalling the index service…</translation>
     </message>
@@ -12488,8 +12944,36 @@ Double-click grip: expand/collapse search panel</translation>
         <translation>Updating the index service failed (error %1)</translation>
     </message>
     <message>
+        <source>修复索引服务失败（错误 %1）</source>
+        <translation>Repairing the index service failed (error %1)</translation>
+    </message>
+    <message>
+        <source>启用索引服务失败（错误 %1）</source>
+        <translation>Enabling the index service failed (error %1)</translation>
+    </message>
+    <message>
+        <source>启动索引服务失败（错误 %1）</source>
+        <translation>Starting the index service failed (error %1)</translation>
+    </message>
+    <message>
         <source>卸载索引服务失败（错误 %1）</source>
         <translation>Uninstalling the index service failed (error %1)</translation>
+    </message>
+    <message>
+        <source>索引服务已安装并启动。</source>
+        <translation>The index service is installed and running.</translation>
+    </message>
+    <message>
+        <source>索引服务已修复并启动。</source>
+        <translation>The index service has been repaired and started.</translation>
+    </message>
+    <message>
+        <source>索引服务已启用并启动。</source>
+        <translation>The index service has been enabled and started.</translation>
+    </message>
+    <message>
+        <source>索引服务已启动。</source>
+        <translation>The index service has been started.</translation>
     </message>
     <message>
         <source>索引服务已安装并启动。以后换了新版本的 Win顺，会提醒你点一下更新它。</source>
@@ -13791,6 +14275,10 @@ Double-click grip: expand/collapse search panel</translation>
         <translation>Copied. Automatic paste failed; press Ctrl+V to paste.</translation>
     </message>
     <message>
+        <source>剪贴板已有新内容，已取消自动粘贴</source>
+        <translation>The clipboard has new content. Automatic paste was cancelled.</translation>
+    </message>
+    <message>
         <source>这一条还没有内容，可以先复制内容，或打开剪贴板面板查看</source>
         <translation>This slot is empty. Copy something first, or open clipboard history to check.</translation>
     </message>
@@ -14207,6 +14695,10 @@ Content index: %5</translation>
         <translation>Go there</translation>
     </message>
     <message>
+        <source>转到所在文件夹（保留文件名）</source>
+        <translation>Go to folder (keep file name)</translation>
+    </message>
+    <message>
         <source>打开</source>
         <translation>Open</translation>
     </message>
@@ -14427,6 +14919,14 @@ Content index: %5</translation>
 <context>
     <name>ws::FavoritesSettings</name>
     <message>
+        <source>此电脑</source>
+        <translation>This PC</translation>
+    </message>
+    <message>
+        <source>回收站</source>
+        <translation>Recycle Bin</translation>
+    </message>
+    <message>
         <source>图标读不了，请重新选择或恢复自动提取</source>
         <translation>Cannot read this icon. Choose another or use automatic extraction.</translation>
     </message>
@@ -14467,6 +14967,38 @@ Content index: %5</translation>
     <message>
         <source>应用</source>
         <translation>App</translation>
+    </message>
+    <message>
+        <source>应用 · %1</source>
+        <translation>App · %1</translation>
+    </message>
+    <message>
+        <source>Microsoft Store 或 Windows 自带的应用</source>
+        <translation>Microsoft Store or Windows app</translation>
+    </message>
+    <message>
+        <source>开始菜单里的应用</source>
+        <translation>Start menu app</translation>
+    </message>
+    <message>
+        <source>已把“%1”加入收藏夹</source>
+        <translation>Added “%1” to favorites</translation>
+    </message>
+    <message>
+        <source>已从收藏夹移除“%1”</source>
+        <translation>Removed “%1” from favorites</translation>
+    </message>
+    <message>
+        <source>选择要收藏的程序</source>
+        <translation>Choose a program to add to favorites</translation>
+    </message>
+    <message>
+        <source>程序和快捷方式</source>
+        <translation>Programs and shortcuts</translation>
+    </message>
+    <message>
+        <source>请选择 .exe、.lnk、.bat、.cmd 或 .com 程序文件</source>
+        <translation>Choose a .exe, .lnk, .bat, .cmd or .com program</translation>
     </message>
     <message>
         <source>系统</source>
@@ -15096,6 +15628,14 @@ Content index: %5</translation>
 <context>
     <name>ws::Launcher</name>
     <message>
+        <source>这一项暂不可用，请稍后重试</source>
+        <translation>This item is temporarily unavailable. Try again later.</translation>
+    </message>
+    <message>
+        <source>请在搜索框中搜索“%1”并二次确认执行</source>
+        <translation>Search for “%1” and confirm twice to run it.</translation>
+    </message>
+    <message>
         <source>亿</source>
         <comment>count unit: 10^8, or M (10^6) in English</comment>
         <translation>M</translation>
@@ -15706,6 +16246,14 @@ Content index: %5</translation>
     <message>
         <source>改搜文件名</source>
         <translation>Search names</translation>
+    </message>
+    <message>
+        <source>改搜文件里的文字</source>
+        <translation>Search file contents</translation>
+    </message>
+    <message>
+        <source>改搜应用</source>
+        <translation>Search apps</translation>
     </message>
     <message>
         <source>打开位置</source>
@@ -16758,6 +17306,49 @@ Content index: %5</translation>
 </context>
 <context>
     <name>ws::PluginGallery</name>
+    <message numerus="yes">
+        <source>%Ln 次安装</source>
+        <translation>
+            <numerusform>%Ln install</numerusform>
+            <numerusform>%Ln installs</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>截图与图片</source>
+        <translation>Images</translation>
+    </message>
+    <message>
+        <source>翻译与 AI</source>
+        <translation>Translate &amp; AI</translation>
+    </message>
+    <message>
+        <source>搜索</source>
+        <translation>Search</translation>
+    </message>
+    <message>
+        <source>文件</source>
+        <translation>Files</translation>
+    </message>
+    <message>
+        <source>窗口与鼠标</source>
+        <translation>Windows &amp; mouse</translation>
+    </message>
+    <message>
+        <source>系统</source>
+        <translation>System</translation>
+    </message>
+    <message>
+        <source>开发</source>
+        <translation>Developer</translation>
+    </message>
+    <message>
+        <source>效率</source>
+        <translation>Productivity</translation>
+    </message>
+    <message>
+        <source>其他</source>
+        <translation>Other</translation>
+    </message>
     <message>
         <source>说明和插件列表对不上，已经在刷新列表，稍后再点一次。</source>
         <translation>The readme does not match the plugin list. The list is being refreshed; try again in a moment.</translation>
@@ -18440,6 +19031,14 @@ Content index: %5</translation>
         <translation>Added already</translation>
     </message>
     <message>
+        <source>选择内容搜索文件夹</source>
+        <translation>Choose a folder for content search</translation>
+    </message>
+    <message>
+        <source>请选择本地文件夹。网络共享可在「网络与 WSL」中设置。</source>
+        <translation>Choose a local folder. Configure network shares under Network &amp; WSL.</translation>
+    </message>
+    <message>
         <source>它在已添加的 %1 里面，已经能搜到</source>
         <translation>It is inside %1, which is searched already</translation>
     </message>
@@ -18853,6 +19452,50 @@ Content index: %5</translation>
     <message>
         <source>暂不可用：打开截图历史</source>
         <translation>Unavailable: Open screenshot history</translation>
+    </message>
+    <message>
+        <source>请使用主键盘区的按键</source>
+        <translation>Use a key on the main keyboard</translation>
+    </message>
+    <message>
+        <source>和“不打开面板直接粘贴”的全局快捷键相同，按下时会先被它用掉</source>
+        <translation>Same as the global shortcut for pasting without opening the panel, which takes it first</translation>
+    </message>
+    <message>
+        <source>直接打开完整搜索面板</source>
+        <translation>Open the full search panel directly</translation>
+    </message>
+    <message>
+        <source>打开 Win顺 设置</source>
+        <translation>Open WinShun settings</translation>
+    </message>
+    <message>
+        <source>弹出文件夹快捷菜单</source>
+        <translation>Open the folder menu</translation>
+    </message>
+    <message>
+        <source>粘贴为纯文本</source>
+        <translation>Paste as plain text</translation>
+    </message>
+    <message>
+        <source>和“%1”的快捷键相同，按下时会先被它用掉</source>
+        <translation>Same as the shortcut for &quot;%1&quot;, which takes it first</translation>
+    </message>
+    <message>
+        <source>和剪贴板单条内容的快捷键相同，按下时会先被它用掉</source>
+        <translation>Same as an entry&apos;s global shortcut, which takes it first</translation>
+    </message>
+    <message>
+        <source>和插件的全局快捷键相同，按下时会先被它用掉</source>
+        <translation>Same as a plugin&apos;s global shortcut, which takes it first</translation>
+    </message>
+    <message>
+        <source>和截图插件的全局快捷键相同，按下时会先被它用掉</source>
+        <translation>Same as a screenshot plugin global shortcut, which takes it first</translation>
+    </message>
+    <message>
+        <source>其他程序或 Win顺 已把它设为全局快捷键，按下时这里收不到</source>
+        <translation>Another program or WinShun already registered this as a global hotkey, so the clipboard will not receive it</translation>
     </message>
 </context>
 <context>
@@ -19375,8 +20018,8 @@ Content index: %5</translation>
         <translation>The formula recognition model is in use. Close the formula recognition window and try again.</translation>
     </message>
     <message>
-        <source>无法完成公式识别模型的安装。</source>
-        <translation>Could not finish installing the formula recognition model.</translation>
+        <source>无法完成公式识别模型的安装（Windows 错误 %1）。</source>
+        <translation>Could not install the formula recognition model (Windows error %1).</translation>
     </message>
 </context>
 <context>
@@ -19422,12 +20065,20 @@ Content index: %5</translation>
         <translation>Another window is installing enhanced recognition. It will be available when that finishes.</translation>
     </message>
     <message>
-        <source>增强识别文件正在使用，请关闭识别窗口后重试。</source>
-        <translation>Recognition files are in use. Close the recognition window and try again.</translation>
+        <source>无法移走原来的增强识别文件（Windows 错误 %1）。请关闭识别窗口或检查组件目录的权限后重试。</source>
+        <translation>Could not move the existing recognition files (Windows error %1). Close the recognition window or check permissions for the components folder, then try again.</translation>
     </message>
     <message>
-        <source>无法完成增强识别安装，原来的文件已保留。</source>
-        <translation>Installation could not finish. Your existing recognition files have been kept.</translation>
+        <source>无法恢复原来的增强识别文件，备份仍在组件目录的 %1 中。</source>
+        <translation>Could not restore the recognition files. The backup is still in %1 inside the components folder.</translation>
+    </message>
+    <message>
+        <source>无法完成增强识别安装（Windows 错误 %1），请稍后重试。</source>
+        <translation>Could not install enhanced recognition (Windows error %1). Try again later.</translation>
+    </message>
+    <message>
+        <source>无法完成增强识别安装（Windows 错误 %1），原来的文件已恢复。</source>
+        <translation>Could not install enhanced recognition (Windows error %1). The previous files have been restored.</translation>
     </message>
     <message>
         <source>高精度模型未通过校验，请重新下载。</source>
@@ -19503,6 +20154,153 @@ Content index: %5</translation>
     <message>
         <source>执行电源操作时出错</source>
         <translation>Could not carry out the power action</translation>
+    </message>
+</context>
+<context>
+    <name>ws::ClipboardKeys</name>
+    <message>
+        <source>钉住窗口</source>
+        <translation>Pin window</translation>
+    </message>
+    <message>
+        <source>打开 / 关闭预览</source>
+        <translation>Toggle preview</translation>
+    </message>
+    <message>
+        <source>查找分组</source>
+        <translation>Find group</translation>
+    </message>
+    <message>
+        <source>贴到屏幕</source>
+        <translation>Pin to screen</translation>
+    </message>
+    <message>
+        <source>固定 / 取消固定</source>
+        <translation>Pin / unpin entry</translation>
+    </message>
+    <message>
+        <source>编辑图片 / 修改文字</source>
+        <translation>Edit image / edit text</translation>
+    </message>
+    <message>
+        <source>保存为文件</source>
+        <translation>Save as files</translation>
+    </message>
+    <message>
+        <source>加备注 / 改备注</source>
+        <translation>Add / edit note</translation>
+    </message>
+    <message>
+        <source>遮住 / 显示内容</source>
+        <translation>Mask / reveal content</translation>
+    </message>
+    <message>
+        <source>已被面板内数字键粘贴（Alt+1–9）使用</source>
+        <translation>Already used by in-panel number-key pasting (Alt+1–9)</translation>
+    </message>
+    <message>
+        <source>已被面板内数字键粘贴（Ctrl+1–9）使用</source>
+        <translation>Already used by in-panel number-key pasting (Ctrl+1–9)</translation>
+    </message>
+    <message>
+        <source>已被“%1”使用</source>
+        <translation>Already used by &quot;%1&quot;</translation>
+    </message>
+    <message>
+        <source>剪贴板里不支持这个键</source>
+        <translation>This key is not supported in the clipboard</translation>
+    </message>
+    <message>
+        <source>剪贴板里这个键已经有用处</source>
+        <translation>This key already has a use in the clipboard</translation>
+    </message>
+    <message>
+        <source>剪贴板里直接打字用于搜索，请带上 Ctrl 或 Alt，或使用功能键</source>
+        <translation>Plain typing searches the clipboard; include Ctrl or Alt, or use a function key</translation>
+    </message>
+</context>
+<context>
+    <name>PluginUiWindow</name>
+    <message>
+        <source>插件 · %1</source>
+        <translation>Plugin · %1</translation>
+    </message>
+    <message>
+        <source>工具栏</source>
+        <translation>Toolbar</translation>
+    </message>
+    <message>
+        <source>状态栏</source>
+        <translation>Status bar</translation>
+    </message>
+    <message>
+        <source>支持的文件 (%1)</source>
+        <translation>Supported files (%1)</translation>
+    </message>
+    <message>
+        <source>所有文件</source>
+        <translation>All files</translation>
+    </message>
+    <message>
+        <source>已复制到剪贴板</source>
+        <translation>Copied to clipboard</translation>
+    </message>
+    <message>
+        <source>选择文件</source>
+        <translation>Choose file</translation>
+    </message>
+    <message>
+        <source>选择文件夹</source>
+        <translation>Choose folder</translation>
+    </message>
+</context>
+<context>
+    <name>PluginUiCode</name>
+    <message>
+        <source>代码内容</source>
+        <translation>Code</translation>
+    </message>
+    <message>
+        <source>输出</source>
+        <translation>Output</translation>
+    </message>
+    <message>
+        <source>复制</source>
+        <translation>Copy</translation>
+    </message>
+</context>
+<context>
+    <name>PluginUiList</name>
+    <message>
+        <source>列表</source>
+        <translation>List</translation>
+    </message>
+    <message>
+        <source>筛选列表…</source>
+        <translation>Filter list…</translation>
+    </message>
+    <message>
+        <source>没有匹配的项</source>
+        <translation>No matching items</translation>
+    </message>
+    <message>
+        <source>暂无内容</source>
+        <translation>No items</translation>
+    </message>
+</context>
+<context>
+    <name>PluginUiNode</name>
+    <message>
+        <source>选择文件…</source>
+        <translation>Choose a file…</translation>
+    </message>
+    <message>
+        <source>选择文件夹…</source>
+        <translation>Choose a folder…</translation>
+    </message>
+    <message>
+        <source>选择…</source>
+        <translation>Browse…</translation>
     </message>
 </context>
 </TS>

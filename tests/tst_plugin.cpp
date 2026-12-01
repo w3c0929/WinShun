@@ -2106,6 +2106,25 @@ private slots:
         QVERIFY(f.host->catalog().translators().size() == 2u);
     }
 
+    // #522: the OCR window delegates to the installed translator. A translator
+    // that follows an elevated host used to return the AI/CLI refusal here.
+    void screenshotTranslationWithElevatedHost()
+    {
+        Fixture f([](Host::Options& options) { options.elevatedHost = true; });
+        Spec translator;
+        translator.id = u"test.translator"_s;
+        translator.permissions = {u"elevated"_s};
+        translator.args = {u"--translate"_s};
+        translator.extra = {{u"translate"_s, u"main"_s}};
+        QVERIFY(!f.install(translator).isEmpty());
+        QVERIFY(f.host->runsElevated(translator.id));
+        std::optional<QJsonObject> answer;
+        translateText(*f.host, u"test sentence"_s, [&](QJsonObject result) { answer = std::move(result); });
+        QTRY_VERIFY_WITH_TIMEOUT(answer.has_value(), 10000);
+        QCOMPARE(answer->value(u"state"_s), u"ok"_s);
+        QCOMPARE(answer->value(u"text"_s), u"T:test sentence"_s);
+    }
+
     // GitHub #344: a program's words looked for as paths; the chosen one is %s.
     void zeroCodeSuggest()
     {
@@ -3270,6 +3289,7 @@ private slots:
         Fixture f;
         Spec spec;
         spec.args = {u"--status"_s};
+        spec.settings = QJsonArray {parseObject(R"({"key":"model","type":"choice","title":"Model","default":"chat","options":[{"value":"chat","title":"Chat"},{"value":"translate","title":"Translate"}]})")};
         QVERIFY(!f.install(spec).isEmpty());
         int changes = 0;
         QStringList notices;
@@ -3325,6 +3345,16 @@ private slots:
         QCOMPARE(cards, QStringList {spec.id + u"|winshun.localmodel"_s});
         QCOMPARE(copies, QStringList {spec.id + u"|http://127.0.0.1:39281/v1"_s});
         QCOMPARE(changes, 2); // the same report still
+
+        QVERIFY(report.choiceAction);
+        QCOMPARE(report.choiceAction->button.title, u"Start chat"_s);
+        f.host->setPluginSettings(spec.id, {{u"model"_s, u"translate"_s}});
+        f.host->statusAction(spec.id, u"inline"_s); // report still belongs to the previous selection
+        f.host->setPluginSettings(spec.id, {{u"model"_s, u"chat"_s}});
+        f.host->statusAction(spec.id, u"inline"_s);
+        f.host->statusAction(spec.id, u"page"_s); // all prior replies have arrived when this one does
+        QVERIFY(QTest::qWaitFor([&] { return notices.count(u"status page"_s) == 2; }, 5000));
+        QCOMPARE(notices.count(u"status inline"_s), 1);
 
         f.host->statusAction(spec.id, u"clear"_s); // an empty text: nothing to show
         QVERIFY(QTest::qWaitFor([&] { return changes == 3; }, 5000));
@@ -3792,6 +3822,88 @@ private slots:
             QCOMPARE(parse()->items.size(), 0u);
             QCOMPARE(parse()->skipped, 1);
         }
+    }
+
+    // The 插件库's kinds, install counts and 排序: what the list gives is read
+    // as far as it makes sense, and never costs a plugin its place.
+    void galleryKindsCountsAndOrder()
+    {
+        const auto entry = [](const QString& id, const QJsonObject& more) {
+            QJsonObject o {{u"id"_s, id}, {u"version"_s, u"1.0.0"_s}, {u"url"_s, u"https://example.com/a.wsplugin"_s},
+                {u"sha256"_s, QString(64, u'a')}, {u"size"_s, 5}};
+            for (auto it = more.begin(); it != more.end(); ++it)
+                o.insert(it.key(), it.value());
+            return o;
+        };
+        const QByteArray json = toJson(QJsonObject {{u"schema"_s, 1}, {u"plugins"_s, QJsonArray {
+            entry(u"test.full"_s, {{u"categories"_s, QJsonArray {u"system"_s, u"developer"_s}}, {u"installs"_s, 1021},
+                {u"dateAdded"_s, u"2026-10-23T09:12:34Z"_s}, {u"releaseDate"_s, u"2026-11-30T09:29:45Z"_s}}),
+            // Unknown and repeated kinds left out; counts that are no count of installs, and dates that are none, too.
+            entry(u"test.odd"_s, {{u"categories"_s, QJsonArray {u"games"_s, u"ai"_s, u"ai"_s, 3}}, {u"installs"_s, -4},
+                {u"dateAdded"_s, u"yesterday"_s}}),
+            entry(u"test.fraction"_s, {{u"categories"_s, u"ai"_s}, {u"installs"_s, 2.5}}),
+            entry(u"test.text"_s, {{u"categories"_s, QJsonArray {u"games"_s}}, {u"installs"_s, u"12"_s}}),
+            entry(u"test.zero"_s, {{u"installs"_s, 0}}),
+        }}});
+        QString error;
+        const std::optional<gallery::Index> index = gallery::parse(json, u"https://example.com/index.json"_s, &error);
+        QVERIFY2(index.has_value(), qPrintable(error));
+        QCOMPARE(index->items.size(), 5u);
+        QCOMPARE(index->skipped, 0);
+        const gallery::Item* full = index->find(u"test.full"_s);
+        QCOMPARE(full->categories, QStringList({u"system"_s, u"developer"_s}));
+        QCOMPARE(full->installs, 1021);
+        QCOMPARE(full->added, QDateTime(QDate(2026, 10, 23), QTime(9, 12, 34), QTimeZone::UTC));
+        QCOMPARE(full->released, QDateTime(QDate(2026, 11, 30), QTime(9, 29, 45), QTimeZone::UTC));
+        const gallery::Item* odd = index->find(u"test.odd"_s);
+        QCOMPARE(odd->categories, QStringList({u"ai"_s}));
+        QCOMPARE(odd->installs, -1);
+        QVERIFY(!odd->added.isValid());
+        QVERIFY(!odd->released.isValid());
+        QVERIFY(index->find(u"test.fraction"_s)->categories.isEmpty());
+        QCOMPARE(index->find(u"test.fraction"_s)->installs, -1);
+        QVERIFY(index->find(u"test.text"_s)->categories.isEmpty());
+        QCOMPARE(index->find(u"test.text"_s)->installs, -1);
+        QCOMPARE(index->find(u"test.zero"_s)->installs, 0);
+
+        // A kind chosen: those of it; 其他: those of none known; none chosen: all.
+        QVERIFY(gallery::inCategory(full->categories, {}));
+        QVERIFY(gallery::inCategory(full->categories, u"developer"));
+        QVERIFY(!gallery::inCategory(full->categories, u"ai"));
+        QVERIFY(!gallery::inCategory(full->categories, gallery::kOtherCategory));
+        QVERIFY(gallery::inCategory({}, gallery::kOtherCategory));
+        QVERIFY(gallery::inCategory({}, {}));
+        QVERIFY(!gallery::inCategory({}, u"ai"));
+
+        for (const gallery::Order order : {gallery::Order::Installs, gallery::Order::Newest, gallery::Order::Updated})
+            QCOMPARE(gallery::orderNamed(gallery::nameOf(order)), order);
+        QVERIFY(!gallery::orderNamed(u"name"));
+        QVERIFY(!gallery::orderNamed({}));
+
+        const QDateTime early(QDate(2026, 10, 1), QTime(0, 0), QTimeZone::UTC);
+        const QDateTime late = early.addDays(30);
+        const gallery::Rank many {900, early, late};
+        const gallery::Rank few {12, late, early};
+        const gallery::Rank none {-1, {}, {}};
+        const gallery::Rank zero {0, {}, {}};
+        using gallery::Order;
+        QVERIFY(gallery::before(many, few, Order::Installs));
+        QVERIFY(!gallery::before(few, many, Order::Installs));
+        QVERIFY(gallery::before(zero, none, Order::Installs)); // counted, even 0, before no count
+        QVERIFY(!gallery::before(many, many, Order::Installs)); // alike: neither
+        QVERIFY(gallery::before(few, many, Order::Newest));
+        QVERIFY(gallery::before(many, few, Order::Updated));
+        QVERIFY(gallery::before(few, none, Order::Newest)); // a date before none
+        QVERIFY(!gallery::before(none, few, Order::Newest));
+        QVERIFY(!gallery::before(none, zero, Order::Updated)); // neither has one
+        QVERIFY(!gallery::before(zero, none, Order::Updated));
+        // A stable sort by it keeps those alike in the order they had.
+        std::vector<std::pair<QString, gallery::Rank>> listed {{u"a"_s, few}, {u"b"_s, none}, {u"c"_s, many}, {u"d"_s, zero}, {u"e"_s, few}};
+        std::ranges::stable_sort(listed, [](const auto& x, const auto& y) { return gallery::before(x.second, y.second, Order::Installs); });
+        QStringList ids;
+        for (const auto& [id, rank] : listed)
+            ids.push_back(id);
+        QCOMPARE(ids, QStringList({u"c"_s, u"a"_s, u"e"_s, u"d"_s, u"b"_s}));
     }
 
     void galleryReadsBundled()
@@ -6347,15 +6459,22 @@ private slots:
             QCOMPARE(f.disabled, QStringList {u"test.fake"_s});
             const QString logs = f.logs.join(u'\n');
             QVERIFY2(logs.contains(u"NT status 0xC0000022"_s) && logs.contains(u"on a fixed drive, label low"_s)
-                    && logs.contains(u"its permissions let the plugin run it: yes"_s) && logs.contains(u"it opens: yes"_s),
+                    && logs.contains(u"its permissions let the plugin run it: yes"_s) && logs.contains(u"it opens: yes"_s)
+                    && logs.contains(u"image section: yes"_s) && logs.contains(u"启动失败 3 次，已停用"_s),
                 qPrintable(logs));
-            // Switched on again: a clean slate, as after a crash.
+            // Switched on again: a clean slate, including clearing startFailed and the old error.
             f.host->setEnabled(u"test.fake"_s, true);
-            QCOMPARE(f.host->state(u"test.fake"_s).status, Host::State::Status::Ready);
+            const Host::State afterEnable = f.host->state(u"test.fake"_s);
+            QCOMPARE(afterEnable.status, Host::State::Status::Ready);
+            QVERIFY(!afterEnable.startFailed);
+            QVERIFY(afterEnable.error.isEmpty());
         }
         {
             Fixture f;
-            const QString folder = f.install(Spec {});
+            Spec denied;
+            denied.permissions = {u"ui"_s};
+            denied.extra = {{u"settingsWindow"_s, true}};
+            const QString folder = f.install(denied);
             QVERIFY(!folder.isEmpty());
             std::wstring exe = QDir::toNativeSeparators(folder + u"/fake.exe"_s).toStdWString();
             HANDLE token = nullptr;
@@ -6380,17 +6499,142 @@ private slots:
             QCOMPARE(::SetEntriesInAclW(1, &deny, dacl, &denying), DWORD(ERROR_SUCCESS));
             const DWORD set = ::SetNamedSecurityInfoW(exe.data(), SE_FILE_OBJECT, DACL_SECURITY_INFORMATION, nullptr, nullptr, denying, nullptr);
             ::LocalFree(denying);
-            ::LocalFree(descriptor);
             QCOMPARE(set, DWORD(ERROR_SUCCESS));
             QVERIFY(f.host->query(u"fk 1"_s, Scope::All, 1));
             QVERIFY2(refusedFor(f), qPrintable(f.logs.join(u'\n')));
             const Host::State s = f.host->state(u"test.fake"_s);
             QVERIFY2(s.error.contains(u"没有运行 fake.exe 的权限"_s), qPrintable(s.error + u'\n' + f.logs.join(u'\n')));
             const QString logs = f.logs.join(u'\n');
-            QVERIFY2(logs.contains(u"label none"_s) && logs.contains(u"its permissions let the plugin run it: no"_s), qPrintable(logs));
+            QVERIFY2(logs.contains(u"label none"_s) && logs.contains(u"its permissions let the plugin run it: no"_s)
+                    && logs.contains(u"启动失败 3 次，已停用"_s),
+                qPrintable(logs));
+            // Clicking 设置 or invoking commands on a refused-start plugin says 启动不了, not 连续崩溃.
+            QString settingsError;
+            QVERIFY(!f.host->requestSettings(u"test.fake"_s, [&](bool ok, const QString& err) {
+                QVERIFY(!ok);
+                settingsError = err;
+            }));
+            QVERIFY2(settingsError.contains(u"启动不了，已停用"_s) && !settingsError.contains(u"连续崩溃"_s), qPrintable(settingsError));
+            QString commandError;
+            f.host->callCommand(u"test.fake"_s, u"main"_s, u"x"_s, 5, [&](bool ok, const Items&, const QString& err) {
+                QVERIFY(!ok);
+                commandError = err;
+            });
+            QVERIFY2(commandError.contains(u"启动不了，已停用"_s) && !commandError.contains(u"连续崩溃"_s), qPrintable(commandError));
+            QString actionError;
+            const auto actionConn = QObject::connect(f.host.get(), &Host::actionDone, f.host.get(),
+                [&](std::uint64_t, const QString&, const Effects&, bool ok, const QString& err) {
+                    QVERIFY(!ok);
+                    actionError = err;
+                });
+            f.host->action(99, u"test.fake"_s, u"main"_s, u"default"_s, QJsonObject {}, u"x"_s);
+            QObject::disconnect(actionConn);
+            QVERIFY2(actionError.contains(u"启动不了，已停用"_s) && !actionError.contains(u"连续崩溃"_s), qPrintable(actionError));
+            // Restoring permissions and clicking 重试启动 (reload) starts the plugin right away.
+            const DWORD restore = ::SetNamedSecurityInfoW(exe.data(), SE_FILE_OBJECT, DACL_SECURITY_INFORMATION, nullptr, nullptr, dacl, nullptr);
+            ::LocalFree(descriptor);
+            QCOMPARE(restore, DWORD(ERROR_SUCCESS));
+            f.host->reload(u"test.fake"_s);
+            QVERIFY2(QTest::qWaitFor([&] { return f.host->state(u"test.fake"_s).status == Host::State::Status::Running; }, 5000),
+                qPrintable(f.logs.join(u'\n')));
+            QVERIFY(!f.host->state(u"test.fake"_s).startFailed);
         }
+        QVERIFY(Host::refusedStartText(u"deleting"_s, u"x.exe"_s).contains(u"正在被删除"_s));
         QVERIFY(Host::refusedStartText(u"blocked"_s, u"x.exe"_s).contains(u"安全软件"_s));
         QVERIFY(Host::refusedStartText({}, u"x.exe"_s).isEmpty());
+    }
+
+    // Refused starts (error 5) are reported as 启动不了 everywhere (never 连续崩溃),
+    // and reload() (the card's 重试启动) brings a disabled plugin right back once unblocked.
+    void refusedStartMessagesAndReload()
+    {
+        const auto refusedFor = [](Fixture& f) {
+            return QTest::qWaitFor([&] {
+                const Host::State s = f.host->state(u"test.fake"_s);
+                return s.startFailed && s.status == Host::State::Status::Crashed;
+            }, 10000);
+        };
+        {
+            Fixture f;
+            Spec strict;
+            strict.runtimeExtra.insert(u"sandbox"_s, u"strict"_s);
+            const QString folder = f.install(strict);
+            QVERIFY(!folder.isEmpty());
+            QVERIFY(ws::plugin::labelLow(folder + u"/fake.exe"_s));
+            QVERIFY(f.host->query(u"fk 1"_s, Scope::All, 1));
+            QVERIFY2(refusedFor(f), qPrintable(f.logs.join(u'\n')));
+            const QString logs = f.logs.join(u'\n');
+            QVERIFY2(logs.contains(u"NT status 0xC0000022"_s) && logs.contains(u"image section: yes"_s)
+                    && logs.contains(u"启动失败 3 次，已停用"_s),
+                qPrintable(logs));
+            f.host->setEnabled(u"test.fake"_s, true);
+            const Host::State afterEnable = f.host->state(u"test.fake"_s);
+            QCOMPARE(afterEnable.status, Host::State::Status::Ready);
+            QVERIFY(!afterEnable.startFailed);
+            QVERIFY(afterEnable.error.isEmpty());
+        }
+        {
+            Fixture f;
+            Spec denied;
+            denied.permissions = {u"ui"_s};
+            denied.extra = {{u"settingsWindow"_s, true}};
+            const QString folder = f.install(denied);
+            QVERIFY(!folder.isEmpty());
+            std::wstring exe = QDir::toNativeSeparators(folder + u"/fake.exe"_s).toStdWString();
+            HANDLE token = nullptr;
+            QVERIFY(::OpenProcessToken(::GetCurrentProcess(), TOKEN_QUERY, &token));
+            DWORD size = 0;
+            ::GetTokenInformation(token, TokenUser, nullptr, 0, &size);
+            std::vector<BYTE> user(size);
+            QVERIFY(::GetTokenInformation(token, TokenUser, user.data(), size, &size));
+            ::CloseHandle(token);
+            PACL dacl = nullptr;
+            PSECURITY_DESCRIPTOR descriptor = nullptr;
+            QCOMPARE(::GetNamedSecurityInfoW(exe.data(), SE_FILE_OBJECT, DACL_SECURITY_INFORMATION, nullptr, nullptr, &dacl, nullptr,
+                         &descriptor),
+                DWORD(ERROR_SUCCESS));
+            EXPLICIT_ACCESS_W deny {};
+            deny.grfAccessPermissions = FILE_EXECUTE;
+            deny.grfAccessMode = DENY_ACCESS;
+            deny.Trustee.TrusteeForm = TRUSTEE_IS_SID;
+            deny.Trustee.TrusteeType = TRUSTEE_IS_USER;
+            deny.Trustee.ptstrName = static_cast<LPWSTR>(reinterpret_cast<TOKEN_USER*>(user.data())->User.Sid);
+            PACL denying = nullptr;
+            QCOMPARE(::SetEntriesInAclW(1, &deny, dacl, &denying), DWORD(ERROR_SUCCESS));
+            const DWORD set = ::SetNamedSecurityInfoW(exe.data(), SE_FILE_OBJECT, DACL_SECURITY_INFORMATION, nullptr, nullptr, denying, nullptr);
+            ::LocalFree(denying);
+            QCOMPARE(set, DWORD(ERROR_SUCCESS));
+            QVERIFY(f.host->query(u"fk 1"_s, Scope::All, 1));
+            QVERIFY2(refusedFor(f), qPrintable(f.logs.join(u'\n')));
+            QString settingsError;
+            QVERIFY(!f.host->requestSettings(u"test.fake"_s, [&](bool ok, const QString& err) {
+                QVERIFY(!ok);
+                settingsError = err;
+            }));
+            QVERIFY2(settingsError.contains(u"启动不了，已停用"_s) && !settingsError.contains(u"连续崩溃"_s), qPrintable(settingsError));
+            QString commandError;
+            f.host->callCommand(u"test.fake"_s, u"main"_s, u"x"_s, 5, [&](bool ok, const Items&, const QString& err) {
+                QVERIFY(!ok);
+                commandError = err;
+            });
+            QVERIFY2(commandError.contains(u"启动不了，已停用"_s) && !commandError.contains(u"连续崩溃"_s), qPrintable(commandError));
+            QString actionError;
+            const auto actionConn = QObject::connect(f.host.get(), &Host::actionDone, f.host.get(),
+                [&](std::uint64_t, const QString&, const Effects&, bool ok, const QString& err) {
+                    QVERIFY(!ok);
+                    actionError = err;
+                });
+            f.host->action(99, u"test.fake"_s, u"main"_s, u"default"_s, QJsonObject {}, u"x"_s);
+            QObject::disconnect(actionConn);
+            QVERIFY2(actionError.contains(u"启动不了，已停用"_s) && !actionError.contains(u"连续崩溃"_s), qPrintable(actionError));
+            const DWORD restore = ::SetNamedSecurityInfoW(exe.data(), SE_FILE_OBJECT, DACL_SECURITY_INFORMATION, nullptr, nullptr, dacl, nullptr);
+            ::LocalFree(descriptor);
+            QCOMPARE(restore, DWORD(ERROR_SUCCESS));
+            f.host->reload(u"test.fake"_s);
+            QVERIFY2(QTest::qWaitFor([&] { return f.host->state(u"test.fake"_s).status == Host::State::Status::Running; }, 5000),
+                qPrintable(f.logs.join(u'\n')));
+            QVERIFY(!f.host->state(u"test.fake"_s).startFailed);
+        }
     }
 
     void runnerCrashRecovers()
@@ -6441,6 +6685,11 @@ private slots:
         QVERIFY(QTest::qWaitFor([&] { return f.exitCodes.size() == 1; }, 5000));
         f.host->setEnabled(spec.id, true);
         QVERIFY(QTest::qWaitFor([&] { return f.startedPids.size() == 2; }, 5000));
+        // Stopped eager plugin: reload() brings it right back so its hotkeys work again.
+        f.host->stop(spec.id);
+        QVERIFY(QTest::qWaitFor([&] { return f.exitCodes.size() == 2 && f.host->state(spec.id).status == Host::State::Status::Ready; }, 5000));
+        f.host->reload(spec.id);
+        QVERIFY(QTest::qWaitFor([&] { return f.startedPids.size() == 3 && f.host->state(spec.id).status == Host::State::Status::Running; }, 5000));
     }
 
     void settingsRequestStartsResidentAndCoalescesDuringInitialize()

@@ -177,6 +177,7 @@ class SettingsEditor : public QObject {
     Q_PROPERTY(QString indexServiceState READ indexServiceState NOTIFY indexAccessStateChanged FINAL)
     Q_PROPERTY(bool indexServiceInstallable READ indexServiceInstallable NOTIFY indexAccessStateChanged FINAL)
     Q_PROPERTY(bool indexServiceUnsafeLocation READ indexServiceUnsafeLocation NOTIFY indexAccessStateChanged FINAL)
+    Q_PROPERTY(bool indexServiceUnreachable READ indexServiceUnreachable NOTIFY indexAccessStateChanged FINAL)
     Q_PROPERTY(QString indexServiceMessage READ indexServiceMessage NOTIFY indexAccessStateChanged FINAL)
     Q_PROPERTY(bool indexServiceUpdatable READ indexServiceUpdatable NOTIFY indexAccessStateChanged FINAL)
     Q_PROPERTY(QString indexServiceVersion READ indexServiceVersion NOTIFY indexAccessStateChanged FINAL)
@@ -197,6 +198,7 @@ class SettingsEditor : public QObject {
     Q_PROPERTY(QVariantList folders READ folders NOTIFY foldersChanged FINAL)
     Q_PROPERTY(QVariantList commonFolders READ commonFolders NOTIFY foldersChanged FINAL)
     Q_PROPERTY(int folderVerifyHours READ folderVerifyHours WRITE setFolderVerifyHours NOTIFY changed FINAL)
+    Q_PROPERTY(bool followIndexedLinks READ followIndexedLinks WRITE setFollowIndexedLinks NOTIFY changed FINAL)
     Q_PROPERTY(QStringList excludedPaths READ excludedPaths NOTIFY changed FINAL) // expanded, for display
     Q_PROPERTY(QStringList excludedNames READ excludedNames NOTIFY changed FINAL)
     Q_PROPERTY(QStringList excludedTypes READ excludedTypes NOTIFY changed FINAL)
@@ -211,6 +213,7 @@ class SettingsEditor : public QObject {
     Q_PROPERTY(bool contentIndexPaused READ contentIndexPaused WRITE setContentIndexPaused NOTIFY changed FINAL)
     Q_PROPERTY(bool contentIndexWhenIdle READ contentIndexWhenIdle WRITE setContentIndexWhenIdle NOTIFY changed FINAL)
     Q_PROPERTY(bool contentInLowPriority READ contentInLowPriority WRITE setContentInLowPriority NOTIFY changed FINAL)
+    Q_PROPERTY(QStringList contentFolders READ contentFolders NOTIFY changed FINAL)
     Q_PROPERTY(bool contentDocuments READ contentDocuments WRITE setContentDocuments NOTIFY changed FINAL)
     // The content index's line under its row (PluginReport): the words, the
     // dot's tone (busy: being read, idle: paused or waiting, ok: there) and
@@ -355,6 +358,10 @@ class SettingsEditor : public QObject {
     Q_PROPERTY(QString clipboardNumberKeysNote READ clipboardNumberKeysNote NOTIFY numberKeysNoteChanged FINAL)
     Q_PROPERTY(QString clipboardQuickPaste READ clipboardQuickPaste WRITE setClipboardQuickPaste NOTIFY changed FINAL)
     Q_PROPERTY(QString clipboardQuickPasteError READ clipboardQuickPasteError NOTIFY hotkeyErrorChanged FINAL)
+    // Customizable keys inside the clipboard panel (#530), keyed by clipkeys::ActionInfo::id:
+    // {text, changed, defaultText, conflict}.
+    Q_PROPERTY(QVariantMap clipboardKeys READ clipboardKeys NOTIFY clipboardKeysChanged FINAL)
+    Q_PROPERTY(bool clipboardKeysCustomized READ clipboardKeysCustomized NOTIFY clipboardKeysChanged FINAL)
     // Optional Windows search shortcuts (taskbar::)
     Q_PROPERTY(bool taskbarWinS READ taskbarWinS WRITE setTaskbarWinS NOTIFY changed FINAL)
     Q_PROPERTY(QString winSState READ winSState NOTIFY winSStateChanged FINAL) // as winVState, for Win+S
@@ -370,6 +377,7 @@ class SettingsEditor : public QObject {
     Q_PROPERTY(QVariantList trayLeftActions READ trayLeftActions NOTIFY trayActionsChanged FINAL)
     Q_PROPERTY(QVariantList trayMiddleActions READ trayMiddleActions NOTIFY trayActionsChanged FINAL)
     Q_PROPERTY(bool searchBoxSupported READ searchBoxSupported CONSTANT FINAL)
+    Q_PROPERTY(bool searchBoxCanChooseSide READ searchBoxCanChooseSide NOTIFY taskbarStateChanged FINAL)
     Q_PROPERTY(bool searchBoxShown READ searchBoxShown NOTIFY searchBoxShownChanged FINAL)
     Q_PROPERTY(QString searchBoxHidden READ searchBoxHidden NOTIFY searchBoxShownChanged FINAL)
     Q_PROPERTY(QString searchBoxForm READ searchBoxForm NOTIFY searchBoxFormChanged FINAL) // "" | box | label | icon
@@ -377,6 +385,7 @@ class SettingsEditor : public QObject {
     // user pins the button and hides Windows' search outside Win顺.
     Q_PROPERTY(bool taskbarButtonPinned READ taskbarButtonPinned NOTIFY taskbarStateChanged FINAL)
     Q_PROPERTY(bool windowsSearchShown READ windowsSearchShown NOTIFY taskbarStateChanged FINAL)
+    Q_PROPERTY(bool windowsTaskbarSearchInSettings READ windowsTaskbarSearchInSettings NOTIFY taskbarStateChanged FINAL)
     // 网页搜索: for each, {keyword, name, url, home, searches, shownUrl, shownHome, homeUrl}
     Q_PROPERTY(QVariantList webShortcuts READ webShortcuts NOTIFY changed FINAL)
     // The kinds of file 文件 narrows to: [{name, extensions: [..]}], named
@@ -681,6 +690,7 @@ public:
         QString serviceState; // the SCM's word: not_installed | disabled | stopped | starting | running | unknown
         bool serviceInstallable = false; // the account can install it (an administrator's); else it is not offered (GitHub #52)
         bool serviceUnsafeLocation = false; // installed from a user-writable folder (an old portable copy): offer to repair
+        bool serviceUnreachable = false; // installed and running in SCM, wanted, yet failed to connect or protocol mismatched
         bool serviceBusy = false; // --install / --uninstall running
         QString serviceMessage; // how the last install or uninstall went
         bool serviceUpdate = false; // this copy's own service is older than it: one click updates it (ServiceUpdate.h)
@@ -703,6 +713,7 @@ public:
     QString indexServiceState() const { return m_indexAccessState.serviceState; }
     bool indexServiceInstallable() const { return m_indexAccessState.serviceInstallable; }
     bool indexServiceUnsafeLocation() const { return m_indexAccessState.serviceUnsafeLocation; }
+    bool indexServiceUnreachable() const { return m_indexAccessState.serviceUnreachable; }
     QString indexServiceMessage() const { return m_indexAccessState.serviceMessage; }
     bool indexServiceUpdatable() const { return m_indexAccessState.serviceUpdate; }
     QString indexServiceVersion() const { return m_indexAccessState.serviceVersion; }
@@ -723,6 +734,8 @@ public:
     QString indexScopeStatus() const { return m_indexAccessState.scopeStatus; }
     int folderVerifyHours() const { return m_settings.folderVerifyHours; }
     void setFolderVerifyHours(int hours); // 0: only at startup
+    bool followIndexedLinks() const { return m_settings.followIndexedLinks; }
+    void setFollowIndexedLinks(bool on);
     QVariantList folders() const;
     QVariantList commonFolders() const;
     void setFolderStatuses(std::vector<IndexService::FolderStatus> statuses); // set by the app
@@ -764,6 +777,9 @@ public:
     void setContentIndexWhenIdle(bool on);
     bool contentInLowPriority() const { return m_settings.contentInLowPriority; }
     void setContentInLowPriority(bool on);
+    QStringList contentFolders() const { return m_settings.contentFolders; }
+    Q_INVOKABLE QString addContentFolder();
+    Q_INVOKABLE void removeContentFolder(int index);
     bool contentDocuments() const { return m_settings.contentDocuments; }
     void setContentDocuments(bool on);
     HealthMonitor* monitor() const { return m_monitor; }
@@ -925,6 +941,15 @@ public:
     void setClipboardQuickPaste(const QString& keys);
     QString clipboardQuickPasteError() const { return m_clipboardQuickPasteError; }
     void setClipboardQuickPasteError(const QString& error);
+    QVariantMap clipboardKeys() const;
+    bool clipboardKeysCustomized() const { return m_settings.clipboardKeys != ClipboardKeys::defaults(); }
+    Q_INVOKABLE QString setClipboardKey(const QString& id, int key, int modifiers, int scanCode = 0);
+    Q_INVOKABLE void clearClipboardKey(const QString& id);
+    Q_INVOKABLE void resetClipboardKey(const QString& id);
+    Q_INVOKABLE void resetAllClipboardKeys();
+    // Checks whether another program holds this chord as a global hotkey (RegisterHotKey).
+    void setHotkeyProbe(std::function<bool(unsigned modifiers, unsigned vk)> probe) { m_hotkeyProbe = std::move(probe); }
+    QString clipboardKeyConflict(QKeyCombination key, bool askSystem) const;
 
     bool foldersFirst() const { return m_settings.foldersFirst; }
     void setFoldersFirst(bool on);
@@ -1093,6 +1118,7 @@ public:
     QVariantList trayLeftActions() const;
     QVariantList trayMiddleActions() const;
     bool searchBoxSupported() const;
+    bool searchBoxCanChooseSide() const { return m_searchBoxCanChooseSide; }
     bool searchBoxShown() const { return m_searchBoxHidden.isEmpty(); }
     QString searchBoxHidden() const { return m_searchBoxHidden; } // why not: "pending", "noroom"... (App)
     void setSearchBoxShown(const QString& hidden); // set by the app: empty when shown
@@ -1103,6 +1129,7 @@ public:
     void setClassicTaskbar(bool classic);
     bool taskbarButtonPinned() const { return m_taskbarButtonPinned; }
     bool windowsSearchShown() const { return m_windowsSearchShown; }
+    bool windowsTaskbarSearchInSettings() const { return m_windowsTaskbarSearchInSettings; }
     Q_INVOKABLE void refreshTaskbarState();
     // Has the taskbar button ask Windows to pin it (WinShunSearch.exe --pin):
     // the user says yes in Windows' own dialog. Where Windows does not ask,
@@ -1388,6 +1415,7 @@ signals:
     void clipboardCountChanged();
     void clipboardOpenTabsChanged();
     void clipboardEntryHotkeysChanged();
+    void clipboardKeysChanged();
     void clipboardEntryHotkeyRequested(qint64 id, const QString& hotkey);
     void numberKeysNoteChanged();
     void doubleCtrlClashChanged();
@@ -1480,6 +1508,8 @@ private:
     bool m_canRestartExplorer = false;
     bool m_taskbarButtonPinned = false;
     bool m_windowsSearchShown = true;
+    bool m_windowsTaskbarSearchInSettings = true;
+    bool m_searchBoxCanChooseSide = true;
     QString m_searchBoxHidden = QStringLiteral("pending");
     QString m_searchBoxForm;
     bool m_classicTaskbar = false;
@@ -1487,6 +1517,7 @@ private:
     int m_clipboardCount = 0;
     QVariantList m_clipboardOpenTabs;
     QVariantList m_clipboardEntryHotkeys;
+    std::function<bool(unsigned, unsigned)> m_hotkeyProbe;
     bool m_clipboardImporting = false;
     QString m_clipboardImportMessage;
     bool m_clipboardBackupBusy = false;

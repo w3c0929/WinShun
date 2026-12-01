@@ -81,7 +81,7 @@
 
 ### 3.5 OCR、表格复制、二维码与原地翻译
 
-- **OCR 与表格（`CaptureOcr` / `OcrPanel.qml` / `OcrBubble.qml`）**：单低优先级线程运行 `PaddleOcr`（`clamp(核数/2, 1, 4)` 线程，空闲 60 秒卸载模型）；屏 DPR < 1.5 时预放大（最多 2× 且宽 ≤2000 px）。快捷识字弹轻量 `OcrBubble.qml`。
+- **OCR 与表格（`CaptureOcr` / `OcrPanel.qml` / `OcrBubble.qml` / `OcrBubbleWatch`）**：单低优先级线程运行 `PaddleOcr`（`clamp(核数/2, 1, 4)` 线程，空闲 60 秒卸载模型）；屏 DPR < 1.5 时预放大（最多 2× 且宽 ≤2000 px）。快捷识字与贴图/截图 `Shift+C` 按 `Capture/OcrBubble` 决定是否弹出不抢焦点的 `OcrBubble.qml`；卡片支持拖拽、钉住（`pinned`）与可配自动消失时长（`Capture/OcrBubbleSeconds`：2 秒 / 4 秒 / 不限时），未钉住时悬停移出后 300 ms 收起，并由 `OcrBubbleWatch` 仅在显示期监听外部点击与前台切换（`EVENT_SYSTEM_FOREGROUND` + 25 ms 键态上升沿，不装全局鼠标钩子）实现即时关闭。
 - **复制为表格（`PaddleOcr::readTable` / `platform/OcrTable`）**：文字按放大后的图识别，表格结构在原图上找，三级依次尝试，前一级不成立才用后一级：① `table::ruledStructure` 按像素找框线（相邻两行/两列像素亮度差 ≥10 且沿线两侧各自颜色不变的长直段；竖线两端须落在横线上，横线须有一段从一条竖线伸到另一条，文字笔画、链接下划线、色块边缘都过不了），线间方格无线相隔即合并为一格，选区落在外框以内时补上隐含的外边；② 表格模型 SLANet_plus（`table\slanet-plus.onnx`，7.4 MB，随插件包，首次读表格时才加载；长边缩到 488，暗底先反色）给出行列与合并，把握度 < 0.98 或把同一行文字拆进两行（`tornLines`）时不用；③ 原有的按文字空隙分列（`ocrTable`）。`table::filled` 把识别出的行放进格子：跨两格的一行按字符位置切开，格内多行自上而下拼接，表格上下方的文字各占一行。`standsAsTable`（至少两列各有两行字）不成立就不算表格。结果以 `QMimeData` 同时写入制表符文本和 HTML（`rowspan`/`colspan`，前导 0、超过 11 位的数字、`3-4`、`1E5` 加 `mso-number-format:"\@"`），由插件直接放剪贴板。
 - **二维码（`QrCode`）**：静态链接 `zxing-cpp`（仅 QRCode/MicroQRCode，最多 8 个；未检出时 2×/3× 重试且不超过 1200 万像素）。
 - **原地贴图翻译（`TranslateOverlay`）**：`ocrBlocks` 按行高、对齐与段宽合段（跳过倾角 >3°），经宿主 `translate_text` 调 `winshun.translate`。`translatedPicture` 按底色中位数、最远像素字色、字重门槛（深字 `0.085`、浅字深底 `0.105`）与居中边距覆盖重排，经 `PinWindow::setTranslation` 支持 `Tab` 翻面切换；行数不匹配且 ≤24 块时逐块降级重试，超限或未配置服务时新建翻译贴图回退至 OCR 窗口译文区；`translate_text` 答复 `service` 时带 `message`（服务拒绝密钥的 `setup` 行标题），OCR 窗口把它写在“设置翻译服务…”上方，旧宿主没有 `message` 则退回原来的措辞（#444）。
@@ -103,7 +103,7 @@
   - `ScrollGrabber` 按需开 `CreateFreeThreaded` WGC 流（GPU 裁剪后按排除滚动条区域判变，避免覆盖式滚动条淡入淡出误触发变化；不可用时以复用 DIB 缓冲的 `BitBlt(SRCCOPY)` 16 ms 轮询，不带 `CAPTUREBLT` 防指针闪烁），结束即 `ClearState`/`Flush`/`Trim`。
   - `ScrollAutoEngine` 为纯状态机闭环控制器：以连续节律细粒度滚轮/UIA 脉冲驱动平滑匀速滚动（自动探测老旧 Win32 控件是否支持亚格滚轮并在不支持时回落整格），按三档速度、滚动窗口实测步长与在途背压自适应节拍；顺延用户已建立的手动滚动方向（支持聊天记录向上自动滚动）；遇瞬时跟丢先停顿并尝试轻度回滚接回再降级手动；用户反向滚动或移走鼠标立即让权。
   - `ScrollInput` 绕开 Chromium 的 `Intermediate D3D Window` 投递至 `Chrome_RenderWidgetHostHWND`；识别 WinUI/UWP `InputSite` 直走 `SendInput` 滚轮；必要且无遮挡时临时停靠指针于选区安全点并在结束时还原，一旦检测到用户挪动鼠标立即放弃停靠不抢手；管理员窗拒访提示手动；修饰键/鼠标键按住或松开不足 150 ms 暂停防误缩放。
-- **双向与横向拼接（`ScrollStitcher`）**：每行 16 段亮度+边缘签名，以无堆分配平铺 CSR 桶索引并兼顾深色模式稀疏边缘与 ±1 活跃度容差；结合锚点关键帧防连续小步亚像素累积漂移，精确匹配失败时以纳入 `dy=0` 的对称 Birchfield-Tomasi 垂向亚像素包络兜底；结合行级共识抗聊天动图/视频原地动画与带动画滚动干扰，仅认贴边侧边栏并按真实滚动累计位移确认滚出后吸顶/吸底栏；`m_prev` 失配时自动重匹配 `m_far`/`m_near` 并用轻量全画布行签名重定位（快速回甩立即接回）；以 `deque` 管理 256 行 `VirtualAlloc` 块支持双向扩展与弹性回弹裁切（上限 30,000 px 高或 6,000 万像素）；横向长截图通过转置复用同一拼接核。`ScrollDiagnostics` 维护 2000 条纯元数据环形日志（去重连续瞬态等待），`WINSHUN_SCROLL_DUMP` 可落盘供 `wsbench --scroll-replay` 离线重放。
+- **双向与横向拼接（`ScrollStitcher`）**：每行 16 段亮度+边缘签名，以无堆分配平铺 CSR 桶索引并兼顾深色模式稀疏边缘与 ±1 活跃度容差；结合锚点关键帧防连续小步亚像素累积漂移，精确匹配失败时以纳入 `dy=0` 的对称 Birchfield-Tomasi 垂向亚像素包络兜底；结合行级共识抗聊天动图/视频原地动画与带动画滚动干扰，仅认贴边侧边栏并按真实滚动累计位移确认滚出后吸顶/吸底栏；`m_prev` 失配时自动重匹配 `m_far`/`m_near` 并用轻量全画布行签名重定位（快速回甩立即接回）；画布按 256 行分块向两端扩展。前 6,000 万像素以内的块放在内存中，后续块与超出该预算的导出图使用退出时自动删除的临时文件映射，保留原始分辨率。单张位图小于 2 GiB，纵向最多 1,048,576 行，横向受宿主图片交接格式限制为 65,535 列。达到图像或存储上限时停止滚动，保留面板供用户导出或取消；横向长截图通过转置复用同一拼接核。`ScrollDiagnostics` 维护 2000 条纯元数据环形日志（去重连续瞬态等待），`WINSHUN_SCROLL_DUMP` 可落盘供 `wsbench --scroll-replay` 离线重放。
 
 ## 5. 区域录屏
 

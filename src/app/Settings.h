@@ -1,5 +1,6 @@
 #pragma once
 
+#include "ClipboardKeys.h"
 #include "ContentIndex.h"
 #include "Crawler.h"
 #include "RowActions.h"
@@ -587,6 +588,11 @@ struct Settings {
     // folderVerifyEvery, at least 60 times as long as the last one took); 0:
     // only when Win顺 starts.
     int folderVerifyHours = 24;
+    // GitHub #532: whether directory links pointing to a folder already on an
+    // indexed disk are automatically walked under their link paths too. False
+    // by default so files appear once at their real path (links to unindexed
+    // drives/volumes/shares and folders explicitly added to indexFolders still work).
+    bool followIndexedLinks = false;
     // The note under the results that only the chosen folders are indexed
     // (Launcher) was closed with 不再提示, or its button taken: not shown again.
     bool folderHintDismissed = false;
@@ -622,6 +628,7 @@ struct Settings {
     // hot. Kept while the index is off: a liking, not a state of the index.
     bool contentIndexWhenIdle = false;
     bool contentInLowPriority = false; // 内容 also looks in system, program and tool folders
+    QStringList contentFolders; // local folders; empty uses the whole local file index
     bool contentDocuments = true; // and in Word, Excel, PowerPoint and PDF files (documentExtensions())
 
     // [Clipboard]
@@ -692,6 +699,9 @@ struct Settings {
     // Into a program run as administrator, the index service's helper
     // presses the paste keys (GitHub #277); needs that service.
     bool clipboardPasteElevated = true;
+    // Customizable keys inside the clipboard window (GitHub #530):
+    // Clipboard/Keys/<id>, only those not at their default; empty is no key.
+    ClipboardKeys clipboardKeys;
 
     // [Taskbar]: Win顺 in the place of Windows' search (see taskbar::)
     bool taskbarWinS = false; // Win+S opens it over the taskbar, instead of Windows' search (see winv::)
@@ -788,6 +798,9 @@ struct Settings {
     // GalleryHidden=: the library's plugins put away as 不感兴趣 (GitHub #442), by id;
     // one installed all the same shows as any other.
     QStringList pluginGalleryHidden;
+    // GalleryOrder=: how the library is ordered (its 排序): installs (the
+    // most installed first), newest (the last listed) or updated.
+    QString pluginGalleryOrder = QStringLiteral("installs");
     bool pluginBuiltinsExpanded = false; // BuiltinsExpanded=: keep installed plugins within reach
     int pluginMaxResident = 8; // MaxResident=: resident plugins running at once, the longest unused leaving past it; 0: no limit (GitHub #252)
 

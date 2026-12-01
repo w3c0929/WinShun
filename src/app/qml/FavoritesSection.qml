@@ -1,5 +1,6 @@
 pragma ComponentBehavior: Bound
 import QtQuick
+import QtQuick.Layouts
 import WinShun
 
 // Settings → 收藏夹: the favorites (FavoritesSettings), in the order the
@@ -16,13 +17,16 @@ SettingsSection {
 
     required property FavoritesSettings favorites
     required property SettingsEditor editor
+    signal revealChoices(Item choices)
     readonly property alias dropPieRow: dropPieRow
     property int editing: -1 // the row whose form is open; -1: none
     // What was typed in the open form and not saved, {path, name, keyword}:
     // kept while the form is made again (moved, the list redone).
     property var draft: null
+    property bool addingApps: false
     property bool addingCommand: false
     property bool addingKeys: false // a shortcut: keys pressed by its keyword
+    property bool addingSystemLocation: false
     // A shortcut's keys being recorded (FavoriteForm): the settings window
     // takes the keyboard's keys, Win+… too (SettingsEditor.recordingHotkey).
     readonly property bool recordingKeys: Window.activeFocusItem?.objectName === "favoriteKeysRecorder"
@@ -34,6 +38,10 @@ SettingsSection {
     // The page opened for a favorite (a row's 编辑收藏 in the launcher): its form open.
     function edit(path) {
         draft = null
+        addingApps = false
+        addingCommand = false
+        addingKeys = false
+        addingSystemLocation = false
         editing = favorites.indexOf(path)
     }
 
@@ -98,9 +106,17 @@ SettingsSection {
         }
     }
 
-    note: qsTr("什么都不输入时，收藏排在最前；只输入关键词再按 Enter 就打开。在搜索结果上右键可以加入收藏，也可以把文件或文件夹拖到这里。")
+    note: qsTr("什么都不输入时，收藏排在最前（可切换为图标平铺）；只输入关键词再按 Enter 就打开。支持应用、文件、文件夹、命令和系统位置，也可以把文件或文件夹拖到这里。")
 
-    onVisibleChanged: if (!visible) { editing = -1; addingCommand = false; addingKeys = false; draft = null; favorites.clearMessage() }
+    onVisibleChanged: if (!visible) {
+        editing = -1
+        addingApps = false
+        addingCommand = false
+        addingKeys = false
+        addingSystemLocation = false
+        draft = null
+        favorites.clearMessage()
+    }
 
     // The drop pie (DropPie): the key under Esc, with files held or dragged,
     // brings up the folders here round the pointer, eight to a page.
@@ -138,7 +154,7 @@ SettingsSection {
             if (section.editor.folderMenuFavoriteFolders) kinds.push(qsTr("文件夹"))
             if (section.editor.folderMenuFavoriteFiles) kinds.push(qsTr("文件"))
             if (section.editor.folderMenuFavoriteApps) kinds.push(qsTr("应用"))
-            if (section.editor.folderMenuFavoritePlaces) kinds.push(qsTr("系统设置"))
+            if (section.editor.folderMenuFavoritePlaces) kinds.push(qsTr("系统位置"))
             if (section.editor.folderMenuFavoriteCommands) kinds.push(qsTr("命令和插件功能"))
             const shown = kinds.length === 5 ? qsTr("全部类型") : kinds.join(qsTr("、"))
             return qsTr("%1 · 显示：%2").arg(mode).arg(shown)
@@ -155,10 +171,13 @@ SettingsSection {
         iconName: "magnifying-glass"
         title: qsTr("搜索框中的收藏显示")
         description: section.editor.favoritesOnStart
-                     ? qsTr("不输入时以%1显示 · 选中收藏文件夹按 Tab %2")
-                           .arg(section.editor.favoriteTiles ? qsTr("图标样式") : qsTr("列表样式"))
-                           .arg(section.editor.tabEntersFavoriteFolder ? qsTr("进入文件夹") : qsTr("切换范围"))
-                     : qsTr("不输入时不显示收藏；仍可用名称或关键词搜到")
+                     ? (section.editor.favoriteTiles
+                        ? qsTr("不输入时以图标平铺显示（最多 %1 行）· 选中收藏文件夹按 Tab %2")
+                              .arg(section.editor.favoriteTileLines)
+                              .arg(section.editor.tabEntersFavoriteFolder ? qsTr("进入文件夹") : qsTr("切换范围"))
+                        : qsTr("不输入时以列表显示（可切换为图标平铺）· 选中收藏文件夹按 Tab %1")
+                              .arg(section.editor.tabEntersFavoriteFolder ? qsTr("进入文件夹") : qsTr("切换范围")))
+                     : qsTr("不输入时不显示收藏（开启后可切换为列表或图标平铺）；仍可用名称或关键词搜到")
         destination: qsTr("结果列表 › 显示与预览")
         targetPage: "results"
         targetPart: "favoritesOnStartRow"
@@ -210,13 +229,30 @@ SettingsSection {
                 onClicked: section.favorites.addFile()
             }
             FlatButton {
+                objectName: "addFavoriteApps"
+                dpr: section.dpr
+                text: qsTr("添加应用")
+                glyph: "ph:app-window"
+                trailingGlyph: section.addingApps ? "\uE70E" : "\uE70D"
+                onClicked: {
+                    section.editing = -1
+                    section.draft = null
+                    section.addingCommand = false
+                    section.addingKeys = false
+                    section.addingSystemLocation = false
+                    section.addingApps = !section.addingApps
+                }
+            }
+            FlatButton {
                 dpr: section.dpr
                 text: qsTr("添加命令")
                 glyph: "\uE756"
                 onClicked: {
                     section.editing = -1
                     section.draft = null
+                    section.addingApps = false
                     section.addingKeys = false
+                    section.addingSystemLocation = false
                     section.addingCommand = !section.addingCommand
                 }
             }
@@ -228,8 +264,261 @@ SettingsSection {
                 onClicked: {
                     section.editing = -1
                     section.draft = null
+                    section.addingApps = false
                     section.addingCommand = false
+                    section.addingSystemLocation = false
                     section.addingKeys = !section.addingKeys
+                }
+            }
+            FlatButton {
+                objectName: "addFavoriteSystemLocation"
+                dpr: section.dpr
+                text: qsTr("添加系统位置")
+                glyph: "ph:desktop"
+                trailingGlyph: section.addingSystemLocation ? "\uE70E" : "\uE70D"
+                onClicked: {
+                    section.editing = -1
+                    section.draft = null
+                    section.addingApps = false
+                    section.addingCommand = false
+                    section.addingKeys = false
+                    section.addingSystemLocation = !section.addingSystemLocation
+                }
+            }
+        }, Loader {
+            id: appPickerLoader
+            objectName: "favoriteAppPickerLoader"
+            active: section.addingApps
+            visible: active
+            width: parent.width
+            onLoaded: Qt.callLater(section.revealAppPicker)
+            sourceComponent: Item {
+                id: appPicker
+                objectName: "favoriteAppPicker"
+                width: appPickerLoader.width
+                implicitHeight: pickerBox.implicitHeight + 8
+                Accessible.role: Accessible.Grouping
+                Accessible.name: qsTr("添加应用")
+
+                readonly property var matchedApps: section.favorites.availableAppCount >= 0
+                                                   ? section.favorites.filterApps(appFilter.text) : []
+
+                Rectangle {
+                    id: pickerBox
+                    width: parent.width
+                    implicitHeight: pickerBody.implicitHeight + 24
+                    radius: Theme.controlRadius
+                    color: Theme.navHover
+                    border.width: Theme.edge(section.dpr)
+                    border.color: Theme.cardBorder
+
+                    Column {
+                        id: pickerBody
+                        x: 12
+                        y: 12
+                        width: parent.width - 24
+                        spacing: 8
+
+                        RowLayout {
+                            width: parent.width
+                            spacing: 8
+
+                            InputBox {
+                                id: appFilter
+                                objectName: "favoriteAppFilter"
+                                Layout.fillWidth: true
+                                dpr: section.dpr
+                                clearable: true
+                                placeholder: qsTr("按名称、拼音或缩写筛选应用")
+                                Accessible.name: placeholder
+                                Component.onCompleted: takeFocus()
+                            }
+
+                            FlatButton {
+                                objectName: "pickFavoriteAppFile"
+                                dpr: section.dpr
+                                Layout.preferredWidth: implicitWidth
+                                text: qsTr("选择程序…")
+                                glyph: "ph:folder-open"
+                                onClicked: section.favorites.addAppFile()
+                            }
+                        }
+
+                        Text {
+                            width: parent.width
+                            text: appFilter.text.trim().length > 0
+                                  ? qsTr("找到 %1 个应用，收藏夹已有 %2 个应用；点击加入或移出")
+                                        .arg(appPicker.matchedApps.length).arg(section.favorites.favoriteAppCount)
+                                  : qsTr("共 %1 个应用，收藏夹已有 %2 个应用；点击加入或移出")
+                                        .arg(section.favorites.availableAppCount).arg(section.favorites.favoriteAppCount)
+                            textFormat: Text.PlainText
+                            color: Theme.subtext
+                            font.pixelSize: Theme.fontCaption
+                            wrapMode: Text.Wrap
+                        }
+
+                        Rectangle {
+                            readonly property real borderEdge: Theme.edge(section.dpr)
+                            readonly property int choiceHeight: 50
+
+                            width: parent.width
+                            height: Theme.snapUp((appPicker.matchedApps.length > 0
+                                    ? Math.min(appPicker.matchedApps.length * choiceHeight, choiceHeight * 5) : 44)
+                                    + 2 * borderEdge, section.dpr)
+                            radius: Theme.smallControlRadius
+                            color: Theme.card
+                            border.width: borderEdge
+                            border.color: Theme.cardBorder
+
+                            Text {
+                                visible: appPicker.matchedApps.length === 0
+                                anchors.centerIn: parent
+                                width: parent.width - 24
+                                horizontalAlignment: Text.AlignHCenter
+                                text: appFilter.text.trim().length > 0
+                                      ? qsTr("没有匹配的应用；绿色软件可点右上角“选择程序…”添加")
+                                      : qsTr("正在读取应用列表…")
+                                color: Theme.faint
+                                font.pixelSize: Theme.fontCaption
+                                wrapMode: Text.Wrap
+                            }
+
+                            ListView {
+                                id: appPickerList
+                                objectName: "favoriteAppPickerList"
+                                anchors.fill: parent
+                                anchors.margins: parent.borderEdge
+                                visible: appPicker.matchedApps.length > 0
+                                clip: true
+                                boundsBehavior: Flickable.StopAtBounds
+                                interactive: contentHeight > height + 0.5
+                                model: appPicker.matchedApps
+
+                                ListWheelScroll {
+                                    view: appPickerList
+                                    animate: SystemTheme.animations
+                                }
+
+                                delegate: Item {
+                                    id: appChoice
+
+                                    required property int index
+                                    required property var modelData
+                                    readonly property bool added: section.favorites.items.length >= 0
+                                                                  && section.favorites.contains(modelData.path)
+
+                                    objectName: "favoriteAppChoice-" + index
+                                    width: appPickerList.width
+                                    height: 50
+                                    Accessible.role: Accessible.ListItem
+                                    Accessible.name: modelData.name
+
+                                    Rectangle {
+                                        visible: appChoice.index > 0
+                                        x: 10
+                                        width: parent.width - 20
+                                        height: Theme.edge(section.dpr)
+                                        color: Theme.divider
+                                    }
+
+                                    Item {
+                                        id: choiceIcon
+                                        x: 10
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        width: 24
+                                        height: 24
+
+                                        Image {
+                                            readonly property int pixels: Math.round(choiceIcon.width * section.dpr)
+
+                                            x: 1 / 64
+                                            y: 1 / 64
+                                            width: pixels / section.dpr
+                                            height: pixels / section.dpr
+                                            sourceSize.width: pixels / section.dpr
+                                            sourceSize.height: pixels / section.dpr
+                                            smooth: false
+                                            asynchronous: true
+                                            fillMode: Image.PreserveAspectFit
+                                            source: appChoice.modelData.icon
+                                        }
+                                    }
+
+                                    Column {
+                                        anchors.left: choiceIcon.right
+                                        anchors.leftMargin: 10
+                                        anchors.right: choiceToggle.left
+                                        anchors.rightMargin: 8
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        spacing: 1
+
+                                        Text {
+                                            width: parent.width
+                                            text: appChoice.modelData.name
+                                            textFormat: Text.PlainText
+                                            color: Theme.text
+                                            font.pixelSize: Theme.fontBody
+                                            elide: Text.ElideRight
+                                        }
+                                        Text {
+                                            width: parent.width
+                                            text: appChoice.modelData.subtitle
+                                            textFormat: Text.PlainText
+                                            color: Theme.subtext
+                                            font.pixelSize: Theme.fontCaption
+                                            elide: Text.ElideMiddle
+                                        }
+                                    }
+
+                                    FlatButton {
+                                        id: choiceToggle
+                                        objectName: "favoriteAppToggle-" + appChoice.index
+                                        dpr: section.dpr
+                                        anchors.right: parent.right
+                                        anchors.rightMargin: appPickerList.interactive ? 14 : 10
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        implicitHeight: 30
+                                        flat: true
+                                        glyph: appChoice.added ? "ph-fill:star" : "ph:plus"
+                                        text: appChoice.added ? qsTr("已收藏") : qsTr("添加")
+                                        Accessible.name: appChoice.added
+                                            ? qsTr("从收藏夹移除 %1").arg(appChoice.modelData.name)
+                                            : qsTr("将 %1 加入收藏夹").arg(appChoice.modelData.name)
+                                        onClicked: section.favorites.toggleApp(appChoice.modelData.path)
+                                    }
+                                }
+                            }
+
+                            ListScrollBar {
+                                flickable: appPickerList
+                                anchors.right: parent.right
+                                anchors.top: parent.top
+                                anchors.bottom: parent.bottom
+                                dpr: section.dpr
+                            }
+                        }
+                    }
+                }
+            }
+        }, Flow {
+            id: locationChoices
+            visible: section.addingSystemLocation
+            width: parent.width
+            spacing: 8
+            bottomPadding: 8
+            onPositioningComplete: if (visible) Qt.callLater(section.revealLocationChoices)
+
+            Repeater {
+                model: section.addingSystemLocation ? section.favorites.systemLocations.length : 0
+                delegate: FlatButton {
+                    required property int index
+                    readonly property var location: section.favorites.systemLocations[index]
+                    objectName: "favoriteSystemLocation-" + location.key
+                    dpr: section.dpr
+                    text: location.added ? qsTr("%1（已收藏）").arg(location.name) : location.name
+                    glyph: location.glyph
+                    enabled: !location.added
+                    onClicked: section.favorites.addSystemLocation(location.key)
                 }
             }
         }, Loader {
@@ -237,6 +526,7 @@ SettingsSection {
             visible: active
             width: parent.width
             sourceComponent: FavoriteForm {
+                dpr: section.dpr
                 favorites: section.favorites
                 index: -1
                 count: section.favorites.items.length
@@ -270,7 +560,7 @@ SettingsSection {
                 anchors.centerIn: parent
                 width: parent.width - 32
                 horizontalAlignment: Text.AlignHCenter
-                text: qsTr("在搜索结果上右键“加入收藏夹”，或点“添加文件夹”，或把文件、文件夹拖到这里")
+                text: qsTr("在搜索结果上右键“加入收藏夹”，或点“添加应用”“添加文件夹”，或把文件、文件夹拖到这里")
                 color: Theme.faint
                 font.pixelSize: Theme.fontCaption
                 wrapMode: Text.Wrap
@@ -323,7 +613,7 @@ SettingsSection {
                         anchors.bottom: parent.bottom
                         x: 12
                         width: parent.width - 24
-                        height: Theme.edge(Screen.devicePixelRatio)
+                        height: Theme.edge(section.dpr)
                         color: Theme.divider
                     }
                 }
@@ -375,7 +665,7 @@ SettingsSection {
                             visible: favRow.index > 0 && !favRow.dragged
                             x: 12
                             width: parent.width - 24
-                            height: Theme.edge(Screen.devicePixelRatio)
+                            height: Theme.edge(section.dpr)
                             color: Theme.divider
                         }
 
@@ -437,7 +727,7 @@ SettingsSection {
                             height: 24
 
                             Image {
-                                readonly property real dpr: Screen.devicePixelRatio
+                                readonly property real dpr: section.dpr
                                 readonly property int pixels: Math.round(favIcon.width * dpr)
 
                                 // Exactly its device pixels, unsmoothed (as in ResultRow).
@@ -465,7 +755,7 @@ SettingsSection {
                                 id: keycapPart
                                 anchors.fill: parent
                                 part: keycap.visible ? Theme.keyHint : null
-                                dpr: Screen.devicePixelRatio
+                                dpr: section.dpr
                             }
                             Text {
                                 id: keywordText
@@ -536,7 +826,7 @@ SettingsSection {
 
                             FlatButton {
                                 dpr: section.dpr
-                                visible: favRow.modelData.missing && (favRow.modelData.kind === "folder" || favRow.modelData.kind === "file")
+                                visible: favRow.modelData.missing && favRow.modelData.repickable
                                 implicitHeight: 32
                                 flat: true
                                 text: qsTr("重新选择")
@@ -557,8 +847,10 @@ SettingsSection {
                                 flat: true
                                 text: qsTr("编辑")
                                 onClicked: {
+                                    section.addingApps = false
                                     section.addingCommand = false
                                     section.addingKeys = false
+                                    section.addingSystemLocation = false
                                     section.draft = null
                                     section.editing = favRow.index
                                 }
@@ -584,6 +876,7 @@ SettingsSection {
                             active: favRow.editing
                             width: parent.width
                             sourceComponent: FavoriteForm {
+                                dpr: section.dpr
                                 favorites: section.favorites
                                 index: favRow.index
                                 favorite: favRow.modelData
@@ -611,5 +904,19 @@ SettingsSection {
                 }
             }
         }]
+    }
+
+    function revealLocationChoices() {
+        if (locationChoices.visible) {
+            locationChoices.parent.forceLayout()
+            revealChoices(locationChoices)
+        }
+    }
+
+    function revealAppPicker() {
+        if (appPickerLoader.visible) {
+            appPickerLoader.parent.forceLayout()
+            revealChoices(appPickerLoader)
+        }
     }
 }

@@ -284,6 +284,21 @@ int runSettings(const QStringList& args)
         say(u"captureOcrBubbleSwitch: not found"_s);
         ok = false;
     }
+    if (QObject* secs = window->findChild<QObject*>(u"captureOcrBubbleSecondsTabs"_s)) {
+        bool switched = editor.captureOcrBubbleSeconds() == 2 && secs->property("current").toInt() == 0;
+        for (const auto [index, value] : std::array {std::pair {1, 4}, std::pair {2, 0}, std::pair {0, 2}}) {
+            QMetaObject::invokeMethod(secs, "activated", Q_ARG(int, index));
+            settle(window);
+            switched = switched && editor.captureOcrBubbleSeconds() == value
+                && CaptureOptions::load(temporary.filePath(u"capture.ini"_s)).ocrBubbleSeconds == value
+                && secs->property("current").toInt() == index;
+        }
+        say(u"captureOcrBubbleSecondsTabs: %1"_s.arg(switched ? u"ok"_s : u"WRONG"_s));
+        ok = ok && switched;
+    } else {
+        say(u"captureOcrBubbleSecondsTabs: not found"_s);
+        ok = false;
+    }
     // The choices drawn as segmented tabs (ScopeTabs): each one reaches the
     // editor and the isolated file, and the tabs show it as current; each
     // ends on its default again, for the pictures.
@@ -691,6 +706,7 @@ int runOcr(const QStringList& args)
             settle(window);
             if (state == u"copied"_s) {
                 const auto* headline = window->findChild<QQuickItem*>(u"ocrBubbleHeadline"_s);
+                const auto* pin = window->findChild<QQuickItem*>(u"ocrBubblePin"_s);
                 const auto* edit = window->findChild<QQuickItem*>(u"ocrBubbleEdit"_s);
                 const auto* closeBtn = window->findChild<QQuickItem*>(u"ocrBubbleClose"_s);
                 const auto* edge = window->findChild<QQuickItem*>(u"ocrBubbleEdge"_s);
@@ -698,14 +714,26 @@ int runOcr(const QStringList& args)
                 const int editPx = edit ? edit->property("fontSize").toInt() : 0;
                 const bool truncated = headline ? headline->property("truncated").toBool() : true;
                 const QColor edgeFill = edge ? edge->property("fill").value<QColor>() : QColor();
-                const bool ok = headline && edit && closeBtn && edge && headlinePx > editPx && !truncated && edgeFill.alpha() > 0;
-                say(u"bubble checks: headline=%1px edit=%2px truncated=%3 edgeAlpha=%4 -> %5"_s
+                const bool dismissWatch = window->property("dismissOnOutside").toBool();
+                const bool ok = headline && pin && edit && closeBtn && edge && headlinePx > editPx && !truncated
+                    && edgeFill.alpha() > 0 && dismissWatch;
+                say(u"bubble checks: headline=%1px edit=%2px truncated=%3 edgeAlpha=%4 watch=%5 -> %6"_s
                         .arg(headlinePx).arg(editPx).arg(truncated ? u"yes"_s : u"no"_s).arg(edgeFill.alpha())
-                        .arg(ok ? u"ok"_s : u"FAIL"_s));
+                        .arg(dismissWatch ? u"yes"_s : u"no"_s).arg(ok ? u"ok"_s : u"FAIL"_s));
                 all = all && ok;
             }
             say(u"bubble %1: %2 x %3"_s.arg(state).arg(window->width()).arg(window->height()));
             all = saveGrab(window, out.filePath(u"ocr-bubble-%1.png"_s.arg(state))) && all;
+            if (state == u"copied"_s) {
+                window->setProperty("pinned", true);
+                settle(window);
+                const bool pinStoppedWatch = window->property("pinned").toBool() && !window->property("dismissOnOutside").toBool();
+                say(u"bubble pinned check: %1"_s.arg(pinStoppedWatch ? u"ok"_s : u"FAIL"_s));
+                all = all && pinStoppedWatch;
+                all = saveGrab(window, out.filePath(u"ocr-bubble-pinned.png"_s)) && all;
+                window->setProperty("pinned", false);
+                settle(window);
+            }
         }
         return finish(window, all);
     }
@@ -2288,6 +2316,10 @@ int runEditWindow(const QStringList& args)
     using namespace capture;
     const QDir out(valueAfter(args, kCaptureToolsFlag));
     QDir().mkpath(out.path());
+    QTranslator translator;
+    const bool english = args.contains(u"--english"_s);
+    if (english && translator.load(u":/i18n/capture_en.qm"_s))
+        QCoreApplication::installTranslator(&translator);
     QQmlApplicationEngine engine;
     CaptureEditor editor;
     CaptureEditor::Hooks hooks;
@@ -2325,6 +2357,36 @@ int runEditWindow(const QStringList& args)
     settle(window);
     pump(400);
     settle(window, 2);
+    if (ok && args.contains(u"--hollow-arrow"_s)) {
+        auto* model = editor.model();
+        const auto& tools = annot::tools();
+        for (qsizetype i = 0; i < tools.size(); ++i) {
+            if (tools[i].kind == annot::Kind::Arrow) {
+                model->setTool(int(i));
+                break;
+            }
+        }
+        settle(window, 2);
+        auto* toggle = window->findChild<QQuickItem*>(u"hollowArrowButton"_s);
+        ok = toggle && toggle->isVisible() && !toggle->property("checked").toBool()
+            && toggle->property("words").toString() == (english ? u"Outline"_s : u"空心"_s);
+        if (ok) {
+            const QPointF at = toggle->mapToScene({toggle->width() / 2, toggle->height() / 2});
+            ok = QRectF(0, 0, window->width(), window->height()).contains(toggle->mapRectToScene(toggle->boundingRect()));
+            QMouseEvent down(QEvent::MouseButtonPress, at, window->mapToGlobal(at), Qt::LeftButton, Qt::LeftButton, {});
+            QMouseEvent up(QEvent::MouseButtonRelease, at, window->mapToGlobal(at), Qt::LeftButton, {}, {});
+            QCoreApplication::sendEvent(window, &down);
+            QCoreApplication::sendEvent(window, &up);
+            ok = toggle->property("checked").toBool() && ok;
+            model->setPanel({{u"width"_s, 22}});
+            model->pressSecond(QPoint(110, 180), {});
+            model->move(QPoint(620, 180), {});
+            model->release(QPoint(620, 180));
+            ok = model->document().items.size() == 1 && model->document().items.first().style.hollowArrow && ok;
+            settle(window, 2);
+        }
+        say(u"edit window hollow arrow: %1"_s.arg(ok ? u"passed"_s : u"failed"_s));
+    }
     ok = saveGrab(window, out.filePath(u"edit-window.png"_s)) && ok;
     say(u"edit window: %1"_s.arg(ok ? u"passed"_s : u"failed"_s));
     editor.close();

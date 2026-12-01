@@ -1,5 +1,6 @@
 #pragma once
 
+#include "ClipboardKeys.h"
 #include "ClipModel.h"
 #include "ClipStore.h"
 #include "FilePreview.h"
@@ -101,6 +102,9 @@ class Clipboard : public QObject {
     // Bits 1 << n of the digits n left to one of Win顺's own shortcuts
     // (App::ownNumberDigits): their rows show the chord struck through.
     Q_PROPERTY(int numberKeysLeft READ numberKeysLeft NOTIFY numberKeysChanged FINAL)
+    // Customizable window and entry shortcuts inside the clipboard panel (#530):
+    // keyed by clipkeys::ActionInfo::id -> {text, key, modifiers}.
+    Q_PROPERTY(QVariantMap actionKeys READ actionKeys NOTIFY actionKeysChanged FINAL)
     // A click pastes the row, as Windows' own history does (forum #137: the
     // PC driven from a phone, where a double click is hard to hit); off, it
     // picks the row and a double click pastes (Settings::clipboardClickToPaste).
@@ -219,6 +223,9 @@ public:
     void setNumberKeys(const QString& keys); // "alt", "ctrl" or "off"
     int numberKeysLeft() const { return static_cast<int>(m_numberKeysLeft); }
     void setNumberKeysLeft(unsigned digits);
+    QVariantMap actionKeys() const;
+    const ClipboardKeys& keys() const { return m_keys; }
+    void setActionKeys(const ClipboardKeys& keys);
     bool clickToPaste() const { return m_clickToPaste; }
     QString pictureSize() const { return m_pictureSize; }
     QString uiSize() const { return m_uiSize; }
@@ -463,6 +470,7 @@ signals:
     void quickPasteFailed(const QString& message); // no panel to show a failure in: App's notification
     void saveProblem(const QString& message); // saveAsFiles, the panel gone: App's notification
     void numberKeysChanged();
+    void actionKeysChanged();
     void rowOptionsChanged();
     void layoutOptionsChanged();
     void holdChanged();
@@ -545,6 +553,7 @@ private:
     void failPaste(const QString& message);
     static QString elevatedHint(); // the paste left to the user, into a program run as administrator
     void pasteThroughService(HWND target); // the index service presses the keys there (GitHub #277)
+    void cancelOverwrittenPaste(DWORD current);
     void aimAtFrontProgram(); // pinned, clicked: the paste goes to the program in front now
     std::vector<const Clip*> targets(int row) const; // the row, or the picked ones it is one of
     void pasteClips(const std::vector<const Clip*>& clips, bool other); // paste(), once the rows are entries
@@ -571,7 +580,7 @@ private:
     // `image`: the pixels `png` was made of, for the clipboard (none for the history alone).
     void storeImage(const QByteArray& png, const QImage& image, const QByteArray& hash, QSize size, bool remember, bool screenshot,
         const QByteArray& project, bool toClipboard, const QString& imageOrigin, const std::optional<QString>& words);
-    void onWritten(bool ok);
+    void onWritten(std::optional<DWORD> sequence);
     void reactivateTarget(); // m_pasteWindow, in front all along, if it reads the clipboard only as it comes
     void returnToField(QString text); // `text` typed into it; none: Esc
     void fillField(); // it has the keyboard again (or waited long enough)
@@ -650,6 +659,7 @@ private:
     QString m_letterJumpKey = QStringLiteral("auto");
     QString m_letterJumpKeys = QStringLiteral("ASDFGHJKLQWERTYUIOPZXCVBNM");
     unsigned m_numberKeysLeft = 0;
+    ClipboardKeys m_keys;
     bool m_clickToPaste = false;
     bool m_pastePlain = false;
     QString m_pictureSize = QStringLiteral("standard");
@@ -692,6 +702,7 @@ private:
     std::unique_ptr<paste::Guard> m_nextGuard; // finishSteps', for startPaste
     std::unique_ptr<paste::Guard> m_pasteGuard; // the hook its keys go past (a hold's paste)
     QElapsedTimer m_pasteClock;
+    DWORD m_pasteSequence = 0; // identifies the watcher's successful write
     QElapsedTimer m_frontClock; // since the target came to the front
     // The target reads the clipboard only as it comes to the front, and came
     // there for this paste: made to leave it and come back (paste::reactivate),

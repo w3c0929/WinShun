@@ -967,7 +967,7 @@ public:
     // it when it changes, a second apart at most; an empty text takes it
     // away, and so does the process ending. Older Win顺 ignores it.
     void status(const std::string& text, double progress = -1, const std::string& tone = {},
-        const std::vector<std::pair<std::string, std::string>>& actions = {})
+        const std::vector<std::pair<std::string, std::string>>& actions = {}, Json choiceAction = {})
     {
         Json::Object params {{"text", text}};
         if (progress >= 0)
@@ -979,6 +979,8 @@ public:
             buttons.push_back(Json::Object {{"id", id}, {"title", title}});
         if (!buttons.empty())
             params.emplace("actions", Json(std::move(buttons)));
+        if (choiceAction.isObject()) // statusChoiceAction: {key, value, id, title} beside a choice
+            params.emplace("choiceAction", std::move(choiceAction));
         notify("winshun/status", std::move(params));
     }
     // Updates values declared in the plugin manifest. Win顺 validates,
@@ -1034,6 +1036,21 @@ public:
         }
         return gone();
     }
+    // Host-rendered native UI windows (needs "ui" permission and
+    // capabilities()["hostUi"]): open/update/close a window rendered by Win顺
+    // with its own QML controls and active theme, zero GUI SDK needed.
+    bool hasHostUi() const { return m_capabilities["hostUi"].toBool(); }
+    Json openUi(Json spec, const std::atomic_bool* canceled = nullptr) { return tool("ui_open", std::move(spec), canceled); }
+    Json updateUi(Json spec, const std::atomic_bool* canceled = nullptr) { return tool("ui_update", std::move(spec), canceled); }
+    Json closeUi(const std::string& id = "main", bool all = false, const std::atomic_bool* canceled = nullptr)
+    {
+        Json::Object args;
+        if (all)
+            args["all"] = true;
+        else
+            args["id"] = id;
+        return tool("ui_close", Json(std::move(args)), canceled);
+    }
 
 protected:
     // The plugin's answers. query() must be answered; the rest have defaults.
@@ -1052,6 +1069,10 @@ protected:
     // A shortcut of registerHotkeys() was pressed: `key` as it was given.
     // Win顺 allows the plugin a window of its own in front for it.
     virtual void hotkey(const std::string& key) { (void)key; }
+    // User interacted with a host-rendered UI window opened via openUi():
+    // `event` carries windowId, type (click|change|submit|select|activate|
+    // itemAction|tab|close), id, value, item, action, and values.
+    virtual void uiEvent(const Json& event) { (void)event; }
     // An item made withDetails() shown in the content pane or the preview
     // (GitHub #202): Json::Object {{"text", …}} or {{"file", a file in
     // dataDir()}}. Without it (nullopt): "method not found", and the pane
@@ -1083,6 +1104,9 @@ protected:
     // Snapshot settings/locale on this thread. Reply once, from any thread, and
     // join outstanding work in shuttingDown() and the derived destructor.
     virtual void queryAsync(const Query& q, std::function<void(Json)> reply) { reply(queryResult(q)); }
+    // A status button may finish later, while cancel and settings changes still arrive.
+    // Reply once and join outstanding work as for queryAsync().
+    virtual void actionAsync(const ActionRequest& a, std::function<void(Effects)> reply) { reply(action(a)); }
 
 private:
     void send(const Json& message)
@@ -1204,10 +1228,10 @@ private:
             a.trigger = params["trigger"].toString();
             for (const Json& f : params["files"].toArray())
                 a.files.push_back(f.toString());
-            Json::Array effects;
-            for (const Json& e : action(a))
-                effects.push_back(e);
-            answer(Json::Object {{"effects", Json(std::move(effects))}});
+            actionAsync(a, [this, id](Effects effects) {
+                respond(id, Json::Object {{"effects", Json(std::move(effects))}});
+            });
+            answered = true;
         } else if (method == "details") {
             if (std::optional<Json> result = details(params["item"], params["text"].toString())) {
                 answer(std::move(*result));
@@ -1229,9 +1253,11 @@ private:
             appearanceChanged();
         } else if (method == "hotkey") {
             hotkey(params["key"].toString());
+        } else if (method == "ui/event") {
+            uiEvent(params);
         } else if (method == "showSettings") {
-            showSettings();
             answer(Json::Object {});
+            showSettings();
         } else if (method == "shutdown") {
             shuttingDown();
             answer(Json::Object {});
