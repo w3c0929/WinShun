@@ -60,7 +60,7 @@ Window {
     // the list's margins, footer. Budget the full strip in every scope so
     // opening it does not change the row count. At the taskbar the list
     // gives the strip its room instead.
-    readonly property int chromeHeight: chromeBesideTiles + favoriteTiles.height // the favorites as icons, over the rows
+    readonly property int chromeHeight: chromeBesideTiles + favoriteTiles.height + favoriteListGroups.height // favorites chrome over the rows
     readonly property int chromeBesideTiles: searchBar.implicitHeight + (fullHeight || folderMode ? 0 : typeStrip.fullHeight) + 1 + 8
                                              + footer.implicitHeight + (showScopeBar ? scopeBar.implicitHeight : 0)
     // The favorites' lines as icons: the user's number (Settings::favoriteTileLines),
@@ -279,10 +279,45 @@ Window {
     readonly property int listRows: fullHeight || appsMode ? fitRows : shownRows // the grid keeps its room
     // There, with nothing typed: the apps opened most in a row over the
     // recent ones, as Windows' own search starts out.
-    readonly property bool showHome: fullHeight && !appsMode && trimmedQuery.length === 0 && launcher.frequentApps.length > 0
+    // Which apps, launcher.homeApps says (the row's menu, openHomeMenu): the
+    // favorite ones keep the row while there is none yet, with a line on how
+    // one gets there.
+    readonly property bool showHome: fullHeight && !appsMode && trimmedQuery.length === 0
+                                     && (launcher.frequentApps.length > 0 || launcher.homeApps === Launcher.FavoriteHome)
+    readonly property bool homeHasApps: showHome && launcher.frequentApps.length > 0 // the keyboard can go there
     // The app the keyboard is on (↑ from the first row); -1: in the view.
     property int homeIndex: -1
     onShowHomeChanged: if (!showHome) homeIndex = -1
+    // The row's menu: a right click on an app (`index`) or on the row (-1),
+    // its ⋯, the Menu key on an app. The rows' ContextMenu with a key of its own.
+    readonly property string homeMenuKey: "home:"
+    property int homeMenuIndex: -1
+    function openHomeMenu(index, globalPos) {
+        const fromKeyboard = globalPos === undefined
+        if (fromKeyboard) {
+            const tile = homeTiles.itemAt(index)
+            globalPos = tile ? tile.mapToGlobal(8, tile.height - 4) : homeMore.mapToGlobal(0, homeMore.height + 2)
+        }
+        nameTip.dismiss()
+        menuLoader.active = true
+        homeMenuIndex = index
+        const menu = menuLoader.item as ContextMenu
+        menu.popup(-1, homeMenuKey, launcher.homeMenuItems(index), globalPos, fromKeyboard)
+    }
+    Connections { // other apps in the row: the keyboard stays on one, a menu for one of them goes
+        target: window.launcher
+        function onFrequentAppsChanged() {
+            if (window.menuOpen && window.contextMenu.key === window.homeMenuKey)
+                window.closeContextMenu()
+            const count = window.launcher.frequentApps.length
+            if (window.homeIndex >= count) {
+                if (count > 0)
+                    window.homeIndex = count - 1
+                else
+                    window.leaveHome()
+            }
+        }
+    }
     function enterHome() {
         homeIndex = 0
         view.currentIndex = -1
@@ -655,7 +690,7 @@ Window {
         // as it was) the next keys are more words; so is anything typed meanwhile.
         startOnOpen: window.launcher.letterJumpOnOpen && window.launcher.query.length === 0
         openDelayMs: window.launcher.letterJumpOnOpenDelayMs
-        composing: searchBar.composition.length > 0
+        composing: searchBar.inputMethodComposing
         hasRows: view.count > window.tileRows // rows of the list, not only the favorites' tiles
         trigger: window.launcher.letterJumpKey
         letters: window.launcher.letterJumpKeys
@@ -711,7 +746,7 @@ Window {
                 window.launcher.clearSelection() // that row alone
                 view.currentIndex = row
                 if (event.modifiers & Qt.ShiftModifier) {
-                    window.launcher.keyboardMoved()
+                    pointerKeys.keysMoved()
                     window.launcher.chooseRow(row)
                     view.positionViewAtIndex(row, ListView.Contain)
                     if (!window.folderMode) // the box typed open in a folder: rows without buttons, only selected
@@ -782,8 +817,10 @@ Window {
              : numberKey === Qt.Key_Alt ? modifiers === Qt.AltModifier && !keypad : false
     }
 
-    // On the selection when there is one, else on the current row.
+    // On the selection when there is one, else on the current row (the
+    // pointer's, takePointerRow).
     function act(action) {
+        takePointerRow(false)
         if (selectedCount > 0)
             window.launcher.triggerSelection(action)
         else if (view.count > 0 && view.currentIndex >= 0)
@@ -791,7 +828,7 @@ Window {
     }
 
     readonly property ContextMenu contextMenu: menuLoader.item as ContextMenu
-    readonly property bool menuOpen: contextMenu !== null && contextMenu.visible
+    readonly property bool menuOpen: contextMenu !== null && contextMenu.opened
 
     // `globalPos` is where the mouse was; without it (Menu key, Shift+F10)
     // the menu opens under the current row.
@@ -816,6 +853,15 @@ Window {
         menu.popup(index, launcher.results.pathAt(index), launcher.menuItems(index), globalPos, fromKeyboard)
     }
 
+    // The row menu drawn once ahead, unseen (App, after the launcher's own
+    // prewarm): the first right-click is as quick as any other. A window's
+    // first frame sets up its graphics, a second or more on some PCs, with
+    // the menu blank meanwhile. Kept from then on, as the launcher keeps its.
+    function prewarmMenus() {
+        menuLoader.active = true
+        contextMenu.prewarm(Qt.point(window.x, window.y))
+    }
+
     function closeContextMenu(keepHeaderMenu = false) {
         if (searchBar && !(keepHeaderMenu && (searchBar.editMenuOpen || searchBar.favoritesMenuOpen))) searchBar.closeMenu()
         if (contextMenu)
@@ -824,12 +870,22 @@ Window {
             panelPage.closeColumns() // the panel's columns menu goes with it
     }
 
-    function openKeyboardMenu(repeated) {
+    // `pointerRow`: Ctrl+O's, for the row under the pointer when the mouse
+    // moved last (takePointerRow); Right, an arrow, opens the keyboard's.
+    function openKeyboardMenu(repeated, pointerRow) {
+        if (homeIndex >= 0 && !clipboardBelow && searchBar.composition.length === 0) { // on the row of apps: its menu
+            if (!repeated)
+                openHomeMenu(homeIndex)
+            return true
+        }
         if (clipboardBelow || homeIndex >= 0 || hintIndex >= 0 || searchBar.composition.length > 0
                 || view.currentIndex < 0 || view.currentIndex >= view.count)
             return false
         if (!repeated) {
-            window.launcher.keyboardMoved()
+            if (pointerRow)
+                takePointerRow(false)
+            else
+                pointerKeys.keysMoved()
             openContextMenu(view.currentIndex)
         }
         return true
@@ -842,9 +898,14 @@ Window {
     // has none (an app, a place, a web page, a plugin's): the caller shows
     // Win顺's menu instead.
     function openKeyboardContextMenu(system) {
+        if (homeIndex >= 0 && !clipboardBelow && searchBar.composition.length === 0) { // an app there has Win顺's menu only
+            openHomeMenu(homeIndex)
+            return true
+        }
         if (clipboardBelow || homeIndex >= 0 || hintIndex >= 0 || searchBar.composition.length > 0
                 || view.currentIndex < 0 || view.currentIndex >= view.count)
             return false
+        takePointerRow(false)
         const wantSystem = window.launcher.defaultSystemMenu ? !system : system
         if (wantSystem && openSystemMenu(view.currentIndex, rowPoint(view.currentIndex)))
             return true
@@ -872,7 +933,8 @@ Window {
         return view.currentItem.mapToGlobal(56, viewRowHeight - 6)
     }
 
-    // Hidden: also free the menu window until it is needed again.
+    // Hidden: its menu closes, its window kept (made anew, it would draw its
+    // first frame again at the next right-click: see prewarmMenus).
     onVisibleChanged: {
         if (!visible) {
             numberHints.closed()
@@ -882,7 +944,6 @@ Window {
             endRename(false)
             closeContextMenu()
             footer.sortMenuOpen = false // not still open when the launcher comes back
-            menuLoader.active = false
             nameTip.dismiss()
             uiSizeToast.dismiss()
         }
@@ -1030,6 +1091,11 @@ Window {
             return
         }
         if (homeIndex >= 0) { // on the row of apps (nothing typed, so ← → move nothing else)
+            if (event.key === Qt.Key_O && (event.modifiers & ~Qt.KeypadModifier) === Qt.ControlModifier) { // the app's menu
+                openKeyboardMenu(event.isAutoRepeat, false)
+                event.accepted = true
+                return
+            }
             switch (key) {
             case Qt.Key_Left: homeIndex = Math.max(0, homeIndex - 1); break
             case Qt.Key_Right: homeIndex = Math.min(launcher.frequentApps.length - 1, homeIndex + 1); break
@@ -1055,7 +1121,7 @@ Window {
             } else if (event.key === Qt.Key_Right) {
                 next = Math.min(tileRows - 1, at + 1)
             } else if (key === Qt.Key_Up) {
-                if (at < columns && showHome) {
+                if (at < columns && homeHasApps) {
                     enterHome()
                     event.accepted = true
                     return
@@ -1073,7 +1139,7 @@ Window {
                 next = Math.max(0, at - page)
             }
             if (next >= 0) {
-                window.launcher.keyboardMoved()
+                pointerKeys.keysMoved()
                 selectionMoved()
                 view.currentIndex = next
                 selectionAnchor = -1
@@ -1083,14 +1149,14 @@ Window {
             }
         }
         if (key === Qt.Key_Down || key === Qt.Key_Up || key === Qt.Key_PageDown || key === Qt.Key_PageUp) {
-            window.launcher.keyboardMoved() // Alt+P is for this row now, not the one under a pointer left where it was
+            pointerKeys.keysMoved() // the keys are for this row now, not one under a pointer left where it was
             if (((panel && launcher.gallery) || appsMode) && searchBar.composition.length === 0)
                 galleryNavigation = true
         }
         switch (key) {
         case Qt.Key_Down: shift ? extendSelection(gridColumns) : moveSelection(gridColumns); break
         case Qt.Key_Up:
-            if (!shift && showHome && view.currentIndex <= 0)
+            if (!shift && homeHasApps && view.currentIndex <= 0)
                 enterHome()
             else
                 shift ? extendSelection(-gridColumns) : moveSelection(-gridColumns)
@@ -1181,7 +1247,7 @@ Window {
                 return
             break
         case Qt.Key_O:
-            if ((event.modifiers & ~Qt.KeypadModifier) !== Qt.ControlModifier || !openKeyboardMenu(event.isAutoRepeat))
+            if ((event.modifiers & ~Qt.KeypadModifier) !== Qt.ControlModifier || !openKeyboardMenu(event.isAutoRepeat, true))
                 return
             break
         case Qt.Key_Menu: // Shift+Menu: swaps with Menu (system menu by default, or Win顺's when defaultSystemMenu is on)
@@ -1214,6 +1280,7 @@ Window {
         case Qt.Key_F2: // the row's file or folder under another name, in place
             if (ctrl || shift || view.currentIndex < 0)
                 return
+            takePointerRow(false)
             startRename(view.currentIndex)
             break
         case Qt.Key_Delete:
@@ -1247,26 +1314,49 @@ Window {
         event.accepted = true
     }
 
-    // Alt+P: the row under the pointer when the mouse went there after the
-    // keyboard last moved (Launcher.pointerIfMoved), else the keyboard's;
-    // either way it becomes the current row, so the highlight says what is
-    // shown and the arrows go on from it.
+    // The keys for a row (Enter and its kin, Ctrl+C, F2, the menu keys,
+    // Alt+P; not the arrows, which go from the keyboard's row) are for the
+    // row under the pointer when the mouse moved there after the keyboard
+    // last moved, else for the keyboard's: the row the hand is on. Either
+    // way that row becomes the current one first, so the highlight says
+    // which row the key took and the arrows go on from it.
+    PointerAfterKeys {
+        id: pointerKeys
+    }
+    // `single`: a key for one row (the preview), which takes the pointer's
+    // row out of the picked ones; the others stay with the picked rows.
+    function takePointerRow(single) {
+        const pointer = pointerKeys.moved()
+        pointerKeys.keysMoved() // pressed again where it is: the same row
+        if (pointer === undefined || homeIndex >= 0 || hintIndex >= 0 || (selectedCount > 0 && !single))
+            return
+        const row = rowAtGlobal(pointer.x, pointer.y)
+        if (row < 0 || row >= view.count)
+            return
+        if (selectedCount > 0)
+            window.launcher.clearSelection()
+        view.currentIndex = row
+        chooseCurrentRow()
+    }
+    // The row under a point of the screen (logical): a result's, a favorite
+    // tile's, the panel's row or picture; -1 for none.
+    function rowAtGlobal(x, y) {
+        if (tileRows > 0 && favoriteTiles.visible) {
+            const tile = favoriteTiles.indexAtGlobal(x, y)
+            if (tile >= 0)
+                return tile
+        }
+        const p = view.mapFromGlobal(x, y)
+        if (!view.visible || p.x < 0 || p.y < 0 || p.x >= view.width || p.y >= view.height)
+            return -1
+        return view.indexAt(p.x + view.contentX, p.y + view.contentY)
+    }
+
     function togglePreview() {
         if (homeIndex >= 0 || hintIndex >= 0)
             return
         spaceTogglesPreview = true
-        const pointer = window.launcher.pointerIfMoved()
-        if (pointer !== undefined && view.count > 0) {
-            const p = view.mapFromGlobal(pointer.x, pointer.y)
-            if (p.x >= 0 && p.y >= 0 && p.x < view.width && p.y < view.height) {
-                const row = view.indexAt(p.x + view.contentX, p.y + view.contentY)
-                if (row >= 0) {
-                    window.launcher.clearSelection()
-                    view.currentIndex = row
-                }
-            }
-        }
-        window.launcher.keyboardMoved() // pressed again where it is: the same row
+        takePointerRow(true)
         window.launcher.togglePreview(view.currentIndex)
     }
 
@@ -1308,7 +1398,7 @@ Window {
         function onShown() {
             nameTip.dismiss()
             // Still cloaked here (App::showLauncher): nobody sees the jump.
-            window.launcher.keyboardMoved() // the pointer is where it was, wherever the window came up
+            pointerKeys.keysMoved() // the pointer is where it was, wherever the window came up
             window.homeIndex = -1
             window.selectFirst()
             searchBar.focusAndSelect()
@@ -1323,7 +1413,7 @@ Window {
         function onResultsReplaced() {
             window.endRename(false) // another list: the row is not where the box is
             nameTip.dismiss() // another row under the pointer, maybe
-            window.launcher.keyboardMoved() // other rows under a pointer that did not move
+            pointerKeys.keysMoved() // other rows under a pointer that did not move
             window.selectionAnchor = -1
             window.closeContextMenu(true) // a result menu's row now holds another result
             window.selectFirst()
@@ -1343,6 +1433,7 @@ Window {
         }
         function onQueryChanged() {
             window.galleryNavigation = false
+            pointerKeys.keysMoved() // typed: Enter is for the rows it brings, not one under a pointer moved before
             nameTip.dismiss() // typed: the keys go to the field, not handleKey
             boxBar.syncQuery()
             if (window.panelPage)
@@ -1415,7 +1506,7 @@ Window {
     }
 
     function checkContextMenu() {
-        if (menuOpen && launcher.results.pathAt(contextMenu.row) !== contextMenu.key)
+        if (menuOpen && contextMenu.key !== homeMenuKey && launcher.results.pathAt(contextMenu.row) !== contextMenu.key)
             closeContextMenu()
     }
 
@@ -1533,7 +1624,7 @@ Window {
         window.launcher.togglePreview(index)
         view.currentIndex = index
         window.launcher.chooseRow(index)
-        window.launcher.keyboardMoved() // the pointer is on this row, as on the keyboard's
+        pointerKeys.keysMoved() // the pointer is on this row, as on the keyboard's
     }
     // An open preview shows the row the mouse rests on for a moment (as the
     // clipboard's, GitHub #47 and #186), the current row stays where it is.
@@ -1625,13 +1716,17 @@ Window {
             width: parent.width
             height: Theme.edge(window.dpr)
             color: Theme.layerEdge
-            visible: !window.pureEmpty && !window.clipboardBelow && (window.listRows > 0 || window.showEmptyState || favoriteTiles.shown)
+            visible: !window.pureEmpty && !window.clipboardBelow
+                     && (window.listRows > 0 || window.showEmptyState || favoriteTiles.shown || favoriteListGroups.shown)
         }
 
         FavoriteTiles { // nothing typed, the favorites as icons (Settings::favoriteTiles)
             id: favoriteTiles
             objectName: "favoriteTiles"
-            readonly property bool shown: !window.pureEmpty && !window.clipboardBelow && !window.appsMode && !window.folderMode && count > 0
+            readonly property bool shown: !window.pureEmpty && !window.clipboardBelow && !window.appsMode && !window.folderMode
+                                          && (count > 0 || (window.launcher.favoriteTilesOn && window.launcher.favoritesOnStart
+                                                            && window.launcher.scope === Launcher.All && window.launcher.query.trim().length === 0
+                                                            && window.launcher.pluginKeyword.length === 0 && hasGroups))
             width: parent.width
             height: shown ? implicitHeight : 0
             visible: shown
@@ -1648,6 +1743,77 @@ Window {
             onPreviewRequested: (index) => window.rowPreviewRequested(index)
             onHoverMoved: (index, globalPos) => window.rowHoverMoved(index, globalPos)
             onAddRequested: window.launcher.openFavoritesSettings()
+        }
+
+        Item { // nothing typed, list mode: single-level favorite group pills (hidden when no groups exist)
+            id: favoriteListGroups
+            objectName: "favoriteListGroups"
+            readonly property bool shown: !window.pureEmpty && !window.clipboardBelow && !window.appsMode && !window.folderMode
+                                          && !favoriteTiles.shown && window.launcher.favoritesOnStart
+                                          && window.launcher.query.trim().length === 0 && window.launcher.pluginKeyword.length === 0
+                                          && (window.launcher.scope === Launcher.All || window.launcher.scope === Launcher.Files
+                                              || window.launcher.scope === Launcher.Folders)
+                                          && window.launcher.favoriteGroups.length > 0
+            width: parent.width
+            height: shown ? Theme.labelRowHeight + 4 : 0
+            visible: shown
+
+            FavoriteGroupStrip {
+                id: listGroupStrip
+                objectName: "favoriteListGroupStrip"
+                x: 16
+                y: 2
+                width: Math.max(0, listGroupAddButton.x - 8 - x)
+                height: Theme.labelRowHeight
+                groups: window.launcher.favoriteGroups
+                current: window.launcher.favoriteGroup
+                dpr: window.dpr
+                onSelected: (groupId) => window.launcher.favoriteGroup = groupId
+            }
+            Item {
+                id: listGroupAddButton
+                objectName: "favoriteListAddButton"
+                anchors.right: parent.right
+                anchors.rightMargin: 16
+                y: Theme.snap(2 + (Theme.labelRowHeight - height) / 2, window.dpr)
+                width: 24
+                height: Math.min(24, Theme.labelRowHeight)
+                Accessible.role: Accessible.Button
+                Accessible.name: qsTr("添加或管理收藏")
+                Accessible.onPressAction: window.launcher.openFavoritesSettings()
+
+                Hook {
+                    id: listGroupAddKey
+                    anchors.fill: parent
+                    part: Theme.keySurface
+                    hovered: listGroupAddArea.containsMouse
+                    pressed: listGroupAddArea.pressed
+                    flat: true
+                    corner: Theme.chipRadius
+                    role: "toolbar"
+                    dpr: window.dpr
+                }
+                Glyph {
+                    anchors.centerIn: parent
+                    anchors.verticalCenterOffset: listGroupAddKey.out("contentOffsetY", 0)
+                    inkScale: listGroupAddKey.out("contentScale", 1)
+                    glyph: "ph:plus"
+                    size: 14
+                    color: listGroupAddKey.out("foreground", listGroupAddArea.containsMouse ? Theme.text : Theme.faint)
+                }
+                MouseArea {
+                    id: listGroupAddArea
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: window.launcher.openFavoritesSettings()
+                }
+                HoverTip {
+                    target: listGroupAddArea.containsMouse ? listGroupAddButton : null
+                    dpr: window.dpr
+                    text: qsTr("添加或管理收藏")
+                }
+            }
         }
 
         Item {
@@ -1677,19 +1843,68 @@ Window {
                 font.pixelSize: Theme.uiCaption
             }
 
-            Column { // the apps opened most (showHome), over the recent ones
+            MouseArea { // a right click on the row of apps, off the apps: the row's menu
+                y: home.y
+                width: home.width
+                height: homeHeading.y + homeHeading.height + tiles.height + homeEmpty.height
+                visible: home.visible
+                acceptedButtons: Qt.RightButton
+                onClicked: (mouse) => window.openHomeMenu(-1, mapToGlobal(mouse.x, mouse.y))
+            }
+
+            Column { // the row of apps (showHome), over the recent ones
                 id: home
                 width: parent.width
                 visible: window.showHome
                 topPadding: 4
 
-                Text {
-                    x: 20
+                Item {
+                    id: homeHeading
+                    width: parent.width
                     height: Theme.labelRowHeight
+
+                    Text {
+                        objectName: "homeAppsHeading"
+                        x: 20
+                        height: parent.height
+                        verticalAlignment: Text.AlignVCenter
+                        text: window.launcher.homeApps === Launcher.FavoriteHome ? qsTr("收藏的应用") : qsTr("常用应用")
+                        color: Theme.subtext
+                        font.pixelSize: Theme.uiCaption
+                    }
+                    FlatButton { // which apps the row has, or none: the same menu as a right click's
+                        id: homeMore
+                        objectName: "homeAppsMore"
+                        dpr: window.dpr
+                        anchors.right: parent.right
+                        anchors.rightMargin: 12
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: height
+                        height: Math.min(24, homeHeading.height) // the line is 20 high at the dense size
+                        flat: true
+                        keyboardActivation: false // the keys stay the search box's
+                        glyph: "ph:dots-three"
+                        glyphSize: 16
+                        opacity: homeMoreHover.hovered ? 1 : 0.6
+                        Accessible.role: Accessible.Button
+                        Accessible.name: qsTr("常用应用的选项")
+                        onClicked: window.openHomeMenu(-1, homeMore.mapToGlobal(homeMore.width, homeMore.height + 2))
+                        HoverHandler { id: homeMoreHover }
+                    }
+                }
+
+                Text { // the favorite apps, and none yet: how one gets here
+                    id: homeEmpty
+                    objectName: "homeAppsEmpty"
+                    x: 20
+                    width: parent.width - 40
+                    height: visible ? 44 : 0
+                    visible: window.launcher.frequentApps.length === 0
                     verticalAlignment: Text.AlignVCenter
-                    text: qsTr("常用应用")
-                    color: Theme.subtext
-                    font.pixelSize: Theme.uiCaption
+                    elide: Text.ElideRight
+                    text: qsTr("还没有收藏应用：在搜到的应用上点右键，选“加入收藏夹”")
+                    color: Theme.faint
+                    font.pixelSize: Theme.uiBody
                 }
 
                 Row {
@@ -1697,10 +1912,12 @@ Window {
                     x: 20 // tiles, icons and text on multiples of 4 logical pixels: whole device pixels at 125–200 %
 
                     Repeater {
+                        id: homeTiles
                         model: window.launcher.frequentApps
 
                         delegate: Item {
                             id: tile
+                            objectName: "homeApp-" + index
 
                             required property int index
                             required property var modelData
@@ -1767,7 +1984,13 @@ Window {
                                 id: tileArea
                                 anchors.fill: parent
                                 hoverEnabled: true
-                                onClicked: window.launcher.openFrequentApp(tile.index)
+                                acceptedButtons: Qt.LeftButton | Qt.RightButton
+                                onClicked: (mouse) => {
+                                    if (mouse.button === Qt.RightButton)
+                                        window.openHomeMenu(tile.index, tileArea.mapToGlobal(mouse.x, mouse.y))
+                                    else
+                                        window.launcher.openFrequentApp(tile.index)
+                                }
                             }
                         }
                     }
@@ -1832,6 +2055,14 @@ Window {
 
             ListView {
                 id: boxList
+                objectName: "launcherResults"
+                Accessible.role: Accessible.List
+                Accessible.name: qsTr("搜索结果")
+                RowAnnouncer {
+                    objectName: "launcherRowAnnouncer"
+                    view: boxList
+                    listening: window.visible && window.active
+                }
                 anchors.fill: parent
                 anchors.topMargin: (window.showHome ? home.height : 0) + window.headingHeight
                 anchors.bottomMargin: window.detailSpace
@@ -2239,7 +2470,9 @@ Window {
         sourceComponent: ContextMenu {
             host: window.launcher
             onTriggered: (row, action) => {
-                if (action === Launcher.SystemMenu) // 更多选项: the system's menu where this one was
+                if (window.contextMenu.key === window.homeMenuKey) // the row of apps' (openHomeMenu): a HomeAction
+                    window.launcher.triggerHomeMenu(window.homeMenuIndex, action)
+                else if (action === Launcher.SystemMenu) // 更多选项: the system's menu where this one was
                     window.openSystemMenu(row, Qt.point(x, y))
                 else if (action === Launcher.Rename || action === Launcher.SetAlias)
                     window.startRename(row, action === Launcher.SetAlias)

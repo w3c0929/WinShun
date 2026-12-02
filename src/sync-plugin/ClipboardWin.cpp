@@ -2,6 +2,8 @@
 
 #include "Util.h"
 
+#include "../core/OleClipboard.h"
+
 #include <shellapi.h>
 #include <shlobj.h>
 #include <shlwapi.h>
@@ -9,7 +11,10 @@
 #include <wrl/client.h>
 
 #include <algorithm>
+#include <cstdlib>
 #include <cstring>
+#include <string_view>
+#include <utility>
 
 namespace shunsync {
 
@@ -20,9 +25,13 @@ namespace {
 constexpr UINT kJobMessage = WM_APP + 1;
 constexpr UINT_PTR kSettleTimer = 1;
 constexpr UINT kSettleMs = 150; // a program writing its formats one after another: read once they are all there
+// A picture asked of a program through OLE (GitHub #538): not waited for
+// longer (current() is waited for 5 s on another thread).
+constexpr std::chrono::seconds kOleReadTimeout {4};
 constexpr std::size_t kMaxTextChars = 4u * 1024 * 1024;
 constexpr std::size_t kMaxFiles = 20000;
 constexpr std::uint64_t kMaxPixels = 50'000'000; // a CF_DIB of 200 MB is as far as it goes
+constexpr std::size_t kMaxDibBytes = kMaxPixels * 4 + 4096; // and its header
 
 HGLOBAL globalOf(const void* data, std::size_t size)
 {
@@ -93,14 +102,28 @@ std::optional<Bytes> dibOnWhite(std::string_view png)
     return dib;
 }
 
-// The clipboard's bitmap as a PNG (what was copied is opaque: a screenshot,
-// a picture from a program that puts no PNG).
-std::optional<Bytes> pngOfBitmap(HBITMAP bitmapHandle)
+// A copy of the clipboard's bitmap, its pixels in memory of its own: made
+// while the clipboard is open, quick (pngOfBitmap takes a while, after it).
+ComPtr<IWICBitmap> bitmapCopy(HBITMAP bitmapHandle)
 {
     const ComPtr<IWICImagingFactory> factory = wicFactory();
-    if (!factory)
-        return std::nullopt;
     ComPtr<IWICBitmap> bitmap;
+    UINT width = 0;
+    UINT height = 0;
+    if (!factory || FAILED(factory->CreateBitmapFromHBITMAP(bitmapHandle, nullptr, WICBitmapIgnoreAlpha, &bitmap))
+        || FAILED(bitmap->GetSize(&width, &height)) || !width || !height || static_cast<std::uint64_t>(width) * height > kMaxPixels)
+        return nullptr;
+    return bitmap;
+}
+
+// A bitmap as a PNG, opaque (a screenshot, a picture from a program that puts
+// no PNG) unless `alpha`.
+std::optional<Bytes> pngOfBitmap(IWICBitmapSource* bitmap, bool alpha = false)
+{
+    const ComPtr<IWICImagingFactory> factory = wicFactory();
+    if (!factory || !bitmap)
+        return std::nullopt;
+    const WICPixelFormatGUID pixels = alpha ? GUID_WICPixelFormat32bppBGRA : GUID_WICPixelFormat24bppBGR;
     ComPtr<IWICFormatConverter> converter;
     ComPtr<IStream> stream;
     stream.Attach(::SHCreateMemStream(nullptr, 0));
@@ -109,17 +132,14 @@ std::optional<Bytes> pngOfBitmap(HBITMAP bitmapHandle)
     ComPtr<IPropertyBag2> properties;
     UINT width = 0;
     UINT height = 0;
-    if (!stream || FAILED(factory->CreateBitmapFromHBITMAP(bitmapHandle, nullptr, WICBitmapIgnoreAlpha, &bitmap))
-        || FAILED(bitmap->GetSize(&width, &height)) || !width || !height || static_cast<std::uint64_t>(width) * height > kMaxPixels
-        || FAILED(factory->CreateFormatConverter(&converter))
-        || FAILED(converter->Initialize(bitmap.Get(), GUID_WICPixelFormat24bppBGR, WICBitmapDitherTypeNone, nullptr, 0.0,
-            WICBitmapPaletteTypeCustom))
+    if (!stream || FAILED(bitmap->GetSize(&width, &height)) || FAILED(factory->CreateFormatConverter(&converter))
+        || FAILED(converter->Initialize(bitmap, pixels, WICBitmapDitherTypeNone, nullptr, 0.0, WICBitmapPaletteTypeCustom))
         || FAILED(factory->CreateEncoder(GUID_ContainerFormatPng, nullptr, &encoder))
         || FAILED(encoder->Initialize(stream.Get(), WICBitmapEncoderNoCache)) || FAILED(encoder->CreateNewFrame(&frame, &properties))
         || FAILED(frame->Initialize(properties.Get())) || FAILED(frame->SetSize(width, height)))
         return std::nullopt;
-    WICPixelFormatGUID format = GUID_WICPixelFormat24bppBGR;
-    if (FAILED(frame->SetPixelFormat(&format)) || FAILED(frame->WriteSource(converter.Get(), nullptr)) || FAILED(frame->Commit())
+    WICPixelFormatGUID format = pixels;
+    if (FAILED(frame->SetPixelFormat(&format)) || format != pixels || FAILED(frame->WriteSource(converter.Get(), nullptr)) || FAILED(frame->Commit())
         || FAILED(encoder->Commit()))
         return std::nullopt;
     ULARGE_INTEGER size {};
@@ -129,6 +149,50 @@ std::optional<Bytes> pngOfBitmap(HBITMAP bitmapHandle)
     if (FAILED(::IStream_Read(stream.Get(), bytes.data(), static_cast<ULONG>(bytes.size()))))
         return std::nullopt;
     return bytes;
+}
+
+// A DIB (CF_DIB, CF_DIBV5) as a PNG, its alpha kept where it has one (a V5
+// header's alpha mask, as Qt's): a BMP file without its 14-byte header, given
+// one and read by WIC.
+std::optional<Bytes> pngOfDib(std::string_view dib)
+{
+    BITMAPINFOHEADER info {};
+    if (dib.size() < sizeof info)
+        return std::nullopt;
+    std::memcpy(&info, dib.data(), sizeof info);
+    if (info.biSize < sizeof info || info.biSize > dib.size() || info.biWidth <= 0 || info.biHeight == 0
+        || static_cast<std::uint64_t>(info.biWidth) * static_cast<std::uint64_t>(std::abs(static_cast<std::int64_t>(info.biHeight)))
+            > kMaxPixels)
+        return std::nullopt;
+    std::uint64_t colours = info.biClrUsed;
+    if (colours == 0 && info.biBitCount <= 8)
+        colours = 1ull << info.biBitCount;
+    std::uint64_t offset = info.biSize + colours * sizeof(RGBQUAD);
+    // Masks after a plain header with BI_BITFIELDS; some programs leave them
+    // after a V5 header too (Qt), where they are already inside it.
+    const std::uint64_t stride = ((static_cast<std::uint64_t>(info.biWidth) * info.biBitCount + 31) / 32) * 4;
+    const std::uint64_t rows = stride * static_cast<std::uint64_t>(std::abs(static_cast<std::int64_t>(info.biHeight)));
+    if (info.biCompression == BI_BITFIELDS && (info.biSize == sizeof info || dib.size() == offset + rows + 12))
+        offset += 12;
+    if (offset > dib.size())
+        return std::nullopt;
+    BITMAPFILEHEADER file {};
+    file.bfType = 0x4D42; // "BM"
+    file.bfSize = static_cast<DWORD>(sizeof file + dib.size());
+    file.bfOffBits = static_cast<DWORD>(sizeof file + offset);
+    Bytes bmp(reinterpret_cast<const char*>(&file), sizeof file);
+    bmp.append(dib);
+    const ComPtr<IWICImagingFactory> factory = wicFactory();
+    ComPtr<IStream> stream;
+    stream.Attach(::SHCreateMemStream(reinterpret_cast<const BYTE*>(bmp.data()), static_cast<UINT>(bmp.size())));
+    ComPtr<IWICBitmapDecoder> decoder;
+    ComPtr<IWICBitmapFrameDecode> frame;
+    WICPixelFormatGUID format {};
+    if (!factory || !stream
+        || FAILED(factory->CreateDecoderFromStream(stream.Get(), nullptr, WICDecodeMetadataCacheOnDemand, &decoder))
+        || FAILED(decoder->GetFrame(0, &frame)) || FAILED(frame->GetPixelFormat(&format)))
+        return std::nullopt;
+    return pngOfBitmap(frame.Get(), format == GUID_WICPixelFormat32bppBGRA);
 }
 
 std::wstring windowsLineEnds(const std::string& text)
@@ -157,8 +221,8 @@ std::pair<int, int> pngSize(std::string_view png)
     return {static_cast<int>(be32(png.substr(16))), static_cast<int>(be32(png.substr(20)))};
 }
 
-ClipboardWin::ClipboardWin(CopiedHandler copied, std::function<void(const std::string&)> log)
-    : m_copied(std::move(copied)), m_log(std::move(log))
+ClipboardWin::ClipboardWin(CopiedHandler copied, std::function<void(const std::string&)> log, std::function<bool()> wanted)
+    : m_copied(std::move(copied)), m_log(std::move(log)), m_wanted(std::move(wanted))
 {
     m_originFormat = ::RegisterClipboardFormatW(L"ShunSync.Origin");
     m_pngFormat = ::RegisterClipboardFormatW(L"PNG");
@@ -311,6 +375,13 @@ void ClipboardWin::changedNow()
     const DWORD sequence = ::GetClipboardSequenceNumber();
     if (sequence == m_lastSequence || sequence == m_ownSequence)
         return;
+    // No other device online: nothing copied goes anywhere, and the
+    // clipboard is not even opened (a paste right after the copy has it to
+    // itself).
+    if (m_wanted && !m_wanted()) {
+        m_lastSequence = sequence;
+        return;
+    }
     bool busy = false;
     std::optional<Copied> copied = read(true, &busy);
     if (busy && m_retries++ < 5) {
@@ -321,6 +392,49 @@ void ClipboardWin::changedNow()
     m_lastSequence = sequence;
     if (copied && m_copied)
         m_copied(std::move(*copied));
+}
+
+// A picture copied alone through OLE (Qt's clipboard, WinRT's, .NET's,
+// Office), asked of the program, the clipboard closed (GitHub #538,
+// OleClipboard.h): asked through the clipboard, the program held it while
+// it drew the picture, and a paste right after the copy found it busy. Its
+// bitmap first, drawn in a moment (Qt takes a second for a big picture's
+// PNG), made a PNG here. Replaced before it is read, it is not sent: the
+// copy that replaced it is, next.
+std::optional<Copied> ClipboardWin::olePicture() const
+{
+    const DWORD sequence = ::GetClipboardSequenceNumber();
+    std::vector<UINT> formats;
+    for (const UINT format : {UINT(CF_DIBV5), UINT(CF_DIB), m_pngFormat}) {
+        if (::IsClipboardFormatAvailable(format))
+            formats.push_back(format);
+    }
+    if (formats.empty())
+        return std::nullopt;
+    auto got =ws::oleclipboard::withCopy([formats](IDataObject* data) {
+        std::pair<UINT, Bytes> first;
+        for (const UINT format : formats) {
+            const std::size_t maxBytes = format == CF_DIBV5 || format == CF_DIB ? kMaxDibBytes : kMaxImageBytes;
+            first.second = ws::oleclipboard::read<Bytes>(data, format, maxBytes);
+            if (!first.second.empty()) {
+                first.first = format;
+                break;
+            }
+        }
+        return first;
+    }, kOleReadTimeout);
+    if (!got || got->second.empty() || ::GetClipboardSequenceNumber() != sequence)
+        return std::nullopt;
+    std::optional<Bytes> png = got->first == m_pngFormat ? std::optional<Bytes>(std::move(got->second)) : pngOfDib(got->second);
+    const auto [width, height] = png ? pngSize(*png) : std::pair {0, 0};
+    if (width <= 0 || height <= 0)
+        return std::nullopt;
+    Copied c;
+    c.kind = Copied::Kind::Image;
+    c.png = std::move(*png);
+    c.width = width;
+    c.height = height;
+    return c;
 }
 
 std::optional<Copied> ClipboardWin::read(bool skipOurs, bool* busy)
@@ -337,7 +451,13 @@ std::optional<Copied> ClipboardWin::read(bool skipOurs, bool* busy)
         return std::nullopt;
     }
     struct Closer {
-        ~Closer() { ::CloseClipboard(); }
+        bool open = true;
+        void close()
+        {
+            if (std::exchange(open, false))
+                ::CloseClipboard();
+        }
+        ~Closer() { close(); }
     } closer;
     if (skipOurs && ::IsClipboardFormatAvailable(m_originFormat))
         return std::nullopt; // what came from another device: never sent on
@@ -386,6 +506,10 @@ std::optional<Copied> ClipboardWin::read(bool skipOurs, bool* busy)
             return c;
         }
     }
+    if (ws::oleclipboard::owned()) {
+        closer.close();
+        return olePicture();
+    }
     if (const HANDLE h = ::GetClipboardData(m_pngFormat)) {
         const SIZE_T size = ::GlobalSize(h);
         if (size > 0 && size <= kMaxImageBytes) {
@@ -404,7 +528,11 @@ std::optional<Copied> ClipboardWin::read(bool skipOurs, bool* busy)
         c.png.clear();
     }
     if (const HANDLE h = ::GetClipboardData(CF_BITMAP)) {
-        if (std::optional<Bytes> png = pngOfBitmap(static_cast<HBITMAP>(h))) {
+        // Made a PNG once the clipboard is closed: no other program can open
+        // it meanwhile, and a big picture takes a while.
+        const ComPtr<IWICBitmap> pixels = bitmapCopy(static_cast<HBITMAP>(h));
+        closer.close();
+        if (std::optional<Bytes> png = pngOfBitmap(pixels.Get())) {
             const auto [width, height] = pngSize(*png);
             c.kind = Copied::Kind::Image;
             c.png = std::move(*png);

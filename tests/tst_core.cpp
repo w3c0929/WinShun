@@ -1945,6 +1945,60 @@ private slots:
         QVERIFY(pulseWindows(R"({"version":8})").isEmpty());
     }
 
+    // Arke's answer to "state" (GitHub #542), as its docs/integration.md gives it.
+    void arkeState()
+    {
+        using pathtext::arkeWindows;
+        const QByteArray reply = R"({"v":1,"windows":[
+            {"hwnd":"0x1A2B3C","active":true,"future":7,"tabs":[
+                {"active":false,"panes":[{"active":true,"location":{"kind":"folder","path":"D:\\Behind"}}]},
+                {"active":true,"panes":[
+                    {"active":false,"location":{"kind":"folder","path":"E:\\Backup\\"},"selection":[]},
+                    {"active":true,"location":{"kind":"folder","path":"D:\\Work\\文档"}}]},
+                {"active":false,"panes":[{"active":true,"location":{"kind":"home"}},
+                    {"active":false,"location":{"kind":"search","query":"x","path":"D:\\Work"}},
+                    {"active":false,"location":{"kind":"remote","url":"sftp:host"}},
+                    {"active":false,"location":{"kind":"folder","path":"\\\\nas\\share"}}]}]},
+            {"hwnd":"0xFFFFFFFF80001234","active":false,"tabs":[
+                {"active":true,"panes":[{"active":true,"location":{"kind":"recycle_bin"}},
+                    {"active":false,"location":{"kind":"folder","path":"C:"}}]}]}]})";
+        const QList<pathtext::ArkeWindow> windows = arkeWindows(reply);
+        QCOMPARE(windows.size(), 2);
+        QCOMPARE(windows[0].window, quintptr(0x1A2B3C));
+        QCOMPARE(windows[0].folders.size(), 4);
+        QCOMPARE(windows[0].folders[0].path, u"D:\\Work\\文档"_s);
+        QCOMPARE(windows[0].folders[0].state, 1);
+        QCOMPARE(windows[0].folders[1].path, u"E:\\Backup"_s);
+        QCOMPARE(windows[0].folders[1].state, 2);
+        QCOMPARE(windows[0].folders[2].path, u"D:\\Behind"_s);
+        QCOMPARE(windows[0].folders[2].state, 0);
+        QCOMPARE(windows[0].folders[3].path, u"\\\\nas\\share"_s);
+        // The active pane shows no folder: nothing in front, the other pane as it is.
+        QCOMPARE(windows[1].window, quintptr(0xFFFFFFFF80001234ull));
+        QCOMPARE(windows[1].folders.size(), 1);
+        QCOMPARE(windows[1].folders[0].path, u"C:\\"_s);
+        QCOMPARE(windows[1].folders[0].state, 2);
+        QVERIFY(arkeWindows(R"({"v":1,"windows":[]})").isEmpty());
+        QVERIFY(arkeWindows(R"({"v":1,"error":{"code":"bad_request","message":"x"}})").isEmpty());
+        QVERIFY(arkeWindows("not json").isEmpty());
+        QVERIFY(arkeWindows({}).isEmpty());
+
+        QCOMPARE(pathtext::arkeStateRequest(), QByteArray(R"({"v":1,"cmd":"state","selection":false})"));
+        const QJsonObject open = QJsonDocument::fromJson(
+            pathtext::arkeOpenRequest(u"D:\\A \"b\"\\文档"_s, true, {u"报告.docx"_s, u"a b.txt"_s})).object();
+        QCOMPARE(open.value(u"v").toInt(), 1);
+        QCOMPARE(open.value(u"cmd").toString(), u"open"_s);
+        QCOMPARE(open.value(u"path").toString(), u"D:\\A \"b\"\\文档"_s);
+        QCOMPARE(open.value(u"new_tab").toBool(), true);
+        QCOMPARE(open.value(u"select").toArray().toVariantList(), QVariantList({u"报告.docx"_s, u"a b.txt"_s}));
+        const QJsonObject here = QJsonDocument::fromJson(pathtext::arkeOpenRequest(u"C:\\"_s, false)).object();
+        QCOMPARE(here.value(u"new_tab").toBool(true), false);
+        QVERIFY(!here.contains(u"select"));
+        QVERIFY(pathtext::arkeAccepted(R"({"v":1,"ok":true})"));
+        QVERIFY(!pathtext::arkeAccepted(R"({"v":1,"error":{"code":"not_found","message":"x"}})"));
+        QVERIFY(!pathtext::arkeAccepted({}));
+    }
+
     // A command of the user's own for another file manager, with {path}.
     void customFileManagerCommand()
     {
@@ -13207,6 +13261,18 @@ private slots:
         };
         QCOMPARE(names(windows), (QStringList {u"Code"_s, u"计算器"_s, u"Word"_s}));
         QCOMPARE(names(windows, 1), QStringList {u"Code"_s});
+
+        // Taken out of the list by the user (whatever the case of the path):
+        // the next one moves up, from either record.
+        const auto without = [&](const QStringList& hidden) {
+            QStringList out;
+            for (const std::size_t i : frequentApps(apps, history, windows, now, 6, hidden))
+                out.append(apps[i].name);
+            return out;
+        };
+        QCOMPARE(without({apps[0].launchPath().toUpper()}), (QStringList {u"计算器"_s, u"Word"_s}));
+        QCOMPARE(without({apps[1].launchPath(), apps[2].launchPath()}), QStringList {u"Code"_s});
+        QCOMPARE(without({uR"(C:\Unknown\x.exe)"_s}), (QStringList {u"Code"_s, u"计算器"_s, u"Word"_s}));
     }
 
     void goneAppsLeftOut() // #207
@@ -19931,6 +19997,28 @@ private slots:
             QVERIFY(noted(w.key(kA, true, 1200), N::None));
             QVERIFY(noted(w.key(kLCtrl, false, 1300), N::None));
         }
+        { // GitHub #539: a number key's chord (Ctrl+4 of the number keys) is the
+          // window's, to pick a row with; the hold goes on, steps too.
+            constexpr unsigned k4 = 0x34, kNumpad4 = 0x64, k0 = 0x30, kLAlt = 0xA4;
+            QVERIFY(numberChord(k4, kCtrl, kCtrl));
+            QVERIFY(numberChord(kNumpad4, kCtrl | kShift, kCtrl)); // Shift: the other way of pasting
+            QVERIFY(!numberChord(k0, kCtrl, kCtrl)); // 1–9 only
+            QVERIFY(!numberChord(k4, kCtrl | kAlt, kCtrl));
+            QVERIFY(!numberChord(k4, kCtrl, kAlt));
+            QVERIFY(!numberChord(k4, kCtrl, 0)); // the number keys off
+            Watch w(kCtrl, kBackquote, sides({kLCtrl}), true, 1000, kCtrl);
+            QVERIFY(noted(w.key(kBackquote, false, 1050), N::None));
+            QVERIFY(noted(w.key(k4, true, 1100), N::Number)); // not taken: on to the window
+            QVERIFY(noted(w.key(k4, true, 1130), N::Number)); // its repeat picks the same row
+            QVERIFY(noted(w.key(k4, false, 1150), N::None));
+            QVERIFY(noted(w.key(kBackquote, true, 1200), N::Step));
+            QVERIFY(noted(w.key(kBackquote, false, 1250), N::None));
+            QVERIFY(noted(w.key(kLAlt, true, 1300), N::None));
+            QVERIFY(noted(w.key(k4, true, 1350), N::Other)); // Ctrl+Alt+4: another chord
+            QVERIFY(noted(w.key(kLCtrl, false, 1400), N::None)); // over already
+            Watch off(kCtrl, kBackquote, sides({kLCtrl}), true, 1000); // no number keys: another key
+            QVERIFY(noted(off.key(k4, true, 1100), N::Other));
+        }
         { // A release that went by unseen (the secure desktop): a press long after is a press.
             Watch w(kCtrl, kBackquote, sides({kLCtrl}), true, 1000);
             QVERIFY(noted(w.key(kBackquote, true, 1000 + kRepeatWithinMs - 1), N::None, N::None, true));
@@ -20038,6 +20126,27 @@ private slots:
             Hold h(10'000);
             QCOMPARE(h.note(N::Escape, 11'200), Hold::Outcome::Cancel);
             QCOMPARE(h.note(N::AllUp, 11'300), Hold::Outcome::End);
+        }
+        { // GitHub #539: a row picked (its number key, a click) and let go at
+          // once: pasted, a second or not; the number key's own note changes nothing.
+            Hold h(10'000);
+            QCOMPARE(h.note(N::Number, 10'100), Hold::Outcome::None);
+            QVERIFY(!h.hint(10'150));
+            h.pick();
+            QVERIFY(h.picked());
+            QVERIFY(h.hint(10'160));
+            QCOMPARE(h.note(N::Lifted, 10'300), Hold::Outcome::None);
+            QCOMPARE(h.note(N::AllUp, 10'310), Hold::Outcome::Paste);
+            QCOMPARE(h.steps(), 0);
+        }
+        { // ... not after Esc said nothing: let go, nothing pasted.
+            Hold h(10'000);
+            QCOMPARE(h.note(N::Step, 10'100), Hold::Outcome::None);
+            QCOMPARE(h.press(), Hold::Press::Step);
+            QCOMPARE(h.note(N::Escape, 10'200), Hold::Outcome::Cancel);
+            h.pick();
+            QVERIFY(!h.picked());
+            QCOMPARE(h.note(N::AllUp, 10'300), Hold::Outcome::End);
         }
         { // Another key: over, nothing pasted; later notes change nothing.
             Hold h(10'000);
@@ -20195,6 +20304,20 @@ private slots:
             QCOMPARE(watch.other(), N::None);
             QCOMPARE(watch.keys(0, false).note, N::None);
             QCOMPARE(watch.pressed(), N::None);
+        }
+        { // GitHub #539, in a field of Win顺's own: Ctrl+4 of the number keys
+          // picks its row (the window's), letting go pastes it at once.
+            Hold hold(t0);
+            OwnWatch watch(kCtrl, kV, kCtrl);
+            watch.keys(kCtrl, true);
+            QCOMPARE(watch.other(0x34, kCtrl), N::Number);
+            QCOMPARE(hold.note(N::Number, t0 + 150), O::None);
+            hold.pick(); // the page picked row 4 (Clipboard::pickHeld)
+            QCOMPARE(tell(hold, watch, watch.keys(0, false), t0 + 300), O::Paste);
+            OwnWatch letter(kCtrl, kV, kCtrl);
+            QCOMPARE(letter.other(0x41, kCtrl), N::Other); // Ctrl+A: another key
+            OwnWatch alt(kCtrl, kV, kAlt);
+            QCOMPARE(alt.other(0x34, kCtrl), N::Other); // Alt+4 are the number keys
         }
         { // More modifiers than the hotkey's are not its business.
             OwnWatch watch(kCtrl, kV);

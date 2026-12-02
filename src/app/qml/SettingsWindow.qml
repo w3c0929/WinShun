@@ -554,6 +554,7 @@ Window {
         case "xyplorer": return "XYplorer"
         case "pulse": return "Pulse"
         case "onecommander": return "OneCommander"
+        case "arke": return "Arke"
         case "custom": return qsTr("其他（自定义）")
         default: return qsTr("资源管理器")
         }
@@ -1841,7 +1842,7 @@ Window {
                 anchors.rightMargin: 12
                 anchors.verticalCenter: parent.verticalCenter
                 text: navItem.found
-                color: Theme.subtext
+                color: window.warm ? WarmPalette.inkSoft : Theme.subtext
                 font.pixelSize: Theme.fontCaption
             }
 
@@ -2216,8 +2217,11 @@ Window {
                 id: noResults
 
                 // What it may be instead: a setting of Windows (as the
-                // launcher finds them), such as 蓝牙 or 显示器.
-                readonly property var windowsSettings: visible ? window.editor.findWindowsSettings(searchBox.query, 3) : []
+                // launcher finds them), such as 蓝牙 or 显示器. Depends on
+                // Theme.dark so place/app icons switch /light <-> /dark live.
+                readonly property var windowsSettings: !visible ? []
+                    : Theme.dark ? window.editor.findWindowsSettings(searchBox.query, 3)
+                                 : window.editor.findWindowsSettings(searchBox.query, 3)
 
                 visible: window.searching && settingsSearch.total === 0
                 width: parent.width
@@ -3832,7 +3836,7 @@ Window {
                     id: hoverTipsRow
                     title: qsTr("悬停提示")
                     description: qsTr("鼠标停在按钮、图标或文件夹菜单上时弹出说明；开启后可在下方按类别细分")
-                    tip: qsTr("关掉后，设置里带“i”的说明照常显示；名字太长被截断时，停在行上仍会显示完整名字")
+                    tip: qsTr("关掉后，设置里带“i”的说明照常显示；名字太长被截断时，停在上面仍会显示完整名字")
                     keywords: qsTr("悬停;提示;气泡;工具提示;说明;遮挡;tooltip;hover;tip").split(";")
                     unlocks: [hoverTipKindsRow]
                     ToggleSwitch {
@@ -3857,7 +3861,7 @@ Window {
                         objectName: "hoverTipKindsTabs"
                         multiSelect: true
                         dpr: window.dpr
-                        labels: [qsTr("界面与按钮"), qsTr("结果行操作"), qsTr("文件夹菜单路径")]
+                        labels: [qsTr("界面与按钮"), qsTr("结果行操作"), qsTr("路径与详情")]
                         checkedIndices: {
                             const list = []
                             if (window.editor.hoverTipsInterface) list.push(0)
@@ -5219,7 +5223,7 @@ Window {
                                         Layout.fillWidth: true
                                         text: contentPathRow.modelData
                                         textFormat: Text.PlainText
-                                        color: contentFoldersRow.valueFound(text) ? Theme.accentText : Theme.text
+                                        color: contentFoldersRow.valueFound(text) ? Theme.accent : Theme.text
                                         font.pixelSize: Theme.fontBody
                                         elide: Text.ElideMiddle
 
@@ -5722,6 +5726,40 @@ Window {
                                 window.editor.recentItems = Math.min(200, count)
                             text = Qt.binding(() => String(window.editor.recentItems))
                         }
+                    }
+                }
+
+                SettingRow {
+                    title: qsTr("任务栏搜索框里的常用应用")
+                    keywords: qsTr("常用;常用应用;应用;图标;任务栏;搜索框;收藏;隐藏;关闭;自定义;frequent;apps;taskbar").split(";")
+                    description: window.editor.homeApps === "favorites"
+                                 ? qsTr("从任务栏打开搜索框还没输入时，最上面一行是你收藏的应用（前 6 个，按收藏夹里的顺序）")
+                                 : window.editor.homeApps === "none"
+                                 ? qsTr("从任务栏打开搜索框还没输入时，不显示应用图标这一行")
+                                 : qsTr("从任务栏打开搜索框还没输入时，最上面一行是打开最多的应用；在图标上点右键可以让某个应用不再出现")
+
+                    ScopeTabs {
+                        objectName: "homeAppsChoice"
+                        readonly property var choices: ["frequent", "favorites", "none"]
+                        labels: [qsTr("打开最多的"), qsTr("收藏的应用"), qsTr("不显示")]
+                        current: Math.max(0, choices.indexOf(window.editor.homeApps))
+                        onActivated: (index) => window.editor.homeApps = choices[index]
+                    }
+                }
+
+                SettingRow {
+                    sub: true
+                    visible: window.editor.homeAppsHidden > 0
+                    title: qsTr("已不在常用应用里显示的应用：%1 个").arg(window.editor.homeAppsHidden)
+                    keywords: qsTr("常用;常用应用;恢复;隐藏;移除;frequent;apps;restore").split(";")
+                    description: qsTr("恢复后，它们打开得多时又会排进常用应用")
+
+                    FlatButton {
+                        objectName: "homeAppsRestore"
+                        dpr: window.dpr
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: qsTr("全部恢复")
+                        onClicked: window.editor.restoreHomeApps()
                     }
                 }
 
@@ -6900,7 +6938,7 @@ Window {
                 SettingRow {
                     shown: window.editor.fileManagers.length > 1
                     title: qsTr("用哪个文件管理器打开文件夹")
-                    keywords: qsTr("文件管理器;资源管理器;文件浏览器;默认文件管理器;打开文件夹;打开所在位置;Total Commander;Directory Opus;TC;Opus;XYplorer;Pulse;OneCommander;Q-Dir;QDir;自定义;其他;Tessoa;custom").split(";")
+                    keywords: qsTr("文件管理器;资源管理器;文件浏览器;默认文件管理器;打开文件夹;打开所在位置;Total Commander;Directory Opus;TC;Opus;XYplorer;Pulse;OneCommander;Arke;Q-Dir;QDir;自定义;其他;Tessoa;custom").split(";")
                     description: qsTr("打开文件夹、打开文件所在位置时用它；没装的不列")
                     unlocks: [customManagerRow]
 
@@ -6928,7 +6966,7 @@ Window {
                     title: qsTr("其他文件管理器的命令")
                     keywords: qsTr("文件管理器;自定义;命令;命令行;其他;Tessoa;custom;command").split(";")
                     description: qsTr("命令里的 {path} 会替换为完整路径（自动加引号）")
-                    tip: qsTr("自定义文件管理器不支持读取当前正在显示的文件夹：对话框 Ctrl+G 与搜索框建议仅支持资源管理器、Total Commander、Directory Opus、XYplorer、Pulse 和 OneCommander")
+                    tip: qsTr("自定义文件管理器不支持读取当前正在显示的文件夹：对话框 Ctrl+G 与搜索框建议仅支持资源管理器、Total Commander、Directory Opus、XYplorer、Pulse、OneCommander 和 Arke")
                     values: [window.editor.fileManagerOpenCommand, window.editor.fileManagerRevealCommand]
 
                     body: [
@@ -7549,10 +7587,10 @@ Window {
                     // Shown with the double click off too: the hotkey alone
                     // brings the menu (GitHub #25).
                     title: qsTr("用快捷键弹出文件夹菜单")
-                    keywords: qsTr("快捷键;热键;组合键;文件夹菜单;收藏;最近;对话框;Directory Opus;Total Commander;XYplorer;Pulse;OneCommander;hotkey;folder menu").split(";")
+                    keywords: qsTr("快捷键;热键;组合键;文件夹菜单;收藏;最近;对话框;Directory Opus;Total Commander;XYplorer;Pulse;OneCommander;Arke;hotkey;folder menu").split(";")
                     values: [window.editor.folderMenuHotkey]
                     description: qsTr("双击被占用时使用，在文件管理器或对话框中按下即可弹出菜单")
-                    tip: qsTr("支持资源管理器、桌面、Directory Opus、Total Commander、XYplorer、OneCommander 及“打开/另存为”对话框（在当前窗口跳转）；在 Pulse 中交给 Pulse 处理；在其他窗口中用默认文件管理器打开。再按一次关闭")
+                    tip: qsTr("支持资源管理器、桌面、Directory Opus、Total Commander、XYplorer、OneCommander、Arke 及“打开/另存为”对话框（在当前窗口跳转）；在 Pulse 中交给 Pulse 处理；在其他窗口中用默认文件管理器打开。再按一次关闭")
 
                     FlatButton {
                         dpr: window.dpr
@@ -8168,9 +8206,9 @@ Window {
                     title: qsTr("剪贴板打开位置")
                     id: clipboardOpenAtRow
                     readonly property var places: ["caret", "pointer", "last"]
-                    keywords: qsTr("位置;鼠标;指针;光标;跟随;弹出;输入框;固定;上次;记住").split(";")
+                    keywords: qsTr("位置;鼠标;指针;光标;跟随;弹出;输入框;固定;上次;记住;居中;中间").split(";")
                     description: window.editor.clipboardOpenAt === "last"
-                                 ? qsTr("开在上次拖到的地方，大小也不变；有鼠标的那块屏幕上")
+                                 ? qsTr("每次都开在同一处，大小不变：没拖过时在屏幕中间偏上，拖到别处就记住那里；有鼠标的那块屏幕上")
                                  : qsTr("每次打开时放在所选位置旁边，空间不足时自动调整到屏幕内")
 
                     ScopeTabs {

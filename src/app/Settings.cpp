@@ -1086,7 +1086,7 @@ void Settings::load()
     dialogBarExcludedApps = readOrDefault(s, u"Launcher/DialogBarExcludedApps"_s, d.dialogBarExcludedApps);
     fileManager = readOrDefault(s, u"Launcher/FileManager"_s, d.fileManager).trimmed().toLower();
     if (fileManager != u"totalcmd" && fileManager != u"dopus" && fileManager != u"xyplorer" && fileManager != u"pulse"
-        && fileManager != u"onecommander" && fileManager != u"custom")
+        && fileManager != u"onecommander" && fileManager != u"arke" && fileManager != u"custom")
         fileManager = d.fileManager;
     fileManagerOpenCommand = readOrDefault(s, u"Launcher/FileManagerOpenCommand"_s, d.fileManagerOpenCommand).trimmed();
     fileManagerRevealCommand = readOrDefault(s, u"Launcher/FileManagerRevealCommand"_s, d.fileManagerRevealCommand).trimmed();
@@ -1203,6 +1203,11 @@ void Settings::load()
     favoriteTileLines = std::clamp(readOrDefault(s, u"Results/FavoriteTileLines"_s, d.favoriteTileLines), 1, 10);
     if (startList != u"modified" && startList != u"none")
         startList = d.startList;
+    homeApps = readOrDefault(s, u"Results/HomeApps"_s, d.homeApps).trimmed().toLower();
+    if (homeApps != u"favorites" && homeApps != u"none")
+        homeApps = d.homeApps;
+    homeAppsHidden = readOrDefault(s, u"Results/HomeAppsHidden"_s, d.homeAppsHidden);
+    homeAppsHidden.removeAll(QString());
     clearOnOpen = readOrDefault(s, u"Launcher/ClearOnOpen"_s, d.clearOnOpen);
     reopenWhereLeft = readOrDefault(s, u"Launcher/ReopenWhereLeft"_s, d.reopenWhereLeft);
     pinnedOnTop = readOrDefault(s, u"Launcher/PinnedOnTop"_s, d.pinnedOnTop);
@@ -1789,7 +1794,9 @@ void Settings::writeTo(QSettings& s) const
     s.setValue(u"Update/Plugins"_s, pluginAutoUpdate);
     s.setValue(u"Update/UsageReport"_s, usageReport);
     s.setValue(u"Backup/Folder"_s, backupFolder);
-    for (const auto& [key, list] : {std::pair {u"Apps/PortableFolders"_s, &portableFolders}, std::pair {u"Apps/Hidden"_s, &hiddenApps}}) {
+    s.setValue(u"Results/HomeApps"_s, homeApps);
+    for (const auto& [key, list] : {std::pair {u"Apps/PortableFolders"_s, &portableFolders}, std::pair {u"Apps/Hidden"_s, &hiddenApps},
+             std::pair {u"Results/HomeAppsHidden"_s, &homeAppsHidden}}) {
         if (list->isEmpty())
             s.remove(key); // nothing in the file for those who never used it
         else

@@ -527,6 +527,22 @@ void SettingsEditor::setRecentItems(int count)
     commit();
 }
 
+void SettingsEditor::setHomeApps(const QString& apps)
+{
+    if (m_settings.homeApps == apps || (apps != u"frequent" && apps != u"favorites" && apps != u"none"))
+        return;
+    m_settings.homeApps = apps;
+    commit();
+}
+
+void SettingsEditor::restoreHomeApps()
+{
+    if (m_settings.homeAppsHidden.isEmpty())
+        return;
+    m_settings.homeAppsHidden.clear();
+    commit();
+}
+
 void SettingsEditor::setMaxRows(int rows)
 {
     rows = std::clamp(rows, 4, 20);
@@ -5135,7 +5151,7 @@ QVariantList SettingsEditor::findWindowsSettings(const QString& query, int max) 
             continue;
         // As the launcher shows them (ResultModel): the logo of Settings, or the place's own icon.
         const QString icon = place.icon.startsWith(u"app:") ? FileIconProvider::appIconUrl(place.icon.mid(4), true, dark)
-                                                            : FileIconProvider::placeIconUrl(place.icon);
+                                                            : FileIconProvider::placeIconUrl(place.icon, dark);
         found.append(QVariantMap {{u"name"_s, place.name}, {u"icon"_s, icon}, {u"command"_s, place.command}});
     }
     return found;

@@ -26,7 +26,7 @@
 
 ### 2.1 监听、自写隔离与隐私
 
-- **`ClipboardWatcher`**：独立线程 + 隐藏窗调 `AddClipboardFormatListener`，等 40 ms 聚合；无文字才读图避延迟渲染，解码转 PNG 在同线程。粘贴写入同在监听线程记序号，跳过自身通知（仅置顶，合并粘贴不入库）、不回读防争锁，附 `WinShun.ClipboardEntry`。
+- **`ClipboardWatcher`**：独立线程 + 隐藏窗调 `AddClipboardFormatListener`，等 40 ms 聚合；无文字才读图避延迟渲染，解码转 PNG 在同线程。经 OLE 复制（有 `Ole Private Data` 格式：Qt、WinRT、.NET、Office、火狐）且单独复制的图片，先关剪贴板，再在独立线程 `OleInitialize` 后用 `OleGetClipboard` 直接向来源程序要数据（`src/core/OleClipboard.h`，本体与剪贴板同步插件共用），全程不占剪贴板，紧跟的粘贴最多等来源程序画完、不会打不开（#538）；先要 `CF_DIBV5`/`CF_DIB`（Qt 画 3200×2400 约 0.05 s，PNG 要 1 s），GIF 只在会动时用，原始格式排最后；数据到手立即核对序号，之后再慢慢解码转 PNG；超时 10 s 放弃，诊断记 `ole_picture_format`、`ole_timed_out`、结果 `replaced-while-read`。其余来源照旧在锁内读，原始格式优先。粘贴写入同在监听线程记序号，跳过自身通知（仅置顶，合并粘贴不入库）、不回读防争锁，附 `WinShun.ClipboardEntry`。
 - **快捷指令借用剪贴板**：`selected_text(copy: true)` 快照后确认剪贴板和目标窗口仍有效才模拟复制。读取确认所有者属于目标进程，放回时在剪贴板锁内复核借来的序列号与所有者。监听等借用结束后只跳过借用产生的版本，新复制可照常收录。
 - 文本超过 **65,536 个 UTF-16 码元**时，历史只保存纯文字。请求 HTML、RTF 或 OLE 对象可能让来源应用在界面线程上同步生成整份内容。字节上限只能在生成后检查，因此先用文字长度判断是否请求这些格式。
 - Word 的文档选区即使只有少量文字，也可能为大量图片生成数百 MiB 的 RTF。剪贴板所有者为 `WINWORD.EXE` 且提供文字时，历史只收录纯文字。带 MathML 的独立公式和独立图片继续走原有格式读取。Win顺 监听时只读系统剪贴板，直接 `Ctrl+V` 可使用 Word 提供的原始格式。
@@ -98,9 +98,9 @@
 
 ### 4.4 按住快捷键连按，松开粘贴（`HoldToStep`）
 
-- **交互与状态**：开 `[Clipboard] HoldToStep`（默认关）后，按住修饰键连按主键下移（忽略重复与方向键），全松粘贴；未步进满 `kHoldMs`（1 s）贴首项；`Esc` 取消。`HotkeySteps.h` 分 `Watch`（钩子线程按 `Sides` 产 `Note`）与 `Hold`（GUI 线程按序配对 `WM_HOTKEY`）。
+- **交互与状态**：开 `[Clipboard] HoldToStep`（默认关）后，按住修饰键连按主键下移（忽略重复与方向键），全松粘贴；未步进满 `kHoldMs`（1 s）贴首项；`Esc` 取消。按住期间数字键组合（`hotkeysteps::numberChord`，钩子给 `Note::Number` 不结束按住）、单击行、`Ctrl/Shift+单击` 只挑不贴：页面调 `Clipboard::pickHeld`，`holdPicked` → `Hold::pick()`，松开按 Enter 的规则贴（`heldClips`：挑过且有多选贴多选，否则贴所在行）；左键按下未挑中行（松开后排队核对 `m_holdPicks`）、右键/中键、自身粘贴或拖出（`holdInterrupted`）结束按住（#539）。`HotkeySteps.h` 分 `Watch`（钩子线程按 `Sides` 产 `Note`）与 `Hold`（GUI 线程按序配对 `WM_HOTKEY`）。
 - **`HoldWatch` 与 `PasteKeys/Guard`**：按住期于 `THREAD_PRIORITY_HIGHEST` 线程挂 `WH_KEYBOARD_LL`（不等 GUI、不写日志），吞 `Esc` 与主键重复，含 `Alt`/`Shift`/`Win` 时异步补 `vkE8`（`kOwnMask`），`drain()` ≤ 2 s。松开发键经 `paste::Guard`/`guardPaste`（`pastekeys::Guard`）协调手部按键（中途再按拦合成抬起并经 `agrees` 复核，无关修饰键先补 `vkE8` 抬起再按回，待 `pastePassing` 完卸钩）。
-- **范围与兜底**：仅新开外部普通窗且首条 `WM_HOTKEY` ≤ 50 ms（`kArmWithinMs`）时装钩；管理员窗在前且开 `PasteElevated` 时面板拿焦走 `OwnWatch` + `checkClipboardHold` 经服务代按（未开或自身框退 `m_browseHotkey`）。`Clipboard` 用 `m_heldId`/`heldRow` 锚定；50 ms `Hold::poll` 管 1 s 提示与 150 ms 静默兜底。
+- **范围与兜底**：仅新开外部普通窗且首条 `WM_HOTKEY` ≤ 50 ms（`kArmWithinMs`）时装钩；管理员窗在前且开 `PasteElevated` 时、或从 Win顺 自己的输入框（`focusedField`）打开时，面板拿焦走 `OwnWatch` + `checkClipboardHold`，前者经服务代按，后者粘回那个框（`m_holdIntoField`，不另行收起面板）；管理员窗未开代按或无处可贴（资源管理器空白处）退 `m_browseHotkey`。`Clipboard` 用 `m_heldId`/`heldRow` 锚定；50 ms `Hold::poll` 管 1 s 提示与 150 ms 静默兜底。
 
 ### 4.5 收藏快捷键（`KeyChord` / `KeyPresser`）
 

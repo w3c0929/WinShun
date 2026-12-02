@@ -1,6 +1,8 @@
 #include "FileManagers.h"
 #include "SearchTyping.h"
 
+#include "ComCallLimit.h"
+#include "DiagnosticLog.h"
 #include "FolderViewHit.h"
 #include "IniStore.h"
 #include "Integrity.h"
@@ -360,6 +362,123 @@ XYplorerAsked askXYplorer(HWND window, const std::function<std::wstring(const st
         qWarning() << "XYplorer took more than" << kXYplorerWait << "ms over a script";
     }
     return asked;
+}
+
+// Arke (GitHub #542): its main windows' class, and what marks the
+// WM_COPYDATA of its JSON interface, requests and answers alike ("ARKE").
+constexpr const wchar_t* kArkeClass = L"ArkeWindow";
+constexpr ULONG_PTR kArkeData = 0x454B5241;
+constexpr DWORD kArkeWait = 1500; // ms: it answers while the message is being sent
+
+// An Arke main window in front of its others, shown or not (`visibleOnly`:
+// one that only sits in the notification area has none shown); null if none.
+HWND arkeWindow(bool visibleOnly = true)
+{
+    for (HWND hwnd = nullptr; (hwnd = ::FindWindowExW(nullptr, hwnd, kArkeClass, nullptr));) { // front to back
+        if (!visibleOnly || ::IsWindowVisible(hwnd))
+            return hwnd;
+    }
+    return nullptr;
+}
+
+std::wstring arkeProgram()
+{
+    if (std::wstring program = programOf(arkeWindow(false)); !program.empty())
+        return remembering("Arke", std::move(program)); // the portable one has any name and place
+    // Its installer's (Inno Setup, for the user or for everyone).
+    constexpr const wchar_t* kKey
+        = L"Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\{3593FF9D-559F-4CAF-98F5-21A310C846D4}_is1";
+    for (const std::wstring& dir : {registryText(HKEY_CURRENT_USER, kKey, L"InstallLocation"),
+             registryText(HKEY_LOCAL_MACHINE, kKey, L"InstallLocation", RRF_SUBKEY_WOW6464KEY),
+             registryText(HKEY_LOCAL_MACHINE, kKey, L"InstallLocation", RRF_SUBKEY_WOW6432KEY)}) {
+        if (dir.empty())
+            continue;
+        const std::wstring exe = dir + (dir.ends_with(L'\\') ? L"" : L"\\") + L"arke.exe";
+        if (isFile(exe))
+            return exe;
+    }
+    return remembered("Arke");
+}
+
+// The window Arke answers to (askArke): its answer, UTF-8 JSON, is kept in
+// the QByteArray the window's user data points to.
+LRESULT CALLBACK arkeAnswerProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
+{
+    if (msg != WM_COPYDATA)
+        return ::DefWindowProcW(hwnd, msg, wParam, lParam);
+    const auto* data = reinterpret_cast<const COPYDATASTRUCT*>(lParam);
+    auto* answer = reinterpret_cast<QByteArray*>(::GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+    if (!answer || !data || data->dwData != kArkeData || !data->lpData)
+        return FALSE;
+    *answer = QByteArray(static_cast<const char*>(data->lpData), static_cast<qsizetype>(data->cbData));
+    return TRUE;
+}
+
+// Asks the Arke window `window` (`request`: pathtext::arkeStateRequest and
+// the like); it answers our window while the message is being sent. Nothing
+// when it did not: it is gone or busy, older than its interface (0.11), or
+// runs as administrator while Win顺 does not (Windows refuses the message).
+std::optional<QByteArray> askArke(HWND window, const QByteArray& request)
+{
+    static std::mutex mutex; // the bar and the jump may ask at once, on two threads
+    const std::lock_guard lock(mutex);
+    constexpr const wchar_t* kClass = L"WinShun.ArkeAnswer";
+    static std::once_flag registered;
+    std::call_once(registered, [] {
+        WNDCLASSEXW wc {sizeof(WNDCLASSEXW)};
+        wc.lpfnWndProc = arkeAnswerProc;
+        wc.hInstance = ::GetModuleHandleW(nullptr);
+        wc.lpszClassName = kClass;
+        ::RegisterClassExW(&wc);
+    });
+    const HWND ours = ::CreateWindowExW(0, kClass, L"", 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, ::GetModuleHandleW(nullptr), nullptr);
+    if (!window || !ours)
+        return std::nullopt;
+    QByteArray answer;
+    ::SetWindowLongPtrW(ours, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(&answer));
+    // Arke runs with the user's rights; Win顺 may be elevated (管理员直读).
+    ::ChangeWindowMessageFilterEx(ours, WM_COPYDATA, MSGFLT_ALLOW, nullptr);
+    QByteArray text = request;
+    COPYDATASTRUCT data {};
+    data.dwData = kArkeData;
+    data.cbData = static_cast<DWORD>(text.size());
+    data.lpData = text.data();
+    DWORD_PTR taken = 0;
+    const bool sent = ::SendMessageTimeoutW(window, WM_COPYDATA, reinterpret_cast<WPARAM>(ours),
+                          reinterpret_cast<LPARAM>(&data), SMTO_ABORTIFHUNG, kArkeWait, &taken)
+        != 0;
+    const DWORD error = sent ? ERROR_SUCCESS : ::GetLastError();
+    ::DestroyWindow(ours);
+    if (sent && taken && !answer.isEmpty())
+        return answer;
+    static std::atomic<bool> warned {false};
+    if (!warned.exchange(true)) {
+        qWarning().noquote() << (error == ERROR_ACCESS_DENIED
+                ? u"Arke did not take a request: it runs as administrator while Win顺 does not"_s
+                : sent ? u"Arke did not answer a request: older than its interface for other programs (0.11)?"_s
+                       : u"Arke did not take a request (error %1)"_s.arg(error));
+    }
+    return std::nullopt;
+}
+
+// What Arke's windows show, front to back (pathtext::arkeWindows): asked of
+// any one of them, the answer has them all.
+QList<pathtext::ArkeWindow> arkeWindows(HWND window)
+{
+    const std::optional<QByteArray> answer = askArke(window, pathtext::arkeStateRequest());
+    return answer ? pathtext::arkeWindows(*answer) : QList<pathtext::ArkeWindow>();
+}
+
+// `window` shows `folder`, in a new tab or in its active pane, with the
+// items named `select` selected, and comes to the front (Arke brings it).
+bool openInArke(HWND window, const std::wstring& folder, bool newTab, const QStringList& select = {})
+{
+    DWORD pid = 0;
+    if (::GetWindowThreadProcessId(window, &pid))
+        ::AllowSetForegroundWindow(pid);
+    const std::optional<QByteArray> answer
+        = askArke(window, pathtext::arkeOpenRequest(QString::fromStdWString(folder), newTab, select));
+    return answer && pathtext::arkeAccepted(*answer);
 }
 
 // Bounded cross-process WM_GETTEXT for a child control (empty on hang/UIPI).
@@ -920,16 +1039,39 @@ struct ExplorerTab {
     std::wstring path;
 };
 
+// What the shell's list of windows answered: for the diagnostics.
+struct ShellListing {
+    HRESULT result = S_OK;
+    long items = 0;
+    bool gaveUp = false; // a window took longer than kShellListLimit to answer
+};
+
+// How long the shell's list and the windows in it may take to answer, all
+// together (they answer in a few milliseconds). A window that is busy never
+// does; the rest is then left unasked (ComCallLimit: each further call would
+// cost a second), and openFolders() reads the address bars instead.
+constexpr auto kShellListLimit = std::chrono::milliseconds(500);
+
 // Each tab of each Explorer window that shows a folder on disk.
-std::vector<ExplorerTab> explorerTabs()
+std::vector<ExplorerTab> explorerTabs(ShellListing* listing = nullptr)
 {
+    const ComCallLimit limit(kShellListLimit);
     ComPtr<IShellWindows> windows;
     long count = 0;
-    if (FAILED(::CoCreateInstance(CLSID_ShellWindows, nullptr, CLSCTX_LOCAL_SERVER, IID_PPV_ARGS(&windows)))
-        || FAILED(windows->get_Count(&count)))
+    HRESULT result = ::CoCreateInstance(CLSID_ShellWindows, nullptr, CLSCTX_LOCAL_SERVER, IID_PPV_ARGS(&windows));
+    if (SUCCEEDED(result))
+        result = windows->get_Count(&count);
+    if (listing)
+        *listing = {result, count, limit.passed()};
+    if (FAILED(result))
         return {};
     std::vector<ExplorerTab> tabs;
     for (long i = 0; i < count; ++i) {
+        if (limit.passed()) {
+            if (listing)
+                listing->gaveUp = true;
+            break;
+        }
         VARIANT index {};
         index.vt = VT_I4;
         index.lVal = i;
@@ -945,6 +1087,8 @@ std::vector<ExplorerTab> explorerTabs()
         if (!path.empty())
             tabs.push_back({folderview::frameOf(tab), tab, std::move(path)});
     }
+    if (listing && limit.passed())
+        listing->gaveUp = true; // at the last window
     return tabs;
 }
 
@@ -1235,14 +1379,92 @@ std::optional<Kind> kindOf(HWND window)
     if (std::wstring_view(name).starts_with(L"HwndWrapper[") && !::GetWindow(window, GW_OWNER)
         && win32::equalsIgnoreCase(baseName(programOf(window)), L"OneCommander.exe"))
         return Kind::OneCommander;
+    if (::wcscmp(name, kArkeClass) == 0) // its menus and other popups are ArkeWindow.Popup
+        return Kind::Arke;
     if (::GetAncestor(window, GA_ROOT) == window && !::GetWindow(window, GW_OWNER)
         && win32::equalsIgnoreCase(baseName(programOf(window)), L"tessoa.exe"))
         return Kind::Tessoa;
     return std::nullopt;
 }
 
+namespace {
+
+// The Explorer windows on the screen, and whether one of them is not
+// answering: the questions to the shell's list go to each window's own
+// thread and have no time limit, so with a hung one they are not asked.
+struct ExplorerFrames {
+    int shown = 0;
+    bool hung = false;
+};
+
+ExplorerFrames explorerFrames()
+{
+    ExplorerFrames frames;
+    ::EnumWindows(
+        [](HWND hwnd, LPARAM param) -> BOOL {
+            wchar_t name[32] {};
+            if (::IsWindowVisible(hwnd) && ::GetClassNameW(hwnd, name, static_cast<int>(std::size(name))) > 0
+                && ::wcscmp(name, L"CabinetWClass") == 0) {
+                auto& frames = *reinterpret_cast<ExplorerFrames*>(param);
+                ++frames.shown;
+                frames.hung = frames.hung || ::IsHungAppWindow(hwnd);
+            }
+            return TRUE;
+        },
+        reinterpret_cast<LPARAM>(&frames));
+    return frames;
+}
+
+// Explorer windows are open and the shell's list did not tell of them all
+// (a Windows 10 user's Ctrl+G did nothing, and the package could not say
+// why): how many windows, what the list answered, how many folders came from
+// it and how many from the address bars. Once for each such state, not at
+// each look; numbers only.
+void recordExplorerListing(const ExplorerFrames& frames, const ShellListing& listing, qsizetype told, int byAddress)
+{
+    if (!diagnostics::enabled())
+        return;
+    const QString result = u"0x%1"_s.arg(static_cast<quint32>(listing.result), 8, 16, QLatin1Char('0'));
+    const QString state = u"%1 %2 %3 %4 %5 %6 %7"_s.arg(frames.shown).arg(frames.hung).arg(result).arg(listing.items).arg(told).arg(byAddress)
+        .arg(listing.gaveUp);
+    static QMutex mutex;
+    static QString last;
+    {
+        const QMutexLocker lock(&mutex);
+        if (state == last)
+            return;
+        last = state;
+    }
+    diagnostics::record(u"explorer-folders"_s,
+        {{u"windows"_s, frames.shown}, {u"hung"_s, frames.hung}, {u"shell_result"_s, result},
+            {u"shell_items"_s, static_cast<qint64>(listing.items)}, {u"gave_up"_s, listing.gaveUp}, {u"told"_s, told},
+            {u"by_address"_s, byAddress}});
+}
+
+} // namespace
+
+std::wstring explorerAddressFolder(HWND frame)
+{
+    for (HWND band = ::FindWindowExW(frame, nullptr, L"WorkerW", nullptr); band;
+        band = ::FindWindowExW(frame, band, L"WorkerW", nullptr)) {
+        HWND crumbs = band;
+        for (const wchar_t* name : {L"ReBarWindow32", L"Address Band Root", L"msctls_progress32", L"Breadcrumb Parent", L"ToolbarWindow32"}) {
+            if (!(crumbs = ::FindWindowExW(crumbs, nullptr, name, nullptr)))
+                break;
+        }
+        if (!crumbs)
+            continue;
+        // "Address: <folder>" in the language of Windows; a search's or a library's names no folder on disk.
+        std::wstring folder = pathtext::folderFromAddress(QString::fromStdWString(caption(crumbs))).toStdWString();
+        return isFolder(folder) ? folder : std::wstring();
+    }
+    return {};
+}
+
 std::vector<Folder> openFolders()
 {
+    const ExplorerFrames frames = explorerFrames();
+    ShellListing listing;
     struct Search {
         std::vector<ExplorerTab> explorer;
         QList<pathtext::OpusTab> opus;
@@ -1250,26 +1472,41 @@ std::vector<Folder> openFolders()
         std::vector<Folder> onTop; // each window's folder in front
         std::vector<Folder> behind; // the others
         std::vector<std::pair<std::size_t, HWND>> oneCommander;
-    } search {explorerTabs(), opusTabs(), pulseShown(), {}, {}, {}};
+        std::optional<QList<pathtext::ArkeWindow>> arke; // asked at its first window
+        int byAddress = 0; // Explorer windows the shell's list did not tell of
+    } search {frames.hung ? std::vector<ExplorerTab>() : explorerTabs(&listing), opusTabs(), pulseShown(), {}, {}, {}, {}};
     // Top-level windows come front to back, and so do a window's children.
     ::EnumWindows(
         [](HWND hwnd, LPARAM param) -> BOOL {
             auto& search = *reinterpret_cast<Search*>(param);
             // Explorer: Windows 11 has a child per tab (all of them visible), the tab on top first.
             bool first = true;
+            bool told = false;
             for (HWND child = ::FindWindowExW(hwnd, nullptr, L"ShellTabWindowClass", nullptr); child;
                 child = ::FindWindowExW(hwnd, child, L"ShellTabWindowClass", nullptr)) {
                 for (const ExplorerTab& tab : search.explorer) {
-                    if (tab.tab == child)
+                    if (tab.tab == child) {
                         (first ? search.onTop : search.behind).push_back({tab.path, Kind::Explorer});
+                        told = true;
+                    }
                 }
                 first = false;
             }
             for (const ExplorerTab& tab : search.explorer) { // a window without such children
-                if (tab.window == hwnd && tab.tab == hwnd)
+                if (tab.window == hwnd && tab.tab == hwnd) {
                     search.onTop.push_back({tab.path, Kind::Explorer});
+                    told = true;
+                }
             }
             const std::optional<Kind> kind = kindOf(hwnd);
+            if (kind == Kind::Explorer && !told && ::IsWindowVisible(hwnd)) {
+                // Not in the shell's list, or that was not asked (a hung
+                // window): what its address bar names (Windows 10).
+                if (std::wstring folder = explorerAddressFolder(hwnd); !folder.empty()) {
+                    search.onTop.push_back({std::move(folder), *kind});
+                    ++search.byAddress;
+                }
+            }
             if (kind == Kind::TotalCommander && ::IsWindowVisible(hwnd)) {
                 first = true;
                 for (std::wstring& folder : totalCommanderFolders(hwnd))
@@ -1305,6 +1542,15 @@ std::vector<Folder> openFolders()
             } else if (kind == Kind::Tessoa && ::IsWindowVisible(hwnd)) {
                 const auto path = tessoa::currentFolder(hwnd).toStdWString();
                 if (!path.empty()) search.onTop.push_back({path, *kind});
+            } else if (kind == Kind::Arke && ::IsWindowVisible(hwnd)) {
+                if (!search.arke)
+                    search.arke = arkeWindows(hwnd);
+                for (const pathtext::ArkeWindow& window : std::as_const(*search.arke)) {
+                    if (window.window != reinterpret_cast<quintptr>(hwnd))
+                        continue;
+                    for (const pathtext::XYplorerTab& folder : window.folders)
+                        (folder.state == 1 ? search.onTop : search.behind).push_back({folder.path.toStdWString(), *kind});
+                }
             }
             return TRUE;
         },
@@ -1314,6 +1560,9 @@ std::vector<Folder> openFolders()
     // ones already in it).
     for (const ExplorerTab& tab : search.explorer)
         search.behind.push_back({tab.path, Kind::Explorer});
+    if (frames.shown > 0
+        && (frames.hung || listing.gaveUp || FAILED(listing.result) || listing.items == 0 || search.byAddress > 0))
+        recordExplorerListing(frames, listing, static_cast<qsizetype>(search.explorer.size()), search.byAddress);
     // UI Automation can pump window messages. Ask after the User32
     // enumeration returns, retaining the captured windows' front-to-back order.
     for (const auto& [at, window] : search.oneCommander) {
@@ -1480,6 +1729,8 @@ std::wstring program(Kind kind)
         return pulseProgram();
     case Kind::OneCommander:
         return oneCommanderProgram();
+    case Kind::Arke:
+        return arkeProgram();
     case Kind::Custom: {
         const std::lock_guard lock(g_customMutex);
         return QDir::toNativeSeparators(customProgram(g_customOpen)).toStdWString();
@@ -1540,6 +1791,12 @@ bool openFolder(Kind kind, const std::wstring& folder)
         return run(exe, L"-o " + pathtext::commandArgument(QString::fromStdWString(folder)).toStdWString() + L" -newtab",
             true, folderOf(exe)); // hand-over finishes before another pane command is sent
     }
+    case Kind::Arke:
+        // A new tab in its window used last. None open (not running, or only
+        // in the notification area): its own hand-over opens a window on it.
+        if (const HWND window = arkeWindow(); window && openInArke(window, folder, true))
+            return true;
+        return run(exe, pathtext::commandArgument(QString::fromStdWString(folder)).toStdWString(), false);
     case Kind::Custom:
     case Kind::Explorer:
     case Kind::Tessoa:
@@ -1648,6 +1905,16 @@ std::wstring frontFolder(HWND window)
         return OneCommanderAutomation(window).folder();
     case Kind::Tessoa:
         return tessoa::currentFolder(window).toStdWString();
+    case Kind::Arke:
+        for (const pathtext::ArkeWindow& shown : arkeWindows(window)) {
+            if (shown.window != reinterpret_cast<quintptr>(window))
+                continue;
+            for (const pathtext::XYplorerTab& folder : shown.folders) {
+                if (folder.state == 1)
+                    return folder.path.toStdWString();
+            }
+        }
+        return {};
     case Kind::Custom:
         break;
     }
@@ -1674,6 +1941,10 @@ bool goToInFront(Kind kind, const std::wstring& folder)
             return true;
         }
         return false;
+    case Kind::Arke: {
+        const HWND window = arkeWindow();
+        return (window && openInArke(window, folder, false)) || openFolder(kind, folder);
+    }
     case Kind::Explorer:
     case Kind::Custom:
     case Kind::Tessoa:
@@ -1883,6 +2154,41 @@ bool revealInOneCommander(const std::vector<std::wstring>& paths)
     return shown;
 }
 
+// Each item's folder in Arke, a tab each, with its items selected; a drive,
+// nothing above it, is opened. An Arke with no window open is started on
+// the first folder and waited for: only a window takes the names to select.
+bool revealInArke(const std::vector<std::wstring>& paths)
+{
+    struct Group {
+        QString folder;
+        QStringList names;
+    };
+    std::vector<Group> groups;
+    for (const std::wstring& path : paths) {
+        const QFileInfo info(QString::fromStdWString(path));
+        const QString folder = QDir::toNativeSeparators(info.isRoot() ? info.filePath() : info.path());
+        auto group = std::ranges::find_if(groups, [&](const Group& g) { return pathtext::sameFolder(g.folder, folder); });
+        if (group == groups.end())
+            group = groups.insert(groups.end(), {folder, {}});
+        if (!info.isRoot())
+            group->names.append(info.fileName());
+    }
+    HWND window = arkeWindow();
+    const bool started = !window;
+    if (started
+        && (!openFolder(Kind::Arke, groups.front().folder.toStdWString())
+            || !waitFor([&] { return (window = arkeWindow()) != nullptr; }, std::chrono::milliseconds(5000))))
+        return false;
+    bool shown = false;
+    for (const Group& group : groups) {
+        // The window just started shows the first folder already: selected there.
+        if (!openInArke(window, group.folder.toStdWString(), !(started && !shown), group.names))
+            return shown;
+        shown = true;
+    }
+    return shown;
+}
+
 // Each item's folder opened by the custom open command (no reveal command).
 bool openFoldersOf(const QString& openCommand, const std::vector<std::wstring>& paths)
 {
@@ -1928,6 +2234,8 @@ bool reveal(Kind kind, const std::vector<std::wstring>& paths)
     }
     if (kind == Kind::OneCommander)
         return revealInOneCommander(paths);
+    if (kind == Kind::Arke)
+        return installed(kind) && revealInArke(paths);
     const std::wstring exe = program(kind);
     if (exe.empty() || kind == Kind::Explorer)
         return false;

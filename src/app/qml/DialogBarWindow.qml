@@ -19,13 +19,14 @@ Window {
 
     // The window's, read once here and passed down (GitHub #111).
     readonly property real dpr: Screen.devicePixelRatio
+    readonly property int groupStripHeight: bar.groupStripHeight
     readonly property int listHeight: bar.rows > 0 ? bar.rows * bar.rowHeight + 9 : 0
-    readonly property bool asking: bar.asking && bar.rows === 0
-    // What is above or below the box: the list, or the line that asks.
-    readonly property int extraHeight: bar.rows > 0 ? listHeight : asking ? bar.askHeight : 0
+    readonly property bool asking: bar.asking && bar.rows === 0 && groupStripHeight === 0
+    // What is above or below the box: the list (and optional group pills), or the line that asks.
+    readonly property int extraHeight: (listHeight + groupStripHeight) > 0 ? listHeight + groupStripHeight : asking ? bar.askHeight : 0
     readonly property bool typed: bar.query.trim().length > 0
     readonly property ContextMenu contextMenu: menuLoader.item as ContextMenu
-    readonly property bool menuOpen: contextMenu !== null && contextMenu.visible
+    readonly property bool menuOpen: contextMenu !== null && contextMenu.opened
 
     // Native ownership follows the file dialog, including its Z-order band.
     flags: Qt.Tool | Qt.FramelessWindowHint
@@ -41,12 +42,14 @@ Window {
             barTip.dismiss()
         }
     }
-    // Hidden: also free the menu window until it is needed again.
+    // Hidden: its menu closes, its window kept (made anew, it would draw its
+    // first frame again at the next dialog's right-click, a second or more on
+    // some PCs).
     onVisibleChanged: {
+        pointerKeys.keysMoved() // shown under a pointer that has not moved yet
         if (!visible) {
             numberHints.closed()
             closeMenu()
-            menuLoader.active = false
             nameTip.dismiss()
             barTip.dismiss()
         }
@@ -102,8 +105,31 @@ Window {
     }
 
     function move(delta) {
+        pointerKeys.keysMoved() // the keys are for this row now, not one under a pointer left where it was
         if (list.count > 0)
             list.currentIndex = Math.max(0, Math.min(list.count - 1, list.currentIndex + delta))
+    }
+
+    // The keys for a row (Enter, Ctrl+Enter, Tab, Ctrl+Shift+C, Ctrl+O, the
+    // menu key; not the arrows) are for the row under the pointer when the
+    // mouse moved there after the keyboard last moved, else for the
+    // keyboard's; that row becomes the current one first. As the launcher's
+    // rows (Main.qml takePointerRow).
+    PointerAfterKeys {
+        id: pointerKeys
+    }
+    // The row the keys act on, -1 for none.
+    function takeTargetRow() {
+        const pointer = pointerKeys.moved()
+        pointerKeys.keysMoved() // pressed again where it is: the same row
+        if (pointer !== undefined && list.visible) {
+            const p = list.mapFromGlobal(pointer.x, pointer.y)
+            const at = p.x >= 0 && p.y >= 0 && p.x < list.width && p.y < list.height
+                ? list.indexAt(p.x + list.contentX, p.y + list.contentY) : -1
+            if (at >= 0 && at < list.count)
+                list.currentIndex = at
+        }
+        return list.count > 0 ? list.currentIndex : -1
     }
 
     // A row's menu, or the bar's own (index -1). `globalPos` is where the
@@ -134,11 +160,13 @@ Window {
             contextMenu.dismiss()
     }
 
-    function openKeyboardMenu(repeated) {
+    // `pointerRow`: Ctrl+O's, for the row under the pointer when the mouse
+    // moved last (takeTargetRow); Right, an arrow, opens the keyboard's.
+    function openKeyboardMenu(repeated, pointerRow) {
         if (input.preeditText.length > 0 || !list.visible || list.currentIndex < 0 || list.currentIndex >= list.count)
             return false
         if (!repeated)
-            openMenu(list.currentIndex)
+            openMenu(pointerRow ? takeTargetRow() : list.currentIndex)
         return true
     }
 
@@ -193,7 +221,7 @@ Window {
         // double Ctrl), with the box empty; a click into the box is for typing.
         startOnOpen: window.bar.letterJumpOnOpen && input.text.length === 0
         openDelayMs: window.bar.letterJumpOnOpenDelayMs
-        composing: input.preeditText.length > 0
+        composing: input.inputMethodComposing
         // The list opens a moment after the bar takes the keys (DialogBar
         // holds it for a click that may come): the rows are there once it shows.
         hasRows: list.visible
@@ -315,7 +343,6 @@ Window {
         }
         const ctrl = (event.modifiers & Qt.ControlModifier) !== 0
         const shift = (event.modifiers & Qt.ShiftModifier) !== 0
-        const row = list.count > 0 ? list.currentIndex : -1
         const key = SearchKeys.navigationKey(event.key, event.modifiers, input.preeditText.length > 0)
         switch (key) {
         case Qt.Key_Down: // with nothing typed and no list (#417): the suggestions
@@ -331,31 +358,37 @@ Window {
                 return
             break
         case Qt.Key_O:
-            if ((event.modifiers & ~Qt.KeypadModifier) !== Qt.ControlModifier || !openKeyboardMenu(event.isAutoRepeat))
+            if ((event.modifiers & ~Qt.KeypadModifier) !== Qt.ControlModifier || !openKeyboardMenu(event.isAutoRepeat, true))
                 return
             break
         case Qt.Key_Return:
-        case Qt.Key_Enter:
+        case Qt.Key_Enter: {
             // A file opens where the dialog opens files, as Enter does in the
             // launcher (and in Listary); Ctrl+Enter only goes to it (#353).
             if (window.bar.holdUntilShown(0, !ctrl))
                 break // typed a moment ago: on the rows for it
+            const row = takeTargetRow()
             if (row >= 0)
                 window.bar.choose(row, !ctrl)
             break
-        case Qt.Key_Tab: // into the row's folder; the focus stays in the box
+        }
+        case Qt.Key_Tab: { // into the row's folder; the focus stays in the box
+            const row = takeTargetRow()
             if (row >= 0)
                 window.bar.enter(row)
             break
+        }
         case Qt.Key_Backtab:
             window.bar.up()
             break
-        case Qt.Key_C:
+        case Qt.Key_C: {
             if (!ctrl || !shift)
                 return // Ctrl+C copies the text in the box
+            const row = takeTargetRow()
             if (row >= 0)
                 window.bar.trigger(row, DialogBar.CopyPath)
             break
+        }
         case Qt.Key_D: // only the folder the dialog shows, or everywhere again
             if (!ctrl || !shift)
                 return
@@ -392,17 +425,19 @@ Window {
             if (window.menuOpen)
                 return // its row stays the current one
             list.stopScrolling()
+            pointerKeys.keysMoved() // other rows under a pointer that did not move
             list.currentIndex = list.count > 0 ? 0 : -1
             list.positionViewAtBeginning()
             list.contentY = list.originY - list.topMargin
         }
         function onQueryChanged() {
             nameTip.dismiss()
+            pointerKeys.keysMoved() // typed: Enter is for the rows it brings
             if (input.text !== window.bar.query)
                 input.text = window.bar.query
         }
         function onContextMenuKeyPressed() {
-            window.openMenu(window.bar.rows > 0 && list.currentIndex >= 0 ? list.currentIndex : -1)
+            window.openMenu(window.bar.rows > 0 ? window.takeTargetRow() : -1)
         }
     }
 
@@ -715,12 +750,33 @@ Window {
     }
 
     Hook { // between the box and the list (the style's seam)
-        visible: window.bar.rows > 0 || window.asking
+        visible: window.bar.rows > 0 || window.groupStripHeight > 0 || window.asking
         y: window.bar.listAbove ? window.extraHeight - height : window.bar.barHeight
         width: window.width
         height: Theme.edge(window.dpr)
         part: Theme.separator
         dpr: window.dpr
+    }
+
+    Item { // compact group pills while in Favorites quick view (only when grouped favorites exist)
+        id: dialogGroupBar
+        objectName: "dialogFavoriteGroupBar"
+        visible: window.groupStripHeight > 0
+        y: window.bar.listAbove ? 0 : window.bar.barHeight + 1
+        width: window.width
+        height: window.groupStripHeight
+
+        FavoriteGroupStrip {
+            objectName: "dialogFavoriteGroupStrip"
+            x: 12
+            y: 2
+            width: Math.max(0, parent.width - 24)
+            height: Math.max(0, parent.height - 4)
+            groups: window.bar.favoriteGroups
+            current: window.bar.favoriteGroup
+            dpr: window.dpr
+            onSelected: (groupId) => window.bar.favoriteGroup = groupId
+        }
     }
 
     Item { // asks once: go by itself as a dialog opens, as the user comes back to it, or not
@@ -802,7 +858,7 @@ Window {
         id: list
         objectName: "dialogResults"
         visible: window.bar.rows > 0
-        y: window.bar.listAbove ? 0 : window.bar.barHeight + 1
+        y: window.bar.listAbove ? window.groupStripHeight : window.bar.barHeight + 1 + window.groupStripHeight
         width: window.width
         height: Math.max(0, window.listHeight - 1)
         topMargin: 4

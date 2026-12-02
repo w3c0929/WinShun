@@ -562,6 +562,7 @@ Launcher::Launcher(IndexService* index, AppCatalog* apps, SystemCatalog* places,
     m_panelSidebarVisible = QSettings(Settings::filePath(), QSettings::IniFormat).value(u"Panel/SidebarVisible"_s, true).toBool();
     m_panelFiltersOnTop = QSettings(Settings::filePath(), QSettings::IniFormat).value(u"Panel/FiltersOnTop"_s, false).toBool();
     m_contentPane = std::make_unique<ContentPane>(index);
+    connect(this, &Launcher::scopeChanged, this, &Launcher::favoriteGroupsChanged);
     const auto syncPane = [this] { syncContentPane(); };
     connect(this, &Launcher::currentRowChanged, this, syncPane);
     connect(this, &Launcher::statusChanged, this, syncPane);
@@ -727,6 +728,20 @@ Launcher::Launcher(IndexService* index, AppCatalog* apps, SystemCatalog* places,
         if (m_window && m_window->isVisible() && m_scope == All)
             searchFor("the settings places changed");
     });
+    if (QStyleHints* hints = QGuiApplication::styleHints()) {
+        connect(hints, &QStyleHints::colorSchemeChanged, this, [this] {
+            refreshFrequentApps(false);
+            if (m_keyword) {
+                if (const std::optional<KeywordMode> updated = matchKeyword(m_query);
+                    updated && updated->pluginId == m_keyword->pluginId
+                    && updated->commandId == m_keyword->commandId
+                    && updated->icon != m_keyword->icon) {
+                    m_keyword->icon = updated->icon;
+                    emit pluginChanged();
+                }
+            }
+        });
+    }
     refreshStatus();
 }
 
@@ -2113,8 +2128,12 @@ void Launcher::setFavorites(Favorites* favorites)
     m_favorites = favorites;
     if (favorites) {
         connect(favorites, &Favorites::changed, this, [this] {
+            normalizeFavoriteGroup();
             emit favoritesChanged();
+            emit favoriteGroupsChanged();
             emit folderChipsChanged();
+            if (m_homeApps == FavoriteHome)
+                refreshFrequentApps(false); // the row of apps is the favorite ones
             if (!m_keyword && m_scope != Content) {
                 if (m_window && m_window->isVisible())
                     searchFor("the favorites changed"); // the rows refreshed in place: 收藏 comes or goes
@@ -2123,12 +2142,124 @@ void Launcher::setFavorites(Favorites* favorites)
             }
         });
     }
+    normalizeFavoriteGroup();
     emit favoritesChanged();
+    emit favoriteGroupsChanged();
 }
 
 bool Launcher::hasFavorites() const
 {
     return m_favorites && !m_favorites->items().isEmpty();
+}
+
+void Launcher::normalizeFavoriteGroup()
+{
+    QString next = m_favoriteGroup;
+    if (!m_favorites || m_favorites->groups().isEmpty()) {
+        next.clear();
+    } else if (next == kUngroupedFavoriteFilter) {
+        const bool anyUngrouped = std::ranges::any_of(m_favorites->items(), [](const Favorite& f) { return f.group.isEmpty(); });
+        if (!anyUngrouped)
+            next.clear();
+    } else if (!next.isEmpty() && m_favorites->indexOfGroup(next) < 0) {
+        next.clear();
+    }
+    if (next == m_favoriteGroup)
+        return;
+    m_favoriteGroup = next;
+    if (!m_stateFile.isEmpty())
+        ini::Store::of(m_stateFile).setValue(u"Search/FavoriteGroup"_s, m_favoriteGroup);
+    emit favoriteGroupChanged();
+}
+
+QString Launcher::activeEmptyAddGroup() const
+{
+    if (!m_favorites || !searchText().isEmpty() || m_favoriteGroup.isEmpty() || m_favoriteGroup == kUngroupedFavoriteFilter)
+        return {};
+    return m_favorites->indexOfGroup(m_favoriteGroup) >= 0 ? m_favoriteGroup : QString();
+}
+
+QVariantList Launcher::favoriteGroups() const
+{
+    QVariantList out;
+    if (!m_favorites || m_favorites->groups().isEmpty())
+        return out;
+    const ws::Scope scope = m_scope == Apps ? ws::Scope::All : static_cast<ws::Scope>(m_scope);
+    const auto& items = m_favorites->items();
+    const auto& groups = m_favorites->groups();
+    int total = 0;
+    int ungrouped = 0;
+    QHash<QString, int> counts;
+    for (const Favorite& f : items) {
+        if (!scopeShows(scope, f.kind))
+            continue;
+        ++total;
+        if (f.group.isEmpty())
+            ++ungrouped;
+        else
+            ++counts[f.group];
+    }
+    out.reserve(groups.size() + 2);
+    out.append(QVariantMap {{u"id"_s, QString()}, {u"name"_s, tr("全部")}, {u"count"_s, total}});
+    for (const FavoriteGroup& g : groups)
+        out.append(QVariantMap {{u"id"_s, g.id}, {u"name"_s, g.name}, {u"count"_s, counts.value(g.id, 0)}});
+    if (ungrouped > 0)
+        out.append(QVariantMap {{u"id"_s, kUngroupedFavoriteFilter.toString()}, {u"name"_s, tr("未分组")}, {u"count"_s, ungrouped}});
+    return out;
+}
+
+void Launcher::setFavoriteGroup(const QString& groupId)
+{
+    QString next;
+    if (m_favorites && !m_favorites->groups().isEmpty()) {
+        if (groupId == kUngroupedFavoriteFilter)
+            next = kUngroupedFavoriteFilter.toString();
+        else if (!groupId.isEmpty() && m_favorites->indexOfGroup(groupId) >= 0)
+            next = groupId;
+    }
+    if (next == m_favoriteGroup)
+        return;
+    m_favoriteGroup = next;
+    if (!m_stateFile.isEmpty())
+        ini::Store::of(m_stateFile).setValue(u"Search/FavoriteGroup"_s, m_favoriteGroup);
+    emit favoriteGroupChanged();
+    if (searchText().isEmpty() && !m_keyword && m_scope != Content && m_scope != Apps) {
+        if (m_window && m_window->isVisible())
+            search();
+        else
+            m_shownStale = true;
+    }
+}
+
+bool Launcher::assignFavoriteGroup(const QString& path, const QString& groupId)
+{
+    if (!m_favorites || path.isEmpty() || groupId.isEmpty())
+        return false;
+    const QString targetId = groupId == kUngroupedFavoriteFilter ? QString() : groupId;
+    if (!targetId.isEmpty() && m_favorites->indexOfGroup(targetId) < 0)
+        return false;
+    if (!m_favorites->setItemGroup(path, targetId))
+        return false;
+    const QString label = targetId.isEmpty() ? tr("未分组") : m_favorites->groupName(targetId);
+    flash(tr("已移至“%1”").arg(label));
+    return true;
+}
+
+void Launcher::cycleFavoriteGroup(int delta)
+{
+    const QVariantList groups = favoriteGroups();
+    if (groups.size() < 2 || delta == 0)
+        return;
+    int current = 0;
+    for (int i = 0; i < groups.size(); ++i) {
+        if (groups[i].toMap().value(u"id"_s).toString() == m_favoriteGroup) {
+            current = i;
+            break;
+        }
+    }
+    const int n = static_cast<int>(groups.size());
+    const int next = ((current + delta) % n + n) % n;
+    setFavoriteGroup(groups[next].toMap().value(u"id"_s).toString());
 }
 
 QVariantList Launcher::favoriteMenuItems() const
@@ -2139,12 +2270,36 @@ QVariantList Launcher::favoriteMenuItems() const
     const auto apps = m_apps->apps();
     const auto places = m_places->places();
     const auto& favorites = m_favorites->items();
-    items.reserve(favorites.size());
-    for (const Favorite& favorite : favorites) {
-        const SearchResult row = favoriteResult(favorite, apps.get(), places.get());
+    const auto& groups = m_favorites->groups();
+    const auto appendItem = [&](const Favorite& favorite) {
+        const SearchResult row = favoriteResult(favorite, apps.get(), places.get(), {}, &groups);
         const QString glyph = row.isDir ? u"ph:folder"_s : favorite.isFileOrFolder() ? u"ph:file"_s : u"ph:star"_s;
         items.append(QVariantMap {{u"text"_s, row.name}, {u"icon"_s, ResultModel::iconFor(row)}, {u"glyph"_s, glyph},
             {u"path"_s, favorite.path}, {u"action"_s, static_cast<int>(items.size())}});
+    };
+    if (groups.isEmpty()) {
+        items.reserve(favorites.size());
+        for (const Favorite& favorite : favorites)
+            appendItem(favorite);
+        return items;
+    }
+    for (const Favorite& favorite : favorites) {
+        if (favorite.group.isEmpty())
+            appendItem(favorite);
+    }
+    for (const FavoriteGroup& group : groups) {
+        bool headerAdded = false;
+        for (const Favorite& favorite : favorites) {
+            if (favorite.group != group.id)
+                continue;
+            if (!headerAdded) {
+                if (!items.isEmpty())
+                    items.append(QVariantMap {{u"separator"_s, true}});
+                items.append(QVariantMap {{u"text"_s, group.name}, {u"heading"_s, true}, {u"enabled"_s, false}});
+                headerAdded = true;
+            }
+            appendItem(favorite);
+        }
     }
     return items;
 }
@@ -2192,6 +2347,9 @@ void Launcher::setSwitches(Switches* switches, const QString& stateFile)
             = QSettings(stateFile, QSettings::IniFormat).value(u"Run/TrayDoubleClick"_s).toStringList();
         m_trayDoubleClick = QSet<QString>(doubles.cbegin(), doubles.cend());
         emit appsViewChanged();
+        m_favoriteGroup = ini::Store::of(stateFile).value(u"Search/FavoriteGroup"_s).toString();
+        normalizeFavoriteGroup();
+        emit favoriteGroupChanged();
     }
     m_contentPane->loadPreferences(stateFile);
     m_switchPageTold = !stateFile.isEmpty() && ini::Store::of(stateFile).value(u"Hints/SwitchPage"_s).toBool();
@@ -2500,6 +2658,7 @@ void Launcher::setFavoriteTiles(bool on)
     if (m_favoriteTilesOn == on)
         return;
     m_favoriteTilesOn = on;
+    emit resultOptionsChanged();
     if (searchText().isEmpty()) {
         if (m_window && m_window->isVisible())
             search();
@@ -2526,6 +2685,7 @@ void Launcher::setStartOptions(int recentItems, bool favorites)
         return;
     m_recentItems = recentItems;
     m_favoritesOnStart = favorites;
+    emit resultOptionsChanged();
     if (searchText().isEmpty()) {
         if (m_window && m_window->isVisible())
             search();
@@ -2733,15 +2893,21 @@ void Launcher::finishShownRefresh()
 
 void Launcher::refreshFrequentApps(bool refreshWindows)
 {
-    constexpr std::size_t kFrequentApps = 6; // a row over the taskbar
+    constexpr std::size_t kHomeApps = 6; // a row over the taskbar
     std::vector<FrequentApp> picked;
     const std::shared_ptr<const AppList> apps = m_apps->apps();
-    if (m_recordHistory && apps) {
+    std::vector<std::size_t> indexes;
+    if (apps && m_homeApps == FrequentHome && m_recordHistory) {
         if (refreshWindows)
             refreshWindowsUsesAsync();
+        indexes = ws::frequentApps(*apps, *m_history, m_windowsUses, QDateTime::currentMSecsSinceEpoch(), kHomeApps, m_homeHidden);
+    } else if (apps && m_homeApps == FavoriteHome) { // the user's own choice: kept whether history is or not
+        indexes = favoriteApps(*apps);
+        if (indexes.size() > kHomeApps)
+            indexes.resize(kHomeApps);
+    }
+    if (!indexes.empty()) {
         const bool dark = QGuiApplication::styleHints()->colorScheme() == Qt::ColorScheme::Dark;
-        const auto indexes
-            = ws::frequentApps(*apps, *m_history, m_windowsUses, QDateTime::currentMSecsSinceEpoch(), kFrequentApps);
         for (const std::size_t i : indexes) {
             const AppInfo& app = (*apps)[i];
             const bool packaged = app.kind == AppKind::Store || app.kind == AppKind::System || app.kind == AppKind::Package;
@@ -2753,6 +2919,109 @@ void Launcher::refreshFrequentApps(bool refreshWindows)
         return;
     m_frequent = std::move(picked);
     emit frequentAppsChanged();
+}
+
+// The favorites that are apps, in the favorites' own order: each keeps its place.
+std::vector<std::size_t> Launcher::favoriteApps(const AppList& apps) const
+{
+    std::vector<std::size_t> favorites;
+    if (!m_favorites)
+        return favorites;
+    QHash<QString, std::size_t> byPath;
+    byPath.reserve(static_cast<qsizetype>(apps.size()));
+    for (std::size_t i = 0; i < apps.size(); ++i)
+        byPath.insert(pathtext::pathKey(apps[i].launchPath()), i);
+    for (const Favorite& f : m_favorites->items()) {
+        if (f.kind != Favorite::Kind::App)
+            continue;
+        if (const auto it = byPath.constFind(pathtext::pathKey(f.path)); it != byPath.cend())
+            favorites.push_back(*it);
+    }
+    return favorites;
+}
+
+void Launcher::setHomeApps(HomeApps apps)
+{
+    if (apps != FrequentHome && apps != FavoriteHome && apps != NoHome)
+        return;
+    if (m_homeApps == apps)
+        return;
+    m_homeApps = apps;
+    emit homeAppsChanged();
+    refreshFrequentApps();
+}
+
+void Launcher::setHomeAppsHidden(const QStringList& paths)
+{
+    if (m_homeHidden == paths)
+        return;
+    m_homeHidden = paths;
+    emit homeAppsHiddenChanged();
+    refreshFrequentApps(false);
+    if (m_scope == Apps && m_appsView == FrequentApps && m_window && m_window->isVisible())
+        showApps(); // 常用 leaves them out too
+}
+
+QVariantList Launcher::homeMenuItems(int index) const
+{
+    const auto entry = [](HomeAction action, const QString& text, const QString& glyph, const QString& shortcut = {}) {
+        return QVariantMap {{u"action"_s, static_cast<int>(action)}, {u"text"_s, text}, {u"glyph"_s, glyph}, {u"shortcut"_s, shortcut}};
+    };
+    const auto choice = [this](HomeAction action, const QString& text, HomeApps apps) {
+        return QVariantMap {{u"action"_s, static_cast<int>(action)}, {u"text"_s, text}, {u"checked"_s, m_homeApps == apps}};
+    };
+    const QVariantMap separator {{u"separator"_s, true}};
+    QVariantList items;
+    if (index >= 0 && index < static_cast<int>(m_frequent.size())) {
+        items.append(entry(HomeOpen, tr("打开"), u""_s, u"Enter"_s)); // OpenInNewWindow
+        if (m_homeApps == FavoriteHome)
+            items.append(entry(HomeUnfavorite, tr("从收藏夹移除"), u""_s)); // Unfavorite
+        else
+            items.append(entry(HomeHide, tr("不在常用应用里显示"), u"ph:eye-slash"_s));
+        items.append(separator);
+    }
+    items.append(choice(HomeShowFrequent, tr("显示打开最多的应用"), FrequentHome));
+    items.append(choice(HomeShowFavorites, tr("显示收藏的应用"), FavoriteHome));
+    items.append(choice(HomeShowNone, tr("不显示这一行"), NoHome));
+    items.append(separator);
+    items.append(entry(HomeSettings, tr("设置…"), u""_s)); // Settings
+    return items;
+}
+
+void Launcher::triggerHomeMenu(int index, int action)
+{
+    const bool onApp = index >= 0 && index < static_cast<int>(m_frequent.size());
+    switch (static_cast<HomeAction>(action)) {
+    case HomeOpen:
+        openFrequentApp(index);
+        break;
+    case HomeHide:
+        if (onApp) {
+            const FrequentApp app = m_frequent[static_cast<std::size_t>(index)]; // a copy: the row is made again
+            QStringList hidden = m_homeHidden;
+            hidden.append(app.path);
+            setHomeAppsHidden(hidden);
+            flash(tr("常用应用里不再显示“%1”，可在设置里恢复").arg(app.name));
+        }
+        break;
+    case HomeUnfavorite:
+        if (onApp && m_favorites && m_favorites->remove(m_frequent[static_cast<std::size_t>(index)].path))
+            flash(tr("已从收藏夹移除"));
+        break;
+    case HomeShowFrequent:
+        setHomeApps(FrequentHome);
+        break;
+    case HomeShowFavorites:
+        setHomeApps(FavoriteHome);
+        break;
+    case HomeShowNone:
+        setHomeApps(NoHome);
+        flash(tr("已不显示常用应用，可在 设置 › 结果列表 里重新打开"));
+        break;
+    case HomeSettings:
+        emit homeAppsSettingsRequested();
+        break;
+    }
 }
 
 void Launcher::refreshWindowsUsesAsync()
@@ -3011,21 +3280,9 @@ void Launcher::showApps()
         std::vector<std::size_t> frequent;
         if (m_recordHistory) {
             refreshWindowsUsesAsync();
-            frequent = ws::frequentApps(*apps, *m_history, m_windowsUses, now, kFrequentShown);
+            frequent = ws::frequentApps(*apps, *m_history, m_windowsUses, now, kFrequentShown, m_homeHidden);
         }
-        std::vector<std::size_t> favorites; // in the favorites' own order: each keeps its place
-        if (m_favorites) {
-            QHash<QString, std::size_t> byPath;
-            byPath.reserve(static_cast<qsizetype>(apps->size()));
-            for (std::size_t i = 0; i < apps->size(); ++i)
-                byPath.insert(pathtext::pathKey((*apps)[i].launchPath()), i);
-            for (const Favorite& f : m_favorites->items()) {
-                if (f.kind != Favorite::Kind::App)
-                    continue;
-                if (const auto it = byPath.constFind(pathtext::pathKey(f.path)); it != byPath.cend())
-                    favorites.push_back(*it);
-            }
-        }
+        const std::vector<std::size_t> favorites = favoriteApps(*apps);
         std::vector<std::size_t> all; // uninstallers and manuals aside, by name
         all.reserve(apps->size());
         for (std::size_t i = 0; i < apps->size(); ++i) {
@@ -3678,7 +3935,8 @@ bool Launcher::matchesShownRows() const
         && m_preferredTypes == m_shownPreferredTypes && keywordKey == m_shownKeyword
         && (m_scope != Content || (m_contentFolder == m_shownContentFolder && pickKey(m_contentPick) == m_shownPick
                                    && contentTypesKey() == m_shownContentTypes))
-        && (!text.isEmpty() || m_startList == m_shownStartList) && panelKey() == m_shownPanelKey
+        && (!text.isEmpty() || (m_startList == m_shownStartList && m_favoriteGroup == m_shownFavoriteGroup))
+        && panelKey() == m_shownPanelKey
         && typingKey() == m_shownTyping && regexTerms() == m_shownRegex && m_fuzzyMode == m_shownFuzzyMode
         && (m_scope != Apps || m_appsView == m_shownAppsView);
 }
@@ -3898,8 +4156,11 @@ void Launcher::search(bool more)
     request.ownPlaces = true; // carried out here (performPlace)
     request.regex = regexTerms();
     request.fuzzyMode = fuzzyModeFromName(m_fuzzyMode);
-    if (m_favorites)
+    if (m_favorites) {
         request.favorites = m_favorites->items();
+        request.favoriteGroups = m_favorites->groups();
+        request.favoriteGroupFilter = m_favoriteGroup;
+    }
     // Keep awake is Win顺's own state: while it is on it is listed first, to be seen and ended.
     if (m_switches) {
         const SwitchState awake = m_switches->state(u"keep-awake");
@@ -4023,6 +4284,7 @@ void Launcher::showRows(SearchResults rows, QStringList highlights, QStringList 
     m_shownOrder = nameOrder();
     m_shownSort = sort();
     m_shownStartList = m_startList;
+    m_shownFavoriteGroup = m_favoriteGroup;
     m_shownKindOrder = m_kindOrder;
     m_shownPreferredTypes = m_preferredTypes;
     m_shownKeyword = m_keyword ? m_keyword->pluginId + u'/' + m_keyword->commandId : QString();
@@ -6913,17 +7175,6 @@ void Launcher::handOverPreview()
     }
 }
 
-void Launcher::keyboardMoved()
-{
-    m_pointerAtKeys = QCursor::pos();
-}
-
-QVariant Launcher::pointerIfMoved() const
-{
-    const QPoint now = QCursor::pos();
-    return now == m_pointerAtKeys ? QVariant() : QVariant(QPointF(now));
-}
-
 void Launcher::trigger(int row, int action)
 {
     dropServerWait(); // a server still being waited for no longer matters: this is asked now
@@ -7750,8 +8001,14 @@ void Launcher::performFavorite(const SearchResult& result, Action action)
         return;
     switch (action) {
     case AddFavorite:
-        if (const std::optional<Favorite> f = favoriteOf(result))
-            flash(m_favorites->add(*f) ? tr("已加入收藏夹") : tr("已在收藏夹里"));
+        if (std::optional<Favorite> f = favoriteOf(result)) {
+            const QString groupId = activeEmptyAddGroup();
+            f->group = groupId;
+            if (m_favorites->add(*f))
+                flash(groupId.isEmpty() ? tr("已加入收藏夹") : tr("已加入“%1”").arg(m_favorites->groupName(groupId)));
+            else
+                flash(tr("已在收藏夹里"));
+        }
         break;
     case RemoveFavorite:
         if (m_favorites->remove(result.path))
@@ -7764,7 +8021,12 @@ void Launcher::performFavorite(const SearchResult& result, Action action)
         if (f.path.isEmpty())
             break;
         f.name = f.path.size() == 3 ? f.path : f.path.mid(f.path.lastIndexOf(u'\\') + 1);
-        flash(m_favorites->add(f) ? tr("已把“%1”加入收藏夹").arg(f.name) : tr("“%1”已在收藏夹里").arg(f.name));
+        const QString groupId = activeEmptyAddGroup();
+        f.group = groupId;
+        if (m_favorites->add(f))
+            flash(groupId.isEmpty() ? tr("已把“%1”加入收藏夹").arg(f.name) : tr("已把“%1”加入“%2”").arg(f.name, m_favorites->groupName(groupId)));
+        else
+            flash(tr("“%1”已在收藏夹里").arg(f.name));
         break;
     }
     case EditFavorite:
@@ -7825,13 +8087,19 @@ void Launcher::performMany(const SearchResults& items, Action action, const Serv
         return serverAnswers(path) && QFileInfo::exists(path);
     };
     if (action == AddFavorite && m_favorites) {
+        const QString groupId = activeEmptyAddGroup();
         FavoriteList favorites;
         for (const SearchResult& r : items) {
-            if (const std::optional<Favorite> f = favoriteOf(r))
-                favorites.append(*f);
+            if (std::optional<Favorite> f = favoriteOf(r)) {
+                f->group = groupId;
+                favorites.append(std::move(*f));
+            }
         }
         const int added = m_favorites->addAll(favorites);
-        flash(added > 0 ? tr("已加入收藏夹 %Ln 项", nullptr, added) : tr("选中的项目都已在收藏夹里"));
+        flash(added > 0
+                ? (groupId.isEmpty() ? tr("已加入收藏夹 %Ln 项", nullptr, added)
+                                     : tr("已加入“%1” %2 项").arg(m_favorites->groupName(groupId)).arg(added))
+                : tr("选中的项目都已在收藏夹里"));
         return;
     }
     if (action == RemoveFavorite && m_favorites) {
@@ -8909,7 +9177,9 @@ bool Launcher::clearToKeyword()
 // The row with an autocomplete: `row` itself, else (outside keyword mode,
 // where the row's own is all Tab means) the hint row offering a keyword
 // that begins with what was typed, which sits among the rows, not under
-// the keyboard ("uu": Tab gives "uuid " from the app row above it).
+// the keyboard ("uu": Tab gives "uuid " from the app row above it). A
+// command kept in the favorites is a hint row in the start list too, with
+// nothing typed: only the keyboard on it has Tab complete it (GitHub #537).
 const SearchResult* Launcher::completionRow(int row) const
 {
     const SearchResult* r = m_results.at(row);
@@ -8919,7 +9189,7 @@ const SearchResult* Launcher::completionRow(int row) const
         return nullptr;
     for (int i = 0; i < m_results.count(); ++i) {
         const SearchResult* h = m_results.at(i);
-        if (plugin::isHintRow(*h) && !h->plugin->autocomplete.isEmpty())
+        if (plugin::isHintRow(*h) && navigation::offersKeyword(m_query, h->plugin->autocomplete))
             return h;
     }
     return nullptr;

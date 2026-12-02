@@ -202,6 +202,22 @@ winget install LingCore.WinShun
 
 ### 最近更新
 
+**0.62.0**
+
+- ⭐ 收藏夹可以**分组**：搜索框、文件夹菜单和对话框搜索栏都按分组显示，图标可直接拖进分组；🔎 任务栏搜索框的**那排应用可以选“最常打开 / 收藏的应用 / 不显示”**，也能把某个应用拿掉。
+- 📂 新支持 **Arke 文件管理器**：`Ctrl+G`、对话框建议和自动跳转能读到它的当前文件夹，也可设为默认文件管理器（#542）；Windows 10 上资源管理器窗口没被系统报出来时，`Ctrl+G` 和自动跳转**改从地址栏读文件夹**。
+- 📸 截图尺寸**不再挡住要标注的地方**（#540），识别文字窗口 `Ctrl+C` 复制全部并关闭；⌨️ “打开即直达”**不再打断输入法组字**（PR #541）；🌙 修复深色下部分文字和图标看不清、悬停提示开关漏掉图块的问题。
+
+详见 [0.62.0 发布说明](docs/release-notes/v0.62.0.md)。
+
+**0.61.0**
+
+- 📋 剪贴板复制图片后**立刻粘贴不再被抢占**（OLE 延迟渲染改为后台直取，同步插件 1.0.2 同步跟进，#538）；按住快捷键时支持**数字键与鼠标点选并松手粘贴**，在 Win顺 自身输入框也可用（#539）。
+- 🖱️ **键鼠协同**：在启动器、剪贴板和对话框搜索栏中，鼠标后移到某行时，回车、复制、预览、删除等行快捷键直接作用于该行；🔊 搜索结果与剪贴板行新增**屏幕阅读器无障碍名称与朗读播报**。
+- ✨ 右键菜单与浮层改为首帧画好后再显示并预热复用，**消除首次右键闪白**；🔧 修复收藏插件命令后空输入按 `Tab` 误补全的问题（#537）。
+
+详见 [0.61.0 发布说明](docs/release-notes/v0.61.0.md)。
+
 **0.60.0**
 
 - 📄 **exFAT / FAT32 / ReFS 移动盘与遍历模式现均支持建立本机内容索引**并实时更新；📂 对话框搜索栏新增**「收藏」（`Alt+B`）与「最近」（`Alt+R`）快捷视图**，跳转目录即时置顶。
@@ -217,21 +233,8 @@ winget install LingCore.WinShun
 - ⚙️ 应用列表可以**筛选、排序和就地保存别名**，已隐藏的应用单独列出（#505）。全局快捷键也可以录入带 `Home`、`End`、`PgUp`、`PgDown` 的组合。
 - 📋 改善长文本、Word 选区和连续复制时的剪贴板体验。📂 Pulse 的原生对话框支持跳转（#528）。📸 截图标注新增**空心箭头**。
 
-详见 [0.59.0 发布说明](docs/release-notes/v0.59.0.md)。
+详见 [0.59.0 发布说明](docs/release-notes/v0.59.0.md)。以往版本见 [Releases](https://github.com/LingCore/WinShun/releases)。
 
-**0.58.0**
-
-- 🧩 插件库**按安装量排序、分了类**，卡片上写着大约装了多少次；💬 本地模型选好 Qwen 就能**一键下载并开始对话**；🔑 插件和网页的**关键字在“文件”“文件夹”“内容”“应用”里也能用**。
-- 📂 “另存为”时搜索跳转可以**保留已填的文件名**（#525）；📸 长截图**自动滚动不再提前停下**（#523），贴图阴影的**四个角更柔和**（#524）；🧮 剪贴板里的公式画得更清楚。
-
-详见 [0.58.0 发布说明](docs/release-notes/v0.58.0.md)。
-
-**0.57.0**
-
-- ⏸️ 建内容索引可以**暂停、下次接着读**，也可以设成**只在电脑空闲时建立**；🤖 **本地模型**多了几个可选的模型，能**在浏览器里和它对话、给别的软件当接口**；🌐 翻译、按意思找**一点就用上本地模型**，没填密钥也能离线翻译。
-- 🛡️ Program Files 或 C 盘的权限改过时也**能装上索引服务**（#424 #426 #504）；Win顺 自己的插件**不再一个个要你点同意**，截图与录屏也会自己更新了。
-
-详见 [0.57.0 发布说明](docs/release-notes/v0.57.0.md)。以往版本见 [Releases](https://github.com/LingCore/WinShun/releases)。
 
 
 ### 常见问题
@@ -486,6 +489,22 @@ Standard and portable packages install enhanced text recognition on demand. Open
 
 ### What's new
 
+**0.62.0**
+
+- ⭐ **Favorite groups**: the search box, the folder menu and the dialog bar show favorites by group, and a tile can be dragged onto one; 🔎 the taskbar search box's **row of apps can be the most opened, your favorite apps or none**, and a single app can be taken out.
+- 📂 **Arke file manager**: `Ctrl+G`, dialog suggestions and automatic jumps read its current folder, and it can be the default file manager (#542); when Windows 10 does not report an Explorer window, `Ctrl+G` and automatic jumps **read its address bar instead**.
+- 📸 The capture size label **stays out of the selection** (#540), and `Ctrl+C` in the text window copies all and closes; ⌨️ opening with the letters **no longer interrupts an input method** (PR #541); 🌙 dark-on-dark text and icons and tiles that ignored the hover tips switch are fixed.
+
+See the [0.62.0 release notes](docs/release-notes/v0.62.0.md).
+
+**0.61.0**
+
+- 📋 **Instant paste after copying a picture** without clipboard contention (OLE pictures are read on a background thread without holding the clipboard, also in Clipboard sync 1.0.2, #538); **hold-to-paste** now lets you pick entries by number chords or mouse clicks and works in WinShun's own text fields (#539).
+- 🖱️ **Row shortcuts follow the pointer** across launcher, clipboard and dialog bar whenever the mouse moved after the keyboard; 🔊 **screen reader names and announcements** added for launcher and clipboard rows.
+- ✨ Right-click menus and tooltips wait until their first frame is drawn and are prewarmed/retained to **eliminate the blank white first-open flash**; 🔧 fixed unintended `Tab` completion of favorited plugin commands on an empty query (#537).
+
+See the [0.61.0 release notes](docs/release-notes/v0.61.0.md).
+
 **0.60.0**
 
 - 📄 **Local content indexing on exFAT / FAT32 / ReFS drives and walked folders** with live write updates; 📂 **Favorites (`Alt+B`) and Recent (`Alt+R`) quick views** in the dialog search bar with visited folders bubbling to the top.
@@ -501,21 +520,8 @@ See the [0.60.0 release notes](docs/release-notes/v0.60.0.md).
 - ⚙️ **Filter and sort app lists, edit aliases in place, and see hidden apps in their own section** (#505). Global shortcuts can include `Home`, `End`, `PgUp` and `PgDown`.
 - 📋 Better clipboard handling for long text, Word selections and back-to-back copies. 📂 Jump to folders in native Pulse dialogs (#528). 📸 Use **hollow arrows** to annotate screenshots.
 
-See the [0.59.0 release notes](docs/release-notes/v0.59.0.md).
+See the [0.59.0 release notes](docs/release-notes/v0.59.0.md). Earlier versions are on [Releases](https://github.com/LingCore/WinShun/releases).
 
-**0.58.0**
-
-- 🧩 The plugin library lists **the most installed first, by category**, with about how many installs on each card; 💬 choose Qwen and the local model **downloads and starts a chat in one click**; 🔑 plugin and site **keywords work in Files, Folders, Contents and Apps** too.
-- 📂 The search beside a Save dialog can **go to a file's folder and keep the name you typed** (#525); 📸 long screenshots' **auto-scroll no longer stops early** (#523), and pin shadows have **softer corners** (#524); 🧮 formulas in the clipboard list are drawn clearly.
-
-See the [0.58.0 release notes](docs/release-notes/v0.58.0.md).
-
-**0.57.0**
-
-- ⏸️ The content index can be **paused and picks up where it stopped**, or **built only while the PC is idle**; 🤖 **Local model** has more models to choose, and you can **chat with it in the browser or give its address to other programs**; 🌐 Translate and Search by meaning **use the local model in one click**, translating offline with no key.
-- 🛡️ The **index service installs** even where Program Files' or C:'s permissions were changed (#424 #426 #504); WinShun's own plugins **no longer ask one by one**, and Screenshot and recording updates by itself again.
-
-See the [0.57.0 release notes](docs/release-notes/v0.57.0.md). Earlier versions are on [Releases](https://github.com/LingCore/WinShun/releases).
 
 
 ### FAQ

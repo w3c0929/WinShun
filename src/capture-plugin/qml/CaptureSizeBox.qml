@@ -29,8 +29,8 @@ Item {
     property real areaWidth: 0
     property real areaHeight: 0
     // The toolbar, logical px in the window (empty when it is not shown):
-    // over the selection, a label that would meet it goes inside the
-    // selection's top instead.
+    // the label keeps clear of it, and stays outside the selection where it
+    // can (capture::placeSizeLabel, GitHub #540).
     property rect avoid: Qt.rect(0, 0, 0, 0)
 
     // ---- geometry, logical px ----
@@ -60,16 +60,9 @@ Item {
                                    && !presets.some((p) => !p.ratio && p.width === typedWidth && p.height === typedHeight)
 
     readonly property Item face: editing ? panel : chip
-    readonly property point labelPlace: screenModel.placeSizeLabel(shown, face.width, face.height)
-    readonly property bool labelBlocked: avoid.width > 0 && avoid.height > 0
-                                         && labelPlace.x < avoid.x + avoid.width && avoid.x < labelPlace.x + face.width
-                                         && labelPlace.y < avoid.y + avoid.height && avoid.y < labelPlace.y + face.height
     readonly property point place: editing && !selectedHere
                                    ? screenModel.placeMagnifier(openedAt, face.width, face.height)
-                                   : labelBlocked
-                                     ? Qt.point(labelPlace.x, Math.max(0, Math.min(shown.y * screenModel.scaleY + gap + 2,
-                                                                                   areaHeight - face.height)))
-                                     : labelPlace
+                                   : screenModel.placeSizeLabel(shown, face.width, face.height, avoid)
 
     visible: (selectedHere || hoverHere || editing) && !session.ocrOnly // 识别屏幕文字: only the shade
     x: snap(place.x)
@@ -478,6 +471,7 @@ Item {
         anchors.verticalCenter: parent ? parent.verticalCenter : undefined
         width: box.rowHeight
         height: box.rowHeight
+        opacity: enabled ? 1 : keyFace.out("disabledOpacity", 0.45)
         hoverEnabled: true
         cursorShape: Qt.ArrowCursor
         Accessible.role: Accessible.Button
@@ -499,7 +493,7 @@ Item {
             anchors.verticalCenterOffset: keyFace.out("contentOffsetY", 0)
             iconName: key.iconName
             size: 18
-            color: key.enabled ? keyFace.out("foreground", Theme.text) : Theme.faint
+            color: keyFace.out("foreground", key.checked ? Theme.accentText : Theme.text)
         }
     }
 

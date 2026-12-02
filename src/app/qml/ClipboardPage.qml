@@ -127,6 +127,7 @@ Item {
         input.forceActiveFocus()
     }
     function selectFirst() {
+        pointerKeys.keysMoved() // opened, or other rows under a pointer that did not move
         list.stopScrolling()
         if (list.count > 0)
             list.currentIndex = 0
@@ -140,6 +141,7 @@ Item {
     // The clipboard's hotkey held (GitHub #107): on the entry its steps are
     // on (Clipboard.heldRow), wherever the list moved it.
     function selectHeld(row: int) {
+        pointerKeys.keysMoved()
         selectionAnchor = -1
         list.currentIndex = row
         list.positionViewAtIndex(row, ListView.Contain)
@@ -150,8 +152,7 @@ Item {
         closePreview(clipboard.previewRestore) // kept for next time, if asked to (Settings::clipboardPreviewRestore)
         list.stopScrolling()
         numberHints.closed()
-        closeContextMenu()
-        menuLoader.active = false
+        closeContextMenu() // its window kept: made anew, it would draw its first frame again
         tabs.stopNaming()
     }
 
@@ -160,6 +161,7 @@ Item {
     property int selectionAnchor: -1
     readonly property int selectedCount: clipboard.items.selectedCount
     function moveSelection(delta) {
+        pointerKeys.keysMoved() // the keys are for this row now, not one under a pointer left where it was
         if (list.count > 0)
             list.currentIndex = Math.max(0, Math.min(list.count - 1, list.currentIndex + delta))
         selectionAnchor = -1
@@ -178,6 +180,7 @@ Item {
         list.currentIndex = index
     }
     function extendSelection(delta) {
+        pointerKeys.keysMoved()
         if (list.count > 0)
             selectTo(Math.max(0, Math.min(list.count - 1, list.currentIndex + delta)), false)
     }
@@ -202,7 +205,7 @@ Item {
         // anything typed before the letters come is a search.
         startOnOpen: page.clipboard.letterJumpOnOpen && page.clipboard.query.length === 0
         openDelayMs: page.clipboard.letterJumpOnOpenDelayMs
-        composing: input.preeditText.length > 0
+        composing: input.inputMethodComposing
         hasRows: list.count > 0
         trigger: page.clipboard.letterJumpKey
         letters: page.clipboard.letterJumpKeys
@@ -268,9 +271,37 @@ Item {
     readonly property int numberModifier: numberKey === Qt.Key_Alt ? Qt.AltModifier
                                         : numberKey === Qt.Key_Control ? Qt.ControlModifier : -1
 
-    // What the keys act on: the picked rows (-1) if any, else the current one.
-    function targetRow() {
+    // What the keys act on: the picked rows (-1) if any, else the current one,
+    // the pointer's taken first (takePointerRow).
+    function takeTargetRow() {
+        takePointerRow()
         return selectedCount > 0 ? -1 : list.currentIndex
+    }
+    // The keys for an entry (Enter, Ctrl+C, Delete, the preview's, Space, an
+    // action's own, the menu key; not the arrows, which go from the
+    // keyboard's row) are for the entry the hand is on when the mouse moved
+    // after the keyboard last did: the row under the pointer, or the one a
+    // preview shows with the pointer in it. Else for the keyboard's. That
+    // row becomes the current one first, so the highlight says which entry
+    // the key took. Picked rows stay the keys'. As in the search window
+    // (Main.qml takePointerRow); the list itself still never moves under the
+    // pointer (#174).
+    PointerAfterKeys {
+        id: pointerKeys
+    }
+    function takePointerRow() {
+        const pointer = pointerKeys.moved()
+        pointerKeys.keysMoved() // pressed again where it is: the same row
+        if (pointer === undefined || selectedCount > 0 || findingGroup || list.count === 0)
+            return
+        const p = list.mapFromGlobal(pointer.x, pointer.y)
+        const overPreview = (hoverLoader.item?.hovered ?? false)
+            || (preview.visible && preview.contains(preview.mapFromGlobal(pointer.x, pointer.y)))
+        const row = p.x >= 0 && p.y >= 0 && p.x < list.width && p.y < list.height
+            ? list.indexAt(p.x + list.contentX, p.y + list.contentY)
+            : overPreview ? previewIndex : -1
+        if (row >= 0 && row < list.count)
+            list.currentIndex = row
     }
 
     // The preview, of the row asked about; asked about the row it shows (or
@@ -471,7 +502,7 @@ Item {
     }
 
     readonly property ContextMenu contextMenu: menuLoader.item as ContextMenu
-    readonly property bool menuOpen: contextMenu !== null && contextMenu.visible
+    readonly property bool menuOpen: contextMenu !== null && contextMenu.opened
     property int menuCategory: -1 // >= 0: the menu is a category tab's
 
     // `globalPos` is where the mouse was; without it (Menu key, Shift+F10)
@@ -509,6 +540,13 @@ Item {
     function closeContextMenu() {
         if (contextMenu)
             contextMenu.dismiss()
+    }
+    // The row menu drawn once ahead, unseen (App, after the window's own
+    // prewarm), as the launcher's is (Main.prewarmMenus): its first frame
+    // takes a second or more on some PCs, the first right-click waiting.
+    function prewarmMenus() {
+        menuLoader.active = true
+        contextMenu.prewarm(page.mapToGlobal(0, 0))
     }
 
     // A name for a group: row >= 0 a new group for that row (or the picked
@@ -649,12 +687,19 @@ Item {
             const row = shownRows.rowOf(event.key - Qt.Key_0)
             if (row >= 0 && numberUsable(event.key - Qt.Key_0)) {
                 list.currentIndex = row
-                clipboard.quickPaste(row, shift)
+                if (clipboard.holding) { // its hotkey held: picked, letting go pastes it (GitHub #539)
+                    clipboard.clearSelection()
+                    selectionAnchor = -1
+                    clipboard.pickHeld(row, shift)
+                } else {
+                    clipboard.quickPaste(row, shift)
+                }
             }
             event.accepted = true
             return
         }
         if (matchesActionKey("TogglePreview", event)) {
+            takePointerRow()
             togglePreview(list.currentIndex)
             event.accepted = true
             return
@@ -702,12 +747,15 @@ Item {
             else if (selectedCount === 0 && previewSelection.length > 0)
                 clipboard.pasteText(previewSelection) // part of the entry, selected in a preview (GitHub #375, #439)
             else if (list.count > 0)
-                clipboard.paste(targetRow(), shift)
+                clipboard.paste(takeTargetRow(), shift)
             break
         case Qt.Key_Space:
             // A picture large and away again, as QuickLook's Space, while
             // nothing is typed; on a row with none, it is typed (GitHub #414).
-            if (ctrl || alt || shift || input.text.length > 0 || selectedCount > 0 || !togglePictureView())
+            if (ctrl || alt || shift || input.text.length > 0 || selectedCount > 0)
+                return
+            takePointerRow()
+            if (!togglePictureView())
                 return
             break
         case Qt.Key_Escape:
@@ -731,7 +779,7 @@ Item {
                 break
             }
             if (selectedCount > 0 || !copyPreviewSelection())
-                clipboard.copy(targetRow())
+                clipboard.copy(takeTargetRow())
             break
         case Qt.Key_A:
             // The field's own first: Ctrl+A selects its text. With no text, or
@@ -752,7 +800,7 @@ Item {
             // leaves its text selected).
             if (ctrl || shift || (selectedCount === 0 && (input.selectedText.length > 0 || input.cursorPosition < input.text.length)))
                 return
-            clipboard.remove(targetRow())
+            clipboard.remove(takeTargetRow())
             break
         case Qt.Key_Z:
             if (!ctrl || shift || alt || !clipboard.canUndo) {
@@ -817,9 +865,8 @@ Item {
     function triggerActionShortcut(event): bool {
         if (list.count === 0)
             return false
-        const row = targetRow()
         if (matchesActionKey("Pin", event)) {
-            clipboard.togglePin(row)
+            clipboard.togglePin(takeTargetRow())
             return true
         }
         const pairs = [
@@ -832,6 +879,7 @@ Item {
         for (const pair of pairs) {
             if (!matchesActionKey(pair.id, event))
                 continue
+            const row = takeTargetRow() // a key of these only: the letters typed go to the search
             const item = clipboard.menuItems(row).find(i => pair.actions.includes(i.action))
             if (!item)
                 return false
@@ -913,6 +961,7 @@ Item {
                 page.selectHeld((list.currentIndex + 1) % list.count)
         }
         function onQueryChanged() {
+            pointerKeys.keysMoved() // typed: the keys are for the entries it finds
             pinyinHintTimer.stop() // also for a paste, which goes past handleKey
             if (!page.findingGroup) page.syncSearch()
         }
@@ -924,7 +973,12 @@ Item {
             else
                 page.pinyinHint = false // the input method's here now
         }
-        function onContextMenuKeyPressed() { if (!page.findingGroup) page.openContextMenu(list.currentIndex) }
+        function onContextMenuKeyPressed() {
+            if (page.findingGroup)
+                return
+            page.takePointerRow()
+            page.openContextMenu(list.currentIndex)
+        }
         function onGroupSearchRequested() { page.findingGroup ? page.cancelGroupSearch() : page.beginGroupSearch() }
         function onPinyinHintRequested() {
             if (!page.fieldShown)
@@ -1240,6 +1294,13 @@ Item {
                     id: list
                     onContentYChanged: page.clearHover()
                     objectName: "clipboardEntries"
+                    Accessible.role: Accessible.List
+                    Accessible.name: qsTr("剪贴板历史")
+                    RowAnnouncer {
+                        objectName: "clipboardRowAnnouncer"
+                        view: list
+                        listening: page.visible && (page.Window.active || page.clipboard.keysRouted)
+                    }
                     anchors.fill: parent
                     topMargin: 4
                     bottomMargin: 4
@@ -1395,6 +1456,11 @@ Item {
                                 page.selectTo(index, ctrl)
                             } else if (ctrl) {
                                 page.toggleRow(index)
+                            } else if (page.clipboard.holding) {
+                                // Its hotkey held: the row chosen, as Enter's (below).
+                                if (page.selectedCount > 0 && !page.clipboard.items.isSelected(index))
+                                    page.clipboard.clearSelection()
+                                list.currentIndex = index
                             } else if (page.clipboard.clickToPaste) {
                                 // As Enter: a picked row pastes all the picked ones; another, just itself.
                                 if (page.selectedCount > 0 && !page.clipboard.items.isSelected(index))
@@ -1404,6 +1470,10 @@ Item {
                             } else {
                                 page.requestRowPreview(index)
                             }
+                            // Picked while its hotkey is held: letting go pastes the
+                            // rows picked, or this one (GitHub #539).
+                            if (page.clipboard.holding)
+                                page.clipboard.pickHeld(index, false)
                         }
                         onPreviewRequested: (index) => page.togglePreview(index)
                         onPasteRequested: (index) => {

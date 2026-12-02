@@ -77,6 +77,14 @@ struct ClipWrite {
 // 有道 reads it as soon as it is there and puts the old back at once, before
 // the read here (kSettleMs).
 //
+// A picture copied alone (no text, no files) by a program that copied
+// through OLE (Qt's clipboard, which screenshot tools and 微信 are built on,
+// WinRT's, .NET's, Office) is asked of that program, the clipboard closed
+// (GitHub #538, OleClipboard.h). It draws what it copied only when asked,
+// and asked through the clipboard it held it meanwhile: a paste right after
+// the copy found it busy and pasted nothing (a big picture's PNG takes Qt a
+// second). The bitmap is asked for first, drawn in a moment.
+//
 // An equation (Word offers MathML for one copied alone) or an embedded
 // object (Equation 3.0, MathType, WPS's 公式编辑器) is recorded as a
 // picture, drawn from its metafile if there is no other, together with the

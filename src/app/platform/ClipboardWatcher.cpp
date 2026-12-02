@@ -4,6 +4,7 @@
 
 #include "ClipImage.h"
 #include "ClipMisread.h"
+#include "OleClipboard.h"
 
 #include <QBuffer>
 #include <QDebug>
@@ -42,6 +43,9 @@ constexpr UINT kSettleMs = 40; // programs often put their formats up one after 
 // A copy with no text, before it goes into the history: 有道词典 puts the old
 // clipboard back about 1.1 s after its Ctrl+C (measured with 11.3).
 constexpr UINT kHoldMs = 1500;
+// A picture asked of a program through OLE (GitHub #538): one that has not
+// answered by then is not waited for any longer, and its copy not recorded.
+constexpr std::chrono::seconds kOleReadTimeout {10};
 constexpr qsizetype kMaxText = 2 * 1024 * 1024; // characters: 4 MB, Windows' own limit for its history
 // Word may build a whole second representation on its UI thread when asked
 // for HTML, RTF or an OLE descriptor. The byte limit only applies afterwards.
@@ -295,6 +299,108 @@ bool isObject(const Formats& f)
         return false;
     return ::IsClipboardFormatAvailable(f.embeddedObject)
         || (::IsClipboardFormatAvailable(f.embedSource) && equationClass(readBytes(f.objectDescriptor, 64 * 1024)));
+}
+
+// The picture formats read, in order: an original (an animated GIF, a
+// JPEG's own bytes, a PNG), then the bitmaps.
+const QList<UINT>& imageFormats()
+{
+    static const QList<UINT> ids = [] {
+        QList<UINT> list;
+        for (const ClipImageOffer& offer : clipImageOffers())
+            list.append(::RegisterClipboardFormatW(qUtf16Printable(offer.name.toString())));
+        return list << CF_DIBV5 << CF_DIB;
+    }();
+    return ids;
+}
+
+DecodedClipImage decodedImage(UINT format, QByteArray bytes)
+{
+    return format == CF_DIBV5 || format == CF_DIB ? encodeClipImage(imageFromDib(bytes)) : decodeClipImage(std::move(bytes));
+}
+
+// A picture copied alone by a program that copied through OLE, asked of
+// it through OLE, the clipboard closed (GitHub #538; OleClipboard.h).
+// Asked in this order, of what it has: a GIF, kept if it moves; then the
+// bitmaps, which it draws in a moment (Qt: 0.05 s for 3200 × 2400 pixels,
+// where its PNG takes 1 s, and a paste right after waits for whatever it
+// draws for us first); an original only after them. Qt offers a JPEG, a
+// PNG, a BMP of every picture, each made when asked: a JPEG read first
+// would keep a screenshot blurred.
+struct OlePicture {
+    DecodedClipImage image;
+    bool tooBig = false;
+    bool timedOut = false;
+    bool replaced = false; // another copy took its place before it was read
+};
+
+OlePicture readOlePicture(DWORD sequence, QJsonObject& diagnostic)
+{
+    const auto offered = [](UINT format) { return ::IsClipboardFormatAvailable(format) != FALSE; };
+    QList<UINT> gifs;
+    QList<UINT> order;
+    for (const UINT format : {UINT(CF_DIBV5), UINT(CF_DIB)}) {
+        if (offered(format))
+            order.append(format);
+    }
+    const std::span<const ClipImageOffer> offers = clipImageOffers();
+    for (qsizetype i = 0; i < qsizetype(offers.size()); ++i) {
+        const UINT format = imageFormats().at(i);
+        if (offered(format))
+            (offers[std::size_t(i)].format == ClipImageFormat::Gif ? gifs : order).append(format);
+    }
+    OlePicture result;
+    struct Read {
+        UINT format = 0;
+        QByteArray bytes;
+        bool tooBig = false;
+    };
+    // The first of `formats` there is, on a thread of its own. Its bytes are
+    // this copy's if no other has taken its place by the time they are here:
+    // decoded at leisure, a copy made meanwhile does not lose them.
+    const auto first = [&](const QList<UINT>& formats) {
+        Read read = oleclipboard::withCopy([formats](IDataObject* data) {
+            Read bytes;
+            for (const UINT format : formats) {
+                bytes.bytes = oleclipboard::read<QByteArray>(data, format, kMaxImageBytes, &bytes.tooBig);
+                if (!bytes.bytes.isEmpty()) {
+                    bytes.format = format;
+                    break;
+                }
+            }
+            return bytes;
+        }, kOleReadTimeout, &result.timedOut).value_or(Read {});
+        if (::GetClipboardSequenceNumber() != sequence) {
+            result.replaced = true;
+            return Read {};
+        }
+        result.tooBig = result.tooBig || read.tooBig;
+        if (read.format)
+            diagnostic[u"ole_picture_format"_s] = static_cast<qint64>(read.format);
+        return read;
+    };
+    DecodedClipImage gif;
+    if (!gifs.isEmpty()) {
+        if (Read read = first(gifs); !read.bytes.isEmpty())
+            gif = decodeClipImage(std::move(read.bytes));
+        result.tooBig = result.tooBig || gif.tooBig;
+        if (gif.animated) {
+            result.image = std::move(gif);
+            return result;
+        }
+    }
+    for (qsizetype next = 0;
+         next < order.size() && result.image.firstFrame.isNull() && !result.timedOut && !result.replaced;) {
+        Read read = first(order.mid(next));
+        if (read.bytes.isEmpty())
+            break;
+        next = order.indexOf(read.format) + 1;
+        result.image = decodedImage(read.format, std::move(read.bytes));
+        result.tooBig = result.tooBig || result.image.tooBig;
+    }
+    if (result.image.firstFrame.isNull() && !gif.firstFrame.isNull())
+        result.image = std::move(gif);
+    return result;
 }
 
 // A registered format's name; empty for a standard one.
@@ -956,15 +1062,27 @@ void ClipboardWatcher::read()
     // when asked for it.
     DecodedClipImage picture;
     bool imageTooBig = false;
-    if ((capture.text.isEmpty() || !object.isEmpty()) && readRichFormats && tooBig == 0 && options.images) {
-        static const QList<UINT> imageFormats = [] {
-            QList<UINT> ids;
-            for (const ClipImageOffer& offer : clipImageOffers())
-                ids.append(::RegisterClipboardFormatW(qUtf16Printable(offer.name.toString())));
-            return ids << CF_DIBV5 << CF_DIB;
-        }();
+    const bool wantPicture = (capture.text.isEmpty() || !object.isEmpty()) && readRichFormats && tooBig == 0 && options.images;
+    if (wantPicture && object.isEmpty() && oleclipboard::owned()) {
+        // A picture copied alone through OLE: asked of the program, the
+        // clipboard closed (GitHub #538, readOlePicture). Replaced before it
+        // was read, it is not this copy's; the copy that replaced it is read
+        // next.
+        finishReading();
+        lock.close();
+        OlePicture read = timedRead(u"ole_image", [&] { return readOlePicture(sequence, diagnostic); });
+        if (read.timedOut)
+            diagnostic[u"ole_timed_out"_s] = true;
+        if (read.replaced) {
+            diagnostic[u"outcome"_s] = u"replaced-while-read"_s;
+            return;
+        }
+        picture = std::move(read.image);
+        imageTooBig = read.tooBig;
+    } else if (wantPicture) {
+        const QList<UINT>& candidates = imageFormats();
         SIZE_T remaining = kMaxImageBytes;
-        for (auto candidate = imageFormats.cbegin(); candidate != imageFormats.cend(); ++candidate) {
+        for (auto candidate = candidates.cbegin(); candidate != candidates.cend(); ++candidate) {
             const UINT format = *candidate;
             if (!::IsClipboardFormatAvailable(format))
                 continue;
@@ -976,10 +1094,9 @@ void ClipboardWatcher::read()
             // formats, and asking for a fallback may make the owner draw it.
             const auto [imageSequence, imageOwner] = finishReading();
             lock.close();
-            picture = format == CF_DIBV5 || format == CF_DIB ? encodeClipImage(imageFromDib(bytes))
-                                                            : decodeClipImage(std::move(bytes));
+            picture = decodedImage(format, std::move(bytes));
             imageTooBig = imageTooBig || picture.tooBig;
-            if (!picture.firstFrame.isNull() || remaining == 0 || candidate + 1 == imageFormats.cend()
+            if (!picture.firstFrame.isNull() || remaining == 0 || candidate + 1 == candidates.cend()
                 || !lock.reopenIfCurrent(m_window.load(), imageSequence, imageOwner))
                 break;
             lockedAt = Clock::now();

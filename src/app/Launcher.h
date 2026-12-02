@@ -81,9 +81,16 @@ class Launcher : public QObject {
     // rows are the first tileRows rows, drawn as tiles over the list
     // (Main.qml), which leaves them out; favoriteTiles holds their copies.
     Q_PROPERTY(ws::ResultModel* favoriteTiles READ favoriteTiles CONSTANT FINAL)
+    Q_PROPERTY(bool favoriteTilesOn READ favoriteTilesOn NOTIFY resultOptionsChanged FINAL)
+    Q_PROPERTY(bool favoritesOnStart READ favoritesOnStart NOTIFY resultOptionsChanged FINAL)
     Q_PROPERTY(int tileRows READ tileRows NOTIFY tileRowsChanged FINAL)
     // How many lines of those tiles show at once (Settings::favoriteTileLines).
     Q_PROPERTY(int favoriteTileLines READ favoriteTileLines NOTIFY resultOptionsChanged FINAL)
+    // Single-level favorite groups for the empty-query view: empty when the
+    // user has not created any groups (zero visual footprint).
+    Q_PROPERTY(QVariantList favoriteGroups READ favoriteGroups NOTIFY favoriteGroupsChanged FINAL)
+    Q_PROPERTY(QString favoriteGroup READ favoriteGroup WRITE setFavoriteGroup NOTIFY favoriteGroupChanged FINAL)
+    Q_PROPERTY(QString ungroupedFavoriteKey READ ungroupedFavoriteKey CONSTANT FINAL)
     Q_PROPERTY(ws::PanelColumns* panelColumns READ panelColumns CONSTANT FINAL)
     Q_PROPERTY(ws::ContentPane* contentPane READ contentPane CONSTANT FINAL)
     Q_PROPERTY(QString statusText READ statusText NOTIFY statusChanged FINAL)
@@ -123,13 +130,16 @@ class Launcher : public QObject {
     Q_PROPERTY(bool searchesContent READ searchesContent NOTIFY statusChanged FINAL)
     // History is kept and has something in it (the footer's clear button).
     Q_PROPERTY(bool canClearHistory READ canClearHistory NOTIFY historyChanged FINAL)
-    // The apps opened most, for the launcher over the taskbar with nothing
-    // typed: for each {name, icon}. Read again each time it is shown; none
-    // while history is not kept.
+    // The row of apps for the launcher over the taskbar with nothing typed:
+    // for each {name, icon}. Which apps, homeApps says (Settings::homeApps;
+    // the row's own menu changes it, homeMenuItems): those opened most (read
+    // again each time it is shown; none while history is not kept), the
+    // user's favorite apps in the favorites' order, or none at all.
     Q_PROPERTY(QVariantList frequentApps READ frequentApps NOTIFY frequentAppsChanged FINAL)
     // 程序 › 运行: the notification-area icons under the windows, narrowed by
     // the words typed as the windows are. Each {name, subtitle, icon, index}.
     Q_PROPERTY(QVariantList trayApps READ trayApps NOTIFY trayAppsChanged FINAL)
+    Q_PROPERTY(HomeApps homeApps READ homeApps WRITE setHomeApps NOTIFY homeAppsChanged FINAL)
     // 程序 (GitHub #296): the apps as a grid of icons, the strip under the box
     // choosing which: those opened most, the favorites among them (in the
     // favorites' order), or all the Start menu lists, by name. Each with how
@@ -393,6 +403,11 @@ public:
     Q_ENUM(Sort)
     enum StartList { RecentlyOpened, RecentlyModified, NoStartList }; // none: only the favorites
     Q_ENUM(StartList)
+    enum HomeApps { FrequentHome, FavoriteHome, NoHome }; // Settings::homeApps: frequent | favorites | none
+    Q_ENUM(HomeApps)
+    // What the menu of the row of apps offers (homeMenuItems, triggerHomeMenu).
+    enum HomeAction { HomeOpen, HomeHide,HomeUnfavorite, HomeShowFrequent, HomeShowFavorites, HomeShowNone, HomeSettings };
+    Q_ENUM(HomeAction)
 
     Launcher(IndexService* index, AppCatalog* apps, SystemCatalog* places, SearchEngine* engine, History* history,
         QObject* parent = nullptr);
@@ -488,10 +503,18 @@ public:
     QVariantMap keyHints() const { return m_keyHints; }
     ResultModel* results() { return &m_results; }
     ResultModel* favoriteTiles() { return &m_tiles; }
+    bool favoriteTilesOn() const { return m_favoriteTilesOn; }
+    bool favoritesOnStart() const { return m_favoritesOnStart; }
     void setFavoriteTiles(bool on);
     int favoriteTileLines() const { return m_favoriteTileLines; }
     void setFavoriteTileLines(int lines);
     int tileRows() const { return m_tileRows; }
+    QVariantList favoriteGroups() const;
+    QString favoriteGroup() const { return m_favoriteGroup; }
+    void setFavoriteGroup(const QString& groupId);
+    QString ungroupedFavoriteKey() const { return kUngroupedFavoriteFilter.toString(); }
+    Q_INVOKABLE bool assignFavoriteGroup(const QString& path, const QString& groupId);
+    Q_INVOKABLE void cycleFavoriteGroup(int delta);
     // A tile held and dropped on another's place: the favorites' order
     // changed so (Favorites::move).
     Q_INVOKABLE void moveFavoriteTile(int from, int to);
@@ -738,6 +761,15 @@ public:
     Q_INVOKABLE QVariantList trayMenuItems(int index); // ...read into WinShun's menu
     Q_INVOKABLE void chooseTrayMenuItem(int index, int item);
     Q_INVOKABLE void copyTrayTitle(int index);
+    HomeApps homeApps() const { return m_homeApps; }
+    void setHomeApps(HomeApps apps);
+    // The apps taken out of the ones opened most (Settings::homeAppsHidden).
+    QStringList homeAppsHidden() const { return m_homeHidden; }
+    void setHomeAppsHidden(const QStringList& paths);
+    // The row's menu, as ContextMenu takes it, for the app at `index` (-1:
+    // for the row, from its heading), and one of its entries chosen (a HomeAction).
+    Q_INVOKABLE QVariantList homeMenuItems(int index) const;
+    Q_INVOKABLE void triggerHomeMenu(int index, int action);
     // Nothing typed, 全部, no folder chosen in 内容: as at the first opening
     // (Settings::clearOnOpen); the search follows in handleShown.
     void startOver();
@@ -969,12 +1001,6 @@ public:
     // The same for Ctrl+Enter on one file or folder (not a drive): true when
     // its folder was shown in that tab with the item selected (GitHub #60).
     void setRevealer(std::function<bool(const QString& path)> revealer) { m_revealer = std::move(revealer); }
-    // Which row Alt+P is for: the one under the pointer when the mouse moved
-    // there after the keyboard last moved (keyboardMoved, the arrows), else
-    // the keyboard's. pointerIfMoved: the pointer (global, logical) in the
-    // first case, undefined in the second.
-    Q_INVOKABLE void keyboardMoved();
-    Q_INVOKABLE QVariant pointerIfMoved() const;
 
     // The search panel (see the properties above).
     bool panel() const { return m_panel; }
@@ -1098,6 +1124,8 @@ signals:
     void fileChoiceChanged();
     void favoriteSettingsRequested(const QString& path); // ... on its 收藏夹 page, at this favorite
     void favoritesChanged();
+    void favoriteGroupsChanged();
+    void favoriteGroupChanged();
     void tileRowsChanged();
     // The settings window, on the 插件 page at this plugin's card: a plugin
     // row opening "winshun:settings" (its own card only; performPlugin).
@@ -1108,6 +1136,9 @@ signals:
     void keyHintsChanged();
     void sortChanged();
     void startListChanged();
+    void homeAppsChanged();
+    void homeAppsHiddenChanged();
+    void homeAppsSettingsRequested(); // the settings' row for the row of apps
     void regexModeChanged();
     void fuzzyModeChanged();
     void resultOptionsChanged();
@@ -1403,6 +1434,7 @@ private:
     void finishLeftOut(bool stopped); // the one running is over: the hint goes, the footer says what came of it
     void refreshStatus();
     void refreshFrequentApps(bool refreshWindows = true);
+    std::vector<std::size_t> favoriteApps(const AppList& apps) const; // indexes into `apps`
     bool matchesShownRows() const;
     void followPreview(); // the current row's file into the open preview
     // The search panel's details on show (内容, the panel, the pane open):
@@ -1468,6 +1500,10 @@ private:
     bool m_favoriteTilesOn = false;
     int m_favoriteTileLines = 3;
     int m_tileRows = 0;
+    QString m_favoriteGroup;
+    QString m_shownFavoriteGroup;
+    void normalizeFavoriteGroup();
+    QString activeEmptyAddGroup() const;
     std::unique_ptr<ContentPane> m_contentPane;
     QPointer<QWindow> m_window;
     std::function<bool(const QString& folder)> m_folderOpener; // setFolderOpener
@@ -1778,6 +1814,8 @@ private:
     QElapsedTimer m_systemMenuAsked; // since showSystemMenu was last called
     std::optional<std::pair<int, int>> m_held; // holdUntilShown(): action, number
     std::vector<FrequentApp> m_frequent;
+    HomeApps m_homeApps = FrequentHome;
+    QStringList m_homeHidden;
     bool m_appsTabWanted = false; // the settings' 程序 tab
     AppsView m_appsView = FrequentApps; // kept in the state file (Search/AppsView)
     AppsView m_shownAppsView = FrequentApps; // of the rows on screen, as m_shownText
@@ -1933,7 +1971,6 @@ private:
     std::uint64_t m_pluginRequest = 0; // actions sent
 
     QPointer<FilePreview> m_preview;
-    QPoint m_pointerAtKeys {-1, -1}; // where the pointer was when the keyboard last moved (keyboardMoved)
     // Power/session confirmation state (GitHub #428): disruptive commands require
     // a second Enter or click within 5 s to execute.
     QString m_armedPowerCommand;

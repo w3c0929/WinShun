@@ -343,6 +343,18 @@ add_test(NAME tst_clipboardfile COMMAND $<TARGET_FILE:WinShun>
     --preview-results "${CMAKE_CURRENT_BINARY_DIR}/clipboard-file" --clipboard-file --renderer d3d11)
 set_tests_properties(tst_clipboardfile PROPERTIES RUN_SERIAL TRUE TIMEOUT 90
     ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
+# #539: the clipboard's hotkey held, a number key or a click picks a row and
+# letting go pastes it (Ctrl+click several); unheld, Ctrl+2 pastes at once.
+add_test(NAME tst_clipboardholdpick COMMAND $<TARGET_FILE:WinShun>
+    --preview-results "${CMAKE_CURRENT_BINARY_DIR}/clipboard-hold-pick" --clipboard-hold-pick --renderer d3d11)
+set_tests_properties(tst_clipboardholdpick PROPERTIES RUN_SERIAL TRUE TIMEOUT 90
+    ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
+# Screen readers: clipboard and launcher rows carry a name, a folder or source,
+# and a press action; the row the keyboard comes to is said aloud.
+add_test(NAME tst_listrownames COMMAND $<TARGET_FILE:WinShun>
+    --preview-results "${CMAKE_CURRENT_BINARY_DIR}/list-row-names" --list-row-names --renderer d3d11)
+set_tests_properties(tst_listrownames PROPERTIES RUN_SERIAL TRUE TIMEOUT 90
+    ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
 # #414: a copied picture large beside the window; its words folded until asked for.
 add_test(NAME tst_clipboardpictureview COMMAND $<TARGET_FILE:WinShun>
     --preview-results "${CMAKE_CURRENT_BINARY_DIR}/clipboard-picture-view" --clipboard-picture-view --renderer d3d11)
@@ -522,6 +534,16 @@ set_tests_properties(tst_unindexeddrives PROPERTIES RUN_SERIAL TRUE TIMEOUT 90
 add_test(NAME tst_pluginfavoritereopen COMMAND $<TARGET_FILE:WinShun>
     --preview-results "${CMAKE_CURRENT_BINARY_DIR}/plugin-favorite-reopen" --plugin-favorite-reopen --renderer d3d11)
 set_tests_properties(tst_pluginfavoritereopen PROPERTIES RUN_SERIAL TRUE TIMEOUT 90
+    ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
+
+# The keys for a row (Ctrl+Enter, F2, Ctrl+O; Delete in the clipboard) go to
+# the row under the pointer when the mouse moved there after the keyboard
+# last did; arrows, typing, a tremor and picked rows keep the keyboard's. The
+# search window, its panel and tiles, the clipboard and the dialog bar, with
+# a stand-in pointer (the real mouse never moves) and an isolated history.
+add_test(NAME tst_pointerrowkeys COMMAND $<TARGET_FILE:WinShun>
+    --preview-results "${CMAKE_CURRENT_BINARY_DIR}/pointer-row-keys" --pointer-row-keys --renderer d3d11)
+set_tests_properties(tst_pointerrowkeys PROPERTIES RUN_SERIAL TRUE TIMEOUT 90
     ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
 
 # First-run gating and draft/commit behavior in the real App and QML, with
@@ -810,6 +832,25 @@ endforeach()
 set_tests_properties(tst_framereveal_gpu PROPERTIES ENVIRONMENT "QSG_RHI_BACKEND=d3d11;QT_QUICK_BACKEND=")
 set_tests_properties(tst_framereveal_software PROPERTIES ENVIRONMENT "QT_QUICK_BACKEND=software")
 
+# Menus and tips: shown cloaked until their frame is drawn (never white while
+# a first frame sets up the graphics), and drawn ahead unseen (prewarm).
+qt_add_executable(tst_popupreveal tst_popupreveal.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/PopupReveal.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/FrameReveal.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/platform/WindowEffects.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/platform/Foreground.cpp)
+target_include_directories(tst_popupreveal PRIVATE ${PROJECT_SOURCE_DIR}/src/app ${PROJECT_SOURCE_DIR}/src/core)
+target_link_libraries(tst_popupreveal PRIVATE winshun_options wscore Qt6::Quick Qt6::Test comctl32 gdi32 dwmapi ole32 shell32 user32)
+set_target_properties(tst_popupreveal PROPERTIES WIN32_EXECUTABLE FALSE QT_QML_MODULE_NO_IMPORT_SCAN TRUE)
+foreach(renderer IN ITEMS gpu software)
+    add_test(NAME tst_popupreveal_${renderer} COMMAND tst_popupreveal -o -,txt)
+    set_tests_properties(tst_popupreveal_${renderer} PROPERTIES
+        RUN_SERIAL TRUE
+        ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
+endforeach()
+set_tests_properties(tst_popupreveal_gpu PROPERTIES ENVIRONMENT "QSG_RHI_BACKEND=d3d11;QT_QUICK_BACKEND=")
+set_tests_properties(tst_popupreveal_software PROPERTIES ENVIRONMENT "QT_QUICK_BACKEND=software")
+
 # A right-click on the top-left pixel of a window without an active focus
 # item (our menus) crashed Qt Quick (QTBUG-146671): the guard drops only that event.
 qt_add_executable(tst_contextmenuguard tst_contextmenuguard.cpp ${PROJECT_SOURCE_DIR}/src/app/ContextMenuGuard.cpp)
@@ -832,7 +873,8 @@ foreach(scale IN ITEMS 1 1.25 1.5 1.75 2)
         ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>;QT_PLUGIN_PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>/../plugins")
 endforeach()
 
-qt_add_executable(tst_numberhints tst_numberhints.cpp ${PROJECT_SOURCE_DIR}/src/app/Settings.cpp ${PROJECT_SOURCE_DIR}/src/app/platform/IniStore.cpp)
+qt_add_executable(tst_numberhints tst_numberhints.cpp ${PROJECT_SOURCE_DIR}/src/app/Settings.cpp ${PROJECT_SOURCE_DIR}/src/app/platform/IniStore.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/OpeningKeys.cpp)
 target_include_directories(tst_numberhints PRIVATE ${PROJECT_SOURCE_DIR}/src/app)
 target_link_libraries(tst_numberhints PRIVATE wscore Qt6::Quick Qt6::Test)
 target_compile_definitions(tst_numberhints PRIVATE WINSHUN_TEST_SOURCE="${CMAKE_CURRENT_SOURCE_DIR}")
@@ -1129,9 +1171,12 @@ qt_add_executable(tst_appearance tst_appearance.cpp
     ${PROJECT_SOURCE_DIR}/src/app/SystemTheme.cpp
     ${PROJECT_SOURCE_DIR}/src/app/PhosphorGlyph.cpp
     ${PROJECT_SOURCE_DIR}/src/app/Phosphor.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/FileFacts.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/PopupReveal.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/FrameReveal.cpp
     ${PROJECT_SOURCE_DIR}/src/app/platform/WindowEffects.cpp
     ${PROJECT_SOURCE_DIR}/src/app/platform/Foreground.cpp)
-target_include_directories(tst_appearance PRIVATE ${PROJECT_SOURCE_DIR}/src/app)
+target_include_directories(tst_appearance PRIVATE ${PROJECT_SOURCE_DIR}/src/app ${PROJECT_SOURCE_DIR}/src/core)
 target_compile_definitions(tst_appearance PRIVATE WINSHUN_QML_DIR="${PROJECT_SOURCE_DIR}/src/app/qml")
 qt_add_resources(tst_appearance "phosphor"
     PREFIX /fonts
@@ -2158,15 +2203,17 @@ set_tests_properties(tst_scoopinstall PROPERTIES
 
 # Clipboard pinning: real native formats on a private window station, WIC
 # file decoding, asynchronous provenance and physical multi-monitor placement.
+# The history's watcher and winshun.sync's (ClipboardWin) on the same station.
 qt_add_executable(tst_pinclipboard tst_pinclipboard.cpp
     ${PROJECT_SOURCE_DIR}/src/capture-plugin/PinImage.cpp
     ${PROJECT_SOURCE_DIR}/src/app/PictureFile.cpp
     ${PROJECT_SOURCE_DIR}/src/app/ClipImage.cpp
     ${PROJECT_SOURCE_DIR}/src/app/platform/ClipboardWatcher.cpp
-    ${PROJECT_SOURCE_DIR}/src/app/platform/Paster.cpp)
+    ${PROJECT_SOURCE_DIR}/src/app/platform/Paster.cpp
+    ${PROJECT_SOURCE_DIR}/src/sync-plugin/ClipboardWin.cpp)
 target_include_directories(tst_pinclipboard PRIVATE ${PROJECT_SOURCE_DIR}/src/capture-plugin ${PROJECT_SOURCE_DIR}/src/capture ${PROJECT_SOURCE_DIR}/src/app)
 target_compile_definitions(tst_pinclipboard PRIVATE WINSHUN_TEST_DATA="${CMAKE_CURRENT_SOURCE_DIR}/data")
-target_link_libraries(tst_pinclipboard PRIVATE wscore Qt6::Gui Qt6::Test user32 gdi32 shell32 shcore ole32 windowscodecs version)
+target_link_libraries(tst_pinclipboard PRIVATE wscore wsshunsync Qt6::Gui Qt6::Test user32 gdi32 shell32 shcore ole32 windowscodecs version)
 set_target_properties(tst_pinclipboard PROPERTIES WIN32_EXECUTABLE FALSE QT_QML_MODULE_NO_IMPORT_SCAN TRUE)
 add_test(NAME tst_pinclipboard COMMAND tst_pinclipboard -o -,txt)
 set_tests_properties(tst_pinclipboard PROPERTIES

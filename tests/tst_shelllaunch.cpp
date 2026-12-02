@@ -1,4 +1,5 @@
 #include "CommandLaunch.h"
+#include "platform/ComCallLimit.h"
 #include "platform/Integrity.h"
 #include "platform/FileManagers.h"
 #include "platform/OneCommanderTabs.h"
@@ -32,6 +33,7 @@
 #include <atomic>
 #include <cstdlib>
 #include <memory>
+#include <thread>
 #include <future>
 #include <vector>
 
@@ -286,6 +288,156 @@ class TestShellLaunch : public QObject {
     }
 
 private slots:
+    // A call into a COM object whose thread has stopped answering (as a File
+    // Explorer window that is busy) waits for as long as that takes: with a
+    // limit it comes back failed soon after the limit, from a worker's
+    // single-threaded apartment and from the multithreaded one.
+    void comCallLimit_data()
+    {
+        QTest::addColumn<bool>("singleThreaded");
+        QTest::newRow("single-threaded apartment") << true;
+        QTest::newRow("multithreaded apartment") << false;
+    }
+
+    void comCallLimit()
+    {
+        QFETCH(bool, singleThreaded);
+        struct Object : IPersist {
+            std::atomic<ULONG> references {1};
+            HRESULT STDMETHODCALLTYPE QueryInterface(REFIID iid, void** out) override
+            {
+                if (iid != IID_IUnknown && iid != IID_IPersist) {
+                    *out = nullptr;
+                    return E_NOINTERFACE;
+                }
+                *out = static_cast<IPersist*>(this);
+                AddRef();
+                return S_OK;
+            }
+            ULONG STDMETHODCALLTYPE AddRef() override { return ++references; }
+            ULONG STDMETHODCALLTYPE Release() override { return --references; }
+            HRESULT STDMETHODCALLTYPE GetClassID(CLSID* id) override
+            {
+                *id = CLSID_NULL;
+                return S_OK;
+            }
+        };
+        // The object's thread: answers, then stops answering until let go, then answers again.
+        std::promise<IStream*> marshaled;
+        std::atomic<bool> stop {false}, hung {false}, done {false};
+        const HANDLE letGo = ::CreateEventW(nullptr, TRUE, FALSE, nullptr);
+        std::thread server([&] {
+            if (FAILED(::CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED))) {
+                marshaled.set_value(nullptr);
+                return;
+            }
+            Object object;
+            IStream* stream = nullptr;
+            ::CoMarshalInterThreadInterfaceInStream(IID_IPersist, &object, &stream);
+            marshaled.set_value(stream);
+            const auto answer = [&](const std::atomic<bool>& until) {
+                while (!until.load()) {
+                    MSG message;
+                    while (::PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE))
+                        ::DispatchMessageW(&message);
+                    ::Sleep(2);
+                }
+            };
+            answer(stop);
+            hung = true;
+            ::WaitForSingleObject(letGo, 20'000); // no messages taken: no call answered
+            answer(done);
+            ::CoDisconnectObject(&object, 0);
+            ::CoUninitialize();
+        });
+        HRESULT before = E_FAIL, limited = S_OK;
+        qint64 took = -1;
+        bool passed = false;
+        std::thread client([&] {
+            IStream* stream = marshaled.get_future().get();
+            if (!stream || FAILED(::CoInitializeEx(nullptr, singleThreaded ? COINIT_APARTMENTTHREADED : COINIT_MULTITHREADED)))
+                return;
+            IPersist* object = nullptr;
+            if (SUCCEEDED(::CoGetInterfaceAndReleaseStream(stream, IID_PPV_ARGS(&object))) && object) {
+                CLSID id {};
+                before = object->GetClassID(&id);
+                stop = true;
+                while (!hung.load())
+                    ::Sleep(2);
+                QElapsedTimer timer;
+                timer.start();
+                {
+                    const ws::ComCallLimit limit(std::chrono::milliseconds(300));
+                    limited = object->GetClassID(&id);
+                    took = timer.elapsed();
+                    passed = limit.passed();
+                }
+                ::SetEvent(letGo);
+                object->Release(); // answered again by now
+            }
+            ::CoUninitialize();
+        });
+        client.join();
+        ::SetEvent(letGo);
+        done = true;
+        server.join();
+        ::CloseHandle(letGo);
+        QCOMPARE(before, S_OK);
+        QVERIFY2(FAILED(limited), "the call was answered by a thread that takes no messages");
+        qInfo("given up after %lld ms with 0x%08lx", took, static_cast<unsigned long>(limited));
+        QVERIFY(passed);
+        QVERIFY2(took >= 250 && took < 5000, qPrintable(u"%1 ms"_s.arg(took)));
+    }
+
+    // A File Explorer window the shell's list of windows does not tell of
+    // (a Windows 10 user's diagnostics: Ctrl+G and the return from Explorer
+    // did nothing, and no move was ever tried): its folder is read from its
+    // address bar, whose crumbs name it ("Address: <folder>", as a file
+    // dialog's). This PC and the like name no folder; a hidden window is none.
+    void explorerWindowTheShellDoesNotList()
+    {
+        QTemporaryDir fixture;
+        QVERIFY(fixture.isValid());
+        const QString shown = QDir::toNativeSeparators(fixture.filePath(u"新建文件夹 (2)"_s));
+        QVERIFY(QDir().mkpath(shown));
+        for (const wchar_t* name : {L"CabinetWClass", L"WorkerW", L"ReBarWindow32", L"Address Band Root",
+                 L"msctls_progress32", L"Breadcrumb Parent", L"ToolbarWindow32"}) {
+            WNDCLASSW wc {};
+            wc.lpfnWndProc = ::DefWindowProcW;
+            wc.hInstance = ::GetModuleHandleW(nullptr);
+            wc.lpszClassName = name;
+            ::RegisterClassW(&wc); // this module's, before another of the same name
+        }
+        const HWND frame = ::CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, L"CabinetWClass", L"", WS_POPUP,
+            -32000, -32000, 0, 0, nullptr, nullptr, ::GetModuleHandleW(nullptr), nullptr);
+        QVERIFY(frame);
+        const auto destroy = qScopeGuard([&] { ::DestroyWindow(frame); });
+        HWND crumbs = frame;
+        for (const wchar_t* name : {L"WorkerW", L"ReBarWindow32", L"Address Band Root", L"msctls_progress32",
+                 L"Breadcrumb Parent", L"ToolbarWindow32"}) {
+            crumbs = ::CreateWindowExW(0, name, L"", WS_CHILD | WS_VISIBLE, 0, 0, 10, 10, crumbs, nullptr,
+                ::GetModuleHandleW(nullptr), nullptr);
+            QVERIFY(crumbs);
+        }
+        const auto told = [&] {
+            for (const ws::filemanager::Folder& folder : ws::filemanager::openFolders()) {
+                if (folder.shownIn == ws::filemanager::Kind::Explorer && QString::fromStdWString(folder.path) == shown)
+                    return true;
+            }
+            return false;
+        };
+        ::SetWindowTextW(crumbs, (u"地址: "_s + shown).toStdWString().c_str());
+        QVERIFY(!told()); // not shown: no window of the user's
+        ::ShowWindow(frame, SW_SHOWNOACTIVATE);
+        QVERIFY(ws::filemanager::kindOf(frame) == ws::filemanager::Kind::Explorer);
+        QVERIFY(told());
+        QCOMPARE(QString::fromStdWString(ws::filemanager::explorerAddressFolder(frame)), shown);
+        ::SetWindowTextW(crumbs, L"地址: 此电脑");
+        QVERIFY(!told());
+        ::SetWindowTextW(crumbs, (u"Address: "_s + shown + u"\gone"_s).toStdWString().c_str());
+        QVERIFY(!told()); // no folder on disk
+    }
+
     // Windows' own Open dialog, in another process, taken to a folder through
     // its address bar. After it the keyboard focus is back in the file name
     // box it was in (the address bar's is given back) ...
@@ -745,6 +897,223 @@ private slots:
         auto destroy = qScopeGuard([&] { ::DestroyWindow(window); });
         QVERIFY(!ws::filemanager::kindOf(window));
         QVERIFY(!ws::filemanager::kindOf(nullptr));
+    }
+
+    // Arke (GitHub #542), by a window of this test that answers as its
+    // docs/integration.md says: JSON by WM_COPYDATA marked "ARKE", answered
+    // to the asking window while the message is being sent. What its
+    // windows show is read, and folders are shown in it by "open".
+    void arkeInterface()
+    {
+        using ws::filemanager::Kind;
+        constexpr const wchar_t* kClass = L"ArkeWindow";
+        if (::FindWindowW(kClass, nullptr))
+            QSKIP("Arke is running on this PC");
+        ws::filemanager::setProgramMemory({});
+        const HRESULT com = ::CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+        QVERIFY(SUCCEEDED(com));
+        auto uninitialize = qScopeGuard([] { ::CoUninitialize(); });
+        QTemporaryDir temporary(QDir::tempPath() + u"/WinShun Arke-XXXXXX"_s);
+        QVERIFY(temporary.isValid());
+        const auto native = [](const QString& path) { return QDir::toNativeSeparators(path).toStdWString(); };
+        const QString front = temporary.filePath(u"中文 空格 John's"_s);
+        const QString side = temporary.filePath(u"另一栏"_s);
+        const QString behind = temporary.filePath(u"后面的标签"_s);
+        for (const QString& folder : {front, side, behind})
+            QVERIFY(QDir().mkpath(folder));
+        for (const QString& file : {front + u"/报告.txt"_s, front + u"/a b.txt"_s, side + u"/c.txt"_s}) {
+            QFile made(file);
+            QVERIFY(made.open(QIODevice::WriteOnly));
+        }
+
+        struct Fake {
+            bool answers = true; // false: an Arke older than the interface
+            QStringList shown; // the active pane, the tab's other pane, a tab behind
+            QList<QJsonObject> requests;
+        } fake {true, {front, side, behind}, {}};
+        WNDCLASSW wc {};
+        wc.lpfnWndProc = [](HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) -> LRESULT {
+            auto* fake = reinterpret_cast<Fake*>(::GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+            const auto* data = reinterpret_cast<const COPYDATASTRUCT*>(lParam);
+            if (msg != WM_COPYDATA || !fake)
+                return ::DefWindowProcW(hwnd, msg, wParam, lParam);
+            if (!data || data->dwData != 0x454B5241 || !fake->answers)
+                return FALSE;
+            const QJsonObject request
+                = QJsonDocument::fromJson(QByteArray(static_cast<const char*>(data->lpData), data->cbData)).object();
+            fake->requests.append(request);
+            const auto pane = [&](int i, bool active) {
+                return QJsonObject {{u"active"_s, active},
+                    {u"location"_s, QJsonObject {{u"kind"_s, u"folder"_s}, {u"path"_s, QDir::toNativeSeparators(fake->shown[i])}}}};
+            };
+            QJsonObject reply {{u"v"_s, 1}};
+            if (request.value(u"cmd").toString() == u"state") {
+                const QJsonObject home {{u"active"_s, true}, {u"location"_s, QJsonObject {{u"kind"_s, u"home"_s}}}};
+                const QJsonArray tabs {QJsonObject {{u"active"_s, false}, {u"panes"_s, QJsonArray {pane(2, true)}}},
+                    QJsonObject {{u"active"_s, true}, {u"panes"_s, QJsonArray {pane(1, false), pane(0, true)}}},
+                    QJsonObject {{u"active"_s, false}, {u"panes"_s, QJsonArray {home}}}};
+                reply.insert(u"windows"_s,
+                    QJsonArray {QJsonObject {{u"hwnd"_s, u"0x"_s + QString::number(reinterpret_cast<quintptr>(hwnd), 16).toUpper()},
+                        {u"active"_s, true}, {u"tabs"_s, tabs}}});
+            } else {
+                reply.insert(u"ok"_s, true);
+            }
+            const QByteArray text = QJsonDocument(reply).toJson(QJsonDocument::Compact);
+            COPYDATASTRUCT answer {};
+            answer.dwData = 0x454B5241;
+            answer.cbData = static_cast<DWORD>(text.size()); // no terminating NUL, as Arke sends it
+            answer.lpData = const_cast<char*>(text.constData());
+            ::SendMessageW(reinterpret_cast<HWND>(wParam), WM_COPYDATA, reinterpret_cast<WPARAM>(hwnd),
+                reinterpret_cast<LPARAM>(&answer));
+            return TRUE;
+        };
+        wc.hInstance = ::GetModuleHandleW(nullptr);
+        wc.lpszClassName = kClass;
+        QVERIFY(::RegisterClassW(&wc));
+        auto unregister = qScopeGuard([&] { ::UnregisterClassW(kClass, wc.hInstance); });
+        // Shown, as the folders of a window in the notification area are not asked for:
+        // off the screen, with no size, never in front.
+        const HWND window = ::CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, kClass, L"Arke", WS_POPUP, -32000, -32000,
+            0, 0, nullptr, nullptr, wc.hInstance, nullptr);
+        QVERIFY(window);
+        auto destroy = qScopeGuard([&] { ::DestroyWindow(window); });
+        ::SetWindowLongPtrW(window, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(&fake));
+        ::ShowWindow(window, SW_SHOWNOACTIVATE);
+
+        QVERIFY(ws::filemanager::kindOf(window) == Kind::Arke);
+        QVERIFY(ws::filemanager::installed(Kind::Arke)); // running: this program stands for it
+        QCOMPARE(ws::filemanager::frontFolder(window), native(front));
+        QCOMPARE(fake.requests.constLast().value(u"selection").toBool(true), false); // never its selected items
+        const std::vector<ws::filemanager::Folder> folders = ws::filemanager::openFolders();
+        QStringList inArke;
+        for (const ws::filemanager::Folder& folder : folders) {
+            if (folder.shownIn == Kind::Arke)
+                inArke.append(QString::fromStdWString(folder.path));
+        }
+        // The active pane, then the same tab's other pane, then the tab behind; Home is no folder.
+        QCOMPARE(inArke, QStringList({QDir::toNativeSeparators(front), QDir::toNativeSeparators(side), QDir::toNativeSeparators(behind)}));
+
+        const auto opened = [&](const QString& folder, bool newTab, const QStringList& select) {
+            const QJsonObject& request = fake.requests.constLast();
+            return request.value(u"cmd").toString() == u"open" && request.value(u"v").toInt() == 1
+                && request.value(u"path").toString() == QDir::toNativeSeparators(folder)
+                && request.value(u"new_tab").toBool(!newTab) == newTab
+                && request.value(u"select").toVariant().toStringList() == select;
+        };
+        QVERIFY(ws::filemanager::goToInFront(Kind::Arke, native(side))); // the folder menu: where its user looks
+        QVERIFY(opened(side, false, {}));
+        QVERIFY(ws::filemanager::openFolder(Kind::Arke, native(behind)));
+        QVERIFY(opened(behind, true, {}));
+        // Each folder once with all of its items, in the order the folders come up; a drive is opened.
+        fake.requests.clear();
+        QVERIFY(ws::filemanager::reveal(Kind::Arke,
+            {native(front + u"/报告.txt"_s), native(side + u"/c.txt"_s), native(front + u"/a b.txt"_s), L"C:\\"}));
+        QCOMPARE(fake.requests.size(), 3);
+        QVERIFY(opened(u"C:\\"_s, true, {}));
+        fake.requests.removeLast();
+        QVERIFY(opened(side, true, {u"c.txt"_s}));
+        fake.requests.removeLast();
+        QVERIFY(opened(front, true, {u"报告.txt"_s, u"a b.txt"_s}));
+
+        // An Arke that takes no requests (before 0.11): nothing is told.
+        fake.answers = false;
+        QVERIFY(ws::filemanager::frontFolder(window).empty());
+        // Its menus and other popups are no file manager windows.
+        constexpr const wchar_t* kPopup = L"ArkeWindow.Popup";
+        wc.lpfnWndProc = ::DefWindowProcW;
+        wc.lpszClassName = kPopup;
+        QVERIFY(::RegisterClassW(&wc));
+        auto unregisterPopup = qScopeGuard([&] { ::UnregisterClassW(kPopup, wc.hInstance); });
+        const HWND popup = ::CreateWindowExW(0, kPopup, L"", WS_POPUP, 0, 0, 0, 0, nullptr, nullptr, wc.hInstance, nullptr);
+        QVERIFY(popup);
+        auto destroyPopup = qScopeGuard([&] { ::DestroyWindow(popup); });
+        QVERIFY(!ws::filemanager::kindOf(popup));
+    }
+
+    // Opt-in, against the real Arke (0.11 or newer) with a window open:
+    // WINSHUN_ARKE_TEST_ROOT is a folder made for it, holding 甲 (with 报告.txt
+    // and "a b.txt") and "乙 空格". Arke's tabs are changed and it is closed
+    // and started again: never with the user's own Arke at work.
+    void arkeLive()
+    {
+        using ws::filemanager::Kind;
+        const QString root = qEnvironmentVariable("WINSHUN_ARKE_TEST_ROOT");
+        if (root.isEmpty())
+            QSKIP("Set WINSHUN_ARKE_TEST_ROOT to a prepared folder, with a test copy of Arke open");
+        const HRESULT com = ::CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+        QVERIFY(SUCCEEDED(com));
+        auto uninitialize = qScopeGuard([] { ::CoUninitialize(); });
+        QTemporaryDir stateDir;
+        QVERIFY(stateDir.isValid());
+        ws::filemanager::setProgramMemory(stateDir.filePath(u"state.ini"_s));
+        const auto forget = qScopeGuard([] { ws::filemanager::setProgramMemory({}); });
+        const auto native = [](const QString& path) { return QDir::toNativeSeparators(path).toStdWString(); };
+        const QString first = QDir(root).filePath(u"甲"_s);
+        const QString second = QDir(root).filePath(u"乙 空格"_s);
+        const auto arke = [] {
+            for (HWND hwnd = nullptr; (hwnd = ::FindWindowExW(nullptr, hwnd, L"ArkeWindow", nullptr));) {
+                if (::IsWindowVisible(hwnd))
+                    return hwnd;
+            }
+            return HWND(nullptr);
+        };
+        const auto shows = [&](const QString& folder) {
+            const HWND window = arke();
+            return window && ws::filemanager::frontFolder(window) == native(folder);
+        };
+        QVERIFY(arke());
+        QVERIFY(ws::filemanager::kindOf(arke()) == Kind::Arke);
+        const QString exe = QString::fromStdWString(ws::filemanager::program(Kind::Arke));
+        QVERIFY(QFileInfo(exe).isFile());
+        // What its own command line says is selected in the active pane.
+        const auto selected = [&]() -> QStringList {
+            QProcess ask;
+            ask.start(exe, {u"--api"_s, u"-"_s});
+            ask.write(R"({"v":1,"cmd":"state"})");
+            ask.closeWriteChannel();
+            if (!ask.waitForFinished(5000))
+                return {u"<no answer>"_s};
+            const QJsonArray windows = QJsonDocument::fromJson(ask.readAllStandardOutput()).object().value(u"windows").toArray();
+            for (const QJsonValue& w : windows) {
+                if (!w.toObject().value(u"active").toBool())
+                    continue;
+                for (const QJsonValue& t : w.toObject().value(u"tabs").toArray()) {
+                    if (!t.toObject().value(u"active").toBool())
+                        continue;
+                    for (const QJsonValue& p : t.toObject().value(u"panes").toArray()) {
+                        if (p.toObject().value(u"active").toBool())
+                            return p.toObject().value(u"selection").toVariant().toStringList();
+                    }
+                }
+            }
+            return {};
+        };
+
+        QVERIFY(ws::filemanager::goToInFront(Kind::Arke, native(first)));
+        QTRY_VERIFY_WITH_TIMEOUT(shows(first), 5000);
+        QVERIFY(ws::filemanager::openFolder(Kind::Arke, native(second))); // a new tab: the first one is behind now
+        QTRY_VERIFY_WITH_TIMEOUT(shows(second), 5000);
+        QStringList inArke;
+        for (const ws::filemanager::Folder& folder : ws::filemanager::openFolders()) {
+            if (folder.shownIn == Kind::Arke)
+                inArke.append(QString::fromStdWString(folder.path));
+        }
+        QVERIFY2(!inArke.isEmpty() && inArke.first() == QDir::toNativeSeparators(second), qPrintable(inArke.join(u'\n')));
+        QVERIFY2(inArke.contains(QDir::toNativeSeparators(first)), qPrintable(inArke.join(u'\n')));
+
+        const QStringList files {QDir::toNativeSeparators(first + u"/报告.txt"_s), QDir::toNativeSeparators(first + u"/a b.txt"_s)};
+        QVERIFY(ws::filemanager::reveal(Kind::Arke, {files[0].toStdWString(), files[1].toStdWString()}));
+        QTRY_VERIFY_WITH_TIMEOUT(shows(first), 5000);
+        QTRY_VERIFY2_WITH_TIMEOUT([&] { QStringList s = selected(); s.sort(); QStringList f = files; f.sort(); return s == f; }(),
+            qPrintable(selected().join(u'\n')), 5000);
+
+        // Closed: known still (seen running), started on the folder, the item selected once its window is there.
+        QCOMPARE(QProcess::execute(exe, {u"--quit"_s}), 0);
+        QTRY_VERIFY_WITH_TIMEOUT(!::FindWindowW(L"ArkeWindow", nullptr), 10000);
+        QVERIFY(ws::filemanager::installed(Kind::Arke));
+        QVERIFY(ws::filemanager::reveal(Kind::Arke, {files[0].toStdWString()}));
+        QTRY_VERIFY_WITH_TIMEOUT(shows(first), 10000);
+        QTRY_VERIFY2_WITH_TIMEOUT(selected() == QStringList {files[0]}, qPrintable(selected().join(u'\n')), 5000);
     }
 
     // A portable Total Commander leaves nothing in the registry: once seen

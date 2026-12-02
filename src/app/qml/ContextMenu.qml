@@ -23,6 +23,8 @@ Window {
     readonly property real padding: Theme.menuPadding
     readonly property int itemHeight: Theme.menuItemHeight
     readonly property real dpr: Screen.devicePixelRatio
+    // Up for the user: not while it is drawn ahead (prewarm), unseen.
+    readonly property bool opened: visible && !reveal.prewarming
 
     signal triggered(int row, int action)
 
@@ -30,17 +32,39 @@ Window {
     color: Theme.menuBackground
     height: Math.min(content.implicitHeight + 2 * padding, heightLimit)
 
+    // Seen once its frame is drawn: never white while a first frame sets up
+    // the window's graphics, nor with the entries it had when last hidden.
+    PopupReveal {
+        id: reveal
+        window: menu
+    }
+
     // `pos`: global point (logical pixels) for the top-left corner (`upward`:
     // the bottom-left one); the menu flips left / up (down) when it would
     // leave the screen there.
     // With a button anchor, align the right edges and fit on one side of it.
     function popup(row, key, items, pos, fromKeyboard, upward, anchor = null) {
+        if (!place(row, key, items, pos, fromKeyboard, upward, anchor))
+            return
+        reveal.show()
+        raise()
+    }
+
+    // Drawn once ahead, unseen, then hidden again: a window's first frame
+    // sets up its graphics, which takes a second or more on some PCs, and the
+    // first right-click would wait for it. What it draws is never seen.
+    function prewarm(pos) {
+        if (!visible && place(-1, undefined, [{ text: "Win顺" }], pos, false, false))
+            reveal.prewarm()
+    }
+
+    function place(row, key, items, pos, fromKeyboard, upward, anchor = null) {
         menu.row = row
         menu.key = key
         entries = items
         if (entries.length === 0) {
             dismiss()
-            return
+            return false
         }
         let w = 0
         for (let i = 0; i < repeater.count; ++i)
@@ -80,8 +104,7 @@ Window {
         pointerPosition = Qt.point(-1, -1)
         moveHighlight(fromKeyboard ? step(-1, 1) : -1)
         host.prepareMenuWindow(menu)
-        show()
-        raise()
+        return true
     }
 
     function dismiss() {
@@ -91,7 +114,7 @@ Window {
 
     function activate(i) {
         const entry = entries[i]
-        if (!entry || entry.separator || entry.enabled === false)
+        if (!entry || entry.separator || entry.heading || entry.enabled === false)
             return
         const r = row
         dismiss()
@@ -104,7 +127,7 @@ Window {
         let i = from
         for (let k = 0; k < n; ++k) {
             i = ((i + delta) % n + n) % n
-            if (!entries[i].separator && entries[i].enabled !== false)
+            if (!entries[i].separator && !entries[i].heading && entries[i].enabled !== false)
                 return i
         }
         return -1
@@ -252,12 +275,14 @@ Window {
                 required property var modelData
                 required property int index
                 readonly property bool separator: modelData.separator === true
+                readonly property bool heading: modelData.heading === true
                 readonly property bool disabled: modelData.enabled === false // shown, cannot be picked
                 readonly property bool danger: modelData.danger === true
 
                 width: menu.width - 2 * menu.padding
-                height: separator ? 9 : menu.itemHeight
-                implicitWidth: separator ? 0 : 44 + label.implicitWidth + 40 + shortcut.implicitWidth + 14
+                height: separator ? 9 : heading ? 24 : menu.itemHeight
+                implicitWidth: separator ? 0 : heading ? 28 + headingLabel.implicitWidth
+                    : 44 + label.implicitWidth + 40 + shortcut.implicitWidth + 14
 
                 Hook { // the style's seam, edge to edge
                     visible: entry.separator
@@ -269,8 +294,22 @@ Window {
                     dpr: menu.dpr
                 }
 
+                Text {
+                    id: headingLabel
+                    visible: entry.heading
+                    x: 14
+                    width: Math.max(0, parent.width - 28)
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: entry.modelData.text ?? ""
+                    textFormat: Text.PlainText
+                    elide: Text.ElideRight
+                    color: Theme.subtext
+                    font.pixelSize: Theme.menuCaptionSize
+                    font.weight: Font.DemiBold
+                }
+
                 Glyph {
-                    visible: !entry.separator && icon.status !== Image.Ready
+                    visible: !entry.separator && !entry.heading && icon.status !== Image.Ready
                     x: 14
                     anchors.verticalCenter: parent.verticalCenter
                     // `checked: true` marks the entry as on (a column that is shown) in the icon's place
@@ -285,7 +324,7 @@ Window {
                     width: 18
                     height: width
                     anchors.verticalCenter: parent.verticalCenter
-                    source: menu.visible && entry.y + entry.height > viewport.contentY
+                    source: menu.visible && !entry.heading && entry.y + entry.height > viewport.contentY
                             && entry.y < viewport.contentY + viewport.height ? (entry.modelData.icon ?? "") : ""
                     sourceSize: Qt.size(Math.ceil(width * menu.dpr), Math.ceil(height * menu.dpr))
                     fillMode: Image.PreserveAspectFit
@@ -295,7 +334,7 @@ Window {
 
                 Text {
                     id: label
-                    visible: !entry.separator
+                    visible: !entry.separator && !entry.heading
                     x: 44
                     width: Math.max(0, parent.width - x - (shortcut.text.length ? shortcut.width + 26 : 18))
                     anchors.verticalCenter: parent.verticalCenter
@@ -308,7 +347,7 @@ Window {
 
                 Text {
                     id: shortcut
-                    visible: !entry.separator
+                    visible: !entry.separator && !entry.heading
                     anchors.right: parent.right
                     anchors.rightMargin: 14
                     anchors.verticalCenter: parent.verticalCenter
@@ -320,7 +359,7 @@ Window {
                 MouseArea {
                     id: pointerArea
                     anchors.fill: parent
-                    enabled: !entry.separator && !entry.disabled
+                    enabled: !entry.separator && !entry.heading && !entry.disabled
                     hoverEnabled: true
                     acceptedButtons: Qt.LeftButton | Qt.RightButton
                     onPositionChanged: mouse => menu.pointAt(entry.index,

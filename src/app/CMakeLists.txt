@@ -91,6 +91,7 @@ qt_add_executable(WinShun WIN32
     PreviewInteractionProbe.cpp PreviewInteractionProbe.h
     NavigationProbe.cpp NavigationProbe.h
     ForegroundMemoryProbe.cpp ForegroundMemoryProbe.h
+    MenuFirstFrameProbe.cpp MenuFirstFrameProbe.h
     ClipScrollBench.cpp ClipScrollBench.h
     ContentPaneProbe.cpp ContentPaneProbe.h
     RecentFolders.cpp RecentFolders.h
@@ -195,6 +196,7 @@ set(qml_files
     qml/TypeStrip.qml
     qml/ResultRow.qml
     qml/ElsewhereCaption.qml
+    qml/FavoriteGroupStrip.qml
     qml/FavoriteTiles.qml
     qml/ScopeBar.qml
     qml/Panel.qml
@@ -302,6 +304,7 @@ set(qml_files
     qml/RowHintSlot.qml
     qml/IconNumber.qml
     qml/NumberHints.qml
+    qml/RowAnnouncer.qml
     qml/ShownRows.qml
     qml/ShortcutsButton.qml
     qml/KeyCap.qml
@@ -418,6 +421,7 @@ qt_add_qml_module(WinShun
         FavoritesSettings.cpp FavoritesSettings.h
         UserAppsSettings.cpp UserAppsSettings.h # 搜索范围 › 应用 (#505)
         FileDropTarget.cpp FileDropTarget.h
+        OpeningKeys.cpp OpeningKeys.h # typing seen during 自动直达延迟, input methods' keys too (PR #541)
         FileFacts.cpp FileFacts.h
         KeyPresser.cpp KeyPresser.h
         FilePreview.cpp FilePreview.h
@@ -436,6 +440,7 @@ qt_add_qml_module(WinShun
         IconBadge.cpp IconBadge.h
         Launcher.cpp Launcher.h LauncherNavigation.h
         Placement.cpp Placement.h
+        PointerAfterKeys.cpp PointerAfterKeys.h # the keys for a row: the pointer's when it moved last
         SavedWindowSize.cpp SavedWindowSize.h # the settings window's size, between runs (GitHub #401)
         PluginCommands.cpp PluginCommands.h
         PluginGallery.cpp PluginGallery.h
@@ -468,6 +473,7 @@ qt_add_qml_module(WinShun
         ClipBackupFiles.cpp ClipBackupFiles.h
         WindowFrame.cpp WindowFrame.h
         WindowPlacer.cpp WindowPlacer.h # moved and sized in one go; resized, off the screen until drawn so (GitHub #414)
+        PopupReveal.cpp PopupReveal.h # menus and tips seen once drawn, drawn ahead (prewarm)
 )
 
 # The UI is written in Chinese; English comes from i18n/winshun_en.ts, built

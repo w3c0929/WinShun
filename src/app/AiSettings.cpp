@@ -273,6 +273,7 @@ std::vector<Entry> buildCatalog()
                 {u"xyplorer"_s, u"XYplorer"_s, "XYplorer"},
                 {u"pulse"_s, u"Pulse, an open-source file manager"_s, "Pulse"},
                 {u"onecommander"_s, u"OneCommander"_s, "OneCommander"},
+                {u"arke"_s, u"Arke, an open-source file manager"_s, "Arke"},
                 {u"custom"_s, u"a program with the user's own command lines"_s, QT_TRANSLATE_NOOP("AiSettings", "其他（自定义）")}}));
         e.check = [](const State& s, const QString& value, const Env& env) -> QString {
             if (value == u"custom" && s.settings.fileManagerOpenCommand.isEmpty())
@@ -549,8 +550,8 @@ std::vector<Entry> buildCatalog()
         e.rowTitle = QT_TRANSLATE_NOOP("AiSettings", "显示哪些悬停提示");
     }
     {
-        Entry& e = add(boolean({"Appearance/HoverTipsPaths", QT_TRANSLATE_NOOP("AiSettings", "悬停提示：文件夹菜单路径"), "appearance", -1,
-                                   "Show full-path hover tips on folder menu items while Appearance/HoverTips is on (cut-off names always show). At least one of the three tip categories stays on."},
+        Entry& e = add(boolean({"Appearance/HoverTipsPaths", QT_TRANSLATE_NOOP("AiSettings", "悬停提示：路径与详情"), "appearance", -1,
+                                   "Show full-path hover tips on folder menu items, and the path-and-dates tip over favorite and picture tiles, while Appearance/HoverTips is on (cut-off names always show). At least one of the three tip categories stays on."},
             &Settings::hoverTipsPaths));
         e.rowTitle = QT_TRANSLATE_NOOP("AiSettings", "显示哪些悬停提示");
     }
@@ -711,7 +712,13 @@ std::vector<Entry> buildCatalog()
     add(integer({"Results/RecentItems", QT_TRANSLATE_NOOP("AiSettings", "最近打开的数量"), "results", 1,
                     "How many recently opened items are listed before typing."},
         &Settings::recentItems, 1, 200));
-    add(boolean({"Results/FavoritesOnStart", QT_TRANSLATE_NOOP("AiSettings", "不输入时显示收藏"), "results", 1,
+    add(choice({"Results/HomeApps", QT_TRANSLATE_NOOP("AiSettings", "任务栏搜索框里的常用应用"), "results", 1,
+                   "The row of app icons over the recent items in the search box opened from the taskbar, while nothing is typed."},
+        &Settings::homeApps,
+        {{u"frequent"_s, u"the apps opened most"_s, QT_TRANSLATE_NOOP("AiSettings", "打开最多的")},
+            {u"favorites"_s, u"the user's favorite apps, in the favorites' order"_s, QT_TRANSLATE_NOOP("AiSettings", "收藏的应用")},
+            {u"none"_s, u"no row of apps"_s, QT_TRANSLATE_NOOP("AiSettings", "不显示常用应用")}}));
+    add(boolean({"Results/FavoritesOnStart",QT_TRANSLATE_NOOP("AiSettings", "不输入时显示收藏"), "results", 1,
                     "Show favorites before typing. Turning this off keeps their names and keywords searchable."},
         &Settings::favoritesOnStart));
     add(boolean({"Results/FavoriteTiles", QT_TRANSLATE_NOOP("AiSettings", "收藏显示为图标"), "results", 1,

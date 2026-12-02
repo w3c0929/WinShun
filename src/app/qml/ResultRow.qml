@@ -79,8 +79,14 @@ Item {
     required property bool pluginFile // ... that stands for a file: copied and dragged out as that file (GitHub #448)
     readonly property bool draggable: (!isApp || pluginFile) && !offline && !missing
     required property string folderAway // ... its second line while the keyboard is on another row; "": the folder line
-    required property bool favorite // one of its user's favorites: tagged 收藏 (with its keyword)
+    required property bool favorite // one of its user's favorites: tagged 收藏 (with its group/keyword)
     required property string favoriteKeyword
+    required property string favoriteGroup
+    readonly property string favoriteBadgeText: !favorite ? ""
+        : favoriteGroup.length > 0 && favoriteKeyword.length > 0 ? qsTr("%1 · %2").arg(favoriteGroup).arg(favoriteKeyword)
+        : favoriteGroup.length > 0 ? qsTr("收藏 · %1").arg(favoriteGroup)
+        : favoriteKeyword.length > 0 ? qsTr("收藏 · %1").arg(favoriteKeyword)
+        : qsTr("收藏")
     required property bool missing // a favorite no longer there: dimmed, tagged
     required property bool empty // a folder with nothing in it, a file of 0 bytes: tagged, not to be gone into for nothing (GitHub #391)
     readonly property string emptyTag: !empty ? "" : isDir ? qsTr("空文件夹") : qsTr("空文件")
@@ -171,6 +177,17 @@ Item {
     signal dragRequested(int index) // its file or folder dragged out of the window
     signal previewRequested(int index) // middle click: the preview of this row, the file stays shut
     signal hoverMoved(int index, point globalPos) // the mouse moved over it (not pressed)
+
+    // For screen readers: its name and folder; pressed, it opens, as a
+    // double click (a click only selects with Launcher.doubleClickToOpen).
+    Accessible.role: Accessible.ListItem
+    Accessible.name: row.name
+    Accessible.description: row.folder
+    Accessible.selected: row.current || row.selected
+    Accessible.onPressAction: {
+        row.clicked(row.index, Qt.NoModifier)
+        row.doubleClicked(row.index, Qt.NoModifier)
+    }
 
     // Text on whole device pixels. Qt rounds each corner of a glyph's quad to
     // the pixel grid on the GPU, in single precision: on a half pixel (where
@@ -556,7 +573,7 @@ Item {
         width: Math.min(implicitWidth, 200)
         elide: Text.ElideMiddle
         readonly property string tag: row.adminRun ? qsTr("管理员")
-            : row.favorite ? (row.favoriteKeyword.length > 0 ? qsTr("收藏 · %1").arg(row.favoriteKeyword) : qsTr("收藏"))
+            : row.favorite ? row.favoriteBadgeText
             : row.recent ? qsTr("最近") : ""
         text: row.contentMode ? row.location
             : row.offline ? qsTr("离线")
@@ -585,7 +602,7 @@ Item {
             text: row.windowResult || row.trayApp ? qsTr("运行")
                 : row.plugin ? row.source : row.missing ? qsTr("已不存在")
                 : row.adminRun ? qsTr("管理员")
-                : row.favorite ? (row.favoriteKeyword.length > 0 ? qsTr("收藏 · %1").arg(row.favoriteKeyword) : qsTr("收藏"))
+                : row.favorite ? row.favoriteBadgeText
                 : row.recent ? qsTr("最近") : row.suggestion ? qsTr("建议") : row.web ? qsTr("网页")
                 : row.place ? qsTr("系统") : row.source
             color: Theme.accent
