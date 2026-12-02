@@ -6813,6 +6813,9 @@ void App::toggleClipboard(std::optional<std::uint64_t> pressedAt)
     // by a press made before it was there to be seen (seenBy, GitHub #111):
     // it comes, and stays.
     if (clipboardInCharge() && seenBy(m_clipRevealedAt, pressedAt.value_or(::GetTickCount64()))) {
+        // Told apart from the panel going by itself ("clipboard-hidden" says "asked" for both, GitHub #452).
+        diagnostics::record(u"clipboard-shortcut-again"_s,
+            {{u"shown_ms"_s, static_cast<qint64>(::GetTickCount64() - m_clipOver.at)}, {u"focus_taken"_s, m_clipOver.focusTaken}});
         m_clipboard->dismiss();
         if (m_triggers)
             m_triggers->decided("clipboard-back");
@@ -7482,7 +7485,15 @@ void App::showClipboard()
         m_triggers->showDone();
     if (!m_clipOver.focusTaken)
         return;
-    diagnostics::record(u"clipboard-over-exclusive"_s, {{u"front"_s, inFront}});
+    // In front, the game is asked off the screen: left to itself, a game may
+    // keep the screen for seconds after losing the focus, the panel up behind
+    // it unseen and its user pressing the shortcut again, which closes it
+    // (GitHub #452). Minimized without a word to the game's thread waited for
+    // (a game that is busy), and without activating anything: the panel keeps
+    // the front. Esc or a paste brings the game back (Clipboard::dismiss).
+    const HWND game = m_clipboard->target();
+    const bool asked = inFront && game && !::IsIconic(game) && ::ShowWindowAsync(game, SW_SHOWMINNOACTIVE);
+    diagnostics::record(u"clipboard-over-exclusive"_s, {{u"front"_s, inFront}, {u"minimize_asked"_s, asked}});
     // Refused the front: the game keeps its screen and its keys, and the
     // panel would stay up where nobody sees it.
     if (!inFront)
@@ -7506,11 +7517,17 @@ bool App::takeClipboardFrontBack()
         && static_cast<std::int32_t>(last.dwTime - static_cast<DWORD>(m_clipOver.at))
             <= static_cast<std::int32_t>(kClipboardHotkeyReleaseMs);
     const bool shellFlyout = taker == FrontTaker::Other && win::isShellFlyout(frontWindow);
+    const auto heldInput = static_cast<HeldInput>(
+        (held(VK_LBUTTON) || held(VK_RBUTTON) || held(VK_MBUTTON) ? kHeldMouse : 0) | (held(VK_MENU) ? kHeldAlt : 0)
+        | (held(VK_LWIN) || held(VK_RWIN) ? kHeldWin : 0));
+    // The shortcut that opens it, as its settings name it ("Win+Alt+V").
+    const auto openingShortcut = static_cast<HeldInput>(
+        (m_clipboardShortcut.contains(u"Alt"_s, Qt::CaseInsensitive) ? kHeldAlt : 0)
+        | (m_clipboardShortcut.contains(u"Win"_s, Qt::CaseInsensitive) ? kHeldWin : 0));
     const PanelFocusLoss loss {.focusTaken = true,
         .targetMinimized = target && ::IsIconic(target),
         .taker = taker,
-        .inputHeld = held(VK_LBUTTON) || held(VK_RBUTTON) || held(VK_MBUTTON) || held(VK_MENU) || held(VK_LWIN)
-            || held(VK_RWIN),
+        .inputHeld = heldSaysElsewhere(heldInput, openingShortcut),
         .openingInputOnly = openingInputOnly,
         .shownMs = ::GetTickCount64() - m_clipOver.at,
         .takenBack = m_clipOver.takenBack};
@@ -7518,6 +7535,7 @@ bool App::takeClipboardFrontBack()
         diagnostics::record(u"clipboard-game-focus-loss"_s,
             {{u"taker"_s, QString::fromLatin1(frontTakerName(loss.taker))}, {u"shown_ms"_s, static_cast<qint64>(loss.shownMs)},
                 {u"target_minimized"_s, loss.targetMinimized}, {u"input_held"_s, loss.inputHeld},
+                {u"held"_s, QString::fromLatin1(heldInputName(heldInput))},
                 {u"opening_input_only"_s, loss.openingInputOnly}, {u"shell_flyout"_s, shellFlyout},
                 {u"taken_back"_s, loss.takenBack}});
         return false;
@@ -7667,8 +7685,7 @@ void App::routedKey(const KeyRouter::Key& key)
         return;
     }
     if (key.press && key.vk == VK_F4 && key.modifiers.testFlag(Qt::AltModifier)) {
-        m_clipboard->setPinned(false); // closed, pinned or not
-        m_clipboard->dismiss(); // closes it, not the program behind
+        m_clipboard->close(); // pinned or not; it closes, not the program behind
         return;
     }
     if (m_clipDisplay && m_clipDisplay->active()) {
@@ -8031,7 +8048,7 @@ void App::clipboardHoldNote(hotkeysteps::Note note, std::uint64_t at)
         return;
     case Outcome::Close: // nothing was waiting to be pasted: Esc as ever
         endClipboardHold("escape");
-        m_clipboard->dismiss();
+        m_clipboard->close();
         return;
     case Outcome::End:
         endClipboardHold(note == hotkeysteps::Note::Other ? "other-key"
