@@ -6453,6 +6453,7 @@ void App::applyDialogs()
     if (m_dialogBar) {
         m_dialogBar->setRecordHistory(m_settings.recordHistory);
         m_dialogBar->setFuzzyMode(m_settings.fuzzyMode);
+        m_dialogBar->setApps(m_apps.get());
         m_dialogBar->setExcludedFiles(m_settings.excludedTypes, m_settings.excludedFileNames);
         m_dialogBar->setKinds(m_settings.namedFileTypes(), m_settings.folderKeyword, m_settings.quickFilters);
         m_dialogBar->setExcludedApps(m_settings.dialogBarExcludedApps);
@@ -7759,6 +7760,7 @@ bool App::startKeyRouting(HWND target)
         stopKeyRouting();
     m_keyRouter = std::move(router);
     m_keyRouterTarget = target;
+    routeHoldDigits(); // the hold began with the hotkey's press, before this
     if (m_typing)
         m_typing->setRouted(TypeToSearch::Router::Clipboard, true); // its keys, typed over a folder too (GitHub #385)
     m_clipboard->setKeysRouted(true);
@@ -8131,6 +8133,21 @@ void App::armClipboardHold(int hotkey, std::uint64_t pressedAt)
     m_holdLate = late;
     m_clipboard->beginSteps(holdKeysOf(shortcut));
     m_holdTimer.start();
+    routeHoldDigits();
+}
+
+void App::routeHoldDigits()
+{
+    if (!m_keyRouter)
+        return;
+    Qt::KeyboardModifiers held;
+    if (m_hold && m_holdWatch) {
+        held.setFlag(Qt::ControlModifier, m_holdModifiers & hotkeysteps::kCtrl);
+        held.setFlag(Qt::AltModifier, m_holdModifiers & hotkeysteps::kAlt);
+        held.setFlag(Qt::ShiftModifier, m_holdModifiers & hotkeysteps::kShift);
+        held.setFlag(Qt::MetaModifier, m_holdModifiers & hotkeysteps::kWin);
+    }
+    m_keyRouter->setHoldModifiers(held);
 }
 
 bool App::clipboardStepPress(int hotkey)
@@ -8282,6 +8299,7 @@ void App::endClipboardHold(const char* why)
         QTimer::singleShot(std::chrono::milliseconds(hotkeysteps::kDrainCapMs), this,
             [this, run = m_drainingWatchRun] { capDrainingWatch(run); });
     }
+    routeHoldDigits(); // a digit with those modifiers is the program's again
 }
 
 void App::capDrainingWatch(std::uint64_t run)
@@ -9145,19 +9163,34 @@ void App::rustyfilesStateOff()
 void App::logLauncherLostFront(HWND front)
 {
     static constexpr qint64 kJustShownMs = 1500;
-    if (!m_launcherShown.isValid() || m_launcherShown.elapsed() > kJustShownMs || m_launcherLostFrontLogged >= 20)
+    // Opened by typing in a folder window, it is said whenever it goes: with
+    // File Explorer's preview pane open it went by itself now and then, well
+    // after it came (GitHub #566). A click elsewhere has a button down as
+    // the front changes; a window that took the front itself has none, and
+    // the last key may be long ago.
+    const HWND typedIn = m_typingOrigin.root && ::IsWindow(m_typingOrigin.root) ? ::GetAncestor(m_typingOrigin.root, GA_ROOT) : nullptr;
+    if (!m_launcherShown.isValid() || (!typedIn && m_launcherShown.elapsed() > kJustShownMs) || m_launcherLostFrontLogged >= 20)
         return;
     ++m_launcherLostFrontLogged;
     LASTINPUTINFO last {sizeof last};
-    const bool input = !::GetLastInputInfo(&last) || static_cast<std::int32_t>(last.dwTime - m_launcherFrontTick) > 0;
+    const bool known = ::GetLastInputInfo(&last);
+    const bool input = !known || static_cast<std::int32_t>(last.dwTime - m_launcherFrontTick) > 0;
     QString what = u"no window"_s;
     if (front) {
         wchar_t className[256] {};
         ::GetClassNameW(front, className, static_cast<int>(std::size(className)));
         what = QString::fromWCharArray(className) + u" (" + foreground::programOf(front) + u')';
     }
+    QString typed;
+    if (typedIn) {
+        const bool button = (::GetAsyncKeyState(VK_LBUTTON) | ::GetAsyncKeyState(VK_RBUTTON) | ::GetAsyncKeyState(VK_MBUTTON)) & 0x8000;
+        typed = u"- typed in a folder window, %1, mouse button %2, last input %3 ms ago "_s
+                    .arg(front && ::GetAncestor(front, GA_ROOT) == typedIn ? u"which took the front"_s : u"another took the front"_s,
+                        button ? u"down"_s : u"up"_s)
+                    .arg(known ? static_cast<qint64>(::GetTickCount() - last.dwTime) : qint64(-1));
+    }
     qWarning().noquote() << "Launcher: lost the front" << m_launcherShown.elapsed() << "ms after it was asked for, to"
-                         << what << (input ? "- input since" : "- no input since") << "- it goes";
+                         << what << (input ? "- input since" : "- no input since") << typed << "- it goes";
 }
 
 void App::hideLauncher()

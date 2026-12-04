@@ -65,6 +65,9 @@ class DialogBar : public QObject {
     // Where each row comes from ("资源管理器", "Total Commander", "收藏"…);
     // empty for plain matches.
     Q_PROPERTY(QStringList tags READ tags NOTIFY resultsReplaced FINAL)
+    // How many of the first rows are installed apps' programs (GitHub #569):
+    // their tag, the app's name, stays on the current row beside its key.
+    Q_PROPERTY(int appPrograms READ appPrograms NOTIFY resultsReplaced FINAL)
     // The folder Ctrl+G goes to (its name); empty when no file manager shows
     // one. "explorer": as before there were others than File Explorer.
     Q_PROPERTY(QString explorerName READ explorerName NOTIFY explorerChanged FINAL)
@@ -193,6 +196,9 @@ public:
     void historyCleared(); // Settings cleared History: refresh cached recent folders
     void refreshSuggestions(); // reload open folders, favorites, clipboard and recent in the background
     void setFuzzyMode(const QString& mode) { m_fuzzyMode = fuzzyModeFromName(mode); }
+    // The installed apps: beside a dialog that takes programs, an app's name
+    // finds its program (dialogbar::appPrograms, GitHub #569).
+    void setApps(AppCatalog* apps) { m_apps = apps; }
     void setExcludedFiles(const QStringList& types, const QStringList& names) // Settings::excludedTypes, excludedFileNames
     {
         m_excludedTypes = types;
@@ -283,6 +289,7 @@ public:
     void setQuery(const QString& query);
     ResultModel* results() { return &m_results; }
     QStringList tags() const { return m_tags; }
+    int appPrograms() const { return m_appPrograms; }
     QString explorerName() const;
     QString explorerPath() const { return m_explorer.isEmpty() ? QString() : m_explorer.constFirst(); }
     QString explorerSource() const;
@@ -408,6 +415,9 @@ private:
     bool m_dragged = false; // m_dialog is being moved or sized by its frame
     bool m_recordHistory = true;
     FuzzyMode m_fuzzyMode = FuzzyMode::Fallback;
+    AppCatalog* m_apps = nullptr;
+    int m_appPrograms = 0; // the first rows are apps' programs, tagged with the apps' names
+    int m_foundAppPrograms = 0; // of the rows onResults is handing to setRows
     QStringList m_excludedTypes;
     QStringList m_excludedFileNames;
     FileTypes m_fileTypes; // setKinds
