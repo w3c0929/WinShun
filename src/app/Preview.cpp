@@ -2703,6 +2703,125 @@ bool previewComponentMemory(QQmlEngine* engine, QQuickWindow* window, const QStr
     return file.open(QIODevice::WriteOnly | QIODevice::Truncate) && file.write(QJsonDocument(list).toJson()) > 0 && ok;
 }
 
+// The settings search: a word typed, the page it narrows to pictured,
+// then Enter (goToCurrent), which must land on the right page and tab.
+// Part of the whole --preview-settings run, and alone (no pictures) as
+// --search-probes: tst_settingssearch, in Chinese and in English.
+bool checkSettingsSearch(QQuickWindow* window, QQuickItem* input, QObject* settingsSearch, const QStringList& args, int height,
+    const QDir& out, bool pictures, bool& saved, int onlyPage = -1)
+{
+    struct Probe {
+        QString word;
+        int page;
+        int tab;
+    };
+    const bool english = args.contains(u"--english"_s);
+    const QVariantList pages = window->property("pages").toList();
+    const QString quickPasteProbe = english
+        ? QCoreApplication::translate("SettingsWindow", "不打开面板直接粘贴") : u"无需面板"_s;
+    const int aiPage = window->property("aiPage").toInt();
+    const int pluginsPage = window->property("pluginsPage").toInt();
+    const int favoritesPage = window->property("favoritesPage").toInt();
+    const int scopePage = window->property("scopePage").toInt();
+    const int resultsPage = window->property("resultsPage").toInt();
+    const int integrationPage = window->property("integrationPage").toInt();
+    const int syntaxPage = window->property("keysPage").toInt();
+    const int syntaxTab = window->property("keysSyntaxTab").toInt();
+    const Probe probes[] = {
+        {quickPasteProbe, window->property("clipboardPage").toInt(), 1},
+        // 快捷键 › 搜索语法 (GitHub #516): by its name, and by what one of its rows does
+        {QCoreApplication::translate("SettingsWindow", "搜索语法"), syntaxPage, syntaxTab},
+        {QCoreApplication::translate("SearchSyntax", "按正则表达式匹配名字"), syntaxPage, syntaxTab},
+        {QCoreApplication::translate("SettingsWindow", "插件"), pluginsPage, 0},
+        {QCoreApplication::translate("SettingsWindow", "插件库"), pluginsPage, 1},
+        {QCoreApplication::translate("PluginDevSection", "消息记录"), pluginsPage, 2}, // the 开发者 tab
+        {PluginSettings::tr("API 密钥"), pluginsPage, 0}, // a plugin's own setting
+        {QCoreApplication::translate("PasteFileCard", "粘贴为文件"), pluginsPage, 0}, // a built-in card
+        // Shown as 内置功能 cards too, the rows of their own page first (open_settings searches them by title).
+        {QCoreApplication::translate("SettingsWindow", "在资源管理器或桌面弹出文件夹快捷菜单"), integrationPage, 2}, // 文件夹菜单
+        {QCoreApplication::translate("SettingsWindow", "菜单里列出的内容"), integrationPage, 2},
+        {QCoreApplication::translate("SettingsWindow", "收藏夹里显示的类型"), integrationPage, 2},
+        {QCoreApplication::translate("SettingsWindow", "收藏夹显示方式"), integrationPage, 2},
+        {QCoreApplication::translate("SettingsWindow", "文件夹的子列也列出文件"), integrationPage, 2}, // GitHub #384
+        {QCoreApplication::translate("SettingsWindow", "对话框旁的搜索框"), integrationPage, 3}, // 对话框
+        {QCoreApplication::translate("SettingsWindow", "在 Directory Opus 里直接打字搜索"), integrationPage, 1},
+        {QCoreApplication::translate("SettingsWindow", "结果行按钮"), resultsPage, 1}, // its keys, with their icons
+        // Apart from 自动检查更新 since 0.56.0; "自动更新" finds both.
+        {QCoreApplication::translate("SettingsWindow", "自动更新插件"), window->property("generalPage").toInt(), 0},
+        {u"AI"_s, aiPage, 0},
+        {u"命令行"_s, aiPage, 0},
+        {u"ws"_s, aiPage, 0},
+        {u"command line"_s, aiPage, 0},
+        // A setting titled with the word comes first: 在终端中打开 (GitHub #386), above the AI page's keyword.
+        // In English typed in Chinese too: its keywords keep 终端, as the AI page's do.
+        {u"终端"_s, resultsPage, 2},
+        {english ? u"terminal"_s : QCoreApplication::translate("SettingsWindow", "在终端中打开"), resultsPage, 2},
+        // "Favorites" also matches the opening-menu option; use this page's exact setting title.
+        {QCoreApplication::translate("FavoritesSection", "拖文件时按 ` 键，弹出收藏圆盘"), favoritesPage, 0},
+        {QCoreApplication::translate("SettingsWindow", "网络与 WSL 文件夹"), scopePage, 3},
+        // Under 建立内容索引, which brings it up while the index is off.
+        {QCoreApplication::translate("SettingsWindow", "只在电脑空闲时建立索引"), scopePage, 4},
+        {QCoreApplication::translate("SettingsWindow", "排序"), resultsPage, 0},
+        {QCoreApplication::translate("SettingsWindow", "显示修改日期"), resultsPage, 1},
+        {QCoreApplication::translate("SettingsWindow", "显示文件大小"), resultsPage, 1},
+        {QCoreApplication::translate("SettingsWindow", "选中收藏文件夹时按 Tab"), resultsPage, 1},
+        {QCoreApplication::translate("SettingsWindow", "收藏图标最多显示行数"), resultsPage, 1}, // feedback 2026-11-28
+        {QCoreApplication::translate("SettingsWindow", "每次打开时清空搜索"), resultsPage, 2},
+        // "File types" also matches preferred types in English; its visible prefix is unambiguous.
+        {english ? u":folder"_s : u"文件类型"_s, resultsPage, 3},
+    };
+    QMetaObject::invokeMethod(window, "showPage", Q_ARG(QVariant, QVariant(u"general"_s)), Q_ARG(QVariant, QVariant(0)));
+    window->setHeight(height);
+    settle(window, 2);
+    bool passed = true;
+    int tried = 0;
+    for (const Probe& probe : probes) {
+        if (onlyPage >= 0 && probe.page != onlyPage)
+            continue;
+        ++tried;
+        input->setProperty("text", probe.word);
+        settle(window, 3);
+        pump(300);
+        QObject* current = settingsSearch->property("current").value<QObject*>();
+        const int total = settingsSearch->property("total").toInt();
+        const QString rowTitle = current ? current->property("title").toString() : u"(none)"_s;
+        QObject* section = current ? current->property("section").value<QObject*>() : nullptr;
+        const int sectionPage = section ? section->property("page").toInt() : -1;
+        const int sectionTab = section ? section->property("tab").toInt() : -1;
+        say(u"search '%1': %2 row(s), best '%3' on page %4 tab %5, searching %6"_s.arg(probe.word).arg(total).arg(rowTitle)
+                .arg(sectionPage).arg(sectionTab).arg(window->property("searching").toBool()));
+        if (pictures) {
+            QString name = probe.word; // ":folder" is no file name
+            for (QChar& c : name) {
+                if (u"<>:\"/|?*"_s.contains(c) || c == QChar(0x5c))
+                    c = u'_';
+            }
+            saved = saveGrab(window, out.filePath(u"search-%1.png"_s.arg(name))) && saved;
+        }
+        QMetaObject::invokeMethod(window, "goToCurrent");
+        pump(100);
+        const int landedPage = window->property("currentPage").toInt();
+        const int landedTab = window->property("currentTab").toInt();
+        say(u"search '%1': Enter went to page %2 tab %3 (%4), searching %5"_s.arg(probe.word).arg(landedPage).arg(landedTab)
+                .arg(pages.value(landedPage).toMap().value(u"title"_s).toString()).arg(window->property("searching").toBool()));
+        if (total == 0 || !current) {
+            passed = false;
+            qWarning("preview: the search for '%s' found nothing", qUtf8Printable(probe.word));
+        } else if (landedPage != probe.page || landedTab != probe.tab) {
+            passed = false;
+            qWarning("preview: '%s' went to page %d tab %d, not %d/%d", qUtf8Printable(probe.word), landedPage, landedTab, probe.page, probe.tab);
+        }
+        if (window->property("searching").toBool()) {
+            passed = false;
+            qWarning("preview: still searching after Enter on '%s'", qUtf8Printable(probe.word));
+        }
+        input->setProperty("text", QString());
+        settle(window, 2);
+    }
+    say(u"settings search: %1 word(s) tried, %2"_s.arg(tried).arg(passed ? u"all landed"_s : u"FAILED"_s));
+    return passed && tried > 0;
+}
+
 int runSettings(const QStringList& args)
 {
     if (args.contains(u"--glass-controls"_s))
@@ -3394,6 +3513,10 @@ int runSettings(const QStringList& args)
     if (!input) {
         qWarning("preview: no TextInput in the search box");
         return finish(window, false);
+    }
+    if (args.contains(u"--search-probes"_s)) { // tst_settingssearch
+        bool saved = true;
+        return finish(window, checkSettingsSearch(window, input, settingsSearch, args, baseHeight, out, false, saved));
     }
 
     // GitHub #111: an item that reads Screen.* has a Screen attached object of
@@ -5589,94 +5712,11 @@ int runSettings(const QStringList& args)
         }
     }
 
-    // The settings search: a word typed, the page it narrows to pictured,
-    // then Enter (goToCurrent), which must land on the right page and tab.
-    struct Probe {
-        QString word;
-        int page;
-        int tab;
-    };
-    const QString quickPasteProbe = args.contains(u"--english"_s)
-        ? QCoreApplication::translate("SettingsWindow", "不打开面板直接粘贴") : u"无需面板"_s;
+    // The settings search, the pictures too (checkSettingsSearch).
+    checkSettingsSearch(window, input, settingsSearch, args, baseHeight, out, true, saved, onePage ? wantedPage : -1);
     const int scopePage = window->property("scopePage").toInt();
     const int resultsPage = window->property("resultsPage").toInt();
     const int integrationPage = window->property("integrationPage").toInt();
-    const int syntaxPage = window->property("keysPage").toInt();
-    const int syntaxTab = window->property("keysSyntaxTab").toInt();
-    const Probe probes[] = {
-        {quickPasteProbe, window->property("clipboardPage").toInt(), 1},
-        // 快捷键 › 搜索语法 (GitHub #516): by its name, and by what one of its rows does
-        {QCoreApplication::translate("SettingsWindow", "搜索语法"), syntaxPage, syntaxTab},
-        {QCoreApplication::translate("SearchSyntax", "按正则表达式匹配名字"), syntaxPage, syntaxTab},
-        {QCoreApplication::translate("SettingsWindow", "插件"), pluginsPage, 0},
-        {QCoreApplication::translate("SettingsWindow", "插件库"), pluginsPage, 1},
-        {QCoreApplication::translate("PluginDevSection", "消息记录"), pluginsPage, 2}, // the 开发者 tab
-        {PluginSettings::tr("API 密钥"), pluginsPage, 0}, // a plugin's own setting
-        {QCoreApplication::translate("PasteFileCard", "粘贴为文件"), pluginsPage, 0}, // a built-in card
-        // Shown as 内置功能 cards too, the rows of their own page first (open_settings searches them by title).
-        {QCoreApplication::translate("SettingsWindow", "在资源管理器或桌面弹出文件夹快捷菜单"), integrationPage, 2}, // 文件夹菜单
-        {QCoreApplication::translate("SettingsWindow", "菜单里列出的内容"), integrationPage, 2},
-        {QCoreApplication::translate("SettingsWindow", "收藏夹里显示的类型"), integrationPage, 2},
-        {QCoreApplication::translate("SettingsWindow", "收藏夹显示方式"), integrationPage, 2},
-        {QCoreApplication::translate("SettingsWindow", "文件夹的子列也列出文件"), integrationPage, 2}, // GitHub #384
-        {QCoreApplication::translate("SettingsWindow", "对话框旁的搜索框"), integrationPage, 3}, // 对话框
-        {QCoreApplication::translate("SettingsWindow", "在 Directory Opus 里直接打字搜索"), integrationPage, 1},
-        {QCoreApplication::translate("SettingsWindow", "结果行按钮"), resultsPage, 1}, // its keys, with their icons
-        // Apart from 自动检查更新 since 0.56.0; "自动更新" finds both.
-        {QCoreApplication::translate("SettingsWindow", "自动更新插件"), window->property("generalPage").toInt(), 0},
-        {u"AI"_s, aiPage, 0},
-        {u"命令行"_s, aiPage, 0},
-        {u"ws"_s, aiPage, 0},
-        {u"command line"_s, aiPage, 0},
-        // A setting titled with the word comes first: 在终端中打开 (GitHub #386), above the AI page's keyword.
-        {u"终端"_s, resultsPage, 2},
-        // "Favorites" also matches the opening-menu option; use this page's exact setting title.
-        {QCoreApplication::translate("FavoritesSection", "拖文件时按 ` 键，弹出收藏圆盘"), favoritesPage, 0},
-        {QCoreApplication::translate("SettingsWindow", "网络与 WSL 文件夹"), scopePage, 3},
-        // Under 建立内容索引, which brings it up while the index is off.
-        {QCoreApplication::translate("SettingsWindow", "只在电脑空闲时建立索引"), scopePage, 4},
-        {QCoreApplication::translate("SettingsWindow", "排序"), resultsPage, 0},
-        {QCoreApplication::translate("SettingsWindow", "显示修改日期"), resultsPage, 1},
-        {QCoreApplication::translate("SettingsWindow", "显示文件大小"), resultsPage, 1},
-        {QCoreApplication::translate("SettingsWindow", "选中收藏文件夹时按 Tab"), resultsPage, 1},
-        {QCoreApplication::translate("SettingsWindow", "收藏图标最多显示行数"), resultsPage, 1}, // feedback 2026-11-28
-        {QCoreApplication::translate("SettingsWindow", "每次打开时清空搜索"), resultsPage, 2},
-        // "File types" also matches preferred types in English; its visible prefix is unambiguous.
-        {args.contains(u"--english"_s) ? u":folder"_s : u"文件类型"_s, resultsPage, 3},
-    };
-    QMetaObject::invokeMethod(window, "showPage", Q_ARG(QVariant, QVariant(u"general"_s)), Q_ARG(QVariant, QVariant(0)));
-    window->setHeight(baseHeight);
-    settle(window, 2);
-    for (const Probe& probe : probes) {
-        if (onePage && probe.page != wantedPage)
-            continue;
-        input->setProperty("text", probe.word);
-        settle(window, 3);
-        pump(300);
-        QObject* current = settingsSearch->property("current").value<QObject*>();
-        const int total = settingsSearch->property("total").toInt();
-        const QString rowTitle = current ? current->property("title").toString() : u"(none)"_s;
-        QObject* section = current ? current->property("section").value<QObject*>() : nullptr;
-        const int sectionPage = section ? section->property("page").toInt() : -1;
-        const int sectionTab = section ? section->property("tab").toInt() : -1;
-        say(u"search '%1': %2 row(s), best '%3' on page %4 tab %5, searching %6"_s.arg(probe.word).arg(total).arg(rowTitle)
-                .arg(sectionPage).arg(sectionTab).arg(window->property("searching").toBool()));
-        saved = saveGrab(window, out.filePath(u"search-%1.png"_s.arg(probe.word))) && saved;
-        QMetaObject::invokeMethod(window, "goToCurrent");
-        pump(100);
-        const int landedPage = window->property("currentPage").toInt();
-        const int landedTab = window->property("currentTab").toInt();
-        say(u"search '%1': Enter went to page %2 tab %3 (%4), searching %5"_s.arg(probe.word).arg(landedPage).arg(landedTab)
-                .arg(pages.value(landedPage).toMap().value(u"title"_s).toString()).arg(window->property("searching").toBool()));
-        if (total == 0 || !current)
-            qWarning("preview: the search for '%s' found nothing", qUtf8Printable(probe.word));
-        else if (landedPage != probe.page || landedTab != probe.tab)
-            qWarning("preview: '%s' went to page %d tab %d, not %d/%d", qUtf8Printable(probe.word), landedPage, landedTab, probe.page, probe.tab);
-        if (window->property("searching").toBool())
-            qWarning("preview: still searching after Enter on '%s'", qUtf8Printable(probe.word));
-        input->setProperty("text", QString());
-        settle(window, 2);
-    }
 
     // Cross-page SettingsLinkRow jumps and 快捷键 › 按键一览: every jump lands on
     // the expected page and tab, scrolls its target into view, and restores cleanly.
@@ -12594,8 +12634,11 @@ bool checkClipboardInteractions(
             check(!menu.isEmpty() && menu.first().toMap().value(u"action"_s).toInt() == Clipboard::OpenHere
                     && !menu.first().toMap().value(u"checked"_s).toBool() && menu.size() == 4,
                 "a group's tab menu must start with 打开时显示这里, then rename and remove");
-            check(clipboard.categoryMenuItems(0).size() == 1 && clipboard.categoryMenuItems(indexOf(ClipStore::kPinned)).size() == 1,
-                "全部 and 固定 must have 打开时显示这里 alone in their menus");
+            check(clipboard.categoryMenuItems(0).size() == 1,
+                "全部 must have 打开时显示这里 alone in its menu");
+            const QVariantList pinnedMenu = clipboard.categoryMenuItems(indexOf(ClipStore::kPinned));
+            check(pinnedMenu.size() == 3 && pinnedMenu.value(2).toMap().value(u"action"_s).toInt() == Clipboard::HideTab,
+                "固定 must offer 隐藏 like the other built-in tabs");
             // Through the tab's own menu, as a right click opens it and a click picks the entry.
             const QPoint at = window->mapToGlobal(QPoint(200, 60));
             check(QMetaObject::invokeMethod(page, "openCategoryMenu", Q_ARG(QVariant, QVariant(workTab)), Q_ARG(QVariant, QVariant(QPointF(at)))),
@@ -12746,6 +12789,151 @@ bool checkClipboardInteractions(
         check(saveGrab(window, output.filePath(u"clipboard-notes.png"_s)), "could not render the notes in colour");
         QMetaObject::invokeMethod(page, "focusSearch"); // the box done with, as a user leaves it
         settle(window);
+    }
+    {
+        // The tabs' row: a tab dragged over another changes places, a built-in
+        // one put away from its menu and shown again from another's, 全部
+        // staying first and not offered to be hidden (Clipboard::moveTab,
+        // hideTab, restoreTab; kept in the state's "tabs").
+        const qint64 made = clipboard.addGroup(u"演示分组"_s);
+        clipboard.handleShown();
+        settle(window);
+        const auto titles = [&] {
+            QStringList names;
+            for (const QVariant& c : clipboard.categories())
+                names.append(c.toMap().value(u"title"_s).toString());
+            return names;
+        };
+        QStringList tabsRow = titles();
+        const int textAt = int(tabsRow.indexOf(u"文本"_s));
+        const int linksAt = int(tabsRow.indexOf(u"链接"_s));
+        check(made > 0 && textAt > 0 && linksAt == textAt + 1
+                && tabsRow.first() == u"全部"_s && tabsRow.last() == u"演示分组"_s,
+            "the tabs must come out as 全部 first, 文本 then 链接, a new group last");
+        clipboard.moveTab(textAt, linksAt);
+        settle(window);
+        tabsRow = titles();
+        check(tabsRow.indexOf(u"文本"_s) == textAt + 1 && tabsRow.indexOf(u"链接"_s) == textAt,
+            "a dragged tab did not change places");
+        check(tabsRow.first() == u"全部"_s && tabsRow.last() == u"演示分组"_s,
+            "moving a tab disturbed the ends of the row");
+        // Held with the mouse and taken back over 链接, as the user does it
+        // (ClipTabs' drag: ChipTabs' slotAt, dragTo, endDrag).
+        const auto tabChip = [&](int i) { return visualNamed(window->contentItem(), u"clipTab%1"_s.arg(i)); };
+        QQuickItem* textChip = tabChip(2);
+        QQuickItem* linksChip = tabChip(1);
+        check(textChip && linksChip, "the tab chips are not there to drag");
+        if (textChip && linksChip) {
+            const QPointF start = textChip->mapToScene(QPointF(textChip->width() / 2, textChip->height() / 2));
+            const QPointF end = linksChip->mapToScene(QPointF(linksChip->width() / 2 - 6, linksChip->height() / 2));
+            const qreal linksLeft = linksChip->mapToScene(QPointF(0, 0)).x();
+            const qreal textRight = textChip->mapToScene(QPointF(textChip->width(), 0)).x();
+            systemMouse(window, QEvent::MouseButtonPress, start);
+            for (int step = 1; step <= 8; ++step) {
+                systemMouse(window, QEvent::MouseMove, start + (end - start) * step / 8.0);
+                QCoreApplication::processEvents();
+            }
+            settle(window, 2);
+            // In hand: a copy of the chip under the pointer, its own place
+            // left empty (ClipTabs' ghost).
+            auto* ghost = visualNamed(window->contentItem(), u"clipTabGhost"_s);
+            check(ghost && ghost->isVisible(), "the dragged tab is not in hand");
+            check(textChip->opacity() == 0, "the dragged tab's own chip must not show while it is in hand");
+            // The tab it is dragged before makes way: it stands where the
+            // one in hand was, the gap left for it as wide as that one.
+            pump(200); // the tabs' 120 ms
+            const qreal made = linksChip->mapToScene(QPointF(0, 0)).x() - linksLeft;
+            check(std::abs(linksChip->mapToScene(QPointF(linksChip->width(), 0)).x() - textRight) <= 1
+                    && made >= textChip->width(),
+                "the tab dragged over did not make way for the one in hand");
+            if (ghost) {
+                const QPointF inHand = ghost->mapToScene(QPointF(ghost->width() / 2, ghost->height() / 2));
+                check(std::abs(inHand.x() - end.x()) <= 24 && std::abs(inHand.y() - end.y()) <= 24,
+                    "the tab in hand did not follow the pointer");
+                check(saveGrab(window, output.filePath(u"clipboard-tab-drag.png"_s)), "the tab in hand did not render");
+            }
+            systemMouse(window, QEvent::MouseButtonRelease, end);
+            // Let go, it slides into the gap (ClipTabs' settling, 120 ms) and
+            // is put there: where it slid to is where its chip then stands.
+            QQuickItem* tabsItem = visualNamed(window->contentItem(), u"clipTabs"_s);
+            const bool slides = tabsItem && tabsItem->property("settling").toBool();
+            if (!slides)
+                say(u"clipboard tabs: no slide into the gap (Windows' animations are off)"_s);
+            pump(300);
+            settle(window);
+            check(ghost && !ghost->isVisible(), "the tab in hand stayed after it was let go");
+            if (QQuickItem* landed = slides ? tabChip(1) : nullptr) {
+                const qreal slidTo = tabsItem->property("settleX").toReal();
+                check(std::abs(landed->mapToItem(tabsItem, QPointF(0, 0)).x() - slidTo) <= 1,
+                    "the tab slid to another place than the one it was put in");
+            }
+            tabsRow = titles();
+            check(tabsRow.indexOf(u"文本"_s) == 1 && tabsRow.indexOf(u"链接"_s) == 2,
+                "a tab dragged with the mouse did not change places");
+            check(tabsRow.first() == u"全部"_s && tabsRow.last() == u"演示分组"_s,
+                "a mouse drag disturbed the ends of the row");
+        }
+        const auto hasAction = [&](const QVariantList& menu, int from, int to = -1) {
+            for (const QVariant& item : menu) {
+                const int action = item.toMap().value(u"action"_s).toInt();
+                if (to < 0 ? action == from : action >= from && action < to)
+                    return true;
+            }
+            return false;
+        };
+        const int imageAt = int(tabsRow.indexOf(u"图片"_s));
+        check(imageAt > 0 && hasAction(clipboard.categoryMenuItems(imageAt), Clipboard::HideTab),
+            "a built-in tab's menu must offer 隐藏");
+        check(!hasAction(clipboard.categoryMenuItems(0), Clipboard::HideTab),
+            "全部 must not be offered to be hidden");
+        // Through the tab's own menu, as a right click opens it and a click picks the entry.
+        const auto openTabMenu = [&](int category) -> QQuickWindow* {
+            const QPointF at(200, 60);
+            if (!QMetaObject::invokeMethod(page, "openCategoryMenu", Q_ARG(QVariant, QVariant(category)),
+                    Q_ARG(QVariant, QVariant(at))))
+                return nullptr;
+            auto* menu = qobject_cast<QQuickWindow*>(page->property("contextMenu").value<QObject*>());
+            if (menu)
+                settle(menu);
+            return menu;
+        };
+        // The tab the window opens on, put away: it opens on 全部 again.
+        clipboard.setOpenTab(u"images"_s);
+        if (auto* menu = openTabMenu(imageAt)) {
+            check(saveGrab(menu, output.filePath(u"clipboard-tab-hide-menu.png"_s)), "the tab's menu did not render");
+            QMetaObject::invokeMethod(menu, "triggered", Q_ARG(int, imageAt), Q_ARG(int, Clipboard::HideTab));
+            QMetaObject::invokeMethod(menu, "dismiss");
+            settle(window);
+        } else {
+            check(false, "a built-in tab's menu did not open");
+        }
+        tabsRow = titles();
+        check(!tabsRow.contains(u"图片"_s), "a hidden tab must leave the row");
+        const int filesAt = int(tabsRow.indexOf(u"文件"_s));
+        check(filesAt > 0 && hasAction(clipboard.categoryMenuItems(filesAt), Clipboard::ShowTab,
+                Clipboard::ShowTab + 16),
+            "another tab's menu must offer the put-away tab back");
+        const QVariantList groupMenu = clipboard.categoryMenuItems(int(tabsRow.indexOf(u"演示分组"_s)));
+        check(hasAction(groupMenu, Clipboard::ShowTab, Clipboard::ShowTab + 16) && hasAction(groupMenu, Clipboard::RemoveGroup),
+            "a group's menu must offer the put-away tab back too, after its own entries");
+        check(clipboard.openTab() == u"all"_s, "the tab the window opens on was put away: it must open on 全部");
+        if (auto* menu = openTabMenu(filesAt)) {
+            check(saveGrab(menu, output.filePath(u"clipboard-tab-show-menu.png"_s)), "the menu with 显示 did not render");
+            QMetaObject::invokeMethod(menu, "triggered", Q_ARG(int, filesAt), Q_ARG(int, Clipboard::ShowTab));
+            QMetaObject::invokeMethod(menu, "dismiss");
+            settle(window);
+        } else {
+            check(false, "the menu offering the put-away tab back did not open");
+        }
+        tabsRow = titles();
+        check(tabsRow.indexOf(u"图片"_s) > 0 && tabsRow.indexOf(u"图片"_s) < tabsRow.indexOf(u"演示分组"_s),
+            "a shown tab must come back to its place in the row");
+        check(!hasAction(clipboard.categoryMenuItems(int(tabsRow.indexOf(u"演示分组"_s))), Clipboard::HideTab),
+            "a group's menu must not offer 隐藏 (删除分组 takes it away)");
+        check(saveGrab(window, output.filePath(u"clipboard-tabs.png"_s)), "the reworked tab row did not render");
+        clipboard.moveTab(int(titles().indexOf(u"文本"_s)), int(titles().indexOf(u"链接"_s)));
+        store.removeGroup(made);
+        clipboard.historyChanged();
     }
     check(!watcher.running(), "fixture must never start the native clipboard writer");
     window->hide();
@@ -22441,7 +22629,7 @@ int runRuntime(const QStringList& args)
                     || args.contains(u"--full-screen-game-check"_s) || args.contains(u"--pinned-esc-check"_s)
                     || args.contains(u"--launcher-settings-check"_s) || args.contains(u"--launcher-open-check"_s)
                     || args.contains(u"--settings-memory-check"_s) || args.contains(u"--settings-reopen-check"_s)
-                    || args.contains(u"--pinned-stacking-check"_s))
+                    || args.contains(u"--pinned-stacking-check"_s) || args.contains(u"--panel-fill-check"_s))
                 && profile.fileName().startsWith(u"WinShun-preview-")
                 && QDir::cleanPath(profile.absolutePath()).compare(QDir::cleanPath(QDir::tempPath()), Qt::CaseInsensitive) == 0)
                 QDir(profile.absoluteFilePath()).removeRecursively();
@@ -22510,6 +22698,8 @@ int runRuntime(const QStringList& args)
             return checkLauncherOpen(app, args, out) ? 0 : 4; // its profile likewise
         if (args.contains(u"--pinned-stacking-check"_s))
             return checkPinnedStacking(app, args, out) ? 0 : 4; // its profile likewise
+        if (args.contains(u"--panel-fill-check"_s))
+            return checkPanelFill(app, args, out) ? 0 : 4; // its profile likewise
         if (args.contains(u"--search-shadow-check"_s))
             return checkSearchShadow(app, args, out) ? 0 : 4; // its profile likewise
         if (args.contains(u"--paste-plain-check"_s))

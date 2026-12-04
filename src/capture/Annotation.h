@@ -132,6 +132,8 @@ bool isLineItem(const Item& item);
 // Bezier points: start, end, first control, second control. Polyline: vertices.
 QPainterPath linePath(const Item& item);
 QPainterPath arrowPath(const Item& item, qreal dpr);
+// How many arrow shapes this thread has worked out (arrowPath() keeps them): for tests.
+qint64 arrowShapesBuilt();
 QPointF snapAngle(QPointF from, QPointF to); // 15 degree steps, on pixel centres
 
 // The names in doc.json and in the remembered styles.
@@ -257,6 +259,7 @@ TextLayout layoutText(const QString& text, int pixelSize, bool bold);
 // thread: bounds() and hitTest() ask for them at every mouse move. Only plain
 // numbers are kept, never fonts, so nothing is left to free at exit.
 TextMetrics textMetrics(const QString& text, int pixelSize, bool bold);
+// Also lets go of the kept arrow shapes and brush coverage (Compositor::clear()).
 void clearTextMetrics();
 
 // White words and marks on a colour, #212121 on a light one (yellow, white),

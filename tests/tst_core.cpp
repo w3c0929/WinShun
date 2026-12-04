@@ -1746,8 +1746,8 @@ private slots:
 	<path active_lister="1" display_path="C:\" lister="0x6185e" side="1" tab="0x3185a">C:\</path>
 	<path active_lister="1" active_tab="1" display_path="C:\用户\me\A &amp; B" lister="0x6185e" side="1" tab="0x518c0" tab_state="1">C:\Users\me\A &amp; B</path>
 	<path active_lister="1" active_tab="2" display_path="D:\" lister="0x6185e" side="2" tab="0x1187a" tab_state="2">D:\</path>
-	<path display_path="FTP" lister="0x7f00a" side="1" tab="0x2" tab_state="1">ftp://example.com/</path>
-	<path display_path="Windows" lister="0x7f00a" side="1" tab="0x3">C:\Windows</path>
+	<path active_lister="0" display_path="FTP" lister="0x7f00a" side="1" tab="0x2" tab_state="1">ftp://example.com/</path>
+	<path active_lister="0" display_path="Windows" lister="0x7f00a" side="1" tab="0x3">C:\Windows</path>
 </results>
 )").toUtf8();
         const QList<pathtext::OpusTab> tabs = pathtext::opusTabs(xml);
@@ -1758,8 +1758,10 @@ private slots:
         QCOMPARE(tabs[1].path, u"C:\\Users\\me\\A & B"_s); // the real path, not the display one
         QCOMPARE(tabs[1].state, 1);
         QCOMPARE(tabs[1].tab, quintptr(0x518c0)); // the actual pane, not just the active lister
+        QVERIFY(tabs[1].active); // in the lister used last: dopusrt's commands go there
         QCOMPARE(tabs[2].state, 2);
         QCOMPARE(tabs[3].lister, quintptr(0x7f00a));
+        QVERIFY(!tabs[3].active);
         QVERIFY(pathtext::opusTabs("<results command=\"paths\" result=\"0\"/>").isEmpty());
         QVERIFY(pathtext::opusTabs("not xml").isEmpty());
         // An answer, whatever it lists: a lister on This PC alone lists nothing (GitHub #82).
@@ -1837,6 +1839,19 @@ private slots:
         QCOMPARE(pathtext::xyplorerQuoted(u"C:\\Users\\me"_s), u"'C:\\Users\\me'"_s);
         QCOMPARE(pathtext::xyplorerQuoted(u"D:\\John's 100%"_s), u"'D:\\John''s 100%'"_s);
         QCOMPARE(pathtext::xyplorerQuoted({}), u"''"_s);
+
+        // Selected, then brought into sight; one name goes on XYplorer's
+        // command line between | (/script=|…|), which must hold none: a ||
+        // there cut the script short, and the file stayed out of sight. Nor
+        // an "and": sent by WM_COPYDATA, the script did not run at all.
+        const QString one = pathtext::xyplorerSelectScript({u"John's 报告.txt"_s});
+        QVERIFY(one.startsWith(u"selectitems 'John''s 报告.txt', , 1;"_s));
+        QVERIFY(one.contains(u"topindex("_s));
+        QVERIFY2(!one.contains(u'|'), qUtf8Printable(one));
+        QVERIFY2(!one.contains(u" and "_s, Qt::CaseInsensitive), qUtf8Printable(one));
+        const QString two = pathtext::xyplorerSelectScript({u"a.txt"_s, u"b.txt"_s});
+        QVERIFY(two.startsWith(u"selectitems 'a.txt|b.txt', , 1;"_s));
+        QCOMPARE(two.count(u"selectitems 'a.txt|b.txt', , 1;"_s), 2); // again after sel
     }
 
     // What Pulse keeps in its session.json (filemanager::, GitHub #41).
@@ -21340,6 +21355,29 @@ private slots:
         QVERIFY(value.score > 0);
         QCOMPARE(value.values, QList<int> {1});
         QCOMPARE(score(u"node_mod"_s, Fields {}), -1);
+
+        // The titles of what a row holds (已安装的插件: a plugin's name, commands, settings) count
+        // nearly as its own: a plugin's setting titled API 密钥 comes before the backup option that
+        // has the words as a keyword, and is reported, for its card to unfold.
+        Fields plugins;
+        plugins.title = u"已安装的插件"_s;
+        plugins.keywords = {u"插件"_s, u"扩展"_s, u"plugin"_s};
+        plugins.inner = {u"翻译"_s, u"中英互译"_s, u"API 密钥"_s};
+        plugins.values = {u"fy"_s};
+        Fields backupKeys;
+        backupKeys.title = u"备份插件的密码和密钥"_s;
+        backupKeys.keywords = {u"备份密码"_s, u"加密"_s, u"API 密钥"_s, u"令牌"_s, u"key"_s};
+        backupKeys.description = u"插件里填的密码和 API 密钥默认不进备份"_s;
+        QVERIFY(score(u"API 密钥"_s, plugins) > score(u"API 密钥"_s, backupKeys));
+        QCOMPARE(match(parse(u"API 密钥"_s), plugins).inner, QList<int> {2});
+        QVERIFY(match(parse(u"API 密钥"_s), plugins).title.isEmpty()); // not the row's own title to mark
+        // ... but below the row's own title, found the same way.
+        Fields own;
+        own.title = u"API 密钥"_s;
+        QVERIFY(score(u"API 密钥"_s, own) > score(u"API 密钥"_s, plugins));
+        // Word for word, as the values: pinyin would find a plugin in almost anything.
+        QCOMPARE(score(u"zyhy"_s, Fields {.inner = {u"中英互译"_s}}), -1);
+        QVERIFY(score(u"互译"_s, Fields {.inner = {u"中英互译"_s}}) > 0);
 
         QCOMPARE(highlight(u"a<b>\n图片"_s, {{5, 2}}, u"#0067c0"_s),
             u"a&lt;b&gt;<br><font color=\"#0067c0\">图片</font>"_s);

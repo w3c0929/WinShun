@@ -41,6 +41,7 @@
 ### 2.4 搜索面板（`Ctrl+E`）、列管理、大图与内容详情
 
 - **同窗切换**：复用窗口与状态；展开加 `WS_THICKFRAME`（`WM_NCCALCSIZE` 返回 0 保持无边框），收回先 DWM cloak 并待 `afterNextFrame` 再 uncloak 消闪烁。
+- **铺满屏幕（`F11`）**：`Placement::togglePanelFill` 把面板铺到工作区（物理像素），`state.ini` 的 `Panel/Filled` 记住，下次进面板（`enterPanel`）照样铺满，自己的尺寸另存不动。窗口每次显示和显示器变化都会走 `restoreDisplayGeometry`：铺满时按当前工作区重新铺满，不放回自己的尺寸（#560）。`--probe-runtime <dir> --panel-fill-check`（`tst_panelfill`）用真实 App 核对各种打开方式。
 - **筛选、快捷筛选与列**：大小与创建时间常驻 `FileIndex` 平行数组，排序筛选零访盘；`QuickFilter` 多选 AND（组内 `|` 为 OR）经 `Request::conditions` 传引擎不污染输入框；面板的“名称”三框（开头是/结尾是/不包含）由 `nameCondition` 拼成一条同样走 `conditions` 的字面量正则条件（`\A…`、`…(\.[^.]*)?\z`、`!regex:`），只在面板内生效；`PanelColumns` 管理 8 列显隐/顺序/宽度（名称列不可隐藏），每页 256 行续载；`Gallery` 共用 `ResultModel`，输入焦点留在搜索框保 IME 正常。
 - **内容详情与报告（`ContentDetails` / `ContentReport`）**：`ContentDetails` 将 `DocText` 转为共享只读文本与行偏移，仅在面板内容范围激活，按文件身份+大小+时间缓存（总预算 32 MiB）；5 个子页 `Loader` 懒加载，`Ctrl+Shift+1…5` 切页；内嵌文档预览复用 `PreviewHost`。`ContentReport` 基于不可变快照用独立 `SearchEngine` 后台生成纯文本/CSV（防公式注入）/HTML/最小 OOXML `.xlsx`（miniz，无 Excel COM）及 GDI 打印。
 
@@ -75,14 +76,14 @@
 
 ### 4.3 `FileManagers` 支持矩阵
 
-`Ctrl+G`、自动跳转与建议按 Z 序枚举 6 类文件管理器，打开/定位统一以**普通权限**执行：
+`Ctrl+G`、自动跳转与建议按 Z 序枚举各类文件管理器（`filemanager::openFolders`），最后到过前台的那个文件管理器窗口（`DialogJump::follow` 经 `filemanager::noteUsed` 记下）若已被最小化或隐藏，它的当前文件夹排最前：最小化的窗口被 Windows 排到 Z 序最底、收进托盘的窗口不可见，只按 Z 序会取到别的窗口的文件夹（#561）；窗口还在屏幕上时仍以 Z 序为准（刚打开就在最前的窗口不一定有前台事件）。`Ctrl+G` 再按一次时，对话框若还在上次送到的文件夹（`m_sentTo`，自动跳转也记），就去列表里的下一个，循环（`jumptargets::next`，#553；`tst_jumptargets`、`tst_shelllaunch` 的 `totalCommanderUsedLastComesFirstPutAway`、`--dialog-live-check --jump-round`）。打开/定位统一以**普通权限**执行：
 
 | 文件管理器 | 读取当前文件夹 | 打开 / 定位 | 关键边界 |
 |---|---|---|---|
 | **资源管理器** | `IShellWindows` + `IShellBrowser` 取 `SIGDN_FILESYSPATH` | `IShellDispatch2` / `SHOpenFolderAndSelectItems` / `Navigate2` | 跳过主页、此电脑、搜索等虚拟视图 |
-| **Total Commander** | `WM_USER+50` 查焦点栏与路径栏文本 | `/O /T /S /L="路径"`（定位加 `/P`） | 仅读左右两栏当前视图 |
-| **Directory Opus** | 普通权执行 `dopusrt.exe /info <xml>,paths` | `dopusrt /acmd Go … NEWTAB=findexisting,tofront` | 无窗口时不查 |
-| **XYplorer** | 串行 `WM_COPYDATA` 发 `::` 脚本收全标签；无应答回退地址栏 `Edit`（含常见特殊目录名），提权/隐藏地址栏回退窗口标题 | `seltab` / `selectitems` / `focus 'XY'` | 匹配 `XYplorer*.exe`（含 Free/64 位/便携，排除 `XYcopy.exe`）；管理员主程序需 `ChangeWindowMessageFilterEx` |
+| **Total Commander** | `WM_USER+50` 查焦点栏与路径栏文本 | `/O /T /S /L="路径"`（定位文件夹加 `/P`；焦点栏已显示该文件夹时不加 `/T`，只挪光标） | 仅读左右两栏当前视图 |
+| **Directory Opus** | 普通权执行 `dopusrt.exe /info <xml>,paths` | `dopusrt /acmd Go … NEWTAB=findexisting,tofront`；定位用 `OPENCONTAINER`，等命令落到的标签显示该文件夹后 `Select "名称" EXACT DESELECTNOMATCH` 只留它 | 无窗口时不查 |
+| **XYplorer** | 串行 `WM_COPYDATA` 发 `::` 脚本收全标签；无应答回退地址栏 `Edit`（含常见特殊目录名），提权/隐藏地址栏回退窗口标题 | `seltab`（已在最前则不切）/ `selectitems` 后滚入视野（详细信息视图 `topindex()` 居中，其他视图 `sel '+0'`）/ `focus 'XY'`；未运行时 `/select=` + `/script=\|…\|` | 匹配 `XYplorer*.exe`（含 Free/64 位/便携，排除 `XYcopy.exe`）；管理员主程序需 `ChangeWindowMessageFilterEx` |
 | **Pulse** | `FILE_SHARE_DELETE` 读 `session.json` 按位置匹配 | `pulse.exe <路径>` | 会话文件每 ~3 s 刷盘 |
 | **OneCommander** | `ComWorker` UIA 读 `CurrentPathGet` + `Tabs*.json` | `-o <路径> -newtab` / UIA `CurrentPathSet` | 不碰剪贴板与焦点 |
 | **Arke** | 向 `ArkeWindow` 发 `WM_COPYDATA`（`dwData` = `"ARKE"`，UTF-8 JSON `state`，`selection:false`），同步回到我们的消息窗口；一次应答含全部窗口、标签与分栏 | 同一接口的 `open`（`new_tab`、`select`）；没有窗口时 `arke.exe <路径>` | 需 Arke 0.11+；只取 `kind` 为 `folder` 的分栏；便携版按运行过的位置记住；Arke 以管理员运行而 Win顺 不是时系统拒发 |

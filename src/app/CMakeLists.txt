@@ -112,7 +112,7 @@ qt_add_executable(WinShun WIN32
     platform/ClipboardWatcher.cpp platform/ClipboardWatcher.h
     platform/ComWorker.cpp platform/ComWorker.h
     platform/Credentials.cpp platform/Credentials.h
-    platform/DialogJump.cpp platform/DialogJump.h
+    platform/DialogJump.cpp platform/DialogJump.h platform/JumpTargets.h
     platform/DragOut.cpp platform/DragOut.h
     platform/ExternalPreview.cpp platform/ExternalPreview.h
     platform/FileDialog.cpp platform/FileDialog.h
@@ -125,6 +125,7 @@ qt_add_executable(WinShun WIN32
     platform/Foreground.cpp platform/Foreground.h
     platform/HoldWatch.cpp platform/HoldWatch.h
     platform/Http.cpp platform/Http.h
+    platform/HardFaults.h
     platform/HotPages.cpp platform/HotPages.h
     platform/IdleTrim.cpp platform/IdleTrim.h
     platform/IniStore.cpp platform/IniStore.h # INI files written off the GUI thread: QSettings' lock waits up to 30 s
@@ -158,7 +159,7 @@ qt_add_executable(WinShun WIN32
     platform/PointerWatch.cpp platform/PointerWatch.h
     platform/Power.cpp platform/Power.h
     platform/SelectedText.cpp platform/SelectedText.h
-    platform/SelectionMark.cpp platform/SelectionMark.h
+    platform/SelectionMark.cpp platform/SelectionMark.h platform/SelectionMarkPicture.h
     platform/PreviewHost.cpp platform/PreviewHost.h
     platform/Shell.cpp platform/Shell.h platform/ShellDialogs.cpp
     platform/ShellContextMenu.cpp platform/ShellContextMenu.h
@@ -218,6 +219,7 @@ set(qml_files
     qml/ClipboardWindow.qml
     qml/ClipboardPage.qml
     qml/ClipTabs.qml
+    qml/ClipTabChip.qml
     qml/ClipRow.qml
     qml/ClipPreview.qml
     qml/ClipFilePreview.qml

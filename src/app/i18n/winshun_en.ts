@@ -667,6 +667,10 @@
         <translation>Type to search in File Explorer</translation>
     </message>
     <message>
+        <source>给选中的文件加框</source>
+        <translation>Frame the selected file</translation>
+    </message>
+    <message>
         <source>双击空白处弹出文件夹菜单</source>
         <translation>Folder menu on a double click</translation>
     </message>
@@ -4717,6 +4721,10 @@
         <translation>Keywords (several: put spaces between). A shortcut, pressed anywhere, opens the search box with the keyword typed (Backspace while recording clears it)</translation>
     </message>
     <message>
+        <source>官方</source>
+        <translation>Official</translation>
+    </message>
+    <message>
         <source>设置</source>
         <translation>Settings</translation>
     </message>
@@ -5007,6 +5015,10 @@ Installing first renames it to %2, left beside the plugin; no file is deleted.</
     <message>
         <source>权限：</source>
         <translation>Permissions:</translation>
+    </message>
+    <message>
+        <source>官方</source>
+        <translation>Official</translation>
     </message>
     <message>
         <source>更新内容</source>
@@ -5330,6 +5342,10 @@ Installing first renames it to %2, left beside the plugin; no file is deleted.</
     <message>
         <source>（仅声明）</source>
         <translation> (declared only)</translation>
+    </message>
+    <message>
+        <source>官方</source>
+        <translation>Official</translation>
     </message>
     <message>
         <source>随包</source>
@@ -7411,7 +7427,7 @@ Double-click grip: expand/collapse search panel</translation>
     </message>
     <message>
         <source>终端;命令行;命令提示符;PowerShell;pwsh;Windows Terminal;Git Bash;WSL;MSYS2;bash;shell;terminal</source>
-        <translation>terminal;command line;command prompt;PowerShell;pwsh;Windows Terminal;Git Bash;WSL;MSYS2;bash;shell;console</translation>
+        <translation>terminal;command line;command prompt;PowerShell;pwsh;Windows Terminal;Git Bash;WSL;MSYS2;bash;shell;console;终端</translation>
     </message>
     <message>
         <source>结果上的“在终端中打开”用哪个。选“Windows 终端”就用它里面设的默认配置</source>
@@ -8263,6 +8279,22 @@ Double-click grip: expand/collapse search panel</translation>
     <message>
         <source>打字;输入;直接搜索;当前文件夹;资源管理器;Listary;type to search;explorer</source>
         <translation>typing;type;type to search;current folder;File Explorer;Listary;explorer</translation>
+    </message>
+    <message>
+        <source>给选中的文件加框</source>
+        <translation>Frame the selected file</translation>
+    </message>
+    <message>
+        <source>框;边框;选中;高亮;强调色;细线;资源管理器;frame;highlight;selection</source>
+        <translation>frame;border;selected;highlight;accent colour;line;File Explorer;frame;highlight;selection</translation>
+    </message>
+    <message>
+        <source>用上下键挑结果时，资源管理器里对应的文件加一圈强调色细线</source>
+        <translation>While you pick a result with the arrow keys, its file in File Explorer gets a thin line in the accent colour</translation>
+    </message>
+    <message>
+        <source>资源管理器在搜索框后面时，它自己的选中只是一层很淡的灰色；关掉后就只有资源管理器自己的选中样子</source>
+        <translation>With File Explorer behind the search box, its own selection is a faint grey; turned off, only that selection shows</translation>
     </message>
     <message>
         <source>在文件夹里打字时</source>

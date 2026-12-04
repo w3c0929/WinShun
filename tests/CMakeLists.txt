@@ -325,12 +325,28 @@ add_test(NAME tst_settingslazy COMMAND $<TARGET_FILE:WinShun>
     --preview-settings "${CMAKE_CURRENT_BINARY_DIR}/settings-lazy" --lazy-pages)
 set_tests_properties(tst_settingslazy PROPERTIES RUN_SERIAL TRUE TIMEOUT 120
     ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
+# The settings search box: each word (Preview.cpp checkSettingsSearch) finds a
+# row, and Enter lands on its page and tab, in Chinese and in English.
+add_test(NAME tst_settingssearch COMMAND $<TARGET_FILE:WinShun>
+    --preview-settings "${CMAKE_CURRENT_BINARY_DIR}/settings-search" --search-probes)
+add_test(NAME tst_settingssearch_english COMMAND $<TARGET_FILE:WinShun>
+    --preview-settings "${CMAKE_CURRENT_BINARY_DIR}/settings-search-english" --search-probes --english)
+set_tests_properties(tst_settingssearch tst_settingssearch_english PROPERTIES RUN_SERIAL TRUE TIMEOUT 120
+    ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
 # The same probe as tst_settingsreopen, first opened on the 剪贴板 page (as
 # App::showClipboardSettings opens it): that page alone made for the first frame.
 add_test(NAME tst_settingsopenlink COMMAND $<TARGET_FILE:WinShun>
     --probe-runtime "${CMAKE_CURRENT_BINARY_DIR}/settings-open-link" --settings-reopen-check --settle-ms 1500
     --renderer d3d11 --settings-first-open clipboard --settings-opens 1)
 set_tests_properties(tst_settingsopenlink PROPERTIES RUN_SERIAL TRUE TIMEOUT 120
+    ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
+
+# The search panel left filling the screen (F11) fills it again however it is
+# opened next, and one F11 puts it back at its own size (GitHub #560); the
+# real App, isolated (--probe-runtime), its panel shown for real.
+add_test(NAME tst_panelfill COMMAND $<TARGET_FILE:WinShun>
+    --probe-runtime "${CMAKE_CURRENT_BINARY_DIR}/panel-fill" --panel-fill-check --renderer d3d11)
+set_tests_properties(tst_panelfill PROPERTIES RUN_SERIAL TRUE TIMEOUT 120
     ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
 
 # Clipboard sizing uses the production QML/native frame with temporary history.
@@ -2340,6 +2356,27 @@ target_link_libraries(tst_dialogbarsuggestions PRIVATE wscore Qt6::Test)
 set_target_properties(tst_dialogbarsuggestions PROPERTIES WIN32_EXECUTABLE FALSE)
 add_test(NAME tst_dialogbarsuggestions COMMAND tst_dialogbarsuggestions -o -,txt)
 set_tests_properties(tst_dialogbarsuggestions PROPERTIES
+    ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
+
+# The frame over the file selected in File Explorer: its line alone, at
+# every scale, nothing drawn over the file's name (#556).
+qt_add_executable(tst_selectionmark tst_selectionmark.cpp)
+target_include_directories(tst_selectionmark PRIVATE ${PROJECT_SOURCE_DIR}/src/app)
+target_link_libraries(tst_selectionmark PRIVATE Qt6::Gui Qt6::Test)
+set_target_properties(tst_selectionmark PROPERTIES WIN32_EXECUTABLE FALSE)
+add_test(NAME tst_selectionmark COMMAND tst_selectionmark -o -,txt)
+set_tests_properties(tst_selectionmark PROPERTIES
+    ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
+
+# Which file manager folder a file dialog goes to (Ctrl+G, by itself): the
+# window used last first, minimized or in the tray too (#561), and the next
+# one when Ctrl+G is pressed again (#553).
+qt_add_executable(tst_jumptargets tst_jumptargets.cpp)
+target_include_directories(tst_jumptargets PRIVATE ${PROJECT_SOURCE_DIR}/src/app)
+target_link_libraries(tst_jumptargets PRIVATE wscore Qt6::Test)
+set_target_properties(tst_jumptargets PROPERTIES WIN32_EXECUTABLE FALSE)
+add_test(NAME tst_jumptargets COMMAND tst_jumptargets -o -,txt)
+set_tests_properties(tst_jumptargets PROPERTIES
     ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
 
 # Host-rendered plugin UI (PluginUiSpec, PluginUiManager, native QML controls,

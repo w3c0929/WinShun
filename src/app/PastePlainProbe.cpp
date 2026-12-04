@@ -12,7 +12,9 @@
 #include "KeyChord.h"
 #include "Launcher.h"
 #include "Settings.h"
+#include "platform/DialogJump.h"
 #include "platform/FileDialog.h"
+#include "platform/FileManagers.h"
 
 #include <QClipboard>
 #include <QCoreApplication>
@@ -40,6 +42,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <optional>
+#include <string_view>
 #include <vector>
 
 #include <windows.h>
@@ -747,6 +750,7 @@ struct CommandHotkeyProbe {
     static FolderMenu* folderMenu(App& app) { return app.m_folderMenu.get(); }
     static QQuickWindow* folderMenuWindow(App& app) { return app.m_folderMenuWindow.data(); }
     static DialogBar* dialogBar(App& app) { return app.m_dialogBar.get(); }
+    static DialogJump* dialogJump(App& app) { return app.m_dialogJump.get(); }
     static QQuickWindow* dialogBarWindow(App& app) { return app.m_barWindow.data(); }
     static DropPie* dropPie(App& app) { return app.m_dropPie.get(); }
     static QQuickWindow* dropPieWindow(App& app) { return app.m_dropPieWindow.data(); }
@@ -805,8 +809,11 @@ bool seedCommandHotkey(Settings& settings)
 // main's keys are registered and the other two say why on their rows; the
 // chord pressed for real (SendInput, once the keyboard has been quiet)
 // brings the launcher up, in front, "wsk " typed; pressed again, it goes.
-// Into command-hotkey.json.
-bool checkCommandHotkey(App& app, const QStringList&, const QDir& output)
+// Into command-hotkey.json. --task-view: the chord pressed over Task View
+// (Win+Tab, opened for real), where no desktop program's window shows: the
+// launcher must close it (Esc once the chord's keys are up) and come up in
+// front all the same, Task View gone.
+bool checkCommandHotkey(App& app, const QStringList& args, const QDir& output)
 {
     QJsonObject report;
     bool ok = true;
@@ -847,11 +854,54 @@ bool checkCommandHotkey(App& app, const QStringList&, const QDir& output)
         return finish();
 
     waitForQuietInput();
+    // Task View in front, told by its class (Windows 11's, Windows 10's two),
+    // not by win::isShellView, which is what is checked.
+    const auto taskViewInFront = [] {
+        const HWND front = ::GetForegroundWindow();
+        wchar_t name[64] {};
+        ::GetClassNameW(front, name, static_cast<int>(std::size(name)));
+        const std::wstring_view kind(name);
+        return kind == L"XamlExplorerHostIslandWindow" || kind == L"MultitaskingViewFrame"
+            || kind == L"Windows.UI.Core.CoreWindow";
+    };
+    const bool overTaskView = args.contains(u"--task-view"_s);
+    const auto closeTaskView = qScopeGuard([&] {
+        if (overTaskView && taskViewInFront()) { // Esc into Task View only
+            pressKey(VK_ESCAPE);
+            waitFor([&] { return !taskViewInFront(); }, 1500);
+        }
+    });
+    if (overTaskView) {
+        INPUT keys[4] {};
+        const WORD order[] {VK_LWIN, VK_TAB};
+        for (int i = 0; i < 2; ++i) {
+            keys[i].type = keys[3 - i].type = INPUT_KEYBOARD;
+            keys[i].ki.wVk = keys[3 - i].ki.wVk = order[i];
+            keys[3 - i].ki.dwFlags = KEYEVENTF_KEYUP;
+        }
+        keys[0].ki.dwFlags |= KEYEVENTF_EXTENDEDKEY;
+        keys[3].ki.dwFlags |= KEYEVENTF_EXTENDEDKEY;
+        ::SendInput(4, keys, sizeof(INPUT));
+        const bool opened = waitFor(taskViewInFront, 3000);
+        report.insert(u"task_view_opened"_s, opened);
+        check(opened, "Task View did not open (Win+Tab)");
+        if (!ok)
+            return finish();
+        pump(700); // its opening
+    }
+    QElapsedTimer pressed;
+    pressed.start();
     pressChord(kCommandKey);
     const bool shown = waitFor([&] { return window->isVisible() && window->isActive(); }, 5000);
+    const qint64 shownMs = pressed.elapsed();
     pump(600); // revealed, the caret after the keyword
     report.insert(u"launcher_shown"_s, window->isVisible());
     report.insert(u"launcher_active"_s, window->isActive());
+    report.insert(u"launcher_active_ms"_s, shownMs);
+    if (overTaskView) {
+        report.insert(u"task_view_closed"_s, !taskViewInFront());
+        check(!taskViewInFront(), "Task View is still in front");
+    }
     report.insert(u"typed"_s, CommandHotkeyProbe::typed(app));
     check(shown, "the launcher did not come to the front on the chord");
     check(CommandHotkeyProbe::typed(app) == u"wsk ", "the command's keyword is not what is typed");
@@ -2338,6 +2388,10 @@ bool seedDialogLive(Settings& settings, const QString& dataDir, const QStringLis
 //    the bar with the letters on its rows at once; a real A takes the dialog
 //    to the first row's folder, the A in no box.
 // 3. In so again, Esc goes back to the dialog, which stays open.
+// 4. With --jump-round, Ctrl+G: to the folder of the File Explorer window
+//    used last, again to the next window's, the first again once the dialog
+//    was taken elsewhere, and the same with that window minimized (GitHub
+//    #553, #561). Two Explorer windows of the probe's own, closed after.
 // Into dialog-live.json, with a picture of each.
 bool checkDialogLive(App& app, const QStringList& args, const QDir& output)
 {
@@ -2515,6 +2569,131 @@ bool checkDialogLive(App& app, const QStringList& args, const QDir& output)
         check(part.value(u"folder_kept"_s).toBool(), "Esc took the dialog elsewhere");
         check(!keysOrButtonsDown(), "a key is left down after Esc");
         report.insert(u"escape"_s, part);
+    }
+
+    // 4. Ctrl+G (--jump-round; GitHub #553, #561), asked as its hotkey asks
+    // (DialogJump::jump), with two File Explorer windows of the probe's own:
+    // <dir> in the one used last, <dir>\elsewhere in the one before it. The
+    // first press goes to <dir>, the next to <dir>\elsewhere; taken back to
+    // here\ as its user would, the dialog goes to <dir> again; and so it
+    // does with <dir>'s window minimized, behind the other one.
+    if (ok && args.contains(u"--jump-round"_s)) {
+        QJsonObject part;
+        DialogJump* jump = CommandHotkeyProbe::dialogJump(app);
+        check(jump, "file dialogs are not followed");
+        const QString root = files.absolutePath();
+        const QString elsewhere = files.filePath(u"elsewhere"_s);
+        const auto tabShowing = [](const QString& folder) {
+            for (HWND frame = ::FindWindowExW(nullptr, nullptr, L"CabinetWClass", nullptr); frame;
+                frame = ::FindWindowExW(nullptr, frame, L"CabinetWClass", nullptr)) {
+                for (HWND tab = ::FindWindowExW(frame, nullptr, L"ShellTabWindowClass", nullptr); tab;
+                    tab = ::FindWindowExW(frame, tab, L"ShellTabWindowClass", nullptr)) {
+                    if (samePath(QString::fromStdWString(filemanager::explorerFolder(tab)), folder))
+                        return tab;
+                }
+            }
+            return HWND {};
+        };
+        std::vector<HWND> tabs;
+        const auto closeTabs = qScopeGuard([&tabs] {
+            for (const HWND tab : tabs) { // Explorer's own "close tab"; the window goes with its last one
+                DWORD_PTR result = 0;
+                if (::IsWindow(tab))
+                    ::SendMessageTimeoutW(tab, WM_COMMAND, 0xA021, 1, SMTO_ABORTIFHUNG, 2000, &result);
+            }
+        });
+        const auto open = [&](const QString& folder) {
+            HWND tab = nullptr;
+            // /n: a window of its own (Explorer may open a folder as a tab of one it has).
+            if (ok && QProcess::startDetached(u"explorer.exe"_s, {u"/n,"_s + QDir::toNativeSeparators(folder)})
+                && waitFor([&] { return (tab = tabShowing(folder)) != nullptr; }, 10'000))
+                tabs.push_back(tab);
+            check(tab, "a File Explorer window of the probe's did not open");
+            const HWND frame = tab ? ::GetAncestor(tab, GA_ROOT) : nullptr;
+            if (frame) { // in front, as its user would have it: the one used last
+                bringToFront(frame);
+                check(waitFor([&] { return inFront(frame); }, 5000), "the File Explorer window did not come to the front");
+                pump(300);
+            }
+            return frame;
+        };
+        const auto zOrder = [](HWND wanted) {
+            int at = 0;
+            for (HWND w = ::GetTopWindow(nullptr); w; w = ::GetWindow(w, GW_HWNDNEXT), ++at) {
+                if (w == wanted)
+                    return at;
+            }
+            return -1;
+        };
+        const HWND elsewhereWindow = open(elsewhere);
+        part.insert(u"used_after_first_window"_s, filemanager::usedLast() == elsewhereWindow);
+        const HWND rootWindow = open(root);
+        part.insert(u"used_after_second_window"_s, filemanager::usedLast() == rootWindow);
+        check(rootWindow && elsewhereWindow && rootWindow != elsewhereWindow, "File Explorer did not open two windows");
+        const auto at = [&] { return QString::fromStdWString(filedialog::currentFolder(dialog)); };
+        const auto dialogInFront = [&] {
+            bringToFront(dialog);
+            return waitFor([&] { return inFront(dialog) && jump->dialog() == dialog; }, 5000);
+        };
+        QJsonArray presses;
+        const auto pressed = [&](const QString& wanted) {
+            // What the file managers tell now, the dialog's place before and after: the press in full.
+            QJsonArray told;
+            for (const filemanager::Folder& folder : filemanager::openFolders()) {
+                if (told.size() < 3)
+                    told.append(QString::fromStdWString(folder.path));
+            }
+            const QString from = at();
+            QElapsedTimer took;
+            took.start();
+            jump->jump();
+            const bool went = waitFor([&] { return samePath(at(), wanted); }, 6000);
+            const qint64 ms = took.elapsed();
+            pump(300); // the move noted
+            const HWND used = filemanager::usedLast();
+            presses.append(QJsonObject {{u"told"_s, told}, {u"from"_s, from}, {u"wanted"_s, wanted}, {u"at"_s, at()},
+                {u"ms"_s, ms}, {u"followed"_s, jump->dialog() == dialog},
+                {u"used"_s, used == rootWindow ? u"root"_s : used == elsewhereWindow ? u"elsewhere"_s : used ? u"another"_s : u"none"_s},
+                {u"z"_s, QJsonArray {zOrder(dialog), zOrder(rootWindow), zOrder(elsewhereWindow)}},
+                {u"front_of_root"_s, QString::fromStdWString(filemanager::frontFolder(rootWindow))},
+                {u"front_of_elsewhere"_s, QString::fromStdWString(filemanager::frontFolder(elsewhereWindow))}});
+            return went;
+        };
+        const auto takenBack = [&] { // as its user goes elsewhere in it
+            return filedialog::goTo(dialog, QDir::toNativeSeparators(here).toStdWString())
+                && waitFor([&] { return samePath(at(), here); }, 5000);
+        };
+        if (ok) {
+            // As its user goes: from the dialog to <dir>'s window (a window
+            // only opened is not always told as come to the front), and back.
+            check(dialogInFront(), "the dialog did not come to the front");
+            bringToFront(rootWindow);
+            part.insert(u"window_used"_s,
+                waitFor([&] { return inFront(rootWindow) && filemanager::usedLast() == rootWindow; }, 5000));
+            check(dialogInFront(), "the dialog did not come back to the front");
+            part.insert(u"taken_to_start"_s, ok && takenBack()); // wherever the parts before left it
+            part.insert(u"first"_s, ok && pressed(root));
+            part.insert(u"again"_s, ok && pressed(elsewhere));
+            part.insert(u"taken_back"_s, ok && takenBack());
+            part.insert(u"first_after_that"_s, ok && pressed(root));
+            // #561: the window used last minimized, behind the other one.
+            part.insert(u"taken_back_twice"_s, ok && takenBack());
+            ::ShowWindow(rootWindow, SW_MINIMIZE);
+            part.insert(u"minimized"_s, waitFor([&] { return ::IsIconic(rootWindow) != FALSE; }, 5000));
+            check(dialogInFront(), "the dialog is not in front with the window minimized");
+            part.insert(u"first_minimized"_s, ok && pressed(root));
+            part.insert(u"again_minimized"_s, ok && pressed(elsewhere));
+            part.insert(u"at"_s, at());
+            for (const char* step : {"window_used", "taken_to_start", "first", "again", "taken_back", "first_after_that", "taken_back_twice", "minimized",
+                     "first_minimized", "again_minimized"}) {
+                if (!part.value(QLatin1StringView(step)).toBool()) {
+                    ok = false;
+                    std::fprintf(stderr, "dialog live: FAILED: Ctrl+G: %s (the dialog at %s)\n", step, qPrintable(at()));
+                }
+            }
+        }
+        part.insert(u"presses"_s, presses);
+        report.insert(u"jump_round"_s, part);
     }
 
     report.insert(u"passed"_s, ok);
