@@ -118,6 +118,15 @@ class FolderMenuTest : public QObject {
         return -1;
     }
     static int entry(const FolderMenu& menu, const QString& title) { return entryIn(menu.entries(), title); }
+    static int toolEntryIn(const QVariantList& entries, const QString& title)
+    {
+        for (int i = 0; i < entries.size(); ++i) {
+            if (entries.at(i).toMap().value(u"text"_s).toString() == title)
+                return i;
+        }
+        return -1;
+    }
+    static int toolEntry(const FolderMenu& menu, const QString& title) { return toolEntryIn(menu.toolEntries(), title); }
 
     // Where the pointer is, for the menu (FolderMenu::setCursorSource) and
     // for Qt: QTest moves Qt's pointer, never the system's. Going from one
@@ -450,11 +459,11 @@ private slots:
             return changed.wait(5000);
         };
         QVERIFY(open());
-        const int settingsIndex = entry(menu, u"Win顺 设置…"_s);
+        const int settingsIndex = toolEntry(menu, u"Win顺 设置"_s);
         const int commandIndex = entry(menu, command.name);
         QVERIFY(settingsIndex >= 0);
         QVERIFY(commandIndex >= 0);
-        menu.trigger(settingsIndex);
+        menu.triggerTool(settingsIndex);
         QCOMPARE(settings.size(), 1);
 
         QVERIFY(open());
@@ -576,10 +585,10 @@ private slots:
         };
 
         QVERIFY(open());
-        const int copy = entry(menu, u"复制路径"_s);
+        const int copy = toolEntry(menu, u"复制路径"_s);
         QVERIFY(copy >= 0);
-        QVERIFY(entry(menu, u"Win顺 设置…"_s) > copy); // between search and the shells, above Settings
-        menu.trigger(copy);
+        QVERIFY(toolEntry(menu, u"Win顺 设置"_s) > copy); // search, copy, the shells, 收藏, 设置
+        menu.triggerTool(copy);
         QCOMPARE(copied,
             QDir::toNativeSeparators(QStandardPaths::writableLocation(QStandardPaths::DesktopLocation)));
 
@@ -593,8 +602,8 @@ private slots:
 
         menu.setItems(true, false, true, true, true, true);
         QVERIFY(open());
-        QCOMPARE(entry(menu, u"复制路径"_s), -1);
-        QVERIFY(entry(menu, u"Win顺 设置…"_s) >= 0);
+        QCOMPARE(toolEntry(menu, u"复制路径"_s), -1);
+        QVERIFY(toolEntry(menu, u"Win顺 设置"_s) >= 0);
     }
 
     void noFolderNoCopyPath()
@@ -613,8 +622,8 @@ private slots:
         QSignalSpy changed(&menu, &FolderMenu::entriesChanged);
         menu.hotkeyPressed();
         QVERIFY(changed.wait(5000));
-        QCOMPARE(entry(menu, u"复制路径"_s), -1);
-        QVERIFY(entry(menu, u"Win顺 设置…"_s) >= 0);
+        QCOMPARE(toolEntry(menu, u"复制路径"_s), -1);
+        QVERIFY(toolEntry(menu, u"Win顺 设置"_s) >= 0);
     }
     void directFolderGroups()
     {
@@ -727,66 +736,56 @@ private slots:
         for (int i = 0; i < 6; ++i)
             apps.append(QVariantMap {{u"text"_s, u"App %1"_s.arg(i)}, {u"action"_s, 10 + i}});
 
-        // Without apps: no separator or toggle row is added.
-        const auto noApps = FolderMenu::favoriteGroupEntries(u"收藏夹"_s, u"s"_s, primary, {}, false, 0);
+        // Without apps: no separator or 应用 row is added.
+        const auto noApps = FolderMenu::favoriteGroupEntries(u"收藏夹"_s, u"s"_s, primary, {}, 0);
         QCOMPARE(noApps.size(), 1);
         QCOMPARE(noApps.first().toMap().value(u"detail"_s).toString(), u"3"_s);
         QCOMPARE(noApps.first().toMap().value(u"children"_s).toList().size(), 3);
 
-        // Submenu mode (0): badge counts actual favorites (9), not separator/toggle rows.
-        const auto subExpanded = FolderMenu::favoriteGroupEntries(u"收藏夹"_s, u"s"_s, primary, apps, true, 0);
-        QCOMPARE(subExpanded.size(), 1);
-        QCOMPARE(subExpanded.first().toMap().value(u"detail"_s).toString(), u"9"_s);
-        const auto subExpandedRows = subExpanded.first().toMap().value(u"children"_s).toList();
-        QCOMPARE(subExpandedRows.size(), 3 + 1 + 1 + 6);
-        QVERIFY(subExpandedRows[3].toMap().value(u"separator"_s).toBool());
-        QCOMPARE(subExpandedRows[4].toMap().value(u"toggle"_s).toString(), u"apps"_s);
-        QCOMPARE(subExpandedRows[4].toMap().value(u"expanded"_s).toBool(), true);
-        QCOMPARE(subExpandedRows[4].toMap().value(u"detail"_s).toString(), u"6"_s);
+        // Submenu mode (0): badge counts actual favorites (9). 应用 is a group
+        // row of its own, its column opening beside the menu as 最近的文件夹's.
+        const auto sub = FolderMenu::favoriteGroupEntries(u"收藏夹"_s, u"s"_s, primary, apps, 0);
+        QCOMPARE(sub.size(), 1);
+        QCOMPARE(sub.first().toMap().value(u"detail"_s).toString(), u"9"_s);
+        const auto subRows = sub.first().toMap().value(u"children"_s).toList();
+        QCOMPARE(subRows.size(), 3 + 1 + 1);
+        QVERIFY(subRows[3].toMap().value(u"separator"_s).toBool());
+        const auto appsRow = subRows[4].toMap();
+        QCOMPARE(appsRow.value(u"text"_s).toString(), u"应用"_s);
+        QCOMPARE(appsRow.value(u"detail"_s).toString(), u"6"_s);
+        QCOMPARE(appsRow.value(u"children"_s).toList().size(), 6);
+        QCOMPARE(appsRow.value(u"group"_s).toString(), u"apps"_s);
+        QVERIFY(!appsRow.contains(u"toggle"_s)); // no click-to-unfold any more
+        QVERIFY(!appsRow.value(u"disabled"_s).toBool());
 
-        const auto subCollapsed = FolderMenu::favoriteGroupEntries(u"收藏夹"_s, u"s"_s, primary, apps, false, 0);
-        QCOMPARE(subCollapsed.first().toMap().value(u"detail"_s).toString(), u"9"_s);
-        const auto subCollapsedRows = subCollapsed.first().toMap().value(u"children"_s).toList();
-        QCOMPARE(subCollapsedRows.size(), 3 + 1 + 1);
-        QCOMPARE(subCollapsedRows[4].toMap().value(u"toggle"_s).toString(), u"apps"_s);
-        QCOMPARE(subCollapsedRows[4].toMap().value(u"expanded"_s).toBool(), false);
-
-        // Apps only: never disabled when collapsed, and no leading separator.
-        const auto appsOnly = FolderMenu::favoriteGroupEntries(u"收藏夹"_s, u"s"_s, {}, apps, false, 0);
+        // Apps only: the group row, no leading separator, never disabled.
+        const auto appsOnly = FolderMenu::favoriteGroupEntries(u"收藏夹"_s, u"s"_s, {}, apps, 0);
         QVERIFY(!appsOnly.first().toMap().value(u"disabled"_s).toBool());
         const auto appsOnlyRows = appsOnly.first().toMap().value(u"children"_s).toList();
         QCOMPARE(appsOnlyRows.size(), 1);
-        QCOMPARE(appsOnlyRows.first().toMap().value(u"toggle"_s).toString(), u"apps"_s);
+        QCOMPARE(appsOnlyRows.first().toMap().value(u"group"_s).toString(), u"apps"_s);
 
-        // All-inline (-1): no inner separator before the toggle row.
-        const auto inlineCollapsed = FolderMenu::favoriteGroupEntries(u"收藏夹"_s, u"s"_s, primary, apps, false, FolderMenu::kInlineAll);
-        QCOMPARE(inlineCollapsed.size(), 1 + 3 + 1);
-        QVERIFY(inlineCollapsed[0].toMap().value(u"heading"_s).toBool());
-        QCOMPARE(inlineCollapsed[0].toMap().value(u"detail"_s).toString(), u"9"_s);
-        QCOMPARE(inlineCollapsed[4].toMap().value(u"toggle"_s).toString(), u"apps"_s);
+        // All-inline (-1): heading, the folders, then the 应用 group row.
+        const auto inlineAll = FolderMenu::favoriteGroupEntries(u"收藏夹"_s, u"s"_s, primary, apps, FolderMenu::kInlineAll);
+        QCOMPARE(inlineAll.size(), 1 + 3 + 1);
+        QVERIFY(inlineAll[0].toMap().value(u"heading"_s).toBool());
+        QCOMPARE(inlineAll[0].toMap().value(u"detail"_s).toString(), u"9"_s);
+        QCOMPARE(inlineAll[4].toMap().value(u"group"_s).toString(), u"apps"_s);
+        QCOMPARE(inlineAll[4].toMap().value(u"children"_s).toList().size(), 6);
 
-        const auto inlineExpanded = FolderMenu::favoriteGroupEntries(u"收藏夹"_s, u"s"_s, primary, apps, true, FolderMenu::kInlineAll);
-        QCOMPARE(inlineExpanded.size(), 1 + 3 + 1 + 6);
-        QCOMPARE(inlineExpanded[4].toMap().value(u"expanded"_s).toBool(), true);
-        QCOMPARE(inlineExpanded[5].toMap().value(u"action"_s).toInt(), 10);
+        // First-N inline (5) with 3 primary < 5: the 应用 group row follows.
+        const auto topN = FolderMenu::favoriteGroupEntries(u"收藏夹"_s, u"s"_s, primary, apps, 5);
+        QCOMPARE(topN.size(), 1 + 3 + 1);
+        QCOMPARE(topN.last().toMap().value(u"group"_s).toString(), u"apps"_s);
 
-        // First-N inline (5) with 3 primary < 5: collapsed omits More; expanded shows 2 direct apps + More(4).
-        const auto topNCollapsed = FolderMenu::favoriteGroupEntries(u"收藏夹"_s, u"s"_s, primary, apps, false, 5);
-        QCOMPARE(topNCollapsed.size(), 1 + 3 + 1);
-        QCOMPARE(topNCollapsed.last().toMap().value(u"toggle"_s).toString(), u"apps"_s);
-
-        const auto topNExpanded = FolderMenu::favoriteGroupEntries(u"收藏夹"_s, u"s"_s, primary, apps, true, 5);
-        QCOMPARE(topNExpanded.size(), 1 + 3 + 1 + 2 + 1); // heading, 3 folders, toggle, 2 apps, More
-        QCOMPARE(topNExpanded.last().toMap().value(u"detail"_s).toString(), u"4"_s);
-        QCOMPARE(topNExpanded.last().toMap().value(u"children"_s).toList().size(), 4);
-
-        // First-N inline (2) with 3 primary >= 2: remaining primary + collapsible apps live in More.
-        const auto overflow = FolderMenu::favoriteGroupEntries(u"收藏夹"_s, u"s"_s, primary, apps, false, 2);
+        // First-N inline (2) with 3 primary >= 2: remaining primary + the 应用
+        // group live in More.
+        const auto overflow = FolderMenu::favoriteGroupEntries(u"收藏夹"_s, u"s"_s, primary, apps, 2);
         QCOMPARE(overflow.size(), 1 + 2 + 1); // heading, 2 folders, More
         QCOMPARE(overflow.last().toMap().value(u"detail"_s).toString(), u"7"_s);
         const auto moreRows = overflow.last().toMap().value(u"children"_s).toList();
-        QCOMPARE(moreRows.size(), 1 + 1 + 1); // 1 folder, sep, collapsed toggle
-        QCOMPARE(moreRows.last().toMap().value(u"toggle"_s).toString(), u"apps"_s);
+        QCOMPARE(moreRows.size(), 1 + 1 + 1); // 1 folder, sep, the 应用 group
+        QCOMPARE(moreRows.last().toMap().value(u"group"_s).toString(), u"apps"_s);
     }
 
     void shortPagePathTip_data()
@@ -1001,14 +1000,14 @@ private slots:
         QCOMPARE(root.first().toMap().value(u"text"_s).toString(), u"收藏夹"_s);
         QCOMPARE(root.first().toMap().value(u"detail"_s).toString(), u"54"_s);
         const auto children = root.first().toMap().value(u"children"_s).toList();
-        QCOMPARE(children.size(), 56); // 53 non-apps, separator, collapsible Apps header, 1 app
+        QCOMPARE(children.size(), 55); // 53 non-apps, separator, the 应用 group row
         QCOMPARE(children[50].toMap().value(u"detail"_s).toString(), u"verify"_s);
         QVERIFY(children[50].toMap().value(u"icon"_s).toString().startsWith(u"image://fileicon/command/"));
         QCOMPARE(children.first().toMap().value(u"detail"_s).toString(), QString());
         QVERIFY(!children.first().toMap().value(u"tooltip"_s).toString().isEmpty());
         QVERIFY(children[53].toMap().value(u"separator"_s).toBool());
-        QCOMPARE(children[54].toMap().value(u"toggle"_s).toString(), u"apps"_s);
-        QCOMPARE(children[55].toMap().value(u"text"_s).toString(), u"记事本"_s);
+        QCOMPARE(children[54].toMap().value(u"group"_s).toString(), u"apps"_s);
+        QCOMPARE(children[54].toMap().value(u"children"_s).toList().size(), 1); // 记事本
         QVERIFY(shot(window, u"root"_s));
 
         // A click on a group's row opens its column beside the menu, which
@@ -1051,10 +1050,10 @@ private slots:
         QTest::qWait(150); // asynchronous shell icons before visual evidence
         QVERIFY(shot(favoritesColumn, u"favorites"_s));
         key(Qt::Key_End);
-        QCOMPARE(highlighted(), 55);
+        QCOMPARE(highlighted(), 54);
         QTRY_VERIFY(scroll->property("contentY").toReal() > 0);
-        QTRY_VERIFY(visualItem(favoritesColumn->contentItem(), u"folderMenuEntry55"_s));
-        const auto* last = visualItem(favoritesColumn->contentItem(), u"folderMenuEntry55"_s);
+        QTRY_VERIFY(visualItem(favoritesColumn->contentItem(), u"folderMenuEntry54"_s));
+        const auto* last = visualItem(favoritesColumn->contentItem(), u"folderMenuEntry54"_s);
         const auto bottom = last->mapToItem(scroll, QPointF(0, last->height())).y();
         QVERIFY(bottom <= scroll->height() + 1);
         QVERIFY(shot(favoritesColumn, u"favorites-end"_s));
@@ -1088,8 +1087,9 @@ private slots:
 
         menu.setGroups(false, false, false);
         QVERIFY(open());
-        QCOMPARE(menu.entries().size(), 1); // disabled groups are not leaked as commands
+        QCOMPARE(menu.entries().size(), 0); // disabled groups are not leaked as commands
         QCOMPARE(entry(menu, command.name), -1);
+        QVERIFY(!menu.toolEntries().isEmpty()); // the actions and 设置 are the icon row
         menu.dismiss();
         QVERIFY(favorites.remove(command.path));
         menu.setGroups(true, false, false);
@@ -1933,7 +1933,6 @@ private slots:
         menu.setWindow(window);
 
         const QRect area = awayFromPointer(QSize(780, 560));
-        QSignalSpy expandedSpy(&menu, &FolderMenu::appsExpandedRequested);
         const auto open = [&](QPoint anchor = {}) {
             menu.previewMenu(temporary.path());
             const QPoint at = anchor.isNull() ? area.topLeft() + QPoint(8, 8) : anchor;
@@ -1966,7 +1965,8 @@ private slots:
             return QDir().mkpath(folder) && canvas.save(folder + u'/' + name + u".png"_s);
         };
 
-        // 1. Submenu mode: starts expanded, click collapses in place and emits persistence signal.
+        // 1. Submenu mode: 应用 is a group row of its own (6 non-apps 0..5,
+        // separator 6, 应用 7), opening a column of its apps as 最近的文件夹.
         QVERIFY(open());
         QVERIFY(QTest::qWaitForWindowExposed(window));
         QCOMPARE(menu.entries().first().toMap().value(u"detail"_s).toString(), u"18"_s);
@@ -1975,114 +1975,71 @@ private slots:
         QCOMPARE(depth(), 2);
         auto* favColumn = column(object.get(), 1);
         QVERIFY(favColumn && favColumn->isVisible());
-        // 6 non-apps (0..5), separator (6), toggle row (7), 12 apps (8..19)
         QTRY_VERIFY(rowItem(favColumn, 7));
-        const int expandedHeight = favColumn->height();
-        QCOMPARE(value(object.get(), u"pages[0].children.length"_s).toInt(), 20);
-        QVERIFY(capture({window, favColumn}, u"apps-expanded"_s));
+        QCOMPARE(value(object.get(), u"pages[0].children.length"_s).toInt(), 8); // 6 non-apps, sep, 应用
+        QCOMPARE(value(object.get(), u"pages[0].children[7].group"_s).toString(), u"apps"_s);
+        QVERIFY(capture({window, favColumn}, u"apps-group-row"_s));
 
         pointer.click(favColumn, on(favColumn, 7));
-        QVERIFY(window->isVisible()); // clicking toggle never dismisses the menu
-        QCOMPARE(depth(), 2);
-        QVERIFY(favColumn->isVisible());
-        QCOMPARE(expandedSpy.size(), 1);
-        QCOMPARE(expandedSpy.last().first().toBool(), false);
-        QCOMPARE(menu.appsExpanded(), false);
-        QCOMPARE(value(object.get(), u"pages[0].children.length"_s).toInt(), 8); // 6 non-apps + sep + toggle
-        QCOMPARE(highlighted(), 7);
-        QTRY_VERIFY(favColumn->height() < expandedHeight);
-        QVERIFY(inside(area, favColumn));
-        QVERIFY(capture({window, favColumn}, u"apps-collapsed"_s));
+        QVERIFY(window->isVisible()); // the menu stays
+        QCOMPARE(depth(), 3);
+        auto* appsColumn = column(object.get(), 2);
+        QVERIFY(appsColumn && appsColumn->isVisible());
+        QCOMPARE(value(object.get(), u"pages[1].children.length"_s).toInt(), 12); // its apps
+        QVERIFY(inside(area, appsColumn));
+        QVERIFY(capture({window, favColumn, appsColumn}, u"apps-column"_s));
 
-        // Keyboard: Right expands, Left collapses (staying in column 1), second Left closes column 1.
+        // Keyboard: Right opens the apps' column beside 应用, Left comes back.
         pointer.leave();
+        key(Qt::Key_Left);
+        QCOMPARE(depth(), 2);
         key(Qt::Key_End);
         QCOMPARE(highlighted(), 7);
         key(Qt::Key_Right);
-        QCOMPARE(menu.appsExpanded(), true);
-        QCOMPARE(value(object.get(), u"pages[0].children.length"_s).toInt(), 20);
-        QCOMPARE(highlighted(), 7);
-        QTRY_VERIFY(favColumn->height() == expandedHeight);
-        QVERIFY(inside(area, favColumn));
+        QCOMPARE(depth(), 3);
+        QTRY_VERIFY(appsColumn->isVisible());
+        QVERIFY(inside(area, appsColumn));
         key(Qt::Key_Left);
         QCOMPARE(depth(), 2);
-        QCOMPARE(menu.appsExpanded(), false);
-        QCOMPARE(value(object.get(), u"pages[0].children.length"_s).toInt(), 8);
-        key(Qt::Key_Space);
-        QCOMPARE(menu.appsExpanded(), true);
-        key(Qt::Key_Space);
-        QCOMPARE(menu.appsExpanded(), false);
-        key(Qt::Key_Left);
-        QCOMPARE(depth(), 1);
-        QVERIFY(!favColumn->isVisible());
+        QVERIFY(!appsColumn->isVisible());
 
-        // Action IDs stay intact after in-place toggling: triggering the command works.
-        key(Qt::Key_Right);
-        QCOMPARE(depth(), 2);
+        // The command among the favorites still runs (its action ID intact).
         object->setProperty("highlighted", 3); // 运行检查
         key(Qt::Key_Return);
         QTRY_VERIFY_WITH_TIMEOUT(QFile::exists(output), 10000);
         QVERIFY(!window->isVisible());
-
-        // Reopening remembers the collapsed state.
-        QVERIFY(open());
-        const auto reopenedChildren = menu.entries().first().toMap().value(u"children"_s).toList();
-        QCOMPARE(reopenedChildren.size(), 8);
-        QCOMPARE(reopenedChildren[7].toMap().value(u"expanded"_s).toBool(), false);
+        QFile::remove(output);
         menu.dismiss();
 
-        // Expanding a collapsed submenu near the bottom of availableArea keeps it inside the work area.
-        QVERIFY(open(QPoint(area.x() + 8, area.y() + area.height() - 120)));
-        key(Qt::Key_Down);
-        key(Qt::Key_Right);
-        QCOMPARE(depth(), 2);
-        QTRY_VERIFY(favColumn->isVisible());
-        QVERIFY(inside(area, favColumn));
-        object->setProperty("highlighted", 7);
-        key(Qt::Key_Return);
-        QCOMPARE(menu.appsExpanded(), true);
-        QTRY_VERIFY(favColumn->height() >= expandedHeight - 1);
-        QVERIFY(inside(area, favColumn));
-        menu.dismiss();
-        menu.setAppsExpanded(false);
-
-        // 2. All-inline mode (-1): toggling right in the top column expands & collapses in place.
+        // 2. All-inline mode (-1): the 应用 group row sits in the top column,
+        // its apps in a column beside it; the folder's actions and 设置 are
+        // one row of icons, no longer entries.
         menu.setInlineCounts(FolderMenu::kInlineAll, 0, 0);
         QVERIFY(open());
-        // heading(0), 6 non-apps(1..6), toggle(7), sep(8), 5 folder actions(9..13), sep(14), Settings(15)
-        QCOMPARE(menu.entries()[7].toMap().value(u"toggle"_s).toString(), u"apps"_s);
-        const int inlineCollapsedCount = menu.entries().size();
-        const int inlineCollapsedHeight = window->height();
+        // heading(0), 6 non-apps(1..6), 应用(7)
+        QCOMPARE(menu.entries()[7].toMap().value(u"group"_s).toString(), u"apps"_s);
+        QCOMPARE(menu.entries().size(), 8);
+        QVERIFY(toolEntry(menu, u"Win顺 设置"_s) >= 0);
+        QVERIFY(toolEntry(menu, u"在此打开命令提示符"_s) >= 0);
+        QVERIFY(!menu.toolEntries().isEmpty());
         QTRY_VERIFY(rowItem(window, 7));
-        QVERIFY(capture({window}, u"inline-collapsed"_s));
+        QVERIFY(capture({window}, u"inline-groups"_s));
         pointer.click(window, on(window, 7));
         QVERIFY(window->isVisible());
-        QCOMPARE(menu.appsExpanded(), true);
-        QCOMPARE(menu.entries().size(), inlineCollapsedCount + 12);
-        QCOMPARE(highlighted(), 7);
-        QTRY_VERIFY(window->height() >= inlineCollapsedHeight);
-        QVERIFY(inside(area, window));
-        QVERIFY(capture({window}, u"inline-expanded"_s));
-        pointer.click(window, on(window, 7));
-        QCOMPARE(menu.appsExpanded(), false);
-        QCOMPARE(menu.entries().size(), inlineCollapsedCount);
+        QCOMPARE(depth(), 2);
+        QVERIFY(column(object.get(), 1) && column(object.get(), 1)->isVisible());
+        QCOMPARE(value(object.get(), u"pages[0].children.length"_s).toInt(), 12); // its apps
+        QVERIFY(capture({window, column(object.get(), 1)}, u"inline-apps-column"_s));
         menu.dismiss();
 
-        // 3. Top-N inline mode (8 > 6 non-apps): collapsed hides More, expanded adds 2 direct apps + More(10).
+        // 3. Top-N inline mode (8 > 6 non-apps): the 应用 group row follows them.
         menu.setInlineCounts(8, 0, 0);
         QVERIFY(open());
-        const int topNCollapsedCount = menu.entries().size();
-        QTRY_VERIFY(rowItem(window, 7));
-        pointer.click(window, on(window, 7));
-        QCOMPARE(menu.appsExpanded(), true);
-        QCOMPARE(menu.entries().size(), topNCollapsedCount + 3); // + 2 direct apps + More
-        QCOMPARE(menu.entries()[10].toMap().value(u"detail"_s).toString(), u"10"_s);
-        pointer.click(window, on(window, 7));
-        QCOMPARE(menu.appsExpanded(), false);
-        QCOMPARE(menu.entries().size(), topNCollapsedCount);
+        QCOMPARE(menu.entries()[7].toMap().value(u"group"_s).toString(), u"apps"_s);
+        QCOMPARE(menu.entries().size(), 8);
         menu.dismiss();
 
-        // 4. Favorite kind filtering: hiding apps removes apps, toggle and separator completely.
+        // 4. Favorite kind filtering: hiding apps removes the 应用 group row and separator completely.
         menu.setInlineCounts(0, 0, 0);
         menu.setFavoriteKinds({true, true, false, true, true});
         QVERIFY(open());
@@ -2136,11 +2093,10 @@ private slots:
         FolderMenu menu(nullptr, &favorites);
         menu.setGroups(true, false, false);
         menu.setItems(false, false, false, false, false, false);
-        menu.setAppsExpanded(false);
 
         // Submenu mode (inlineCount = 0): 收藏夹(6) contains ungrouped 日常目录,
         // custom group submenus 工作(3) & 常用软件(1) (empty 空白组 omitted),
-        // then separator + collapsed ungrouped 应用(1).
+        // then separator + the ungrouped 应用 group row(1), opening a column.
         menu.setInlineCounts(0, 0, 0);
         menu.previewMenu();
         QCOMPARE(menu.entries().size(), 1);
@@ -2160,10 +2116,11 @@ private slots:
         QCOMPARE(children[2].toMap().value(u"text"_s).toString(), u"常用软件"_s);
         QCOMPARE(children[2].toMap().value(u"detail"_s).toString(), u"1"_s);
         QVERIFY(children[3].toMap().value(u"separator"_s).toBool());
-        QCOMPARE(children[4].toMap().value(u"toggle"_s).toString(), u"apps"_s);
+        QCOMPARE(children[4].toMap().value(u"group"_s).toString(), u"apps"_s);
         QCOMPARE(children[4].toMap().value(u"detail"_s).toString(), u"1"_s); // only ungrouped app
+        QCOMPARE(children[4].toMap().value(u"children"_s).toList().size(), 1);
 
-        // Inline-all mode (-1): heading(6), 日常目录, 工作›, 常用软件›, 应用 toggle(1).
+        // Inline-all mode (-1): heading(6), 日常目录, 工作›, 常用软件›, the 应用 group row(1).
         menu.setInlineCounts(FolderMenu::kInlineAll, 0, 0);
         menu.previewMenu();
         QCOMPARE(menu.entries().size(), 5);
@@ -2171,7 +2128,7 @@ private slots:
         QCOMPARE(menu.entries()[1].toMap().value(u"text"_s).toString(), u"日常目录"_s);
         QCOMPARE(menu.entries()[2].toMap().value(u"text"_s).toString(), u"工作"_s);
         QCOMPARE(menu.entries()[3].toMap().value(u"text"_s).toString(), u"常用软件"_s);
-        QCOMPARE(menu.entries()[4].toMap().value(u"toggle"_s).toString(), u"apps"_s);
+        QCOMPARE(menu.entries()[4].toMap().value(u"group"_s).toString(), u"apps"_s);
 
         // Top-N inline mode (2): heading(6), 日常目录, 工作›, 更多›(2 actual items: 常用软件(1) + 未分组软件(1)).
         menu.setInlineCounts(2, 0, 0);
