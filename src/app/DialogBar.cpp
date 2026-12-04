@@ -54,6 +54,7 @@ constexpr int kMaxRecent = 20; // recent folders gathered for the dedicated Rece
 constexpr int kMaxListed = 200; // of a folder whose path is typed
 constexpr int kAppProgramsShown = 5; // the programs of the apps a name finds (dialogbar::appPrograms)
 constexpr int kMaxAppTiles = 120; // the 应用 grid lists at most this many apps (GitHub #569)
+constexpr int kAppsGridHeight = 5 * 96 + 8; // the 应用 grid: five rows of tiles, the margins as AppsGrid has them
 
 int minimumPanelHeight()
 {
@@ -1788,8 +1789,8 @@ void DialogBar::place()
     }
 
     const int groupBar = showFavoriteGroupStrip() ? kGroupStripHeight : 0;
-    const int wanted = m_window->isActive() && !m_listHeld
-        ? (m_appsView ? kMaxRows : std::min(m_results.count(), kMaxRows)) : 0;
+    const int wanted = m_window->isActive() && !m_listHeld && !m_appsView
+        ? std::min(m_results.count(), kMaxRows) : 0;
     const auto fit = [groupBar](int room) { return std::max(0, (room - kListChrome - groupBar) / s_metrics.barRow); };
     // Over the taskbar: topmost, and down to the screen's bottom edge.
     const bool overTaskbar = barTop + bar > work.bottom;
@@ -1804,15 +1805,34 @@ void DialogBar::place()
     }
     const int shownGroupBar = rows > 0 ? groupBar : 0;
     // The list (with optional group strip), or the line that asks (asking): below, else above.
-    const int list = (rows > 0 ? kListChrome + rows * s_metrics.barRow : 0) + shownGroupBar;
+    int list = (rows > 0 ? kListChrome + rows * s_metrics.barRow : 0) + shownGroupBar;
+    // The 应用 grid: five rows of tiles (kAppsGridHeight), as much of them as
+    // the room lets; where below holds less than above, above.
+    const bool gridOpen = m_appsView && m_window->isActive() && !m_listHeld;
+    int appsGrid = 0;
+    if (gridOpen) {
+        const int roomBelow = fit(logical(work.bottom - barTop - bar)) * s_metrics.barRow;
+        const int roomAbove = fit(logical(barTop - work.top)) * s_metrics.barRow;
+        if (roomBelow >= kAppsGridHeight) {
+            appsGrid = kAppsGridHeight;
+        } else if (roomAbove > roomBelow) {
+            appsGrid = std::min(kAppsGridHeight, roomAbove);
+            above = true;
+        } else {
+            appsGrid = std::max(0, roomBelow);
+        }
+        list = appsGrid;
+    }
     const int extra = list > 0 ? list : m_asking ? s_metrics.askHeight : 0;
     if (list == 0 && m_asking)
         above = barTop + bar + physical(s_metrics.askHeight) > work.bottom;
     const int top = above ? barTop - physical(extra) : barTop;
-    if (rows != m_rows || shownGroupBar != m_groupStripHeight || above != m_listAbove) {
+    if (rows != m_rows || shownGroupBar != m_groupStripHeight || above != m_listAbove
+        || appsGrid != m_appsGridHeight) {
         m_rows = rows;
         m_groupStripHeight = shownGroupBar;
         m_listAbove = above;
+        m_appsGridHeight = appsGrid;
         emit layoutChanged();
     }
     // In logical pixels, as Qt takes them back: from the screen's origin,

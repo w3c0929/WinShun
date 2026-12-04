@@ -141,6 +141,9 @@ class DialogBar : public QObject {
     Q_PROPERTY(bool appsView READ appsView NOTIFY appsViewChanged FINAL)
     Q_PROPERTY(bool appsAvailable READ appsAvailable NOTIFY appsAvailableChanged FINAL)
     Q_PROPERTY(QVariantList appTiles READ appTiles NOTIFY appTilesChanged FINAL)
+    // The grid's height on screen (logical pixels), as place() fits it: five
+    // rows of tiles where the screen has the room; 0 while the view is off.
+    Q_PROPERTY(int appsGridHeight READ appsGridHeight NOTIFY layoutChanged FINAL)
 
 public:
     static constexpr int kListChrome = 9; // the divider and the list's margins (logical pixels)
@@ -271,6 +274,7 @@ public:
     bool appsView() const { return m_appsView; }
     bool appsAvailable() const;
     QVariantList appTiles() const;
+    int appsGridHeight() const { return m_appsGridHeight; }
     Q_INVOKABLE void toggleAppsView();
     Q_INVOKABLE void activateApp(int tile); // its program into the dialog's box, as a row chosen
     // Ctrl+n (or Alt+n): the nth row shown takes the dialog there
@@ -434,6 +438,7 @@ private:
     int m_appPrograms = 0; // the first rows are apps' programs, tagged with the apps' names
     int m_foundAppPrograms = 0; // of the rows onResults is handing to setRows
     bool m_appsView = false; // the toolbar's 应用: the apps as a grid (#569)
+    int m_appsGridHeight = 0; // its height on screen, as place() fitted it
     QStringList m_excludedTypes;
     QStringList m_excludedFileNames;
     FileTypes m_fileTypes; // setKinds

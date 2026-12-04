@@ -20,7 +20,8 @@ Window {
     // The window's, read once here and passed down (GitHub #111).
     readonly property real dpr: Screen.devicePixelRatio
     readonly property int groupStripHeight: bar.groupStripHeight
-    readonly property int listHeight: bar.rows > 0 ? bar.rows * bar.rowHeight + 9 : 0
+    readonly property int listHeight: bar.appsView ? bar.appsGridHeight
+                                                   : (bar.rows > 0 ? bar.rows * bar.rowHeight + 9 : 0)
     readonly property bool asking: bar.asking && bar.rows === 0 && groupStripHeight === 0
     // What is above or below the box: the list (and optional group pills), or the line that asks.
     readonly property int extraHeight: (listHeight + groupStripHeight) > 0 ? listHeight + groupStripHeight : asking ? bar.askHeight : 0
@@ -1061,7 +1062,7 @@ Window {
     GridView {
         id: appGrid
         objectName: "dialogAppGrid"
-        visible: window.bar.rows > 0 && window.bar.appsView
+        visible: window.bar.appsView
         y: window.bar.listAbove ? window.groupStripHeight : window.bar.barHeight + 1 + window.groupStripHeight
         width: window.width
         height: Math.max(0, window.listHeight - 1)
@@ -1073,10 +1074,26 @@ Window {
         model: window.bar.appTiles
         readonly property int columns: Math.max(1, Math.floor((width - 16) / 104))
         readonly property real cellW: Math.floor((width - 16) / columns)
-        readonly property real cellH: Math.max(56, Math.floor((height - 8) / 2))
+        readonly property real cellH: Math.max(56, Math.floor((height - topMargin - bottomMargin) / 5)) // five rows, as the launcher's grid
         cellWidth: cellW
         cellHeight: cellH
         boundsBehavior: Flickable.StopAtBounds
+        property real wheelRest: 0
+        // The wheel as the launcher's app grid turns: a notch takes the next row of tiles.
+        WheelHandler {
+            target: null
+            acceptedModifiers: Qt.NoModifier
+            onWheel: (event) => {
+                appGrid.wheelRest += event.angleDelta.y
+                const steps = appGrid.wheelRest > 0 ? Math.floor(appGrid.wheelRest / 120) : Math.ceil(appGrid.wheelRest / 120)
+                if (steps === 0)
+                    return
+                appGrid.wheelRest -= steps * 120
+                const top = appGrid.originY - appGrid.topMargin
+                const end = Math.max(top, appGrid.originY + appGrid.contentHeight + appGrid.bottomMargin - appGrid.height)
+                appGrid.contentY = Math.max(top, Math.min(end, appGrid.contentY - steps * appGrid.cellH))
+            }
+        }
         onVisibleChanged: if (visible) currentIndex = count > 0 ? 0 : -1
         onCountChanged: if (visible && currentIndex < 0 && count > 0) currentIndex = 0
         onCurrentIndexChanged: if (currentIndex >= 0) positionViewAtIndex(currentIndex, GridView.Contain)
@@ -1105,8 +1122,8 @@ Window {
 
                 Image {
                     anchors.horizontalCenter: parent.horizontalCenter
-                    width: 36
-                    height: 36
+                    width: 40
+                    height: 40
                     source: appTile.modelData.icon
                     sourceSize.width: Math.round(width * window.dpr)
                     sourceSize.height: Math.round(height * window.dpr)
