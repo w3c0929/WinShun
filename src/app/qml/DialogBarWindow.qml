@@ -419,7 +419,7 @@ Window {
         // The results as a grid: the arrows move by a tile, Enter takes the
         // dialog there, Tab into a folder; Ctrl+C, Ctrl+O and the rest as
         // the list has them.
-        if (window.bar.gridView && !window.bar.appsView && window.bar.rows > 0 && input.preeditText.length === 0) {
+        if (window.bar.gridView && !window.bar.appsView && input.preeditText.length === 0) {
             const plain = (event.modifiers & ~Qt.KeypadModifier) === Qt.NoModifier
             const ctrl = (event.modifiers & Qt.ControlModifier) !== 0
             switch (event.key) {
@@ -1265,7 +1265,7 @@ Window {
     GridView {
         id: resultsGrid
         objectName: "dialogResultsGrid"
-        visible: window.bar.gridView && !window.bar.appsView && window.bar.rows > 0
+        visible: window.bar.gridView && !window.bar.appsView
         y: window.bar.listAbove ? window.groupStripHeight : window.bar.barHeight + 1 + window.groupStripHeight
         width: window.width
         height: Math.max(0, window.listHeight - 1)
