@@ -1,9 +1,9 @@
 <#
 .SYNOPSIS
-    Mirror a GitHub release of LingCore/WinShun to CNB (cnb.cool, Tencent),
+    Mirror a GitHub release of w3c0929/WinShun to CNB (cnb.cool, Tencent),
     where people in mainland China download faster: the same tag on the
     same commit, the same files under the same names, at
-    https://cnb.cool/lcstp/WinShun/-/releases/download/<tag>/<file>.
+    https://cnb.cool/w3c0929/winshun/-/releases/download/<tag>/<file>.
 
     lcstp.com lists that address first among each package's download
     mirrors, so the in-app update tries CNB before the GitHub proxies and
@@ -18,7 +18,7 @@
     from cnb.cool and compare its SHA-256 with GitHub's. Run it again at any
     time: what is already there is kept.
 
-    The token (repo-code + repo-release read-write, lcstp/WinShun only) lives
+    The token (repo-code + repo-release read-write, w3c0929/winshun only) lives
     in Windows Credential Manager as git's credential for cnb.cool, user cnb
     (docs/releasing.md, the CNB section); CNB_TOKEN overrides it.
 
@@ -30,12 +30,12 @@
 param(
     [string] $Tag, # default: GitHub's latest release
     [string] $From, # a folder that already holds the files (each checked against GitHub's SHA-256)
-    [string] $Repo = 'lcstp/WinShun',
+    [string] $Repo = 'w3c0929/winshun',
     [switch] $SkipDownloadCheck # only compare sizes (HEAD), do not download the files back
 )
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
-$github = 'LingCore/WinShun'
+$github = 'w3c0929/WinShun'
 $api = "https://api.cnb.cool/$Repo/-"
 $site = "https://cnb.cool/$Repo"
 # Never a credential dialog: missing credentials are an error here.
