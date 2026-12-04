@@ -255,6 +255,39 @@ inline void arrangeFound(SearchResults& rows, const std::function<bool(const Sea
     arrangePart(insideEnd, rows.end());
 }
 
+// The apps a dialog that takes programs offers as a grid with nothing typed
+// (DialogBar's 应用 view, GitHub #569): desktop apps whose program is an .exe,
+// each program once, by name. No packaged apps (none to pick), uninstallers
+// or manuals; the caller drops the ones whose file is gone (appTiles()).
+struct AppTile {
+    QString name; // the app's name: the tile's
+    QString path; // its program file
+};
+inline QList<AppTile> appTiles(const AppList& apps, int most)
+{
+    QList<AppTile> tiles;
+    QStringList seen;
+    for (const AppInfo& app : apps) {
+        if (app.kind != AppKind::Desktop || app.auxiliary)
+            continue;
+        QString path = app.target;
+        path.replace(u'/', u'\\');
+        if (!path.endsWith(u".exe", Qt::CaseInsensitive))
+            continue;
+        if (std::ranges::any_of(seen, [&](const QString& p) { return p.compare(path, Qt::CaseInsensitive) == 0; }))
+            continue; // two shortcuts to one program
+        seen.append(path);
+        tiles.append({app.name, std::move(path)});
+        if (tiles.size() >= most)
+            break;
+    }
+    std::sort(tiles.begin(), tiles.end(), [](const AppTile& a, const AppTile& b) {
+        const int byName = a.name.localeAwareCompare(b.name);
+        return byName != 0 ? byName < 0 : a.path.compare(b.path, Qt::CaseInsensitive) < 0;
+    });
+    return tiles;
+}
+
 // A dialog that takes programs ("Open with" > "Choose an app on your PC"; a
 // program's "browse for the editor"): the name typed is the app's
 // ("libreoffice"), the file wanted its program (scalc.exe), which the name

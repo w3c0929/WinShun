@@ -53,6 +53,7 @@ constexpr int kMaxAllRecent = 10; // recent folders shown in the mixed All view
 constexpr int kMaxRecent = 20; // recent folders gathered for the dedicated Recent view (matches FolderMenu)
 constexpr int kMaxListed = 200; // of a folder whose path is typed
 constexpr int kAppProgramsShown = 5; // the programs of the apps a name finds (dialogbar::appPrograms)
+constexpr int kMaxAppTiles = 120; // the 应用 grid lists at most this many apps (GitHub #569)
 
 int minimumPanelHeight()
 {
@@ -320,6 +321,7 @@ void DialogBar::setWindow(QQuickWindow* window)
         if (!m_window->isActive()) {
             m_suggestionsAsked = false; // asked for this time (↓), not the next
             resetQuickView();
+            leaveAppsView();
         }
         if (m_listHeld)
             m_listHold.start();
@@ -457,6 +459,8 @@ void DialogBar::setDialog(HWND dialog)
         emit copyStateChanged();
         emit originChanged(); // that of another dialog, if any
         m_extensions.clear();
+        leaveAppsView();
+        emit appsAvailableChanged(); // another dialog: what it takes is read again
         m_requestId = 0;
         m_listPending = false;
         m_held.reset();
@@ -670,6 +674,8 @@ void DialogBar::setQuery(const QString& query)
     if (!m_query.trimmed().isEmpty())
         resetQuickView();
     emit queryChanged();
+    if (m_appsView)
+        emit appTilesChanged(); // the words narrow the grid too
     m_held.reset(); // typed on: a key held for the rows before is not for these
     relist();
 }
@@ -774,6 +780,7 @@ void DialogBar::setFavoriteGroup(const QString& groupId)
 
 void DialogBar::toggleQuickView(QuickView view)
 {
+    leaveAppsView();
     const auto requested = static_cast<dialogbar::QuickView>(view);
     const bool available = requested == dialogbar::QuickView::Favorites ? hasFavorites()
         : requested == dialogbar::QuickView::Recent                     ? hasRecent()
@@ -815,6 +822,82 @@ void DialogBar::toggleQuickView(QuickView view)
     showSuggestions();
     if (m_quickView != dialogbar::QuickView::All)
         lookAround();
+}
+
+bool DialogBar::appsAvailable() const
+{
+    return m_apps != nullptr && (m_kind == filedialog::Kind::Open || m_kind == filedialog::Kind::Legacy)
+        && !foldersOnly() && m_extensions.contains(u"exe"_s);
+}
+
+QVariantList DialogBar::appTiles() const
+{
+    QVariantList tiles;
+    const auto apps = m_apps ? m_apps->apps() : nullptr;
+    if (!apps || !appsAvailable())
+        return tiles;
+    const dialogbar::KindQuery named = kinds();
+    QList<dialogbar::AppTile> found;
+    if (!named.words.trimmed().isEmpty()) {
+        // As the list finds them: by the name typed, best first, each once.
+        const dialogbar::AppPrograms programs =
+            dialogbar::appPrograms(*apps, named.words, QStringList {u"exe"_s}, m_fuzzyMode, kMaxAppTiles);
+        for (qsizetype i = 0; i < programs.rows.size(); ++i)
+            found.append({programs.names.value(i), programs.rows[i].path});
+    } else {
+        found = dialogbar::appTiles(*apps, kMaxAppTiles);
+    }
+    for (const dialogbar::AppTile& tile : std::as_const(found)) {
+        const QFileInfo file(tile.path);
+        if (!file.isFile())
+            continue; // uninstalled since, its shortcut left behind
+        SearchResult row; // its file's icon
+        row.path = tile.path;
+        tiles.append(QVariantMap {{u"name"_s, tile.name}, {u"path"_s, tile.path},
+            {u"folder"_s, parentOf(tile.path)}, {u"icon"_s, ResultModel::iconFor(row)}});
+    }
+    return tiles;
+}
+
+void DialogBar::toggleAppsView()
+{
+    if (!appsAvailable())
+        return;
+    if (m_appsView) {
+        leaveAppsView();
+        return;
+    }
+    if (m_quickView != dialogbar::QuickView::All)
+        resetQuickView();
+    if (!m_browsed.isEmpty()) { // a typed folder's listing makes way for the grid
+        m_browsed.clear();
+        emit browsedFolderChanged();
+    }
+    m_appsView = true;
+    emit appsViewChanged();
+    emit appTilesChanged();
+    if (m_window && m_window->isVisible())
+        place(); // the grid's height
+}
+
+void DialogBar::leaveAppsView()
+{
+    if (!m_appsView)
+        return;
+    m_appsView = false;
+    emit appsViewChanged();
+    if (m_window && m_window->isVisible())
+        place();
+}
+
+void DialogBar::activateApp(int tile)
+{
+    const QVariantList tiles = appTiles();
+    if (tile < 0 || tile >= tiles.size())
+        return;
+    const QString path = tiles.at(tile).toMap().value(u"path"_s).toString();
+    if (!path.isEmpty() && QFileInfo::exists(path))
+        goTo(path, filedialog::Destination::FileName); // the app's program in the dialog's box
 }
 
 void DialogBar::setResultOptions(bool showModified, bool thumbnails, const QString& numberKeys)
@@ -1288,8 +1371,16 @@ void DialogBar::lookAround()
             m_favoriteGroupIds = found.favoriteGroupIds;
             m_clipboard = found.clipboard;
             m_clipboardIsDir = found.clipboardIsDir;
-            if (dialog == m_dialog)
+            if (dialog == m_dialog) {
+                const bool appsWere = appsAvailable();
                 m_extensions = found.extensions;
+                const bool appsNow = appsAvailable();
+                if (appsNow != appsWere) {
+                    emit appsAvailableChanged(); // a dialog that takes programs: the 应用 button
+                    if (!appsNow)
+                        leaveAppsView();
+                }
+            }
             rebuildFavoriteGroups();
             ensureQuickViewAvailable();
             if (hasFavorites() != hadFavorites || hasRecent() != hadRecent)
@@ -1635,6 +1726,7 @@ void DialogBar::showWindow()
 void DialogBar::hideWindow()
 {
     resetQuickView();
+    leaveAppsView();
     m_visibility.hide();
 }
 
@@ -1696,7 +1788,8 @@ void DialogBar::place()
     }
 
     const int groupBar = showFavoriteGroupStrip() ? kGroupStripHeight : 0;
-    const int wanted = m_window->isActive() && !m_listHeld ? std::min(m_results.count(), kMaxRows) : 0;
+    const int wanted = m_window->isActive() && !m_listHeld
+        ? (m_appsView ? kMaxRows : std::min(m_results.count(), kMaxRows)) : 0;
     const auto fit = [groupBar](int room) { return std::max(0, (room - kListChrome - groupBar) / s_metrics.barRow); };
     // Over the taskbar: topmost, and down to the screen's bottom edge.
     const bool overTaskbar = barTop + bar > work.bottom;

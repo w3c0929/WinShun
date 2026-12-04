@@ -109,6 +109,27 @@ Window {
         if (list.count > 0)
             list.currentIndex = Math.max(0, Math.min(list.count - 1, list.currentIndex + delta))
     }
+    // The 应用 grid's keys: the arrows move by a tile, Enter picks, as a row's.
+    function moveAppGrid(key) {
+        if (appGrid.count <= 0)
+            return
+        pointerKeys.keysMoved()
+        const columns = Math.max(1, appGrid.columns)
+        const at = appGrid.currentIndex < 0 ? 0 : appGrid.currentIndex
+        const row = Math.floor(at / columns)
+        const column = at % columns
+        let r = row
+        let c = column
+        if (key === Qt.Key_Left)
+            c = Math.max(0, column - 1)
+        else if (key === Qt.Key_Right)
+            c = Math.min(columns - 1, column + 1)
+        else if (key === Qt.Key_Up)
+            r = Math.max(0, row - 1)
+        else if (key === Qt.Key_Down)
+            r = row + 1
+        appGrid.currentIndex = Math.max(0, Math.min(appGrid.count - 1, r * columns + c))
+    }
 
     // The keys for a row (Enter, Ctrl+Enter, Tab, Ctrl+Shift+C, Ctrl+O, the
     // menu key; not the arrows) are for the row under the pointer when the
@@ -313,6 +334,38 @@ Window {
         }
         if (event.key === Qt.Key_Alt) {
             event.accepted = true // alone, it would open the window menu (see Main.qml)
+            return
+        }
+        // 应用 grid: the arrows move in it, Enter picks the app's program, Esc
+        // goes back to the list; typing narrows the grid as it does the list.
+        if (window.bar.appsView && input.preeditText.length === 0) {
+            switch (event.key) {
+            case Qt.Key_Left:
+            case Qt.Key_Right:
+            case Qt.Key_Up:
+            case Qt.Key_Down:
+                if ((event.modifiers & ~Qt.KeypadModifier) !== Qt.NoModifier)
+                    return
+                window.moveAppGrid(event.key)
+                break
+            case Qt.Key_Return:
+            case Qt.Key_Enter:
+                if (appGrid.count > 0 && appGrid.currentIndex >= 0)
+                    window.bar.activateApp(appGrid.currentIndex)
+                break
+            case Qt.Key_Tab:
+            case Qt.Key_Backtab:
+                break // a program has no folder to open here
+            case Qt.Key_Escape:
+                if (input.text.length > 0)
+                    input.text = ""
+                else
+                    window.bar.toggleAppsView()
+                break
+            default:
+                return
+            }
+            event.accepted = true
             return
         }
         if (isNumberChord(event) && input.preeditText.length === 0) {
@@ -531,6 +584,7 @@ Window {
                       : window.bar.elevatedJump ? qsTr("管理员窗口：转过去并填好文件名，由你点打开")
                       : window.bar.scopeName.length > 0 ? (window.bar.folderFirst ? qsTr("只搜这个文件夹，Ctrl+Shift+D 也搜其他位置")
                                                                                    : qsTr("只搜这个文件夹，Ctrl+Shift+D 搜索整个电脑"))
+                      : window.bar.appsView ? qsTr("搜索应用")
                       : window.bar.quickView === DialogBar.FavoritesView ? qsTr("收藏 · 直接打字即可搜索")
                       : window.bar.quickView === DialogBar.RecentView ? qsTr("最近 · 直接打字即可搜索")
                       : window.bar.foldersOnly ? qsTr("搜索文件夹，或输入路径") : qsTr("搜索文件或文件夹，或输入路径")
@@ -732,6 +786,27 @@ Window {
             }
 
             ToolIconButton {
+                id: appsButton
+                objectName: "dialogAppsButton"
+                anchors.verticalCenter: parent.verticalCenter
+                visible: window.bar.appsAvailable
+                dpr: window.dpr
+                glyph: "ph:squares-four"
+                activeGlyph: "ph-fill:squares-four"
+                active: window.bar.appsView
+                onHoveredChanged: if (!hovered && barTip.mutedButton === appsButton) barTip.mutedButton = null
+                Accessible.role: Accessible.Button
+                Accessible.checkable: true
+                Accessible.checked: active
+                Accessible.name: qsTr("应用")
+                Accessible.onPressAction: clicked()
+                onClicked: {
+                    barTip.mute(appsButton)
+                    window.bar.toggleAppsView()
+                }
+            }
+
+            ToolIconButton {
                 id: moreButton
                 objectName: "dialogMoreButton"
                 anchors.verticalCenter: parent.verticalCenter
@@ -859,7 +934,7 @@ Window {
     ListView {
         id: list
         objectName: "dialogResults"
-        visible: window.bar.rows > 0
+        visible: window.bar.rows > 0 && !window.bar.appsView
         y: window.bar.listAbove ? window.groupStripHeight : window.bar.barHeight + 1 + window.groupStripHeight
         width: window.width
         height: Math.max(0, window.listHeight - 1)
@@ -978,6 +1053,102 @@ Window {
         x: window.width - width
         y: list.y
         height: list.height
+    }
+
+    // 应用 (GitHub #569): beside a dialog that takes programs, the installed
+    // apps as a grid of icons, as the launcher's 应用 grid looks; typing
+    // narrows it, Enter puts the app's program into the dialog.
+    GridView {
+        id: appGrid
+        objectName: "dialogAppGrid"
+        visible: window.bar.rows > 0 && window.bar.appsView
+        y: window.bar.listAbove ? window.groupStripHeight : window.bar.barHeight + 1 + window.groupStripHeight
+        width: window.width
+        height: Math.max(0, window.listHeight - 1)
+        topMargin: 4
+        bottomMargin: 4
+        leftMargin: 8
+        rightMargin: 8
+        clip: true
+        model: window.bar.appTiles
+        readonly property int columns: Math.max(1, Math.floor((width - 16) / 104))
+        readonly property real cellW: Math.floor((width - 16) / columns)
+        readonly property real cellH: Math.max(56, Math.floor((height - 8) / 2))
+        cellWidth: cellW
+        cellHeight: cellH
+        boundsBehavior: Flickable.StopAtBounds
+        onVisibleChanged: if (visible) currentIndex = count > 0 ? 0 : -1
+        onCountChanged: if (visible && currentIndex < 0 && count > 0) currentIndex = 0
+        onCurrentIndexChanged: if (currentIndex >= 0) positionViewAtIndex(currentIndex, GridView.Contain)
+        Accessible.role: Accessible.List
+        Accessible.name: qsTr("应用")
+
+        delegate: Item {
+            id: appTile
+            required property int index
+            required property var modelData
+            width: appGrid.cellW
+            height: appGrid.cellH
+
+            Rectangle {
+                anchors.fill: parent
+                anchors.margins: 2
+                radius: Theme.largeControlRadius
+                color: appTile.index === appGrid.currentIndex || tileArea.containsMouse ? Theme.hover : "transparent"
+            }
+
+            Column {
+                anchors.horizontalCenter: parent.horizontalCenter
+                anchors.verticalCenter: parent.verticalCenter
+                width: parent.width - 12
+                spacing: 4
+
+                Image {
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    width: 36
+                    height: 36
+                    source: appTile.modelData.icon
+                    sourceSize.width: Math.round(width * window.dpr)
+                    sourceSize.height: Math.round(height * window.dpr)
+                    fillMode: Image.PreserveAspectFit
+                    smooth: true
+                }
+
+                Text {
+                    width: parent.width
+                    text: appTile.modelData.name
+                    color: Theme.text
+                    font.pixelSize: Theme.uiCaption
+                    horizontalAlignment: Text.AlignHCenter
+                    wrapMode: Text.Wrap
+                    maximumLineCount: 2
+                    elide: Text.ElideRight
+                    lineHeight: 0.95
+                }
+            }
+
+            MouseArea {
+                id: tileArea
+                anchors.fill: parent
+                hoverEnabled: true
+                cursorShape: Qt.PointingHandCursor
+                onClicked: window.bar.activateApp(appTile.index)
+            }
+
+            Accessible.role: Accessible.Button
+            Accessible.name: appTile.modelData.name
+            Accessible.onPressAction: window.bar.activateApp(appTile.index)
+        }
+    }
+
+    ListScrollBar {
+        id: appScrollBar
+        dpr: window.dpr
+        visible: appGrid.visible && appGrid.contentHeight > appGrid.height
+        flickable: appGrid
+        x: window.width - width
+        y: appGrid.y
+        height: appGrid.height
     }
 
     // While the menu is open, a press anywhere else closes it (a right click

@@ -104,6 +104,51 @@ private slots:
         QCOMPARE(appPrograms(apps, u"notepad"_s, programs, FuzzyMode::Off, 5).rows.value(0).path, u"C:\\Windows\\notepad.exe"_s);
     }
 
+    // The 应用 grid (DialogBar's appsView): with nothing typed, every app that
+    // has a program to pick, each once, by name; not the uninstaller, the
+    // manual or the packaged one.
+    void theAppsGridListsAppsOnceByName()
+    {
+        const auto app = [](const QString& name, const QString& target, AppKind kind = AppKind::Desktop,
+                             bool auxiliary = false) {
+            AppInfo a;
+            a.name = name;
+            a.id = target;
+            a.target = target;
+            a.kind = kind;
+            a.auxiliary = auxiliary;
+            a.prepare(AppAliases());
+            return a;
+        };
+        AppList apps {
+            app(u"LibreOffice Writer"_s, u"D:/scoop/apps/libreoffice/current/LibreOffice/program/swriter.exe"_s),
+            app(u"LibreOffice Calc"_s, u"D:\\scoop\\apps\\libreoffice\\current\\LibreOffice\\program\\scalc.exe"_s),
+            app(u"Notepad"_s, u"C:\\Windows\\notepad.exe"_s),
+            app(u"LibreOffice Writer again"_s, u"d:\\scoop\\apps\\libreoffice\\current\\libreoffice\\program\\SWRITER.EXE"_s),
+            app(u"Uninstall"_s, u"C:\\Program Files\\a\\unins000.exe"_s, AppKind::Desktop, true),
+            app(u"Help"_s, u"C:\\Program Files\\a\\help.html"_s),
+            app(u"Store App"_s, u"C:\\Program Files\\WindowsApps\\a"_s, AppKind::Store),
+        };
+        const QList<AppTile> tiles = appTiles(apps, 10);
+        QStringList paths;
+        for (const AppTile& tile : tiles) {
+            paths.append(tile.path);
+            QVERIFY(!tile.name.isEmpty());
+        }
+        QCOMPARE(tiles.size(), 3); // two shortcuts to one program: once; an uninstaller, a manual, a packaged app: not
+        QVERIFY2(paths.contains(u"D:\\scoop\\apps\\libreoffice\\current\\LibreOffice\\program\\scalc.exe"_s),
+            qPrintable(paths.join(u'|')));
+        QVERIFY2(paths.contains(u"D:\\scoop\\apps\\libreoffice\\current\\LibreOffice\\program\\swriter.exe"_s),
+            qPrintable(paths.join(u'|')));
+        QVERIFY2(paths.contains(u"C:\\Windows\\notepad.exe"_s), qPrintable(paths.join(u'|')));
+        // By name (the app's), the same order however the list came.
+        QStringList names;
+        for (const AppTile& tile : tiles)
+            names.append(tile.name);
+        QCOMPARE(names, (QStringList {u"LibreOffice Calc"_s, u"LibreOffice Writer"_s, u"Notepad"_s}));
+        QCOMPARE(appTiles(apps, 1).size(), 1);
+    }
+
     void allSourcesOrderCapAndDedup()
     {
         const SuggestionInputs in = sampleInputs();

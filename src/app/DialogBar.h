@@ -135,6 +135,12 @@ class DialogBar : public QObject {
     Q_PROPERTY(QVariantList favoriteGroups READ favoriteGroups NOTIFY favoriteGroupsChanged FINAL)
     Q_PROPERTY(QString favoriteGroup READ favoriteGroup WRITE setFavoriteGroup NOTIFY favoriteGroupChanged FINAL)
     Q_PROPERTY(int groupStripHeight READ groupStripHeight NOTIFY layoutChanged FINAL)
+    // The toolbar's 应用 view (GitHub #569): beside a dialog that takes
+    // programs, the installed apps as a grid of icons to pick a program from;
+    // typing narrows the grid. Only then is the button there (appsAvailable).
+    Q_PROPERTY(bool appsView READ appsView NOTIFY appsViewChanged FINAL)
+    Q_PROPERTY(bool appsAvailable READ appsAvailable NOTIFY appsAvailableChanged FINAL)
+    Q_PROPERTY(QVariantList appTiles READ appTiles NOTIFY appTilesChanged FINAL)
 
 public:
     static constexpr int kListChrome = 9; // the divider and the list's margins (logical pixels)
@@ -262,6 +268,11 @@ public:
     void setFavoriteGroup(const QString& groupId);
     int groupStripHeight() const { return m_groupStripHeight; }
     Q_INVOKABLE void toggleQuickView(QuickView view);
+    bool appsView() const { return m_appsView; }
+    bool appsAvailable() const;
+    QVariantList appTiles() const;
+    Q_INVOKABLE void toggleAppsView();
+    Q_INVOKABLE void activateApp(int tile); // its program into the dialog's box, as a row chosen
     // Ctrl+n (or Alt+n): the nth row shown takes the dialog there
     // (numberPressed), once the rows are those of what was typed.
     Q_INVOKABLE void pressNumber(int number);
@@ -360,6 +371,9 @@ signals:
     void quickViewsChanged();
     void favoriteGroupsChanged();
     void favoriteGroupChanged();
+    void appsViewChanged();
+    void appsAvailableChanged();
+    void appTilesChanged();
     void historyRecorded(); // a path was added to History through the bar
 
 private:
@@ -378,6 +392,7 @@ private:
     void showSuggestions(bool refresh = false); // nothing typed; `refresh`: the list was already up
     bool suggesting() const { return dialogbar::shouldSuggest(m_suggestSources, m_suggestOnFocus, m_suggestionsAsked, m_quickView); }
     void resetQuickView();
+    void leaveAppsView();
     void ensureQuickViewAvailable();
     void rebuildFavoriteGroups();
     bool showFavoriteGroupStrip() const noexcept;
@@ -418,6 +433,7 @@ private:
     AppCatalog* m_apps = nullptr;
     int m_appPrograms = 0; // the first rows are apps' programs, tagged with the apps' names
     int m_foundAppPrograms = 0; // of the rows onResults is handing to setRows
+    bool m_appsView = false; // the toolbar's 应用: the apps as a grid (#569)
     QStringList m_excludedTypes;
     QStringList m_excludedFileNames;
     FileTypes m_fileTypes; // setKinds
