@@ -86,7 +86,7 @@ bool loopbackHttpUrl(const QString& url);
 // The page "more" opens: the service's html_url when it is on lcstp.com,
 // else that site's own page for Win顺.
 QString releasePage(const QString& pageUrl);
-inline constexpr auto kProjectPage = "https://lcstp.com/projects/winshun";
+inline constexpr auto kProjectPage = "https://github.com/w3c0929/WinShun";
 
 // What the update dialog shows from the release notes. Their format: an
 // opening paragraph, Chinese first, then English; under "## 新功能 · What's

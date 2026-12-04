@@ -489,7 +489,7 @@ void OcrPackage::download()
 {
     const QString given = qEnvironmentVariable("WINSHUN_OCR_PACKAGE");
     const QString source = given.isEmpty()
-        ? u"https://github.com/LingCore/WinShun/releases/download/v"_s + QString::fromLatin1(WINSHUN_VERSION) + u'/' + ocr::package().name
+        ? u"https://github.com/w3c0929/WinShun/releases/download/v"_s + QString::fromLatin1(WINSHUN_VERSION) + u'/' + ocr::package().name
         : given;
     start(source);
 }

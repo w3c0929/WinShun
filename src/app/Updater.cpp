@@ -51,7 +51,7 @@ constexpr auto kRemindIntervalNow = std::chrono::days(1);
 // The packages are 40-60 MB; a hundred times more is no update of ours.
 constexpr qint64 kMaxPackageBytes = 400LL << 20;
 // Where the downloads page is, for a copy that cannot update itself.
-constexpr auto kDownloadsPage = "https://lcstp.com/projects/winshun#downloads";
+constexpr auto kDownloadsPage = "https://github.com/w3c0929/WinShun/releases/latest";
 // The portable copy's new files and its old ones while they are swapped:
 // inside the program folder, so on its volume (moves are renames) and
 // known to be writable. WinShunUpdate.exe removes both when it is done.
@@ -90,13 +90,8 @@ QString updatesDir()
 QString feedUrl(bool portable)
 {
     QString url = qEnvironmentVariable("WINSHUN_UPDATE_FEED");
-    if (url.isEmpty()) {
-        const QOperatingSystemVersion os = QOperatingSystemVersion::current();
-        url = u"https://lcstp.com/updates/winshun/stable.json?platform=windows&arch=x64&osVersion=%1.%2.%3"_s
-                  .arg(os.majorVersion())
-                  .arg(os.minorVersion())
-                  .arg(os.microVersion());
-    }
+    if (url.isEmpty())
+        url = u"https://api.github.com/repos/w3c0929/WinShun/releases/latest"_s; // this fork's own releases
     if (portable && !url.contains(u"package="_s))
         url += (url.contains(u'?') ? u"&"_s : u"?"_s) + u"package=portable"_s;
     return url;
@@ -381,6 +376,9 @@ void Updater::check(bool manual)
     const QString url = feedUrl(m_kind == update::Kind::Portable || m_kind == update::Kind::Scoop);
     // The answer this run already has, unless the user asks: a 304 then.
     QList<std::pair<QString, QString>> headers;
+    // GitHub's API wants a User-Agent, and asks for its own media type.
+    headers.append({u"User-Agent"_s, u"WinShun"_s});
+    headers.append({u"Accept"_s, u"application/vnd.github+json"_s});
     if (!manual && m_checkedThisRun && !m_etag.isEmpty())
         headers.append({u"If-None-Match"_s, m_etag});
     QThreadPool::globalInstance()->start([self = QPointer(this), url, headers, manual] {

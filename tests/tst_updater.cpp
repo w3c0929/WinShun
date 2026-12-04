@@ -335,10 +335,11 @@ private slots:
         QByteArray noDigest = kFeed;
         noDigest.replace("\"digest\"", "\"other\"");
         QVERIFY(!release::packageAsset(*release::parse(noDigest), release::Package::Setup));
-        // Two assets, or none: not the one package the service sends.
+        // GitHub lists every asset: the one for this package is found by name,
+        // the rest (deltas, the OCR component, the offline installer) ignored.
         auto info = *release::parse(kFeed);
         info.assets.append(info.assets.first());
-        QVERIFY(!release::packageAsset(info, release::Package::Setup));
+        QVERIFY(release::packageAsset(info, release::Package::Setup));
         info.assets.clear();
         QVERIFY(!release::packageAsset(info, release::Package::Setup));
     }
@@ -454,9 +455,10 @@ private slots:
     {
         const QString fixed = QString::fromLatin1(release::kProjectPage);
         QCOMPARE(release::releasePage(u"https://lcstp.com/projects/winshun/v0.15.0"_s), u"https://lcstp.com/projects/winshun/v0.15.0"_s);
-        for (const QString& bad : {u""_s, u"http://lcstp.com/projects/winshun"_s, u"https://github.com/LingCore/WinShun/releases"_s,
+        QCOMPARE(release::releasePage(u"https://github.com/w3c0929/WinShun/releases/tag/v0.15.0"_s), u"https://github.com/w3c0929/WinShun/releases/tag/v0.15.0"_s);
+        for (const QString& bad : {u""_s, u"http://lcstp.com/projects/winshun"_s, u"https://github.com.evil.example/x"_s,
                  u"https://lcstp.com.evil.example/"_s, u"https://lcstp.com@evil.example/"_s, u"javascript:alert(1)"_s,
-                 u"https://evil.example/https://lcstp.com/"_s})
+                 u"https://evil.example/https://github.com/"_s})
             QCOMPARE(release::releasePage(bad), fixed);
     }
 

@@ -165,14 +165,17 @@ bool sameVersion(const QString& a, const QString& b)
 
 std::optional<Asset> packageAsset(const Info& info, Package package)
 {
-    if (info.assets.size() != 1)
-        return std::nullopt;
-    const Asset& asset = info.assets.first();
+    // GitHub lists every asset of the release (delta packages, the OCR
+    // component, the offline installer); lcstp only this package's. Find it
+    // by name either way.
     const QString suffix = package == Package::Setup ? u"-x64-setup.exe"_s : u"-x64-portable.zip"_s;
-    if (!asset.name.startsWith(u"WinShun-"_s) || !asset.name.endsWith(suffix) || asset.size <= 0
-        || asset.sha256.isEmpty())
-        return std::nullopt;
-    return asset;
+    for (const Asset& asset : info.assets) {
+        if (!asset.name.startsWith(u"WinShun-"_s) || !asset.name.endsWith(suffix) || asset.size <= 0
+            || asset.sha256.isEmpty())
+            continue;
+        return asset;
+    }
+    return std::nullopt;
 }
 
 bool loopbackHttpUrl(const QString& url)
@@ -197,7 +200,9 @@ QStringList downloadUrls(const Asset& asset, bool loopbackHttp)
 QString releasePage(const QString& pageUrl)
 {
     const QUrl u(pageUrl, QUrl::StrictMode);
-    if (pageUrl.startsWith(u"https://lcstp.com/"_s) && u.isValid() && u.host() == u"lcstp.com" && u.userInfo().isEmpty())
+    const QString host = u.host().toLower();
+    if (u.isValid() && u.scheme() == u"https" && u.userInfo().isEmpty()
+        && (host == u"lcstp.com" || host == u"github.com"))
         return pageUrl;
     return QString::fromLatin1(kProjectPage);
 }
