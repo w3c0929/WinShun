@@ -34,6 +34,10 @@ param(
     [switch] $SkipDownloadCheck # only compare sizes (HEAD), do not download the files back
 )
 $ErrorActionPreference = 'Stop'
+# gh writes UTF-8; a GB2312 console encoding (common on Chinese Windows) would
+# read its Chinese as mojibake and send that to CNB. Force UTF-8 both ways.
+[Console]::OutputEncoding = [Text.UTF8Encoding]::new()
+$OutputEncoding = [Text.UTF8Encoding]::new()
 $root = Split-Path -Parent $PSScriptRoot
 $github = 'w3c0929/WinShun'
 $api = "https://api.cnb.cool/$Repo/-"
