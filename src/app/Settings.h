@@ -144,6 +144,10 @@ struct Settings {
     // abrupt, and seen by whoever looks on), the list waits for typing; ↓
     // brings it. Also turned on and off in the bar's own menu.
     bool dialogBarSuggestions = true;
+    // The bar's results as a grid of icons, as the launcher's app grid looks
+    // (the 应用 view's follow-up, GitHub #569); off: the list. Also turned on
+    // and off in the bar's own menu.
+    bool dialogBarGrid = false;
     // Which sources populate the dialog bar's empty-query list (GitHub #438).
     // Unchecked sources never appear, even on ↓, without affecting search.
     bool dialogBarSuggestOpen = true;

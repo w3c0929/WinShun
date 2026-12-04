@@ -6435,6 +6435,13 @@ void App::applyDialogs()
             if (m_settingsEditor)
                 m_settingsEditor->setSettings(m_settings);
         });
+        connect(m_dialogBar.get(), &DialogBar::gridViewRequested, this, [this](bool on) {
+            if (std::exchange(m_settings.dialogBarGrid, on) == on)
+                return;
+            m_settings.save();
+            if (m_settingsEditor)
+                m_settingsEditor->setSettings(m_settings);
+        });
         connect(m_dialogBar.get(), &DialogBar::settingsRequested, this, [this] { showSettings(); });
         connect(m_dialogBar.get(), &DialogBar::uiSizeStepRequested, this, [this](int delta) { stepUiSize(delta, true); });
         connect(m_dialogBar.get(), &DialogBar::autoJumpAnswered, this, &App::answerAutoJump);
@@ -6460,6 +6467,7 @@ void App::applyDialogs()
         m_dialogBar->setPlace(m_settings.dialogBarPlace);
         m_dialogBar->setScope(m_settings.dialogBarFolderOnly, m_settings.dialogBarFolderFirst);
         m_dialogBar->setSuggestOnFocus(m_settings.dialogBarSuggestions);
+        m_dialogBar->setGridView(m_settings.dialogBarGrid);
         m_dialogBar->setSuggestionSources({m_settings.dialogBarSuggestOpen, m_settings.dialogBarSuggestClipboard,
             m_settings.dialogBarSuggestFavorites, m_settings.dialogBarSuggestRecent});
         m_dialogBar->setResultOptions(m_settings.showModified, m_settings.thumbnails, m_settings.numberKeys);

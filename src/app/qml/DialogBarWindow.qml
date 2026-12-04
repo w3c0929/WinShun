@@ -20,8 +20,9 @@ Window {
     // The window's, read once here and passed down (GitHub #111).
     readonly property real dpr: Screen.devicePixelRatio
     readonly property int groupStripHeight: bar.groupStripHeight
-    readonly property int listHeight: bar.appsView ? bar.appsGridHeight
-                                                   : (bar.rows > 0 ? bar.rows * bar.rowHeight + 9 : 0)
+    readonly property int listHeight: bar.appsView || bar.gridView
+                                      ? bar.appsGridHeight
+                                      : (bar.rows > 0 ? bar.rows * bar.rowHeight + 9 : 0)
     readonly property bool asking: bar.asking && bar.rows === 0 && groupStripHeight === 0
     // What is above or below the box: the list (and optional group pills), or the line that asks.
     readonly property int extraHeight: (listHeight + groupStripHeight) > 0 ? listHeight + groupStripHeight : asking ? bar.askHeight : 0
@@ -131,6 +132,31 @@ Window {
             r = row + 1
         appGrid.currentIndex = Math.max(0, Math.min(appGrid.count - 1, r * columns + c))
     }
+    // The results as a grid of icons: the same keys, by a tile a step.
+    function moveResultsGrid(key) {
+        if (resultsGrid.count <= 0)
+            return
+        pointerKeys.keysMoved()
+        const columns = Math.max(1, resultsGrid.columns)
+        const at = resultsGrid.currentIndex < 0 ? 0 : resultsGrid.currentIndex
+        const row = Math.floor(at / columns)
+        const column = at % columns
+        let r = row
+        let c = column
+        if (key === Qt.Key_Left)
+            c = Math.max(0, column - 1)
+        else if (key === Qt.Key_Right)
+            c = Math.min(columns - 1, column + 1)
+        else if (key === Qt.Key_Up)
+            r = Math.max(0, row - 1)
+        else if (key === Qt.Key_Down)
+            r = row + 1
+        else if (key === Qt.Key_PageUp)
+            r = Math.max(0, row - resultsGrid.visibleRows)
+        else if (key === Qt.Key_PageDown)
+            r = row + resultsGrid.visibleRows
+        resultsGrid.currentIndex = Math.max(0, Math.min(resultsGrid.count - 1, r * columns + c))
+    }
 
     // The keys for a row (Enter, Ctrl+Enter, Tab, Ctrl+Shift+C, Ctrl+O, the
     // menu key; not the arrows) are for the row under the pointer when the
@@ -142,6 +168,8 @@ Window {
     }
     // The row the keys act on, -1 for none.
     function takeTargetRow() {
+        if (window.bar.gridView && !window.bar.appsView) // a tile is the row
+            return resultsGrid.count > 0 ? resultsGrid.currentIndex : -1
         const pointer = pointerKeys.moved()
         pointerKeys.keysMoved() // pressed again where it is: the same row
         if (pointer !== undefined && list.visible) {
@@ -159,13 +187,23 @@ Window {
     function openMenu(index, globalPos) {
         barTip.dismiss()
         const fromKeyboard = globalPos === undefined
+        const grid = window.bar.gridView && !window.bar.appsView
         if (index >= 0) {
-            if (index >= list.count)
+            const count = grid ? resultsGrid.count : list.count
+            if (index >= count)
                 return
-            list.currentIndex = index
-            if (fromKeyboard) {
-                list.positionViewAtIndex(index, ListView.Contain)
-                globalPos = list.currentItem.mapToGlobal(56, window.bar.rowHeight - 6)
+            if (grid) {
+                resultsGrid.currentIndex = index
+                if (fromKeyboard) {
+                    resultsGrid.positionViewAtIndex(index, GridView.Contain)
+                    globalPos = resultsGrid.currentItem.mapToGlobal(56, resultsGrid.cellH - 6)
+                }
+            } else {
+                list.currentIndex = index
+                if (fromKeyboard) {
+                    list.positionViewAtIndex(index, ListView.Contain)
+                    globalPos = list.currentItem.mapToGlobal(56, window.bar.rowHeight - 6)
+                }
             }
         } else if (fromKeyboard) {
             globalPos = moreButton.mapToGlobal(moreButton.width - 240, moreButton.height + 2)
@@ -185,7 +223,16 @@ Window {
     // `pointerRow`: Ctrl+O's, for the row under the pointer when the mouse
     // moved last (takeTargetRow); Right, an arrow, opens the keyboard's.
     function openKeyboardMenu(repeated, pointerRow) {
-        if (input.preeditText.length > 0 || !list.visible || list.currentIndex < 0 || list.currentIndex >= list.count)
+        if (input.preeditText.length > 0)
+            return false
+        if (window.bar.gridView && !window.bar.appsView) {
+            if (resultsGrid.currentIndex < 0 || resultsGrid.currentIndex >= resultsGrid.count)
+                return false
+            if (!repeated)
+                openMenu(resultsGrid.currentIndex)
+            return true
+        }
+        if (!list.visible || list.currentIndex < 0 || list.currentIndex >= list.count)
             return false
         if (!repeated)
             openMenu(pointerRow ? takeTargetRow() : list.currentIndex)
@@ -369,6 +416,48 @@ Window {
             event.accepted = true
             return
         }
+        // The results as a grid: the arrows move by a tile, Enter takes the
+        // dialog there, Tab into a folder; Ctrl+C, Ctrl+O and the rest as
+        // the list has them.
+        if (window.bar.gridView && !window.bar.appsView && window.bar.rows > 0 && input.preeditText.length === 0) {
+            const plain = (event.modifiers & ~Qt.KeypadModifier) === Qt.NoModifier
+            const ctrl = (event.modifiers & Qt.ControlModifier) !== 0
+            switch (event.key) {
+            case Qt.Key_Left:
+            case Qt.Key_Right:
+            case Qt.Key_Up:
+            case Qt.Key_Down:
+            case Qt.Key_PageUp:
+            case Qt.Key_PageDown:
+                if (!plain)
+                    return
+                window.moveResultsGrid(event.key)
+                event.accepted = true
+                return
+            case Qt.Key_Return:
+            case Qt.Key_Enter:
+                if (resultsGrid.count > 0 && resultsGrid.currentIndex >= 0)
+                    window.bar.choose(resultsGrid.currentIndex, !ctrl)
+                event.accepted = true
+                return
+            case Qt.Key_Tab:
+                if (resultsGrid.count > 0 && resultsGrid.currentIndex >= 0)
+                    window.bar.enter(resultsGrid.currentIndex)
+                event.accepted = true
+                return
+            case Qt.Key_Backtab:
+                window.bar.up()
+                event.accepted = true
+                return
+            case Qt.Key_Escape:
+                if (input.text.length > 0)
+                    input.text = ""
+                else
+                    window.bar.back()
+                event.accepted = true
+                return
+            }
+        }
         if (isNumberChord(event) && input.preeditText.length === 0) {
             window.bar.pressNumber(event.key - Qt.Key_0)
             event.accepted = true
@@ -483,6 +572,8 @@ Window {
             list.currentIndex = list.count > 0 ? 0 : -1
             list.positionViewAtBeginning()
             list.contentY = list.originY - list.topMargin
+            resultsGrid.currentIndex = resultsGrid.count > 0 ? 0 : -1
+            resultsGrid.contentY = resultsGrid.originY - resultsGrid.topMargin
         }
         function onQueryChanged() {
             nameTip.dismiss()
@@ -935,7 +1026,7 @@ Window {
     ListView {
         id: list
         objectName: "dialogResults"
-        visible: window.bar.rows > 0 && !window.bar.appsView
+        visible: window.bar.rows > 0 && !window.bar.appsView && !window.bar.gridView
         y: window.bar.listAbove ? window.groupStripHeight : window.bar.barHeight + 1 + window.groupStripHeight
         width: window.width
         height: Math.max(0, window.listHeight - 1)
@@ -1166,6 +1257,129 @@ Window {
         x: window.width - width
         y: appGrid.y
         height: appGrid.height
+    }
+
+    // The results as a grid of icons (the bar's menu swaps it with the list):
+    // the launcher app grid's tiles and wheel. Enter or a click takes the
+    // dialog there, Tab into a folder, a right click the row's menu.
+    GridView {
+        id: resultsGrid
+        objectName: "dialogResultsGrid"
+        visible: window.bar.gridView && !window.bar.appsView && window.bar.rows > 0
+        y: window.bar.listAbove ? window.groupStripHeight : window.bar.barHeight + 1 + window.groupStripHeight
+        width: window.width
+        height: Math.max(0, window.listHeight - 1)
+        topMargin: 4
+        bottomMargin: 4
+        leftMargin: 8
+        rightMargin: 8
+        clip: true
+        model: window.bar.results
+        readonly property int columns: Math.max(1, Math.floor((width - 16) / 104))
+        readonly property real cellW: Math.floor((width - 16) / columns)
+        readonly property real cellH: Math.max(56, Math.floor((height - topMargin - bottomMargin) / 5)) // five rows, as the launcher's grid
+        readonly property int visibleRows: Math.max(1, Math.floor(height / cellH))
+        cellWidth: cellW
+        cellHeight: cellH
+        boundsBehavior: Flickable.StopAtBounds
+        property real wheelRest: 0
+        // The wheel as the launcher's app grid turns: a notch takes the next row of tiles.
+        WheelHandler {
+            target: null
+            acceptedModifiers: Qt.NoModifier
+            onWheel: (event) => {
+                resultsGrid.wheelRest += event.angleDelta.y
+                const steps = resultsGrid.wheelRest > 0 ? Math.floor(resultsGrid.wheelRest / 120)
+                                                        : Math.ceil(resultsGrid.wheelRest / 120)
+                if (steps === 0)
+                    return
+                resultsGrid.wheelRest -= steps * 120
+                const top = resultsGrid.originY - resultsGrid.topMargin
+                const end = Math.max(top, resultsGrid.originY + resultsGrid.contentHeight + resultsGrid.bottomMargin - resultsGrid.height)
+                resultsGrid.contentY = Math.max(top, Math.min(end, resultsGrid.contentY - steps * resultsGrid.cellH))
+            }
+        }
+        onVisibleChanged: if (visible) currentIndex = count > 0 ? 0 : -1
+        onCountChanged: if (visible && currentIndex < 0 && count > 0) currentIndex = 0
+        onCurrentIndexChanged: if (currentIndex >= 0) positionViewAtIndex(currentIndex, GridView.Contain)
+        Accessible.role: Accessible.List
+        Accessible.name: placeholder.text
+
+        delegate: Item {
+            id: resultTile
+            required property int index
+            required property string name
+            required property string icon
+            required property bool isDir
+
+            width: resultsGrid.cellW
+            height: resultsGrid.cellH
+
+            Rectangle {
+                anchors.fill: parent
+                anchors.margins: 2
+                radius: Theme.largeControlRadius
+                color: resultTile.index === resultsGrid.currentIndex || tileArea.containsMouse ? Theme.hover : "transparent"
+            }
+
+            Column {
+                anchors.horizontalCenter: parent.horizontalCenter
+                anchors.verticalCenter: parent.verticalCenter
+                width: parent.width - 12
+                spacing: 4
+
+                Image {
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    width: 40
+                    height: 40
+                    source: resultTile.icon
+                    sourceSize.width: Math.round(width * window.dpr)
+                    sourceSize.height: Math.round(height * window.dpr)
+                    fillMode: Image.PreserveAspectFit
+                    smooth: true
+                }
+
+                Text {
+                    width: parent.width
+                    text: resultTile.name
+                    color: Theme.text
+                    font.pixelSize: Theme.uiCaption
+                    horizontalAlignment: Text.AlignHCenter
+                    wrapMode: Text.Wrap
+                    maximumLineCount: 2
+                    elide: Text.ElideRight
+                    lineHeight: 0.95
+                }
+            }
+
+            MouseArea {
+                id: tileArea
+                anchors.fill: parent
+                hoverEnabled: true
+                cursorShape: Qt.PointingHandCursor
+                acceptedButtons: Qt.LeftButton | Qt.RightButton
+                onClicked: (mouse) => {
+                    if (mouse.button === Qt.RightButton)
+                        window.openMenu(resultTile.index, mapToGlobal(mouse.x, mouse.y))
+                    else
+                        window.bar.choose(resultTile.index)
+                }
+            }
+
+            Accessible.role: Accessible.Button
+            Accessible.name: resultTile.name
+            Accessible.onPressAction: window.bar.choose(resultTile.index)
+        }
+    }
+
+    ListScrollBar {
+        id: resultsScrollBar
+        dpr: window.dpr
+        visible: resultsGrid.visible && resultsGrid.contentHeight > resultsGrid.height
+        flickable: resultsGrid
+        x: window.width - width
+        y: resultsGrid.y
+        height: resultsGrid.height
     }
 
     // While the menu is open, a press anywhere else closes it (a right click

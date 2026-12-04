@@ -891,6 +891,22 @@ void DialogBar::leaveAppsView()
         place();
 }
 
+void DialogBar::setGridView(bool on)
+{
+    if (m_gridView == on)
+        return;
+    m_gridView = on;
+    emit gridViewChanged();
+    if (m_window && m_window->isVisible())
+        place(); // the grid's height
+}
+
+void DialogBar::toggleGridView()
+{
+    setGridView(!m_gridView);
+    emit gridViewRequested(m_gridView);
+}
+
 void DialogBar::activateApp(int tile)
 {
     const QVariantList tiles = appTiles();
@@ -1601,6 +1617,8 @@ QVariantList DialogBar::menuItems(int row) const
             items.append(entry(ToggleSuggestions, m_suggestOnFocus ? tr("点进来时不列出常用位置") : tr("点进来就列出常用位置"), {},
                 u"\uE81C"_s)); // History
         }
+        items.append(entry(ToggleGridView, m_gridView ? tr("以列表显示") : tr("以网格显示"), {},
+            m_gridView ? u"ph:rows"_s : u"ph:squares-four"_s));
         items.append(separator);
         items.append(entry(HideHere, tr("这次不显示"), {}, u"\uE711"_s)); // Cancel
         if (!m_dialogApp.isEmpty())
@@ -1675,6 +1693,9 @@ void DialogBar::trigger(int row, int action)
     case ToggleSuggestions:
         setSuggestOnFocus(!m_suggestOnFocus);
         emit suggestionsRequested(m_suggestOnFocus);
+        break;
+    case ToggleGridView:
+        toggleGridView();
         break;
     case HideHere:
         m_hiddenUnder = m_dialog;
@@ -1789,7 +1810,8 @@ void DialogBar::place()
     }
 
     const int groupBar = showFavoriteGroupStrip() ? kGroupStripHeight : 0;
-    const int wanted = m_window->isActive() && !m_listHeld && !m_appsView
+    const bool gridMode = m_appsView || m_gridView;
+    const int wanted = m_window->isActive() && !m_listHeld && !gridMode
         ? std::min(m_results.count(), kMaxRows) : 0;
     const auto fit = [groupBar](int room) { return std::max(0, (room - kListChrome - groupBar) / s_metrics.barRow); };
     // Over the taskbar: topmost, and down to the screen's bottom edge.
@@ -1807,8 +1829,9 @@ void DialogBar::place()
     // The list (with optional group strip), or the line that asks (asking): below, else above.
     int list = (rows > 0 ? kListChrome + rows * s_metrics.barRow : 0) + shownGroupBar;
     // The 应用 grid: five rows of tiles (kAppsGridHeight), as much of them as
-    // the room lets; where below holds less than above, above.
-    const bool gridOpen = m_appsView && m_window->isActive() && !m_listHeld;
+    // the room lets; where below holds less than above, above. The results as
+    // a grid take the same room.
+    const bool gridOpen = (m_appsView || m_gridView) && m_window->isActive() && !m_listHeld;
     int appsGrid = 0;
     if (gridOpen) {
         const int roomBelow = fit(logical(work.bottom - barTop - bar)) * s_metrics.barRow;

@@ -144,6 +144,10 @@ class DialogBar : public QObject {
     // The grid's height on screen (logical pixels), as place() fits it: five
     // rows of tiles where the screen has the room; 0 while the view is off.
     Q_PROPERTY(int appsGridHeight READ appsGridHeight NOTIFY layoutChanged FINAL)
+    // The results as a grid of icons (the launcher's app grid's, same tiles
+    // and wheel), or the list as ever; the bar's menu swaps them, and the
+    // choice is kept (Settings::dialogBarGrid).
+    Q_PROPERTY(bool gridView READ gridView NOTIFY gridViewChanged FINAL)
 
 public:
     static constexpr int kListChrome = 9; // the divider and the list's margins (logical pixels)
@@ -171,6 +175,7 @@ public:
         HideInApp, // not under this program's dialogs (Settings)
         OpenSettings,
         ToggleSuggestions, // listed as the bar gets the focus with nothing typed, or not (Settings::dialogBarSuggestions)
+        ToggleGridView, // the results as a grid of icons, or the list (Settings::dialogBarGrid)
         RevealFile, // go to the containing folder and keep the user's file name
     };
     Q_ENUM(Action)
@@ -277,6 +282,9 @@ public:
     int appsGridHeight() const { return m_appsGridHeight; }
     Q_INVOKABLE void toggleAppsView();
     Q_INVOKABLE void activateApp(int tile); // its program into the dialog's box, as a row chosen
+    bool gridView() const { return m_gridView; }
+    void setGridView(bool on);
+    Q_INVOKABLE void toggleGridView(); // and asks for it to be kept (gridViewRequested)
     // Ctrl+n (or Alt+n): the nth row shown takes the dialog there
     // (numberPressed), once the rows are those of what was typed.
     Q_INVOKABLE void pressNumber(int number);
@@ -378,6 +386,8 @@ signals:
     void appsViewChanged();
     void appsAvailableChanged();
     void appTilesChanged();
+    void gridViewChanged();
+    void gridViewRequested(bool on); // ToggleGridView: into the settings
     void historyRecorded(); // a path was added to History through the bar
 
 private:
@@ -439,6 +449,7 @@ private:
     int m_foundAppPrograms = 0; // of the rows onResults is handing to setRows
     bool m_appsView = false; // the toolbar's 应用: the apps as a grid (#569)
     int m_appsGridHeight = 0; // its height on screen, as place() fitted it
+    bool m_gridView = false; // the results as a grid of icons, or the list
     QStringList m_excludedTypes;
     QStringList m_excludedFileNames;
     FileTypes m_fileTypes; // setKinds

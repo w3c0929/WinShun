@@ -1074,6 +1074,7 @@ void Settings::load()
     dialogBarFolderOnly = readOrDefault(s, u"Launcher/DialogBarFolderOnly"_s, d.dialogBarFolderOnly);
     dialogBarFolderFirst = readOrDefault(s, u"Launcher/DialogBarFolderFirst"_s, d.dialogBarFolderFirst);
     dialogBarSuggestions =readOrDefault(s, u"Launcher/DialogBarSuggestions"_s, d.dialogBarSuggestions);
+    dialogBarGrid = readOrDefault(s, u"Launcher/DialogBarGrid"_s, d.dialogBarGrid);
     dialogBarSuggestOpen = readOrDefault(s, u"Launcher/DialogBarSuggestOpen"_s, d.dialogBarSuggestOpen);
     dialogBarSuggestClipboard = readOrDefault(s, u"Launcher/DialogBarSuggestClipboard"_s, d.dialogBarSuggestClipboard);
     dialogBarSuggestFavorites = readOrDefault(s, u"Launcher/DialogBarSuggestFavorites"_s, d.dialogBarSuggestFavorites);
@@ -1657,6 +1658,7 @@ void Settings::writeTo(QSettings& s) const
     s.setValue(u"Launcher/DialogBarFolderOnly"_s, dialogBarFolderOnly);
     s.setValue(u"Launcher/DialogBarFolderFirst"_s, dialogBarFolderFirst);
     s.setValue(u"Launcher/DialogBarSuggestions"_s, dialogBarSuggestions);
+    s.setValue(u"Launcher/DialogBarGrid"_s, dialogBarGrid);
     s.setValue(u"Launcher/DialogBarSuggestOpen"_s, dialogBarSuggestOpen);
     s.setValue(u"Launcher/DialogBarSuggestClipboard"_s, dialogBarSuggestClipboard);
     s.setValue(u"Launcher/DialogBarSuggestFavorites"_s, dialogBarSuggestFavorites);
