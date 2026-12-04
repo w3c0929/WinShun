@@ -3596,8 +3596,8 @@
         <translation>Gleaning</translation>
     </message>
     <message>
-        <source>为人民服务</source>
-        <translation>Serve the People</translation>
+        <source>努力，奋斗</source>
+        <translation>Work hard, keep striving</translation>
     </message>
     <message>
         <source>果核剥壳</source>
@@ -11464,8 +11464,8 @@ Double-click grip: expand/collapse search panel</translation>
         <translation>Show the Logo in the search box</translation>
     </message>
     <message>
-        <source>关掉后搜索框更简洁：拖顶部的小横条移动窗口，按 Ctrl+, 或点托盘图标打开设置，钉住时搜索框右边显示图钉</source>
-        <translation>Off for a plainer search box: drag the small bar at the top to move the window, press Ctrl+, or click the tray icon for the settings, and a pin shows at the right of the box while it is pinned</translation>
+        <source>关掉后搜索框更简洁，剪贴板和对话框旁的搜索框也一样：拖顶部的小横条移动窗口，按 Ctrl+, 或点托盘图标打开设置，钉住时搜索框右边显示图钉</source>
+        <translation>Off for a plainer search box, the clipboard's and the one by file dialogs too: drag the small bar at the top to move the window, press Ctrl+, or click the tray icon for the settings, and a pin shows at the right of the box while it is pinned</translation>
     </message>
     <message>
         <source>Logo;图标;简洁;隐藏;搜索框;logo;icon;hide;minimal</source>
@@ -13097,6 +13097,14 @@ Double-click grip: expand/collapse search panel</translation>
     <message>
         <source>Tessoa 的窗口不能自动跳转</source>
         <translation>Tessoa’s window can’t jump by itself</translation>
+    </message>
+    <message>
+        <source>读取 Rustyfiles 打开的文件夹</source>
+        <translation>Reading the folders open in Rustyfiles</translation>
+    </message>
+    <message>
+        <source>在 Rustyfiles 的“设置 › 高级”里打开“Let scripts read the open folders”，Ctrl+G 和对话框的建议就能用上它打开的文件夹。</source>
+        <translation>Turn on “Let scripts read the open folders” in Rustyfiles (Settings › Advanced), and Ctrl+G and the dialog suggestions can use the folders open in it.</translation>
     </message>
     <message>
         <source>正在加载索引…</source>

@@ -33,9 +33,10 @@
 - **自动直达延迟**（PR #511）：`Results/LetterJumpOnOpenDelayMs`（0–5000，默认 0，读配置时夹到范围内）三处共用，经控制器的 `letterJumpOnOpenDelayMs` 到 `NumberHints.openDelayMs`。为 0 时照上面立即进入，不需要“已呈现”。大于 0 时从原生窗口真正露出来起算，每次打开只计一次：各窗口根的 `presentNumberHints()` → `NumberHints.presented()`，由 `App` 的 `showLauncher`/`revealLauncher`（解除 DWM cloak 后）、`uncloakClipboard`、`DialogBarVisibility::reveal` 与 `DialogBar::toggleFocus`（已露出时）、剪贴板独立显示进程自己的 show 调用；重复调用不重新计时，等焦点或等行也不重新计时。等待期间任何新的按键（单独按下的直达键除外，忽略按住不放的重复键；被输入法吃掉的按键 Qt 不发事件，由 `NumberHints` 里的 `OpeningKeys` 在等待期间用 GUI 线程的原生事件过滤器看本窗口的 `WM_KEYDOWN`/`WM_SYSKEYDOWN` 得知，不装全局钩子；`WM_IME_STARTCOMPOSITION` 是直接发给窗口的，Qt 不交给应用级过滤器，所以认它前面那次按键）、输入法开始组合（`inputMethodComposing`，包括空预编辑）、点鼠标（三个窗口最上层 z 1000 的透明层里一个被动 `PointHandler`：搜索框会接住按下，放在下层的处理器收不到）、露出后失去按键、启动器开始收起（`closing`）或关闭，都 `cancelOpen()` 取消这次，停手不重新计时；下次打开重新等。轻按配置的直达键则优先手动进入，不必等延迟。剪贴板交给独立显示进程后，源窗口的这次打开由 `cancelNumberHints()` 取消（显示进程那边自己等），显示进程失败回退到源窗口时不重新进入。`--preview-results <目录> --letter-jump-open` 逐项核对（含三个窗口里等待时点一下搜索框）。
 - **长文件名提示与调宽**：`Elide.cpp` 保留文件名尾部做中间省略；`NameTip.qml` 为独立无焦点透传置顶窗（防被低窗裁切），`FileFacts` 后台补读创建时间（跳过 UNC）。行只在名字或文件夹被截断时才 `offer`；磁贴（`FavoriteTiles`、`ResultTile`）本身不显示位置和日期，悬停即 `offer` 并带 `essential`（名字是否被截断）：未截断的磁贴提示属“悬停提示”的“路径与详情”一类，开关关着时 `NameTip.offer` 不接，截断的照常显示。`WindowFrame::setSideSizing` 在左右 6 逻辑像素返 `HTLEFT`/`HTRIGHT`（不加 `WS_THICKFRAME` 防 Aero Snap），`Placement::beginSizing` 围绕中心对称调宽并存 `state.ini`。
 
-### 2.3 异步缩略图（`ThumbnailProvider`）
+### 2.3 异步缩略图与图标（`ThumbnailProvider` / `FileIconProvider`）
 
-- `QQuickAsyncImageProvider`（`image://thumbnail`），独立 4 低优先级线程、LIFO 优先当前视口，排除文件夹、应用、网络/映射盘与云端占位文件（防触发下载）；优先查系统缓存（`SIIGBF_INCACHEONLY`），自有 48 MB 位图缓存 + 2 万条负缓存；大图视图经 `GalleryThumbnailRole` 独立出图。
+- `QQuickAsyncImageProvider`（`image://thumbnail`），独立 4 低优先级线程、LIFO 优先当前视口，排除文件夹、应用、网络/映射盘与云端占位文件（防触发下载）；优先查系统缓存（`SIIGBF_INCACHEONLY`，不运行处理程序，留在本进程）；缓存里没有的交给 `ThumbnailHost`：第三方缩略图处理程序只在 `WinShunExtract.exe --thumbnails` 子进程里运行（#551：一个会崩的处理程序曾带走整个 Win顺），一条重叠 I/O 双工管道、3 个 STA 工作线程，作业对象 2 GB 上限、关句柄即杀，空闲 60 s 退出；崩溃时子进程的未处理异常过滤器先回报出事的请求（异常码 + 模块 + 偏移），本次运行拒绝该类型，卡住 15 s 也拒绝，原因不明的退出两次才拒绝，每次运行最多启动 20 次。自有 48 MB 位图缓存 + 2 万条负缓存；大图视图经 `GalleryThumbnailRole` 独立出图。
+- 图标（`image://fileicon`）同样是 `QQuickAsyncImageProvider`：缓存里有的在 Qt 图片线程上当场答复，其余交给自带的 3 线程池（进程内共用、永不析构）按请求顺序做，被取消的不做；每个提供器一份 8 MB 缓存（`shared_ptr`，引擎销毁后还在做的任务照常写回）。不在 Qt 图片线程上调外壳，是因为外壳调用可能永不返回（见踩坑“异步图片提供器”）。`FileIconProvider::image` 是同一查找的同步版本（剪贴板显示进程的图标请求、测试）。
 
 ### 2.4 搜索面板（`Ctrl+E`）、列管理、大图与内容详情
 
@@ -85,12 +86,13 @@
 | **Pulse** | `FILE_SHARE_DELETE` 读 `session.json` 按位置匹配 | `pulse.exe <路径>` | 会话文件每 ~3 s 刷盘 |
 | **OneCommander** | `ComWorker` UIA 读 `CurrentPathGet` + `Tabs*.json` | `-o <路径> -newtab` / UIA `CurrentPathSet` | 不碰剪贴板与焦点 |
 | **Arke** | 向 `ArkeWindow` 发 `WM_COPYDATA`（`dwData` = `"ARKE"`，UTF-8 JSON `state`，`selection:false`），同步回到我们的消息窗口；一次应答含全部窗口、标签与分栏 | 同一接口的 `open`（`new_tab`、`select`）；没有窗口时 `arke.exe <路径>` | 需 Arke 0.11+；只取 `kind` 为 `folder` 的分栏；便携版按运行过的位置记住；Arke 以管理员运行而 Win顺 不是时系统拒发 |
+| **Rustyfiles** | `ComWorker` 连命名管道 `\\.\pipe\rustyfiles-state-<小写用户名>-<会话号>`（只出不进：连上即回一份 JSON 后断开），核对服务端进程号属于该窗口；`active` 窗口在前，`active_tab` 的 `path` 为当前、`other_path` 为另一栏，只取 `kind` 为 `folder` | 不作打开方式（无命令行选中接口） | 需用户在它的“设置 › 高级”开 “Let scripts read the open folders”：关着时管道不存在，关过又开回 `{"enabled":false}`，两者都经 `setRustyfilesOff` 回调每次运行记一次日志、首次弹通知（`Launcher/RustyfilesStateHinted`）；它自己的打开/另存为接管窗不可驱动 |
 
 ## 5. 资源管理器与任务栏集成
 
 - **直接打字搜索（`TypeToSearch`）**：高优先级、关闭省电节流的单低级键盘钩子线程，仅在前台为受支持窗口时挂钩，同步轻判断、暂存按键并在启动器获焦后带 `kOwnInput` 按序重放（保 IME 组字）。覆盖：
   - **开始菜单**（`SearchHost` 等，发 `Esc` 关闭开始菜单）；
-  - **资源管理器**（焦点为 `SHELLDLL_DefView\DirectUIHWND` 且非菜单；`FolderTyping` 支持 `first`/`only`/`level`，`Ctrl+Shift+D` 轮换；打开文件夹原标签页 `Navigate2` 跳转）；
+  - **资源管理器**（焦点为 `SHELLDLL_DefView\DirectUIHWND` 且非菜单；`FolderTyping` 支持 `first`/`only`/`level`，`Ctrl+Shift+D` 轮换；打开文件夹原标签页 `Navigate2` 跳转；上下键浏览的直接子项在原标签页 `SelectItem` 同步选中，并由 `win::SelectionMark` 框出（#548：资源管理器不在前台时它自己的选中只是淡灰）：`folderview::explorerSelectedItem` 用 UIA 在 `UIItemsView` 的 `SelectionPattern` 取唯一选中项的 `BoundingRectangle`，裁到文件列表并让开列标题，分层、鼠标穿透、不激活的窗口插在资源管理器根窗口正上方（启动器之下），每 250 ms 在 `m_typingWorker` 上重查一次跟随滚动和移动）；
   - **Directory Opus**（焦点 `dopus.filedisplay`，仅拦字母与无 Shift 数字）；
   - **OneCommander**（钩子初筛 + `ComWorker` UIA 确认 `AutomationId="flb"`，2 s 焦点缓存防侧栏打字卡顿）。
 - **文件夹菜单（`FolderMenu`）**：空白处左键双击 / 中键（`FolderViewHit`）或全局热键（`FolderMenuHotkey`）触发，无焦点弹窗，按键由 `KeyRouter(Policy::Menu)` 路由。

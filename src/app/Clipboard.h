@@ -135,6 +135,8 @@ class Clipboard : public QObject {
     // tag, a picture without its name), the top row no buttons (their keys
     // stay), the footer only while it has something to say.
     Q_PROPERTY(bool simple READ simple NOTIFY layoutOptionsChanged FINAL)
+    // The Logo at its search box's left end: as the launcher's (Settings::searchLogo, GitHub #547).
+    Q_PROPERTY(bool searchLogo READ searchLogo NOTIFY layoutOptionsChanged FINAL)
     // Its hotkey held after it opened the window (GitHub #107, App,
     // Settings::clipboardHoldToStep): the key pressed again moves to the next
     // older row (stepped), letting go of the hotkey pastes that row as Enter
@@ -247,6 +249,8 @@ public:
     void setLayoutOptions(bool flipAbove, bool searchFar, bool searchBox = true);
     bool simple() const { return m_simple; }
     void setSimple(bool on);
+    bool searchLogo() const { return m_searchLogo; }
+    void setSearchLogo(bool on);
     bool holdToStep() const { return m_holdToStep; }
     void setHoldToStep(bool on);
     // Into a program run as administrator, the index service presses the
@@ -298,6 +302,8 @@ public:
 
     bool pinned() const { return m_pinned; }
     void setPinned(bool pinned);
+    // Inside close(): the pin it drops is not to be acted on (App takes no keys back for a window on its way out).
+    bool closing() const { return m_closing; }
     bool previewOpen() const { return m_previewOpen; }
     void setPreviewOpen(bool open);
     bool previewRestore() const { return m_previewRestore; }
@@ -444,8 +450,8 @@ public:
     void removeListed();
     Q_INVOKABLE void cycleCategory(int delta);
     Q_INVOKABLE void cycleSeparator();
-    Q_INVOKABLE void close(); // Esc, Alt+F4: back to the field it came from, or closed, pinned or not
-    void dismiss(); // Win+V again: as close(), but pinned it stays up and only gives the keys back
+    Q_INVOKABLE void close(); // Esc, Alt+F4, its hotkey while pinned: back to the field it came from, or closed, pinned or not
+    void dismiss(); // its hotkey again, a paste: as close(), but pinned it stays up and only gives the keys back
     Q_INVOKABLE void wantKeys() { emit keysWanted(); } // the search field clicked: acquire or refresh routing
     // The search field clicked while the keys come from the program in front:
     // typed in from here on, so the window takes the focus after all. Routed
@@ -657,6 +663,7 @@ private:
     bool m_active = false;
     bool m_keysRouted = false;
     bool m_pinned = false;
+    bool m_closing = false;
     bool m_previewOpen = false;
     bool m_previewRestore = false;
     int m_previewWidth = 0;
@@ -684,6 +691,7 @@ private:
     bool m_searchFar = false;
     bool m_searchBox = true;
     bool m_simple = false;
+    bool m_searchLogo = true;
     bool m_holdToStep = false;
     bool m_pasteElevated = true;
     bool m_holding = false; // beginSteps .. endSteps

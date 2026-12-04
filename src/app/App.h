@@ -90,6 +90,7 @@ class TriggerJournal;
 enum class TriggerSource : std::uint8_t;
 namespace win {
 enum class Front : std::uint8_t;
+class SelectionMark;
 }
 class Launcher;
 class MessageWindow;
@@ -504,6 +505,11 @@ private:
         const RECT& list = {}, bool notFileList = false);
     void followTypingSelection();
     void cancelTypingSelection();
+    // The file selected in Explorer, framed (GitHub #548): placed by the
+    // answer of m_typingWorker, kept there while the launcher is up.
+    void placeSelectionMark(const std::optional<RECT>& bounds);
+    void followSelectionMark();
+    void hideSelectionMark();
     // A folder opened in the launcher (Launcher::setFolderOpener): up from
     // typing in an Explorer tab, that tab goes there and its window comes
     // back to the front, so typing goes on in the new folder (GitHub #39).
@@ -847,6 +853,8 @@ private:
     void adminTapFront(HWND window);
     void adminDialogFront(HWND dialog); // a file dialog of a program run as administrator came up (GitHub #216)
     void tessoaPickerFront(HWND dialog); // Tessoa's own Open or Save window came up (filedialog::isTessoaPicker)
+    void rustyfilesStateOff(); // Rustyfiles was asked, its state pipe off (filemanager::setRustyfilesOff)
+    bool m_rustyfilesOffLogged = false; // this run
     void adminTapCheck();
     QTimer m_adminTapDwell;
     HWND m_adminTapWindow = nullptr; // what came to the front last
@@ -916,6 +924,9 @@ private:
     TypingOrigin m_typingOrigin;
     QTimer m_typingSelectionTimer;
     std::stop_source m_typingSelection;
+    std::unique_ptr<win::SelectionMark> m_selectionMark;
+    QTimer m_selectionMarkTimer; // looks again while shown: scrolled, moved, resized
+    bool m_selectionMarkAsked = false; // ... and that answer is still to come
     std::unique_ptr<taskbar::SearchBox> m_searchBox; // while [Taskbar] SearchBox is on (Windows 11)
     bool m_searchBoxShown = false; // ... and it is on the taskbar
     taskbar::SearchBox::Hidden m_searchBoxHidden = taskbar::SearchBox::Hidden::Pending; // ... or why not

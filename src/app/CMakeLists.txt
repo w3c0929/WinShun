@@ -103,6 +103,7 @@ qt_add_executable(WinShun WIN32
     SwitchPlugin.cpp SwitchPlugin.h
     TextField.cpp TextField.h
     ThumbnailProvider.cpp ThumbnailProvider.h
+    ThumbnailHost.cpp ThumbnailHost.h ShellPixels.h
     ClipThumbnailProvider.cpp ClipThumbnailProvider.h PooledImageResponse.h
     TriggerJournal.cpp TriggerJournal.h
     TrayMenu.cpp TrayMenu.h
@@ -128,6 +129,7 @@ qt_add_executable(WinShun WIN32
     platform/IdleTrim.cpp platform/IdleTrim.h
     platform/IniStore.cpp platform/IniStore.h # INI files written off the GUI thread: QSettings' lock waits up to 30 s
     platform/ThreadQos.h
+    platform/ExitWatch.h # a way out that does not end is cut short (main)
     platform/UiStall.cpp platform/UiStall.h
     platform/CodeAddress.cpp platform/CodeAddress.h
     platform/CrashRecord.cpp platform/CrashRecord.h
@@ -156,6 +158,7 @@ qt_add_executable(WinShun WIN32
     platform/PointerWatch.cpp platform/PointerWatch.h
     platform/Power.cpp platform/Power.h
     platform/SelectedText.cpp platform/SelectedText.h
+    platform/SelectionMark.cpp platform/SelectionMark.h
     platform/PreviewHost.cpp platform/PreviewHost.h
     platform/Shell.cpp platform/Shell.h platform/ShellDialogs.cpp
     platform/ShellContextMenu.cpp platform/ShellContextMenu.h
@@ -549,6 +552,8 @@ target_link_libraries(WinShun PRIVATE
 target_link_libraries(WinShun PRIVATE advapi32 userenv miniz zstd_decompress comdlg32 gdi32) # native report printing; delta updates
 target_link_libraries(WinShun PRIVATE powrprof) # platform/Power: SetSuspendState, IsPwrHibernateAllowed
 target_link_libraries(WinShun PRIVATE bcrypt) # BackupSecrets: PBKDF2, AES-GCM
+# Documents are read and thumbnails made by handlers in it (DocExtractor, ThumbnailHost): built with WinShun.
+add_dependencies(WinShun WinShunExtract)
 # The execution level (asInvoker, since 0.8.0) comes from app.manifest alone,
 # with the rest of the manifest; the linker's own UAC fragment would be a
 # second one. Media Foundation is loaded only when used (SoundClip): Windows

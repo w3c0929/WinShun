@@ -6470,6 +6470,17 @@ void checkDialogSearchKeys(IndexService& index, QQmlEngine* engine, const QDir& 
     window->setHeight(bar.barHeight());
     settle(window);
     check(saveGrab(window, output.filePath(u"dialog-search-logo.png"_s)), u"render the dialog logo with the empty search field"_s);
+    // 搜索框显示 Logo off (GitHub #547): no Logo, the words where its left edge was.
+    if (logo && field) {
+        const qreal logoLeft = logo->x();
+        bar.setSearchLogo(false);
+        settle(window);
+        check(!logo->isVisible() && field->x() == logoLeft, u"without the Logo the dialog field starts where the Logo's left edge was"_s);
+        check(saveGrab(window, output.filePath(u"dialog-search-no-logo.png"_s)), u"render the dialog bar without the Logo"_s);
+        bar.setSearchLogo(true);
+        settle(window);
+        check(logo->isVisible() && field->x() == 40, u"the Logo back on restores the dialog field's place"_s);
+    }
     window->setHeight(originalHeight);
     bar.setQuery(originalQuery);
     timeout.restart();
@@ -12167,6 +12178,20 @@ bool checkClipboardInteractions(
                 "clipboard search logo must render in either header position");
         }
         clipboard.setLayoutOptions(true, false);
+        // 搜索框显示 Logo off (GitHub #547): no Logo, the words where its left edge was.
+        {
+            settle(window);
+            const qreal logoLeft = logo->mapToScene(QPointF()).x();
+            clipboard.setSearchLogo(false);
+            settle(window);
+            check(!logo->isVisible() && qAbs(searchField->mapToScene(QPointF()).x() - logoLeft) < 0.01,
+                "clipboard without its Logo must start the words where the Logo's left edge was");
+            check(saveGrab(window, output.filePath(u"clipboard-search-no-logo.png"_s)), "clipboard search without the Logo must render");
+            clipboard.setSearchLogo(true);
+            settle(window);
+            check(logo->isVisible() && qAbs(searchField->mapToScene(QPointF()).x() - (logo->mapToScene(QPointF()).x() + logo->width() + 14)) < 0.01,
+                "clipboard Logo back on must restore the search field spacing");
+        }
         // An entry's note (GitHub #267): 备注 in its menu opens the box the
         // groups are named in; the note then leads the entry's line.
         if (!store.clips().empty()) {
@@ -13582,8 +13607,9 @@ bool checkClipboardHoldPick(QQmlEngine* engine, const QDir& output)
 
 // --clipboard-pinned-esc: a pinned clipboard (Ctrl+T, or 打开时钉住) closes on
 // Esc as an unpinned one does, after Esc has first dropped the picked rows;
-// its hotkey pressed again (Clipboard::dismiss) only gives the keys back and
-// leaves it up, pinned. A temporary history; nothing is pasted.
+// a paste (Clipboard::dismiss) only gives the keys back and leaves it up,
+// pinned (its hotkey closes it, App::toggleClipboard: --pinned-esc-check).
+// A temporary history; nothing is pasted.
 bool checkClipboardPinnedEsc(QQmlEngine* engine, const QDir&)
 {
     QTemporaryDir temporary;
@@ -13629,27 +13655,38 @@ bool checkClipboardPinnedEsc(QQmlEngine* engine, const QDir&)
         settle(window);
     };
 
-    // Pinned, its hotkey again: the keys back to the program, the window stays.
+    // Pinned, a paste: the keys back to the program, the window stays.
     clipboard.setPinned(true);
     clipboard.dismiss();
-    check(released == 1 && closed == 0 && clipboard.pinned(), "pinned, the hotkey again did not just give the keys back");
+    check(released == 1 && closed == 0 && clipboard.pinned(), "pinned, a paste did not just give the keys back");
+
+    // Pinned, its hotkey (close, GitHub #550): closed at once, the pin it
+    // drops on the way said to be part of closing (App takes no keys back).
+    bool closingSeen = false;
+    const auto pinWatch = QObject::connect(&clipboard, &Clipboard::pinnedChanged, &clipboard,
+        [&] { closingSeen = !clipboard.pinned() && clipboard.closing(); });
+    clipboard.close();
+    QObject::disconnect(pinWatch);
+    check(closed == 1 && released == 1 && !clipboard.pinned() && closingSeen && !clipboard.closing(),
+        "pinned, its hotkey did not close the clipboard as part of closing");
+    clipboard.setPinned(true);
 
     // Pinned, rows picked: Esc drops the picks first, then closes.
     clipboard.toggleSelected(0);
     clipboard.toggleSelected(1);
     settle(window);
     escape();
-    check(clipboard.items()->selectedCount() == 0 && closed == 0 && clipboard.pinned(), "pinned, Esc did not drop the picked rows first");
+    check(clipboard.items()->selectedCount() == 0 && closed == 1 && clipboard.pinned(), "pinned, Esc did not drop the picked rows first");
     escape();
-    check(closed == 1 && released == 1 && !clipboard.pinned(), "pinned, Esc did not close the clipboard");
+    check(closed == 2 && released == 1 && !clipboard.pinned(), "pinned, Esc did not close the clipboard");
 
     // Not pinned: as ever.
     escape();
-    check(closed == 2 && released == 1, "not pinned, Esc did not close the clipboard");
+    check(closed == 3 && released == 1, "not pinned, Esc did not close the clipboard");
 
     check(!watcher.running(), "fixture must never start the native clipboard writer");
     window->hide();
-    say(u"clipboard pinned Esc: Esc closes it pinned or not, after dropping picked rows; the hotkey again only gives the keys back"_s);
+    say(u"clipboard pinned Esc: Esc and its hotkey close it pinned or not, Esc after dropping picked rows; a paste only gives the keys back"_s);
     return ok;
 }
 
@@ -19005,6 +19042,70 @@ bool probeFolderTyping(App& app, const QDir& out, const QString& folder, QJsonOb
     check(launcher->currentRow() == 1 && follows(), "rapid navigation selects the latest row");
     check(::GetForegroundWindow() == reinterpret_cast<HWND>(window->winId()) && window->isActive(),
         "Explorer selection never took keyboard focus");
+    // GitHub #548: the file selected there is framed in the accent colour,
+    // over Explorer and under the launcher, and the frame follows the row.
+    const auto markWindow = [] {
+        for (HWND w = ::FindWindowExW(nullptr, nullptr, L"WinShun.SelectionMark", nullptr); w;
+             w = ::FindWindowExW(nullptr, w, L"WinShun.SelectionMark", nullptr)) {
+            DWORD pid = 0;
+            ::GetWindowThreadProcessId(w, &pid);
+            if (pid == ::GetCurrentProcessId())
+                return w;
+        }
+        return HWND {};
+    };
+    const auto framed = [&](RECT* where) {
+        waiting.restart();
+        RECT mark {};
+        std::optional<RECT> item;
+        bool same = false;
+        while (!same && waiting.elapsed() < 3000) {
+            pump(30);
+            const HWND m = markWindow();
+            item = folderview::explorerSelectedItem(root, tab);
+            same = m && ::IsWindowVisible(m) && item && ::GetWindowRect(m, &mark) && ::EqualRect(&mark, &*item);
+        }
+        if (where)
+            *where = mark;
+        return same;
+    };
+    const auto zOrderOf = [](HWND wanted) {
+        int at = 0;
+        for (HWND w = ::GetTopWindow(nullptr); w; w = ::GetWindow(w, GW_HWNDNEXT), ++at)
+            if (w == wanted)
+                return at;
+        return -1;
+    };
+    RECT firstMark {}, secondMark {};
+    check(framed(&firstMark), "the selected file is framed where Explorer shows it");
+    {
+        const int launcherAt = zOrderOf(reinterpret_cast<HWND>(window->winId()));
+        const int markAt = zOrderOf(markWindow());
+        const int rootAt = zOrderOf(root);
+        check(launcherAt >= 0 && launcherAt < markAt && markAt < rootAt, "the frame is above Explorer and under the launcher");
+        const LONG_PTR style = ::GetWindowLongPtrW(markWindow(), GWL_EXSTYLE);
+        check((style & (WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW)) == (WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW),
+            "the frame lets clicks through and never takes the focus");
+        report.insert(u"selection_mark"_s, QJsonObject {{u"rect"_s, QJsonArray {int(firstMark.left), int(firstMark.top),
+            int(firstMark.right - firstMark.left), int(firstMark.bottom - firstMark.top)}},
+            {u"z"_s, QJsonArray {launcherAt, markAt, rootAt}}});
+        if (window->screen() && !::IsRectEmpty(&firstMark)) {
+            // Its edge is the accent colour itself, on the screen (one pixel at 100 %).
+            const QImage screen = window->screen()->grabWindow(0).toImage();
+            const QPoint edge(firstMark.left - monitor.rcMonitor.left, (firstMark.top + firstMark.bottom) / 2 - monitor.rcMonitor.top);
+            const QColor seen = screen.pixelColor(edge);
+            const QColor accent = SystemTheme::accentColor();
+            check(std::abs(seen.red() - accent.red()) <= 6 && std::abs(seen.green() - accent.green()) <= 6
+                    && std::abs(seen.blue() - accent.blue()) <= 6,
+                "the frame's edge is drawn in the accent colour");
+            report.insert(u"selection_mark_edge"_s, QJsonArray {seen.name(), accent.name()});
+        }
+    }
+    key(Qt::Key_Down);
+    check(launcher->currentRow() == 2 && follows() && framed(&secondMark) && !::EqualRect(&secondMark, &firstMark),
+        "the frame moves with the row");
+    key(Qt::Key_Up);
+    check(launcher->currentRow() == 1 && follows() && framed(nullptr), "the frame comes back with the row");
     RECT searchRect {}, sourceRect {};
     ::GetWindowRect(reinterpret_cast<HWND>(window->winId()), &searchRect);
     ::GetWindowRect(root, &sourceRect);
@@ -19064,6 +19165,47 @@ bool probeFolderTyping(App& app, const QDir& out, const QString& folder, QJsonOb
         settle(window, 3);
         const auto* rows = window->property("view").value<QQuickItem*>();
         check(rows && rows->property("contentHeight").toReal() > rows->height(), "folder only: more rows than the box shows");
+        // GitHub #548: a file Explorer scrolls to is framed there at once,
+        // not where it was before the scroll: where the frame was, from the
+        // keys on, and when Explorer had the file selected.
+        for (int i = 1; i < kFolderTypingMany; ++i)
+            key(Qt::Key_Down);
+        const auto* last = launcher->results()->at(launcher->currentRow());
+        const QString expected = last ? last->path : QString();
+        QElapsedTimer since;
+        since.start();
+        QJsonArray trail;
+        RECT shownAt {};
+        bool shownBefore = false;
+        qint64 selectedAt = -1, framedAt = -1;
+        while (framedAt < 0 && since.elapsed() < 3000) {
+            const HWND m = markWindow();
+            RECT mark {};
+            const bool visible = m && ::IsWindowVisible(m) && ::GetWindowRect(m, &mark);
+            if (visible != shownBefore || (visible && !::EqualRect(&mark, &shownAt))) {
+                trail.append(QJsonArray {since.elapsed(), visible, int(mark.left), int(mark.top), int(mark.bottom - mark.top)});
+                shownBefore = visible;
+                shownAt = mark;
+            }
+            if (selectedAt < 0 && !expected.isEmpty() && selected() == expected)
+                selectedAt = since.elapsed();
+            if (selectedAt >= 0 && visible) {
+                if (const auto item = folderview::explorerSelectedItem(root, tab); item && ::EqualRect(&mark, &*item))
+                    framedAt = since.elapsed();
+            }
+            if (framedAt < 0)
+                pump(5);
+        }
+        {
+            QElapsedTimer asking;
+            asking.start();
+            for (int i = 0; i < 5; ++i)
+                folderview::explorerSelectedItem(root, tab);
+            report.insert(u"selection_mark_query_ms"_s, asking.elapsed() / 5.0);
+        }
+        report.insert(u"selection_mark_scroll"_s,
+            QJsonObject {{u"selected_ms"_s, selectedAt}, {u"framed_ms"_s, framedAt}, {u"trail"_s, trail}});
+        check(selectedAt >= 0 && framedAt >= 0 && framedAt - selectedAt < 200, "a file scrolled to is framed there at once");
         QQuickItem* bar = named(window->contentItem(), u"scopeBar"_s);
         const QRectF barRect = bar ? bar->mapRectToScene(QRectF(0, 0, bar->width(), bar->height())) : QRectF();
         check(bar && bar->isVisible() && barRect.height() > 0 && barRect.top() >= 0 && barRect.bottom() <= window->height(),
@@ -19148,6 +19290,7 @@ bool probeFolderTyping(App& app, const QDir& out, const QString& folder, QJsonOb
     pump(500);
     check(selected() == chosen && QString::fromStdWString(filemanager::explorerFolder(tab)) == folder,
         "browsing a nested result preserves the source directory and selection");
+    check(!::IsWindowVisible(markWindow()), "a result not in the folder is not framed");
     launcher->setQuery(prefix + u"follow_"_s);
     pump(300);
     const QString beforeHide = selected();
@@ -19155,6 +19298,7 @@ bool probeFolderTyping(App& app, const QDir& out, const QString& folder, QJsonOb
     app.hideLauncher();
     pump(300);
     check(selected() == beforeHide, "hiding cancels the pending selection");
+    check(!::IsWindowVisible(markWindow()), "hiding the launcher takes the frame away");
 
     // The second tab of the window (GitHub #182): typed in there, the arrow
     // keys follow in that tab; a result in a subfolder is reached by Ctrl+Enter,

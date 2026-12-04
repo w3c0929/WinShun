@@ -112,6 +112,8 @@ class DialogBar : public QObject {
     Q_PROPERTY(QString statusFlash READ statusFlash NOTIFY statusFlashChanged FINAL)
     // As the launcher's (Launcher::showModified, numberKeys).
     Q_PROPERTY(bool showModified READ showModified NOTIFY resultOptionsChanged FINAL)
+    // The Logo at the box's left end: as the launcher's (Settings::searchLogo, GitHub #547).
+    Q_PROPERTY(bool searchLogo READ searchLogo NOTIFY resultOptionsChanged FINAL)
     Q_PROPERTY(QString numberKeys READ numberKeys NOTIFY resultOptionsChanged FINAL)
     Q_PROPERTY(int numberKeysLeft READ numberKeysLeft NOTIFY resultOptionsChanged FINAL)
     // As the launcher's too: when the numbers show (Launcher::numberHints) and
@@ -196,6 +198,9 @@ public:
         m_excludedTypes = types;
         m_excludedFileNames = names;
     }
+    // The keywords read as the launcher reads them (GitHub #552): the kinds of
+    // file (":doc"), the folders' (":folder") and the quick filters' (":nobin").
+    void setKinds(const FileTypes& types, const QString& folderKeyword, const QuickFilters& filters);
     void setExcludedApps(const QStringList& apps); // program files ("notepad.exe") whose dialogs go without
     void setPlace(const QString& name); // Settings::dialogBarPlace: "auto", "below", "left", "right"
     // Settings::dialogBarFolderOnly, Settings::dialogBarFolderFirst.
@@ -230,6 +235,8 @@ public:
     // paste it, as in copy-only mode.
     void copyPathFallback(HWND dialog, const QString& path);
     bool showModified() const { return m_showModified; }
+    bool searchLogo() const { return m_searchLogo; }
+    void setSearchLogo(bool on);
     QString numberKeys() const { return m_numberKeys; }
     int numberKeysLeft() const { return static_cast<int>(m_numberKeysLeft); }
     void setNumberKeysLeft(unsigned digits);
@@ -359,6 +366,7 @@ private:
     void updateAsking();
     void relist(); // for the query: suggestions, a folder's contents or the search's results
     void search();
+    dialogbar::KindQuery kinds() const; // what is typed, its keywords read (setKinds)
     void browse(const pathtext::TypedPath& typed); // in the background
     void showSuggestions(bool refresh = false); // nothing typed; `refresh`: the list was already up
     bool suggesting() const { return dialogbar::shouldSuggest(m_suggestSources, m_suggestOnFocus, m_suggestionsAsked, m_quickView); }
@@ -402,6 +410,9 @@ private:
     FuzzyMode m_fuzzyMode = FuzzyMode::Fallback;
     QStringList m_excludedTypes;
     QStringList m_excludedFileNames;
+    FileTypes m_fileTypes; // setKinds
+    QString m_folderKeyword;
+    QuickFilters m_quickFilters;
     QStringList m_excludedApps;
     HWND m_hiddenUnder = nullptr; // HideHere
     std::vector<HWND> m_roomMade; // the dialogs makeRoom() is done with
@@ -424,6 +435,7 @@ private:
     bool m_listPending = false; // the rows are not yet those of the query (relist() until setRows())
     std::optional<std::pair<int, bool>> m_held; // holdUntilShown(): number, open
     bool m_showModified = true;
+    bool m_searchLogo = true;
     QString m_numberKeys = QStringLiteral("ctrl");
     unsigned m_numberKeysLeft = 0;
     QString m_numberHints = QStringLiteral("always");

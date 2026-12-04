@@ -119,6 +119,7 @@
 #include "SwitchPlugin.h"
 #include "platform/TypeToSearch.h"
 #include "platform/FolderViewHit.h"
+#include "platform/SelectionMark.h"
 #include "platform/TaskbarSearch.h"
 #include "platform/TextCaret.h"
 #include "platform/VolumeNotifier.h"
@@ -526,7 +527,9 @@ App::~App()
     m_switches.reset();
     m_switchPlugin.reset();
     cancelTypingSelection();
+    hideSelectionMark();
     m_typingWorker.reset();
+    m_selectionMark.reset();
     if (m_launcherFrontHook)
         ::UnhookWinEvent(m_launcherFrontHook);
     g_launcherApp = nullptr; // a change of the front queued already finds no one
@@ -585,6 +588,9 @@ bool App::start(const StartOptions& options)
     const bool clipboardIsNew = !firstRun && !Settings::hasClipboardSettings();
     m_settings.load();
     filemanager::setProgramMemory(statePath()); // a portable file manager seen running is known when closed too
+    filemanager::setRustyfilesOff([app = QPointer(this)] { // on the file-manager workers
+        QMetaObject::invokeMethod(qApp, [app] { if (app) app->rustyfilesStateOff(); }, Qt::QueuedConnection);
+    });
     uifont::apply(m_settings.uiFont); // before QML text items take their default font
     applyAutostartLevel(); // may set the mode (an old elevated task): before the index is made
     applyAppearance(); // before any window: the first frame is already in the chosen theme and language
@@ -895,6 +901,7 @@ bool App::startRuntime(const StartOptions& options, bool firstRun, bool clipboar
     connect(m_launcher.get(), &Launcher::escaped, this, [this] {
         m_pendingSettings.reset();
         cancelTypingSelection();
+        hideSelectionMark();
         const HWND back = std::exchange(m_typingOrigin, {}).root;
         if (back && ::IsWindow(back) && m_window && m_window->isActive())
             ::SetForegroundWindow(back);
@@ -913,8 +920,10 @@ bool App::startRuntime(const StartOptions& options, bool firstRun, bool clipboar
     connect(&m_typingSelectionTimer, &QTimer::timeout, this, [this] {
         const auto* row = m_launcher->results()->at(m_launcher->currentRow());
         if (!row || row->isApp() || row->elsewhere || !m_typingOrigin.tab || m_typingOrigin.in != TypingIn::Explorer
-            || !launcherShown())
+            || !launcherShown()) {
+            hideSelectionMark(); // no file of that folder: what Explorer has selected is not the row's
             return;
+        }
         const auto origin = m_typingOrigin;
         const auto stop = m_typingSelection.get_token();
         const HWND window = reinterpret_cast<HWND>(m_window->winId());
@@ -922,14 +931,28 @@ bool App::startRuntime(const StartOptions& options, bool firstRun, bool clipboar
             return !stop.stop_requested() && ::GetForegroundWindow() == window && ::IsWindowVisible(window)
                 && ::IsWindow(origin.tab) && ::GetAncestor(origin.tab, GA_ROOT) == origin.root;
         };
-        if (!current())
+        if (!current()) {
+            hideSelectionMark();
             return;
+        }
         if (!m_typingWorker)
             m_typingWorker = std::make_unique<ComWorker>();
-        m_typingWorker->post([origin, path = row->path.toStdWString(), current] {
-            filemanager::selectInExplorer(origin.tab, origin.folder.toStdWString(), path, current);
+        m_typingWorker->post([this, origin, path = row->path.toStdWString(), current, stop] {
+            const bool selected = filemanager::selectInExplorer(origin.tab, origin.folder.toStdWString(), path, current);
+            // Where it is shown, to frame it there (GitHub #548).
+            const auto bounds = selected && current() ? folderview::explorerSelectedItem(origin.root, origin.tab) : std::nullopt;
+            QMetaObject::invokeMethod(this, [this, stop, selected, bounds] {
+                if (stop.stop_requested())
+                    return; // another row since: its answer places the frame
+                if (selected)
+                    placeSelectionMark(bounds);
+                else
+                    hideSelectionMark();
+            }, Qt::QueuedConnection);
         });
     });
+    m_selectionMarkTimer.setInterval(250ms);
+    connect(&m_selectionMarkTimer, &QTimer::timeout, this, &App::followSelectionMark);
     connect(m_launcher.get(), &Launcher::pinnedChanged, this, &App::launcherPinnedChanged);
     connect(m_launcher.get(), &Launcher::pinRequested, this,
         [this](const QString& path, bool screenshot) { pictureAction(u"pin"_s, 0, path, screenshot); });
@@ -2492,6 +2515,7 @@ void App::applySettings(bool initial)
         if (m_clipPlacement)
             m_clipPlacement->resized(); // no footer, or one again: another height
     }
+    m_clipboard->setSearchLogo(m_settings.searchLogo); // one switch for every search box of ours (GitHub #547)
     m_clipboard->setHoldToStep(m_settings.clipboardHoldToStep);
     m_clipboard->setPasteElevated(m_settings.clipboardPasteElevated);
     m_clipboard->setPreviewRestore(m_settings.clipboardPreviewRestore);
@@ -4640,6 +4664,53 @@ void App::followTypingSelection()
         m_typingSelectionTimer.start();
 }
 
+void App::placeSelectionMark(const std::optional<RECT>& bounds)
+{
+    // Above the window typed in as a whole: Clover's, which holds Explorer's in a tab.
+    const HWND over = m_typingOrigin.root && ::IsWindow(m_typingOrigin.root) ? ::GetAncestor(m_typingOrigin.root, GA_ROOT) : nullptr;
+    if (!over || !m_typingOrigin.tab || m_typingOrigin.in != TypingIn::Explorer || !launcherShown()) {
+        hideSelectionMark();
+        return;
+    }
+    if (!m_selectionMark)
+        m_selectionMark = std::make_unique<win::SelectionMark>();
+    // Scrolled out of sight: hidden until it is back (the timer goes on).
+    if (bounds)
+        m_selectionMark->show(*bounds, over);
+    else
+        m_selectionMark->hide();
+    if (!m_selectionMarkTimer.isActive())
+        m_selectionMarkTimer.start();
+}
+
+void App::followSelectionMark()
+{
+    const TypingOrigin origin = m_typingOrigin;
+    if (!origin.tab || origin.in != TypingIn::Explorer || !launcherShown() || !m_typingWorker) {
+        hideSelectionMark();
+        return;
+    }
+    // Not while a menu of the launcher's is open, nor twice at once.
+    if (m_selectionMarkAsked || !m_window || ::GetForegroundWindow() != reinterpret_cast<HWND>(m_window->winId()))
+        return;
+    m_selectionMarkAsked = true;
+    m_typingWorker->post([this, origin, stop = m_typingSelection.get_token()] {
+        const auto bounds = stop.stop_requested() ? std::nullopt : folderview::explorerSelectedItem(origin.root, origin.tab);
+        QMetaObject::invokeMethod(this, [this, stop, bounds] {
+            m_selectionMarkAsked = false;
+            if (!stop.stop_requested() && m_selectionMarkTimer.isActive())
+                placeSelectionMark(bounds);
+        }, Qt::QueuedConnection);
+    });
+}
+
+void App::hideSelectionMark()
+{
+    m_selectionMarkTimer.stop();
+    if (m_selectionMark)
+        m_selectionMark->hide();
+}
+
 bool App::revealInTypingTab(const QString& path)
 {
     // Opus and OneCommander keep the originating pane. Explorer follows the
@@ -4653,6 +4724,7 @@ bool App::revealInTypingTab(const QString& path)
 bool App::openInTypingTab(const QString& folder, const QString& select)
 {
     cancelTypingSelection();
+    hideSelectionMark();
     const TypingOrigin from = std::exchange(m_typingOrigin, {});
     if (!from.tab)
         return false;
@@ -5283,6 +5355,22 @@ void App::showSettingsNow(const std::function<void(QQuickWindow*)>& at)
             // switches, the last check and each plugin against the list.
             context[u"updates"_s] = QJsonObject {{u"app_automatic"_s, m_settings.autoUpdate},
                 {u"plugins"_s, m_pluginUpdates ? m_pluginUpdates->facts() : QJsonObject()}};
+            // "The screenshot key does nothing" with only a journal to go on:
+            // which keys each plugin holds (the screenshot's), those Windows
+            // refused, and who has Win+S, Win+Shift+S, Win+V and PrtScn.
+            {
+                QJsonObject held;
+                for (const auto& [plugin, keys] : m_pluginHotkeys)
+                    held.insert(plugin, QJsonArray::fromStringList(keys));
+                QStringList refused = m_settingHotkeyErrors.keys(); // "plugin/key"
+                refused.sort();
+                context[u"hotkeys"_s] = QJsonObject {{u"plugins"_s, held},
+                    {u"plugin_refused"_s, QJsonArray::fromStringList(refused)}, {u"win_s"_s, m_winSState},
+                    {u"win_v"_s, m_winVState}, {u"explorer_without_s"_s, winv::releasedByExplorer(L'S')},
+                    {u"explorer_without_v"_s, winv::releasedByExplorer(L'V')},
+                    // PrintScreenKeyForSnippingEnabled: anything but 0 is the Snipping Tool's.
+                    {u"print_screen_snipping"_s, printscreen::encode(printscreen::read())}};
+            }
             const QString dataFolder = Settings::dataDir();
             const QString serviceFolder = QDir(QString::fromStdWString(win32::expandEnvironment(L"%ProgramData%")))
                                               .filePath(u"WinShun"_s);
@@ -6340,6 +6428,7 @@ void App::applyDialogs()
         m_dialogBar->setRecordHistory(m_settings.recordHistory);
         m_dialogBar->setFuzzyMode(m_settings.fuzzyMode);
         m_dialogBar->setExcludedFiles(m_settings.excludedTypes, m_settings.excludedFileNames);
+        m_dialogBar->setKinds(m_settings.namedFileTypes(), m_settings.folderKeyword, m_settings.quickFilters);
         m_dialogBar->setExcludedApps(m_settings.dialogBarExcludedApps);
         m_dialogBar->setPlace(m_settings.dialogBarPlace);
         m_dialogBar->setScope(m_settings.dialogBarFolderOnly, m_settings.dialogBarFolderFirst);
@@ -6347,6 +6436,7 @@ void App::applyDialogs()
         m_dialogBar->setSuggestionSources({m_settings.dialogBarSuggestOpen, m_settings.dialogBarSuggestClipboard,
             m_settings.dialogBarSuggestFavorites, m_settings.dialogBarSuggestRecent});
         m_dialogBar->setResultOptions(m_settings.showModified, m_settings.thumbnails, m_settings.numberKeys);
+        m_dialogBar->setSearchLogo(m_settings.searchLogo);
         m_dialogBar->setNumberHints(m_settings.numberHints);
         m_dialogBar->setLetterJump(m_settings.letterJump, m_settings.letterJumpKey, m_settings.letterJumpKeys);
         m_dialogBar->setLetterJumpOnOpen(m_settings.letterJumpDialogBarOnOpen);
@@ -6809,14 +6899,21 @@ void App::toggleLauncher(bool byShortcut, std::optional<std::uint64_t> pressedAt
 
 void App::toggleClipboard(std::optional<std::uint64_t> pressedAt)
 {
-    // Again in front: back to the field it was opened from, or hidden. Not
-    // by a press made before it was there to be seen (seenBy, GitHub #111):
-    // it comes, and stays.
-    if (clipboardInCharge() && seenBy(m_clipRevealedAt, pressedAt.value_or(::GetTickCount64()))) {
+    // Again in front: back to the field it was opened from, or hidden. Pinned
+    // and up, it closes too, its keys here or not: after a paste they are the
+    // program's again, so Esc goes there, and the key that opened it is the
+    // one left to close it (GitHub #550). Not by a press made before it was
+    // there to be seen (seenBy, GitHub #111): it comes, and stays.
+    const bool pinnedUp = m_clipboard->pinned() && m_clipWindow && m_clipWindow->isVisible() && !m_clipPrewarming.load();
+    if ((clipboardInCharge() || pinnedUp) && seenBy(m_clipRevealedAt, pressedAt.value_or(::GetTickCount64()))) {
         // Told apart from the panel going by itself ("clipboard-hidden" says "asked" for both, GitHub #452).
         diagnostics::record(u"clipboard-shortcut-again"_s,
-            {{u"shown_ms"_s, static_cast<qint64>(::GetTickCount64() - m_clipOver.at)}, {u"focus_taken"_s, m_clipOver.focusTaken}});
-        m_clipboard->dismiss();
+            {{u"shown_ms"_s, static_cast<qint64>(::GetTickCount64() - m_clipOver.at)}, {u"focus_taken"_s, m_clipOver.focusTaken},
+                {u"pinned"_s, pinnedUp}, {u"routed"_s, static_cast<bool>(m_keyRouter)}});
+        if (pinnedUp)
+            m_clipboard->close(); // as Esc
+        else
+            m_clipboard->dismiss();
         if (m_triggers)
             m_triggers->decided("clipboard-back");
         return;
@@ -7208,6 +7305,7 @@ void App::showLauncher(const QString& asked, const std::optional<taskbar::Spot>&
     }
     m_launcher->setFolderSearch(avoid && (inside || !::IsRectEmpty(&orInto)));
     cancelTypingSelection();
+    hideSelectionMark();
     m_typingOrigin = {}; // opened anew: set again by typingFolderKnown when that is why
     if (!query.isEmpty())
         m_launcher->setTypingFolder({}); // a path given ("search here") is searched alone, as typed (GitHub #110)
@@ -8255,7 +8353,8 @@ void App::engageClipboard()
 
 void App::clipboardPinnedChanged()
 {
-    if (!m_clipWindow || !m_clipWindow->isVisible() || !m_clipboard->active() || m_clipPrewarming.load())
+    if (!m_clipWindow || !m_clipWindow->isVisible() || !m_clipboard->active() || m_clipPrewarming.load()
+        || m_clipboard->closing()) // unpinned to go: no keys taken back for a moment
         return;
     if (m_clipboard->pinned())
         releaseClipboard(false); // the keys back to the program in front; the window stays
@@ -8652,6 +8751,7 @@ void App::launcherLostFront()
         if (m_pinnedStacking.lostFront(PinnedStacking::Clock::now()))
             applyLauncherPin(); // not to what it opened: a click elsewhere
         cancelTypingSelection();
+        hideSelectionMark();
         m_typingOrigin = {}; // used elsewhere now: a folder opened later is not for that tab
         m_boxPressGrace.stop();
         // A press on Win顺's box took the focus: that press hides it
@@ -8988,6 +9088,29 @@ void App::tessoaPickerFront(HWND dialog)
     });
 }
 
+// A Rustyfiles window was asked what it shows (for Ctrl+G, the bar's
+// suggestions, the folder menu) and its state pipe is off (GitHub #549): its
+// folders are left out. In the log and the journal once a run; told once ever
+// in a notification, if the tray icon is there to show it (else asked again
+// with the next one).
+void App::rustyfilesStateOff()
+{
+    if (!std::exchange(m_rustyfilesOffLogged, true)) {
+        diagnostics::record(u"rustyfiles-state-off"_s);
+        qInfo().noquote() << u"Rustyfiles: what its windows show cannot be read while its Settings > Advanced > "
+                             u"\"Let scripts read the open folders\" is off"_s;
+    }
+    if (m_settings.rustyfilesStateHinted || !m_messages || !m_messages->trayVisible())
+        return;
+    m_settings.rustyfilesStateHinted = true;
+    m_settings.save();
+    if (m_settingsEditor)
+        m_settingsEditor->setSettings(m_settings); // its copy must not forget it with its next change
+    m_backup->soon();
+    m_messages->showNotification(tr("读取 Rustyfiles 打开的文件夹"),
+        tr("在 Rustyfiles 的“设置 › 高级”里打开“Let scripts read the open folders”，Ctrl+G 和对话框的建议就能用上它打开的文件夹。"));
+}
+
 void App::logLauncherLostFront(HWND front)
 {
     static constexpr qint64 kJustShownMs = 1500;
@@ -9009,6 +9132,7 @@ void App::logLauncherLostFront(HWND front)
 void App::hideLauncher()
 {
     cancelTypingSelection();
+    hideSelectionMark();
     m_typingOrigin = {}; // whatever opened it, that opening is over
     stopLauncherRouting(); // the keys are the window's in front again
     if (!m_window || !m_window->isVisible() || m_launcherClosing)

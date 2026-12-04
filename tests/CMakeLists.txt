@@ -701,6 +701,8 @@ qt_add_executable(tst_foldermenu tst_foldermenu.cpp
     ${PROJECT_SOURCE_DIR}/src/app/FolderMenu.cpp
     ${PROJECT_SOURCE_DIR}/src/app/WindowFrame.cpp
     ${PROJECT_SOURCE_DIR}/src/app/FileIconProvider.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/ThumbnailProvider.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/ThumbnailHost.cpp
     ${PROJECT_SOURCE_DIR}/src/app/SiteIconImage.cpp
     ${PROJECT_SOURCE_DIR}/src/app/SvgIcon.cpp
     ${PROJECT_SOURCE_DIR}/src/app/SystemTheme.cpp
@@ -1357,6 +1359,16 @@ add_test(NAME tst_inistore COMMAND tst_inistore -o -,txt)
 set_tests_properties(tst_inistore PROPERTIES
     ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
 
+# The bound on the way out (main, ExitWatch.h): a teardown stuck for good
+# (2026-12-03: an icon lookup in a hung thumbnail cache) is cut short once.
+qt_add_executable(tst_exitwatch tst_exitwatch.cpp)
+target_include_directories(tst_exitwatch PRIVATE ${PROJECT_SOURCE_DIR}/src/app)
+target_link_libraries(tst_exitwatch PRIVATE winshun_options Qt6::Core Qt6::Test)
+set_target_properties(tst_exitwatch PROPERTIES WIN32_EXECUTABLE FALSE)
+add_test(NAME tst_exitwatch COMMAND tst_exitwatch -o -,txt)
+set_tests_properties(tst_exitwatch PROPERTIES
+    ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
+
 # Where the interface was when it stopped answering (GitHub #111): the watch
 # on this test's own thread, made to compute and to wait.
 qt_add_executable(tst_uistall tst_uistall.cpp ${PROJECT_SOURCE_DIR}/src/app/platform/UiStall.cpp
@@ -1491,6 +1503,7 @@ set_tests_properties(tst_proxy PROPERTIES
 qt_add_executable(tst_commandicons tst_commandicons.cpp
     ${PROJECT_SOURCE_DIR}/src/app/FileIconProvider.cpp
     ${PROJECT_SOURCE_DIR}/src/app/ThumbnailProvider.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/ThumbnailHost.cpp
     ${PROJECT_SOURCE_DIR}/src/app/SiteIconImage.cpp
     ${PROJECT_SOURCE_DIR}/src/app/SvgIcon.cpp
     ${PROJECT_SOURCE_DIR}/src/app/SystemTheme.cpp
@@ -1510,6 +1523,7 @@ target_include_directories(tst_commandicons PRIVATE ${PROJECT_SOURCE_DIR}/src/ap
 target_link_libraries(tst_commandicons PRIVATE wscore wsplugin Qt6::Quick Qt6::Svg Qt6::Test
     comctl32 gdi32 dwmapi ole32 oleaut32 oleacc shell32 shlwapi user32 advapi32 taskschd uiautomationcore userenv winhttp)
 set_target_properties(tst_commandicons PROPERTIES WIN32_EXECUTABLE FALSE QT_QML_MODULE_NO_IMPORT_SCAN TRUE)
+add_dependencies(tst_commandicons WinShunExtract) # thumbnails are made in it (ThumbnailHost)
 add_test(NAME tst_commandicons COMMAND tst_commandicons)
 set_tests_properties(tst_commandicons PROPERTIES
     ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
