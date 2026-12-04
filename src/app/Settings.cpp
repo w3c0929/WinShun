@@ -1132,7 +1132,6 @@ void Settings::load()
         folderMenuFavoriteFolders = folderMenuFavoriteFiles = folderMenuFavoriteApps
             = folderMenuFavoritePlaces = folderMenuFavoriteCommands = true;
     }
-    folderMenuAppsExpanded = readOrDefault(s, u"Launcher/FolderMenuAppsExpanded"_s, d.folderMenuAppsExpanded);
     const auto readInline = [&](const QString& key, int fallback) {
         if (s.contains(key) && s.value(key).toString().trimmed().compare(u"all"_s, Qt::CaseInsensitive) == 0)
             return kFolderMenuInlineAll;
@@ -1694,7 +1693,6 @@ void Settings::writeTo(QSettings& s) const
     s.setValue(u"Launcher/FolderMenuFavoriteApps"_s, folderMenuFavoriteApps);
     s.setValue(u"Launcher/FolderMenuFavoritePlaces"_s, folderMenuFavoritePlaces);
     s.setValue(u"Launcher/FolderMenuFavoriteCommands"_s, folderMenuFavoriteCommands);
-    s.setValue(u"Launcher/FolderMenuAppsExpanded"_s, folderMenuAppsExpanded);
     s.setValue(u"Launcher/FolderMenuFavoritesInline"_s, folderMenuFavoritesInline);
     s.setValue(u"Launcher/FolderMenuRecentInline"_s, folderMenuRecentInline);
     s.setValue(u"Launcher/FolderMenuWindowsInline"_s, folderMenuWindowsInline);

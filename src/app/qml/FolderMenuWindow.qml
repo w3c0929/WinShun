@@ -52,6 +52,7 @@ Window {
     property int aimRow: -1
     property Item hoveredEntry: null
     property string hoveredText
+    property bool hoveredTool: false // hoveredText is the icon row's, not a row's
     property bool hoveredCut: false // its name does not fit (FolderMenuColumn's entry.cut)
     property int tipLevel: -1
     property bool refreshing: false
@@ -64,6 +65,8 @@ Window {
     readonly property var entries: page === null ? folderMenu.entries : page.children
     readonly property real padding: Theme.menuPadding
     readonly property int itemHeight: Theme.menuItemHeight
+    // The icon row under the rows (the folder's actions and 设置), 0 without one.
+    readonly property int toolBarHeight: folderMenu.toolEntries.length > 0 ? 40 : 0
     readonly property real dpr: Screen.devicePixelRatio
     readonly property real maxHeight: Math.min(760, availableArea.height > 0 ? availableArea.height - 16 : 760)
     readonly property int direction: 1 // the side its next column opens to
@@ -79,7 +82,7 @@ Window {
         return availableArea.width > 0 ? Math.min(width, availableArea.width - 16) : width
     }
     width: columnWidth(first.naturalWidth)
-    height: Math.min(first.listHeight + 2 * padding, maxHeight)
+    height: Math.min(first.listHeight + 2 * padding + toolBarHeight, maxHeight)
     onWidthChanged: if (visible) {
         x = withinX(x)
         layout()
@@ -419,6 +422,7 @@ Window {
         if (row && hoveredEntry !== row) {
             hoveredEntry = row
             hoveredText = row.tooltip
+            hoveredTool = false
             hoveredCut = row.cut === true
             tipLevel = level
         }
@@ -621,7 +625,7 @@ Window {
         // The window's size, not its content item's: that one stays 0x0 for a
         // window off the screen (the previews), which gets no resize.
         width: menu.width
-        height: menu.height
+        height: menu.height - menu.toolBarHeight
         entries: menu.folderMenu.entries
         highlighted: menu.rowShown(0)
         faint: menu.fainter(0)
@@ -633,6 +637,77 @@ Window {
         onExpanded: index => menu.open(0, index, true)
         onScrolled: menu.scrolled(0)
     }
+    // The folder's actions and 设置 as one row of icons under the rows (the
+    // pointer's tip names each one; 外观 › 悬停提示 governs the tip).
+    Hook { // the seam over the row
+        visible: menu.toolBarHeight > 0
+        x: menu.padding
+        y: menu.height - menu.toolBarHeight
+        width: menu.width - 2 * menu.padding
+        height: Theme.edge(menu.dpr)
+        part: Theme.separator
+        dpr: menu.dpr
+    }
+
+    Item {
+        id: toolBar
+        objectName: "folderMenuToolBar"
+        visible: menu.toolBarHeight > 0
+        x: menu.padding
+        y: menu.height - menu.toolBarHeight + 4
+        width: menu.width - 2 * menu.padding
+        height: menu.toolBarHeight - 8
+
+        Row {
+            anchors.left: parent.left
+            anchors.verticalCenter: parent.verticalCenter
+            spacing: 2
+
+            Repeater {
+                model: menu.folderMenu.toolEntries
+
+                delegate: Item {
+                    id: toolButton
+                    required property int index
+                    required property var modelData
+                    width: Math.max(30, height)
+                    height: toolBar.height
+
+                    Rectangle {
+                        anchors.fill: parent
+                        anchors.margins: 1
+                        radius: Theme.menuItemRadius
+                        color: toolArea.containsMouse ? Theme.controlHover : "transparent"
+                    }
+
+                    Glyph {
+                        anchors.centerIn: parent
+                        glyph: toolButton.modelData.glyph ?? ""
+                        size: 18
+                        color: Theme.text
+                    }
+
+                    MouseArea {
+                        id: toolArea
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onEntered: {
+                            menu.hoveredEntry = toolButton
+                            menu.hoveredText = toolButton.modelData.text
+                            menu.hoveredTool = true
+                        }
+                        onClicked: menu.folderMenu.triggerTool(toolButton.index)
+                    }
+
+                    Accessible.role: Accessible.Button
+                    Accessible.name: toolButton.modelData.text
+                    Accessible.onPressAction: menu.folderMenu.triggerTool(toolButton.index)
+                }
+            }
+        }
+    }
+
     Component {
         id: columnWindow
         Window {
@@ -677,6 +752,7 @@ Window {
         target: menu.hoveredText.length > 0 ? menu.hoveredEntry : null
         text: menu.hoveredText
         essential: menu.hoveredCut
+        kind: menu.hoveredTool ? "interface" : "path"
     }
 
     WindowEdge { body: false } // the menu's colour is the window's

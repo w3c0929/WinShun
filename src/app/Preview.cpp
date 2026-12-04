@@ -18483,20 +18483,15 @@ bool checkStyleWindows(QQmlEngine* engine, const QDir& output)
                 row(u"下载"_s, u""_s, folderIcon)};
             const QVariantList windows {row(u"发票"_s, u""_s, folderIcon), row(u"照片"_s, u""_s, folderIcon)};
             QVariantList entries = FolderMenu::assembleGroups({
-                FolderMenu::favoriteGroupEntries(u"收藏夹"_s, u""_s, primary, apps, true, FolderMenu::kInlineAll),
+                FolderMenu::favoriteGroupEntries(u"收藏夹"_s, u""_s, primary, apps, FolderMenu::kInlineAll),
                 FolderMenu::groupEntries(u"最近的文件夹"_s, u""_s, recent, FolderMenu::kInlineAll),
                 FolderMenu::groupEntries(u"已打开的文件夹"_s, u""_s, windows, 0)});
-            entries.append(QVariantMap {{u"separator"_s, true}});
-            entries.append(row(u"在“项目资料”里搜索"_s, u""_s, {}));
-            entries.append(row(u"在此打开命令提示符"_s, u""_s, {}));
-            entries.append(QVariantMap {{u"separator"_s, true}});
-            entries.append(row(u"Win顺 设置…"_s, u""_s, {}));
-            int highlight = -1; // Visual Studio Code's row
+            int highlight = -1; // the 应用 group row
             for (int i = 0; i < entries.size(); ++i) {
-                if (entries.at(i).toMap().value(u"text"_s).toString() == u"Visual Studio Code"_s)
+                if (entries.at(i).toMap().value(u"text"_s).toString() == u"应用"_s)
                     highlight = i;
             }
-            check(highlight >= 0, u"folder menu inline: the apps' rows unfolded"_s);
+            check(highlight >= 0, u"folder menu: the apps group row"_s);
             menu.previewEntries(entries);
             showOffScreen(window);
             pump(400); // the icons, read on the provider's threads

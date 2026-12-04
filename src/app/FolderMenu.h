@@ -72,6 +72,9 @@ class FolderMenu : public QObject {
     // {text, detail, glyph, icon, tooltip, action}, {children: [...]} or a separator.
     // A row with `folder` (a path) opens a page of the folders inside it.
     Q_PROPERTY(QVariantList entries READ entries NOTIFY entriesChanged FINAL)
+    // The folder's actions and 设置 as one row of icons under the rows:
+    // {text, glyph, action}; triggerTool() runs the one chosen.
+    Q_PROPERTY(QVariantList toolEntries READ toolEntries NOTIFY entriesChanged FINAL)
     Q_PROPERTY(bool open READ isOpen NOTIFY openChanged FINAL)
 
 public:
@@ -95,9 +98,6 @@ public:
         friend bool operator==(const FavoriteKinds&, const FavoriteKinds&) = default;
     };
     void setFavoriteKinds(FavoriteKinds kinds);
-    // Whether the collapsible "应用" section in 收藏夹 is expanded.
-    void setAppsExpanded(bool expanded);
-    bool appsExpanded() const noexcept { return m_appsExpanded; }
     // -1: all items directly in the top column; 0: submenu; 1..20: first N directly, then More.
     static constexpr int kInlineAll = -1;
     static constexpr int kInlineMax = 20;
@@ -105,10 +105,11 @@ public:
     // Pure menu presentation: keeps action IDs intact across the direct rows and More page.
     static QVariantList groupEntries(const QString& title, const QString& glyph, const QVariantList& children, int inlineCount = 0);
     // Pure menu presentation for favorites: places ungrouped items first,
-    // custom groups as submenus, and ungrouped apps under a collapsible section
-    // ("apps") when present, counting actual favorites for badges.
+    // custom groups as submenus, and ungrouped apps under 应用, whose own
+    // column opens beside the menu as 最近的文件夹's does, counting actual
+    // favorites for badges.
     static QVariantList favoriteGroupEntries(const QString& title, const QString& glyph,
-        const QVariantList& primary, const QVariantList& apps, bool appsExpanded, int inlineCount = 0,
+        const QVariantList& primary, const QVariantList& apps, int inlineCount = 0,
         const QVariantList& customGroups = {});
     // Combines rendered group lists, adding a separator wherever an inline group
     // meets another group while keeping collapsed-only groups adjacent.
@@ -154,6 +155,7 @@ public:
     bool isOpen() const noexcept { return m_open.load(); }
 
     QVariantList entries() const { return m_entries; }
+    QVariantList toolEntries() const { return m_toolEntries; }
     // The off-screen preview (Preview.cpp, --style-windows): these entries,
     // as a popup lists them; nothing to act on, nothing shown.
     void previewEntries(QVariantList entries)
@@ -163,8 +165,8 @@ public:
         m_favoriteApps.clear();
         m_favoriteCustomGroups.clear();
         m_afterFavoriteGroups.clear();
-        m_folderActionEntries.clear();
-        m_settingsEntries.clear();
+        m_toolEntries.clear();
+        m_toolActions.clear();
         m_entries = std::move(entries);
         emit entriesChanged();
     }
@@ -194,9 +196,8 @@ public:
     Q_INVOKABLE void placeColumn(QWindow* column, QWindow* before, QPointF at, int side, qreal rowOffset, bool level,
         QRectF area) const;
     Q_INVOKABLE void trigger(int index);
-    // Toggles a collapsible section (e.g. "apps") in place without dismissing
-    // the menu, keeping action IDs intact and notifying to persist the choice.
-    Q_INVOKABLE void toggleSection(const QString& id);
+    // The icon row's: the folder's action, or 设置.
+    Q_INVOKABLE void triggerTool(int index);
     // The folders inside `folder`, for the page a folder's row opens (GitHub
     // #170), then its files with setListFiles (#384; not for a dialog, whose
     // menu only takes it to a folder): read off the GUI thread (a share may
@@ -234,7 +235,6 @@ signals:
     // the launcher as Enter on its row (Launcher::performPluginFavorite).
     void pluginFavoriteRequested(const QString& path);
     void openChanged(bool open);
-    void appsExpandedRequested(bool expanded);
 
 private:
     void populate(const QString& folder, const QStringList& recent, const QStringList& windows);
@@ -247,6 +247,8 @@ private:
         QString title;
     };
     struct Found; // what the worker gathered
+
+    void runEntry(const Entry& entry); // what the row or icon chosen does
 
     void gatherHere(const folderview::Hit& hit, int ask, const QString& folder, bool recordHistory,
         const QList<recentfolders::TimedPath>& history);
@@ -283,7 +285,6 @@ private:
     std::atomic<bool> m_listRecent {true};
     std::atomic<bool> m_listWindows {true};
     FavoriteKinds m_favoriteKinds;
-    bool m_appsExpanded = true;
     int m_favoritesInline = 0;
     int m_recentInline = 0;
     int m_windowsInline = 0;
@@ -307,8 +308,8 @@ private:
     QVariantList m_favoriteApps;
     QVariantList m_favoriteCustomGroups;
     QList<QVariantList> m_afterFavoriteGroups;
-    QVariantList m_folderActionEntries;
-    QVariantList m_settingsEntries;
+    QVariantList m_toolEntries; // the folder's actions and 设置, under the rows
+    std::vector<Entry> m_toolActions; // by the icon row's entries
     std::vector<Entry> m_actions; // by entry
     std::unique_ptr<KeyRouter> m_router;
     std::uint64_t m_routerRun = 0; // queued input belongs to this opening

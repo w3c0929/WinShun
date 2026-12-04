@@ -226,9 +226,6 @@ struct Settings {
     bool folderMenuFavoriteApps = true;
     bool folderMenuFavoritePlaces = true;
     bool folderMenuFavoriteCommands = true;
-    // Whether the collapsible "应用" section inside the folder menu's 收藏夹
-    // is expanded; toggled directly in the menu and remembered across runs.
-    bool folderMenuAppsExpanded = true;
     // Folder menu group presentation: -1 shows all items directly at top level,
     // 0 keeps them in a submenu, 1..20 shows the first N directly then "更多…".
     static constexpr int kFolderMenuInlineAll = -1;
