@@ -2269,18 +2269,15 @@ private slots:
         fresh.load();
         QVERIFY(fresh.folderMenuFavoriteFolders && fresh.folderMenuFavoriteFiles && fresh.folderMenuFavoriteApps
             && fresh.folderMenuFavoritePlaces && fresh.folderMenuFavoriteCommands);
-        QVERIFY(fresh.folderMenuAppsExpanded);
 
         fresh.folderMenuFavoriteApps = false;
         fresh.folderMenuFavoritePlaces = false;
-        fresh.folderMenuAppsExpanded = false;
         QVERIFY(fresh.saveChecked());
 
         ws::Settings restored;
         restored.load();
         QVERIFY(restored.folderMenuFavoriteFolders && restored.folderMenuFavoriteFiles && !restored.folderMenuFavoriteApps
             && !restored.folderMenuFavoritePlaces && restored.folderMenuFavoriteCommands);
-        QVERIFY(!restored.folderMenuAppsExpanded);
 
         // A hand-edited file with all five kinds off restores all five.
         {

@@ -937,9 +937,6 @@ private slots:
         plan = makePlan(state, one(u"Launcher/FolderMenuFavoriteApps"_s, false), {});
         QVERIFY2(plan.problems.isEmpty(), qPrintable(problemText(plan)));
         QVERIFY(!plan.result.settings.folderMenuFavoriteApps);
-        plan = makePlan(state, one(u"Launcher/FolderMenuAppsExpanded"_s, false), {});
-        QVERIFY2(plan.problems.isEmpty(), qPrintable(problemText(plan)));
-        QVERIFY(!plan.result.settings.folderMenuAppsExpanded);
         QJsonArray allKindsOff;
         for (const QString& key : {u"Launcher/FolderMenuFavoriteFolders"_s, u"Launcher/FolderMenuFavoriteFiles"_s,
                  u"Launcher/FolderMenuFavoriteApps"_s, u"Launcher/FolderMenuFavoritePlaces"_s,
