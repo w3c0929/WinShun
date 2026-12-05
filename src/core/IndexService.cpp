@@ -79,11 +79,7 @@ std::string toUtf8(std::wstring_view s)
     return wtf8::fromUtf16(wtf8::view(s));
 }
 
-bool isUnder(std::wstring_view path, std::wstring_view dir)
-{
-    return path.size() > dir.size() && path[dir.size()] == L'\\'
-        && win32::equalsIgnoreCase(path.substr(0, dir.size()), dir);
-}
+using win32::isUnder;
 
 // "C:", as Settings::crawlRules() writes a drive's root.
 bool isDriveRoot(std::wstring_view path)
@@ -514,6 +510,13 @@ struct ScopeFile {
     bool linksCurrent = false;
     // ... with followIndexedLinks on (GitHub #532): rules v2 always had it on.
     bool linksIndexed = false;
+    // Where each volume's journal was read up to when this file was written
+    // on its own (IndexService::saveScope), the snapshot left as it is: its
+    // entries were found to be exactly what the disks hold now, so reading
+    // the journal from here on is as right as from the snapshot's older
+    // position, and spares the replay. Empty: written with a snapshot, which
+    // holds its own positions.
+    std::vector<std::pair<std::wstring, JournalPosition>> journals;
 };
 
 // Which links are walked: 2, dot-folders and link folders (#460); 3, records
@@ -562,6 +565,14 @@ bool writeScopeFile(const QString& snapshotPath, const ScopeFile& file)
             root.insert(u"links_indexed"_s, file.linksIndexed);
         }
     }
+    if (!file.journals.empty()) {
+        QJsonArray journals;
+        for (const auto& [volume, position] : file.journals) {
+            journals.append(QJsonObject {{u"root"_s, QString::fromStdWString(volume)},
+                {u"id"_s, QString::number(position.journalId)}, {u"usn"_s, QString::number(position.usn)}});
+        }
+        root.insert(u"journals"_s, journals);
+    }
     const QByteArray json = QJsonDocument(root).toJson();
     QSaveFile out(scopeFileOf(snapshotPath));
     return out.open(QIODevice::WriteOnly) && out.write(json) == json.size() && out.commit();
@@ -598,6 +609,18 @@ std::optional<ScopeFile> readScopeFile(const QString& snapshotPath, bool& stale)
         const int rules = root.value(u"links_rules"_s).toInt();
         file.linksCurrent = rules >= 2;
         file.linksIndexed = rules >= 3 ? root.value(u"links_indexed"_s).toBool() : (rules == 2);
+    }
+    for (const QJsonValue& v : root.value(u"journals"_s).toArray()) {
+        const QJsonObject o = v.toObject();
+        bool ok = false;
+        JournalPosition position;
+        position.journalId = o.value(u"id"_s).toString().toULongLong(&ok);
+        if (!ok)
+            continue;
+        position.usn = o.value(u"usn"_s).toString().toLongLong(&ok);
+        if (!ok)
+            continue;
+        file.journals.emplace_back(o.value(u"root"_s).toString().toStdWString(), position);
     }
     for (const QJsonValue& v : root.value(u"folders"_s).toArray()) {
         const QJsonObject o = v.toObject();
@@ -1779,6 +1802,7 @@ void IndexService::run(std::stop_token stop, Pass pass)
         setState(State::Loading);
         const std::lock_guard files(m_filesMutex); // a move waits until they are read
         if (auto contents = snapshot::load(indexfolder::snapshotPath(m_folder))) {
+            m_revisionAtSave = contents->index->revision(); // the file as it is, before anything changes it
             for (std::size_t i = 0; i < volumes.size(); ++i) {
                 for (std::size_t j = 0; j < contents->volumes.size(); ++j) {
                     if (sameVolume(volumes[i], contents->volumes[j])) {
@@ -1839,6 +1863,22 @@ void IndexService::run(std::stop_token stop, Pass pass)
             // whole disks, the disks walked are walked again (see below).
             std::optional<ScopeFile> scopeFile = readScopeFile(indexfolder::snapshotPath(m_folder), scopeStale);
             scopeKnown = scopeFile.has_value();
+            // Positions a saveScope() wrote beside the same snapshot: the
+            // entries were found to match the disks exactly, so these spare
+            // the replay of what the snapshot's own older positions repeat.
+            if (scopeFile && !scopeFile->journals.empty()) {
+                for (std::size_t i = 0; i < volumes.size(); ++i) {
+                    if (!known[i])
+                        continue;
+                    for (const auto& [root, position] : scopeFile->journals) {
+                        if (!win32::equalsIgnoreCase(root, volumes[i].root))
+                            continue;
+                        if (position.journalId != 0)
+                            journals[i] = position;
+                        break;
+                    }
+                }
+            }
             if (scopeFile) {
                 std::lock_guard lock(m_foldersMutex);
                 for (FolderStatus& s : m_folderStatus) {
@@ -2869,11 +2909,24 @@ bool IndexService::syncWithDisk(std::stop_token stop, const std::vector<std::siz
     // Removed items, and the names a whole MFT read stored for excluded folders.
     compactIfWasteful(treeRead.load());
     ::HeapCompact(::GetProcessHeap(), 0); // hand scratch memory back to the OS
-    m_dirty = true;
     setState(State::Ready);
-    // Never waits for the files, which a move holds for a while: the GUI
-    // thread may be waiting for this one (stopWorker).
-    saveSnapshot(false);
+    // A start that found the index exactly as its file holds it rewrites no
+    // 25 MB: the journal positions it got to go beside the file, in
+    // scope.json (saveScope), and only when something in the index itself
+    // changed is the snapshot written again. With the content index on, what
+    // its journals brought in is marked in memory only: that goes with a
+    // snapshot.
+    const bool contentOwed = m_contentIndexer->enabled()
+        && (m_replayed.load(std::memory_order_relaxed) || m_unsavedDocuments.load(std::memory_order_relaxed) > 0);
+    if (!firstBuild && !contentOwed && index->revision() == m_revisionAtSave.load(std::memory_order_acquire)) {
+        m_dirty = false; // what it was set for goes into scope.json now
+        saveScope();
+    } else {
+        m_dirty = true;
+        // Never waits for the files, which a move holds for a while: the GUI
+        // thread may be waiting for this one (stopWorker).
+        saveSnapshot(false);
+    }
     return true;
 }
 
@@ -2941,7 +2994,9 @@ bool IndexService::buildFromTree(const VolumeInfo& volume, EntryId root, const M
     const auto index = m_index.load();
     QElapsedTimer timer;
     timer.start();
-    // The listings are in memory: one thread does.
+    // The listings are in memory: one thread does. Tried with a worker per
+    // core: the index's write lock serializes the folders' reconciling, and
+    // the contention made the start 0.8 s slower (measured, 8 threads).
     if (!crawler.sync(*index, {{root, volume.root, 0, root, ntfs::kRootRecord}}, 1, lowPriority, stop,
             [&](const Crawler::Root& dir, DirListing& out) { return tree.list(*index, crawler, dir, out); }))
         return false;
@@ -3929,8 +3984,11 @@ IndexService::Save IndexService::writeSnapshot(const QString& path, std::vector<
         // is harmless. The content index's documents go along, so they always
         // refer to the entries saved with them.
         const auto lock = index->longReadLock();
+        const std::uint64_t revision = index->revision(); // nothing changes it under this lock
         saved = snapshot::save(*index, volumes, journals, rules, path,
             [&](const std::vector<EntryId>& newIds) { return m_content->serialize(newIds, segments); });
+        if (saved)
+            m_revisionAtSave.store(revision, std::memory_order_release);
     }
     if (saved) {
         // GitHub #52: beside it, and so with it. A volume that came to hold
@@ -3956,6 +4014,40 @@ IndexService::Save IndexService::writeSnapshot(const QString& path, std::vector<
     m_dirty = true;
     qWarning("WinShun: cannot save the index to %ls", qUtf16Printable(QDir::toNativeSeparators(path)));
     return Save::Failed;
+}
+
+// scope.json alone, the snapshot beside it left as it is: its entries were
+// found to be exactly what the disks hold (FileIndex::revision unchanged),
+// so the journal positions reached go into the scope file instead, and the
+// chosen folders, their states and the directory links with them.
+void IndexService::saveScope()
+{
+    std::unique_lock files(m_filesMutex, std::try_to_lock);
+    if (!files.owns_lock())
+        return; // a move is copying them: the next save has it
+    ScopeFile scope;
+    {
+        std::lock_guard lock(m_journalMutex);
+        if (m_journaling)
+            return; // a sync under way writes when it is done
+        const auto index = m_index.load();
+        if (index->revision() != m_revisionAtSave.load(std::memory_order_acquire))
+            return; // something changed meanwhile: saved with the next snapshot
+        scope.scoped = m_scopedVolumes;
+        if (m_linksKnown || !m_autoLinks.empty()) {
+            scope.links = m_autoLinks;
+            scope.linksCurrent = m_linksKnown;
+            scope.linksIndexed = m_linksIndexed;
+        }
+        for (std::size_t i = 0; i < m_volumes.size() && i < m_journals.size(); ++i) {
+            if (m_journals[i].journalId != 0)
+                scope.journals.emplace_back(m_volumes[i].root, m_journals[i]);
+        }
+    }
+    scope.folders = folderStatuses();
+    if (!writeScopeFile(indexfolder::snapshotPath(m_folder), scope))
+        qWarning("WinShun: cannot save the chosen folders' state beside %ls",
+            qUtf16Printable(QDir::toNativeSeparators(indexfolder::snapshotPath(m_folder))));
 }
 
 void IndexService::moveTo(const QString& folder)

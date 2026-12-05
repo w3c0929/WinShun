@@ -6528,6 +6528,96 @@ private slots:
         QCOMPARE(search({}, {u"$recycle.bin\\ ext:pdf"_s}), (QStringList {u"$RECYCLE.BIN\\S-1-5-21\\report.pdf"_s}));
     }
 
+    // A pass that finds the index exactly as its file holds it writes the
+    // scope file beside it and leaves the snapshot (25 MB) as it is.
+    void aPassThatChangesNothingKeepsTheIndexFile()
+    {
+        QTemporaryDir tree;
+        QTemporaryDir store;
+        QVERIFY(tree.isValid() && store.isValid());
+        QVERIFY(QDir(tree.path()).mkpath(u"docs"_s));
+        QFile file(QDir(tree.path()).filePath(u"docs/a.txt"_s));
+        QVERIFY(file.open(QIODevice::WriteOnly) && file.write("kept") == 4);
+        file.close();
+        auto options = walkedOptions(std::vector {QDir::toNativeSeparators(tree.path()).toStdWString()});
+        IndexService service(store.path(), options);
+        service.start();
+        QTRY_VERIFY_WITH_TIMEOUT(allReady(service) && service.state() == IndexService::State::Ready, 30'000);
+        const QString snapshotPath = store.path() + u"/index.bin"_s;
+        QTRY_VERIFY_WITH_TIMEOUT(QFileInfo(snapshotPath).exists(), 15'000);
+        QTest::qWait(700); // the first save's write
+        const QDateTime written = QFileInfo(snapshotPath).lastModified();
+        const qint64 writtenSize = QFileInfo(snapshotPath).size();
+        const QString scopePath = store.path() + u"/scope.json"_s;
+        QTest::qWait(1100); // an mtime one can tell apart
+        QSignalSpy folders(&service, &IndexService::foldersChanged);
+        service.rebuild();
+        QTRY_VERIFY_WITH_TIMEOUT(folders.count() > 0, 15'000);
+        // The scope file is what that pass writes when the snapshot has
+        // nothing new in it.
+        QTRY_VERIFY_WITH_TIMEOUT(QFileInfo(scopePath).lastModified() > written, 15'000);
+        QCOMPARE(QFileInfo(snapshotPath).lastModified(), written);
+        QCOMPARE(QFileInfo(snapshotPath).size(), writtenSize);
+        service.shutdown();
+    }
+
+    // One word typed key by key: each key's list must be what looking at the
+    // whole index finds (SearchEngine narrows to the shorter text's matches
+    // while the names in the index stay the same).
+    void typingKeyByKeyMatchesTheWholeIndex()
+    {
+        QTemporaryDir dir;
+        IndexService::Options options;
+        options.content.enabled = false;
+        IndexService service(dir.path() + u"/index"_s, options);
+        {
+            const auto index = service.index();
+            const auto lock = index->writeLock();
+            const EntryId f = index->addRoot("F:");
+            const EntryId top = index->add(f, "wsnarrow", EntryFlag::Directory);
+            const EntryId docs = index->add(top, "pdf notes", EntryFlag::Directory);
+            for (const char* name : {"pdf", "pdfx", "xpdf", "project.pdf", "PDF report.pdf", "pd", "p.pdf"})
+                index->add(top, name, 0);
+            index->add(docs, "deep pdfx plan.pdf", 0);
+            FileTime t = 1'700'000'000;
+            for (std::size_t i = 0; i < index->slotCount(); ++i)
+                index->setModified(static_cast<EntryId>(i), t += 100);
+        }
+        const QString root = u"F:\\wsnarrow\\"_s;
+        const auto rows = [&](SearchEngine& engine, const QString& text) {
+            QSignalSpy spy(&engine, &SearchEngine::resultsReady);
+            SearchEngine::Request request;
+            request.text = text;
+            request.scope = Scope::Files;
+            request.limit = 100;
+            engine.submit(std::move(request));
+            QStringList names;
+            if (!spy.wait(5000))
+                return QStringList {u"(no results)"_s};
+            for (const SearchResult& r : spy.at(0).at(1).value<SearchResults>()) {
+                if (r.path.startsWith(root, Qt::CaseInsensitive))
+                    names.append(r.path.mid(root.size()));
+            }
+            names.sort();
+            return names;
+        };
+        // One engine for the keys typed; a fresh one, its first search, for
+        // the whole index.
+        SearchEngine typing(&service);
+        for (const QString& text : {u"p"_s, u"pd"_s, u"pdf"_s, u"pdfx"_s}) {
+            SearchEngine whole(&service);
+            QCOMPARE(rows(typing, text), rows(whole, text));
+        }
+        // A name made between two keys: the next one looks at the index again.
+        {
+            const auto index = service.index();
+            const auto lock = index->writeLock();
+            index->add(index->findPath(u"F:\\wsnarrow"_s.toStdWString()), "pdfxy", 0);
+        }
+        SearchEngine whole(&service);
+        QCOMPARE(rows(typing, u"pdfxy"_s), rows(whole, u"pdfxy"_s));
+    }
+
     void pinyinBasics()
     {
         const auto readings = [](char32_t c) {

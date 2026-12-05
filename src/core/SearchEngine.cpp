@@ -1549,6 +1549,58 @@ void SearchEngine::drivesLoop(std::stop_token stop)
     }
 }
 
+namespace {
+
+// A name query of plain words only, which appending characters to can only
+// narrow: no wildcards, quotes, exclusions, paths, ext:/size: filters, fuzzy
+// or regex terms.
+bool plainNameQuery(const ParsedQuery& query)
+{
+    if (query.terms.empty() || !query.error.isEmpty() || !query.alternatives.empty() || !query.extensions.empty()
+        || query.filter.any() || !query.conditions.empty())
+        return false;
+    for (const QueryTerm& term : query.terms) {
+        if (term.negated || term.wildcard || term.quoted || term.fuzzy || term.regex || !term.ancestors.empty())
+            return false;
+    }
+    return true;
+}
+
+// `before` as typed, grown by letters, digits and a few plain marks at its
+// end: another word, a wildcard, a path or an operator makes a different
+// query, not a narrower one.
+bool plainAppend(const QString& before, const QString& after)
+{
+    if (before.isEmpty() || !after.startsWith(before) || after.size() == before.size())
+        return false;
+    const auto plain = [](QChar c) {
+        if (c.unicode() < 0x80)
+            return c.isLetterOrNumber() || c == QLatin1Char('.') || c == QLatin1Char('_') || c == QLatin1Char('-');
+        return c.isLetterOrNumber();
+    };
+    if (!plain(before.back()) || before.contains(QLatin1Char('\\')) || before.contains(QLatin1Char('/')))
+        return false;
+    for (qsizetype i = before.size(); i < after.size(); ++i) {
+        if (!plain(after[i]))
+            return false;
+    }
+    return true;
+}
+
+// Whether `after`'s terms are `before`'s with characters appended to the last.
+bool termsExtended(const std::vector<std::string>& before, const ParsedQuery& after)
+{
+    if (before.size() != after.terms.size())
+        return false;
+    for (std::size_t i = 0; i + 1 < before.size(); ++i) {
+        if (before[i] != after.terms[i].text)
+            return false;
+    }
+    return after.terms.back().text.size() > before.back().size() && after.terms.back().text.starts_with(before.back());
+}
+
+} // namespace
+
 void SearchEngine::runNameSearch(const Job& job)
 {
     QElapsedTimer timer;
@@ -1797,6 +1849,26 @@ void SearchEngine::runNameSearch(const Job& job)
                 }
             }
             const bool countNow = counting && types.empty() && typeFolders.empty() && !foldersOnly;
+            // Typed key by key: a plain query grown by plain characters looks
+            // only at what the shorter one matched, not at the whole index
+            // again. Everything else about the search must be as it was.
+            const std::uint64_t scanRevision = index->nameRevision();
+            const std::uint64_t scanGeneration = index->generation();
+            const bool plainSearch = plainNameQuery(query) && !matcher.hasFuzzyTerms() && !autoFuzzyNow
+                && request.currentFolder.isEmpty() && skipMode == NameSearchOptions::SkipMode::Shown && request.limit > 0;
+            const auto narrowMatches = [&](const Narrowing& cache) {
+                if (!cache.valid || cache.nameRevision != scanRevision || cache.generation != scanGeneration)
+                    return false;
+                return plainAppend(cache.text, request.text) && termsExtended(cache.terms, query) && cache.filter == filter
+                    && cache.typeFolders == typeFolders && cache.insideFirst == (insideFirst ? folder : kNoEntry)
+                    && cache.foldersOnly == foldersOnly && cache.scope == request.scope
+                    && cache.currentFolder == request.currentFolder && cache.currentFolderOnly == request.currentFolderOnly
+                    && cache.currentFolderLevel == request.currentFolderLevel && cache.browse == request.browse
+                    && cache.extensions == request.extensions && cache.excludedTypes == request.excludedTypes
+                    && cache.excludedFileNames == request.excludedFileNames && cache.folders == request.folders
+                    && cache.conditions == request.conditions && cache.typeFoldersTyped == request.typeFolders;
+            };
+            const bool scanNarrowed = plainSearch && m_narrow && narrowMatches(*m_narrow);
             NameSearchOptions options {.limit = static_cast<std::size_t>(request.limit),
                 .foldersOnly = foldersOnly,
                 .rankBy = rankBy,
@@ -1809,8 +1881,43 @@ void SearchEngine::runNameSearch(const Job& job)
                 .preferred = preferred,
                 .skipMode = skipMode,
                 .tally = countNow ? &tally : nullptr};
+            options.collectIds = plainSearch;
+            if (scanNarrowed)
+                options.scanIds = &m_narrow->ids;
             const NameSearchOutput out
                 = searchNames(*index, matcher, options, m_pool, [&] { return isStale(job.id); });
+            if (plainSearch && !out.cancelled) {
+                if (out.idsTotal <= kMaxCollectedIds && out.ids.size() == out.idsTotal) {
+                    Narrowing next;
+                    next.valid = true;
+                    next.text = request.text;
+                    for (const QueryTerm& term : query.terms)
+                        next.terms.push_back(term.text);
+                    next.nameRevision = scanRevision;
+                    next.generation = scanGeneration;
+                    next.filter = filter;
+                    next.typeFolders = typeFolders;
+                    next.insideFirst = insideFirst ? folder : kNoEntry;
+                    next.foldersOnly = foldersOnly;
+                    next.scope = request.scope;
+                    next.currentFolder = request.currentFolder;
+                    next.currentFolderOnly = request.currentFolderOnly;
+                    next.currentFolderLevel = request.currentFolderLevel;
+                    next.browse = request.browse;
+                    next.extensions = request.extensions;
+                    next.excludedTypes = request.excludedTypes;
+                    next.excludedFileNames = request.excludedFileNames;
+                    next.folders = request.folders;
+                    next.conditions = request.conditions;
+                    next.typeFoldersTyped = request.typeFolders;
+                    next.ids = std::move(out.ids);
+                    m_narrow = std::move(next);
+                } else {
+                    m_narrow.reset(); // too many matches to carry to the next key
+                }
+            } else if (plainSearch) {
+                m_narrow.reset(); // cancelled or left behind
+            }
             if (countNow && !out.cancelled) {
                 kindCounts = out.typeCounts;
             } else if (counting) {

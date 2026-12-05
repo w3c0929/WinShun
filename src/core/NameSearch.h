@@ -122,7 +122,19 @@ struct NameSearchOptions {
     // `countOnly` nothing else is wanted: no hits are kept.
     const TypeTally* tally = nullptr;
     bool countOnly = false;
+    // Entries to look at instead of the whole index, in any order: the
+    // matches a shorter query found, when this one only appends to it (every
+    // match of this one is among them; the caller guarantees that). Empty
+    // pointer: the whole index.
+    const std::vector<EntryId>* scanIds = nullptr;
+    // Asked: NameSearchOutput::ids — every entry the query matched, shown or
+    // skipped, up to kMaxCollectedIds, for the next key's scanIds.
+    bool collectIds = false;
 };
+
+// With NameSearchOptions::collectIds: the most ids one search collects (a
+// query matching more scans the whole index again for the next key).
+inline constexpr std::size_t kMaxCollectedIds = 200'000;
 
 struct NameSearchOutput {
     std::vector<NameHit> hits; // best first
@@ -131,6 +143,8 @@ struct NameSearchOutput {
     std::size_t excludedFileMatches = 0;
     TypeCounts typeCounts; // with NameSearchOptions::tally
     bool cancelled = false;
+    std::vector<EntryId> ids; // with NameSearchOptions::collectIds: every match, in no order
+    std::size_t idsTotal = 0; // ... how many; kMaxCollectedIds + 1 when there were too many to keep
 };
 
 // Scans the whole index in parallel and keeps the best matches.

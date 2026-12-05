@@ -503,6 +503,10 @@ private:
     // moved, or saved by another thread) is left to the next one. True when
     // the file was written.
     bool saveSnapshot(bool wait = true);
+    // Writes scope.json alone (the snapshot left as it is): the journal
+    // positions reached, the chosen folders and their states, the links.
+    // Only when the index itself is what its file holds (FileIndex::revision).
+    void saveScope();
     // What the index holds that its file does not (SaveDue.h), the content
     // index's part taken from it now. GUI thread, or the last one at shutdown.
     savedue::Unsaved unsaved();
@@ -549,6 +553,10 @@ private:
     // others: what the change journals keep for the next start (the last two
     // written under m_journalMutex, with the positions they go with).
     std::atomic<bool> m_dirty {false};
+    // FileIndex::revision() as the index file was last written with it: a
+    // start whose sync changed nothing in the index writes no snapshot again
+    // (saveScope, IndexService.cpp).
+    std::atomic<std::uint64_t> m_revisionAtSave {0};
     std::atomic<std::uint32_t> m_unsavedDocuments {0};
     std::atomic<bool> m_replayed {false};
     std::atomic<std::uint64_t> m_unsavedJournal {0};

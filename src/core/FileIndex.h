@@ -210,6 +210,8 @@ class RecordTable {
 public:
     EntryId find(std::uint32_t record) const noexcept;
     void set(std::uint32_t record, EntryId id);
+    // The same, telling whether that (record, id) pair was not in the table.
+    bool setChanged(std::uint32_t record, EntryId id);
     void erase(std::uint32_t record) noexcept;
     std::size_t size() const noexcept { return m_count; }
     std::size_t capacity() const noexcept { return m_slots.capacity(); }
@@ -446,12 +448,31 @@ public:
     std::size_t remove(EntryId id); // removes the whole subtree; returns entries removed
     bool move(EntryId id, EntryId newParent, std::string_view newName);
     void setFlags(EntryId id, std::uint8_t flags);
-    void setModified(EntryId id, FileTime time) noexcept { m_times[id >> kChunkBits][id & (kChunkSize - 1)] = time; }
-    void setCreated(EntryId id, FileTime time) noexcept { m_created[id >> kChunkBits][id & (kChunkSize - 1)] = time; }
+    void setModified(EntryId id, FileTime time) noexcept
+    {
+        FileTime& slot = m_times[id >> kChunkBits][id & (kChunkSize - 1)];
+        if (slot != time) {
+            slot = time;
+            m_revision.fetch_add(1, std::memory_order_relaxed);
+        }
+    }
+    void setCreated(EntryId id, FileTime time) noexcept
+    {
+        FileTime& slot = m_created[id >> kChunkBits][id & (kChunkSize - 1)];
+        if (slot != time) {
+            slot = time;
+            m_revision.fetch_add(1, std::memory_order_relaxed);
+        }
+    }
     void setSize(EntryId id, FileSize size) noexcept
     {
-        if (!scan(id).isDir())
-            linksMut(id).childOrSize = size;
+        if (scan(id).isDir())
+            return;
+        FileSize& slot = linksMut(id).childOrSize;
+        if (slot != size) {
+            slot = size;
+            m_revision.fetch_add(1, std::memory_order_relaxed);
+        }
     }
 
     // While interning is on, identical names share one copy (only a third of
@@ -470,6 +491,18 @@ public:
     using Renumber = std::function<EntryId(EntryId)>;
     std::size_t compact(bool always = false, const std::function<void(const Renumber&)>& renumbered = {});
     std::uint64_t generation() const noexcept { return m_generation.load(std::memory_order_acquire); } // +1 per compact()
+    // How many writes changed what the index holds: entries added, removed,
+    // moved, or their flags, times, size or folder record numbers changed.
+    // compact() renumbers ids but leaves what a snapshot holds equivalent:
+    // it does not count. IndexService writes its file when this differs from
+    // what it was at the file's last write (a start that found nothing to
+    // change then costs no 25 MB rewrite).
+    std::uint64_t revision() const noexcept { return m_revision.load(std::memory_order_acquire); }
+    // How many writes changed which names are in the index (or where or what
+    // kind they are): entries added, removed or moved. A file written to, a
+    // time or a size changed, does not count: a name search typed on narrows
+    // the matches of the text before it while this stays the same.
+    std::uint64_t nameRevision() const noexcept { return m_nameRevision.load(std::memory_order_acquire); }
 
     // Code that holds EntryIds outside the lock for a while (a content scan,
     // the content indexer) pins them: IndexService does not compact meanwhile.
@@ -560,8 +593,9 @@ public:
     // ---- NTFS folder record numbers --------------------------------------
     // The change journal names a file's folder only by its record number in
     // the MFT, so folders on journaled volumes are registered here, one table
-    // per volume root. Lookups ignore entries removed since.
-    void setFolderRecord(EntryId root, std::uint32_t record, EntryId folder);
+    // per volume root. Lookups ignore entries removed since. True when the
+    // mapping was not in the table already (a save would see a difference).
+    bool setFolderRecord(EntryId root, std::uint32_t record, EntryId folder);
     EntryId folderByRecord(EntryId root, std::uint32_t record) const noexcept;
     void forgetFolderRecord(EntryId root, std::uint32_t record) noexcept;
     const RecordTable* folderRecords(EntryId root) const noexcept;
@@ -639,6 +673,8 @@ private:
     std::atomic<std::size_t> m_live {0};
     mutable std::atomic<int> m_pins {0};
     std::atomic<std::uint64_t> m_generation {0};
+    std::atomic<std::uint64_t> m_revision {0}; // see revision()
+    std::atomic<std::uint64_t> m_nameRevision {0}; // see nameRevision()
     std::vector<EntryId> m_roots;
     std::vector<std::uint64_t> m_intern; // open addressing: offset<<32 | length<<16 | hash tag; 0 = empty
     std::size_t m_internCount = 0;

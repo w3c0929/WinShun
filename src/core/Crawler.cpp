@@ -976,11 +976,7 @@ std::pair<std::wstring_view, std::wstring_view> splitPath(std::wstring_view path
     return {path.substr(0, slash), path.substr(slash + 1)};
 }
 
-bool isUnder(std::wstring_view path, std::wstring_view dir)
-{
-    return path.size() > dir.size() && path[dir.size()] == L'\\'
-        && win32::equalsIgnoreCase(path.substr(0, dir.size()), dir);
-}
+using win32::isUnder;
 
 } // namespace
 

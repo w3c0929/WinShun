@@ -93,6 +93,15 @@ void RecordTable::set(std::uint32_t record, EntryId id)
     m_slots[i] = {record, id};
 }
 
+bool RecordTable::setChanged(std::uint32_t record, EntryId id)
+{
+    if (record == 0)
+        return false;
+    const EntryId before = find(record);
+    set(record, id);
+    return before != id;
+}
+
 void RecordTable::erase(std::uint32_t record) noexcept
 {
     if (m_slots.empty() || record == 0)
@@ -668,6 +677,8 @@ EntryId FileIndex::addStored(EntryId parent, std::uint32_t nameOffset, std::uint
             noteChanged(id);
     }
     m_live.fetch_add(1, std::memory_order_relaxed);
+    m_revision.fetch_add(1, std::memory_order_relaxed);
+    m_nameRevision.fetch_add(1, std::memory_order_relaxed);
     return id;
 }
 
@@ -699,6 +710,10 @@ std::size_t FileIndex::remove(EntryId id)
             stack.push_back(c);
     }
     m_live.fetch_sub(removed, std::memory_order_relaxed);
+    if (removed > 0) {
+        m_revision.fetch_add(1, std::memory_order_relaxed);
+        m_nameRevision.fetch_add(1, std::memory_order_relaxed);
+    }
     return removed;
 }
 
@@ -728,6 +743,8 @@ bool FileIndex::move(EntryId id, EntryId newParent, std::string_view newName)
         e.flags = static_cast<std::uint8_t>((e.flags & ~EntryFlag::Han) | hanFlag(*this, offset));
     }
     link(newParent, id); // under the new one
+    m_revision.fetch_add(1, std::memory_order_relaxed);
+    m_nameRevision.fetch_add(1, std::memory_order_relaxed);
     return true;
 }
 
@@ -738,8 +755,11 @@ void FileIndex::setFlags(EntryId id, std::uint8_t flags)
     constexpr std::uint8_t kOwn = EntryFlag::Deleted | EntryFlag::Root | EntryFlag::Directory | EntryFlag::Han;
     const std::uint8_t before = e.flags;
     e.flags = static_cast<std::uint8_t>((e.flags & kOwn) | (flags & ~kOwn));
-    if (e.flags != before && !e.isDir())
-        noteChanged(id);
+    if (e.flags != before) {
+        m_revision.fetch_add(1, std::memory_order_relaxed);
+        if (!e.isDir())
+            noteChanged(id);
+    }
 }
 
 EntryId FileIndex::rootOf(EntryId id) const noexcept
@@ -767,17 +787,21 @@ FileIndex::Changes FileIndex::takeChanges()
     return out;
 }
 
-void FileIndex::setFolderRecord(EntryId root, std::uint32_t record, EntryId folder)
+bool FileIndex::setFolderRecord(EntryId root, std::uint32_t record, EntryId folder)
 {
     if (record == 0)
-        return;
+        return false;
     for (auto& [r, table] : m_folderRecords) {
         if (r == root) {
-            table.set(record, folder);
-            return;
+            if (!table.setChanged(record, folder))
+                return false;
+            m_revision.fetch_add(1, std::memory_order_relaxed);
+            return true;
         }
     }
     m_folderRecords.emplace_back(root, RecordTable {}).second.set(record, folder);
+    m_revision.fetch_add(1, std::memory_order_relaxed);
+    return true;
 }
 
 EntryId FileIndex::folderByRecord(EntryId root, std::uint32_t record) const noexcept

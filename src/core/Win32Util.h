@@ -104,6 +104,13 @@ inline bool equalsIgnoreCase(std::wstring_view a, std::wstring_view b) noexcept
 // "C:\dir" -> "\\?\C:\dir" so paths longer than MAX_PATH keep working.
 std::wstring longPath(std::wstring_view path);
 
+// Whether `path` lies in `dir` (not the same folder): "C:\a\b" is,
+// "C:\ab" is not. ASCII case aside, as NTFS has names.
+inline bool isUnder(std::wstring_view path, std::wstring_view dir) noexcept
+{
+    return path.size() > dir.size() && path[dir.size()] == L'\\' && equalsIgnoreCase(path.substr(0, dir.size()), dir);
+}
+
 // Removes a directory and what is in it without ever following a reparse
 // point (a junction or symlink): the link itself goes, what it points to is
 // left alone. QDir::removeRecursively() does follow junctions into other

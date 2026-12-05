@@ -540,7 +540,14 @@ NameSearchOutput search(const FileIndex& index, const NameMatcher& matcher, cons
     // The size of each match is read only when something asks for it.
     const bool wantSize = filter.bySize() || options.order.key == SortKey::Size;
     const std::size_t slotCount = index.slotCount();
-    const std::size_t slices = (slotCount + kSliceSize - 1) / kSliceSize;
+    // `scanIds`: only those entries are looked at (the matches of a shorter
+    // query that this one appends to), in slices of the same size as the
+    // whole index's.
+    const std::vector<EntryId>* const scanIds = options.scanIds;
+    const std::size_t scanned = scanIds ? scanIds->size() : slotCount;
+    if (scanIds && scanIds->empty())
+        return output;
+    const std::size_t slices = (scanned + kSliceSize - 1) / kSliceSize;
     // Small result lists keep one heap per worker, reused across slices.
     // Large lists still collect slices without sorting every match through
     // a large heap; the merge below bounds their temporary storage.
@@ -569,7 +576,7 @@ NameSearchOutput search(const FileIndex& index, const NameMatcher& matcher, cons
 
     NameBits* names = nullptr;
     const bool rankByMatch = options.order.key == SortKey::Rank && options.rankBy == RankBy::Match;
-    if (matcher.filtersNames()) {
+    if (matcher.filtersNames() && !scanIds) {
         names = &NameBits::forThisThread();
         const bool trackFuzzy = matcher.hasFuzzyTerms();
         const bool built = names->build(
@@ -581,6 +588,12 @@ NameSearchOutput search(const FileIndex& index, const NameMatcher& matcher, cons
             return output;
         }
     }
+
+    // With collectIds: the matches, each worker keeping its own (no shared
+    // counter: hundreds of thousands of contended increments cost tens of
+    // milliseconds), merged below while they fit kMaxCollectedIds.
+    std::vector<std::vector<EntryId>> collectedParts(options.collectIds ? parts : 0);
+    std::atomic<bool> collectedOverflow {false};
 
     pool.parallelFor(parts, [&](std::size_t part) {
         const auto order = makeOrder(index);
@@ -619,12 +632,14 @@ NameSearchOutput search(const FileIndex& index, const NameMatcher& matcher, cons
                 return;
             }
             const std::size_t first = slice * kSliceSize;
-            const std::size_t count = std::min(kSliceSize, slotCount - first);
+            const std::size_t count = std::min(kSliceSize, scanned - first);
             // What a search reads of each entry, alone (EntryScan): the folders' lists stay where they are.
-            const EntryScan* entries
-                = index.scanChunk(first >> FileIndex::kChunkBits).data() + (first & (FileIndex::kChunkSize - 1));
+            const EntryScan* entries = nullptr;
+            if (!scanIds)
+                entries = index.scanChunk(first >> FileIndex::kChunkBits).data() + (first & (FileIndex::kChunkSize - 1));
             for (std::size_t i = 0; i < count; ++i) {
-                const EntryScan& e = entries[i];
+                const EntryId id = scanIds ? (*scanIds)[first + i] : static_cast<EntryId>(first + i);
+                const EntryScan& e = scanIds ? index.scan(id) : entries[i];
                 if (e.flags & (EntryFlag::Deleted | EntryFlag::Root))
                     continue;
                 if (options.foldersOnly && !e.isDir())
@@ -633,7 +648,6 @@ NameSearchOutput search(const FileIndex& index, const NameMatcher& matcher, cons
                     continue;
                 // The bounds before the name: a time or a size is one read, a
                 // name a search through it.
-                const auto id = static_cast<EntryId>(first + i);
                 const FileTime modified = knownTime(index.modified(id)); // 1970: none, last either way
                 const FileSize size = wantSize && !e.isDir() ? index.size(id) : kUnknownSize;
                 if (!filter.fits(modified, size, e.isDir()))
@@ -654,6 +668,15 @@ NameSearchOutput search(const FileIndex& index, const NameMatcher& matcher, cons
                     = matcher.matchDetailed(index, e, seen, id, skipped, checkExcluded, skipFuzzyScore);
                 if (!matched.matched())
                     continue;
+                if (options.collectIds) {
+                    // Every match, also those a skip mode leaves out below: the
+                    // next key (this one with a letter appended) may need them.
+                    std::vector<EntryId>& mine = collectedParts[part];
+                    if (mine.size() >= kMaxCollectedIds)
+                        collectedOverflow.store(true, std::memory_order_relaxed);
+                    else
+                        mine.push_back(id);
+                }
                 if (skipMode == NameSearchOptions::SkipMode::Shown) {
                     if (skipped == NameMatcher::SkipReason::HiddenFolder) {
                         ++hiddenFolders;
@@ -776,6 +799,27 @@ NameSearchOutput search(const FileIndex& index, const NameMatcher& matcher, cons
     }
     output.hiddenFolderMatches = hiddenFolderTotal.load();
     output.excludedFileMatches = excludedFileTotal.load();
+    if (options.collectIds) {
+        // No part at all for an empty index (nothing matched: an empty set,
+        // which every next key stays within).
+        std::size_t total = 0;
+        if (!collectedParts.empty()) {
+            for (const std::vector<EntryId>& part : collectedParts)
+                total += part.size();
+        }
+        if (!collectedOverflow.load(std::memory_order_relaxed) && total <= kMaxCollectedIds) {
+            output.idsTotal = total;
+            if (!collectedParts.empty()) {
+                std::vector<EntryId>& kept = collectedParts.front();
+                kept.reserve(total);
+                for (std::size_t part = 1; part < collectedParts.size(); ++part)
+                    kept.insert(kept.end(), collectedParts[part].begin(), collectedParts[part].end());
+                output.ids = std::move(kept);
+            }
+        } else {
+            output.idsTotal = kMaxCollectedIds + 1; // more than a cache keeps: no ids
+        }
+    }
     return output;
 }
 

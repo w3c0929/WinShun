@@ -19,7 +19,9 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <string>
 #include <thread>
+#include <vector>
 
 namespace ws {
 
@@ -376,6 +378,37 @@ private:
     void runDriveWalk(const Job& job);
     LeftOutDrives unindexedDrives(); // the drives thread: as of a moment ago (m_leftOutDrives)
     bool isStale(quint64 id) const noexcept { return m_latest.load(std::memory_order_relaxed) != id; }
+
+    // The matches of the last plain name search: the next key that only
+    // appends plain characters to its text looks at them instead of the whole
+    // index (NameSearchOptions::scanIds). Written and read on the names lane
+    // only; valid while the names in the index are as they were
+    // (FileIndex::nameRevision and generation) and every other input to the
+    // search as it was.
+    struct Narrowing {
+        bool valid = false;
+        QString text;
+        std::vector<std::string> terms; // the parsed query's (all plain), folded
+        std::uint64_t nameRevision = 0;
+        std::uint64_t generation = 0;
+        EntryFilter filter; // as resolved (folders as ids, size/time bounds)
+        std::vector<EntryId> typeFolders;
+        EntryId insideFirst = kNoEntry;
+        bool foldersOnly = false;
+        Scope scope = Scope::All;
+        QString currentFolder;
+        bool currentFolderOnly = false;
+        bool currentFolderLevel = false;
+        bool browse = false;
+        QStringList extensions;
+        QStringList excludedTypes;
+        QStringList excludedFileNames;
+        QStringList folders;
+        QStringList conditions;
+        QStringList typeFoldersTyped;
+        std::vector<EntryId> ids; // every match of that text, in no order
+    };
+    std::optional<Narrowing> m_narrow; // the names lane
 
     IndexService* m_index;
     std::unique_ptr<DocExtractor> m_documents; // reads documents the content index has no text of

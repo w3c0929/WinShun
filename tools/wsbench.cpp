@@ -1,6 +1,6 @@
 // Loads the saved index and reports memory use and search timings.
 //
-//   wsbench [snapshot] [--stats] [--check] [--top] [--limit N] [--runs N] [--cancel-after MS] [--prefer exe,bat] [query ...]
+//   wsbench [snapshot] [--stats] [--check] [--narrow] [--top] [--limit N] [--runs N] [--cancel-after MS] [--prefer exe,bat] [query ...]
 //                      --prefer: those file types first among comparable
 //                      matches (the launcher's 优先显示的文件类型);
 //                      --stats: how the entries and names are made up;
@@ -7686,6 +7686,9 @@ int main(int argc, char* argv[])
 
     const bool showTop = args.removeAll(u"--top"_s) > 0; // list the first hits of each query
     const bool check = args.removeAll(u"--check"_s) > 0; // compare with matching every entry
+    // Typed key by key: each prefix's matches become the next one's scanIds
+    // (SearchEngine's narrowing), every key checked against the whole index.
+    const bool narrow = args.removeAll(u"--narrow"_s) > 0;
     // Each query's first run right after the working set is emptied: what a
     // search costs once Windows has trimmed the index (pages on standby).
     const bool trim = args.removeAll(u"--trim"_s) > 0;
@@ -7761,6 +7764,42 @@ int main(int argc, char* argv[])
         const ws::NameMatcher matcher(parsed, autoFuzzy);
         const ws::NameSearchOptions options {
             .limit = limit, .filter = parsed.filter, .order = order, .preferred = ws::PreferredTypes(preferred)};
+        if (narrow) {
+            // Each prefix looked at as SearchEngine does: the one before's
+            // matches as scanIds while they fit kMaxCollectedIds, else the
+            // whole index; and each also over the whole index, compared.
+            std::vector<ws::EntryId> ids;
+            bool cached = false;
+            for (qsizetype n = 1; n <= q.size(); ++n) {
+                const QString key = q.left(n);
+                const ws::ParsedQuery keyParsed = ws::parseQuery(key);
+                const ws::NameMatcher keyMatcher(keyParsed);
+                ws::NameSearchOptions keyOptions = options;
+                keyOptions.filter = keyParsed.filter;
+                keyOptions.collectIds = true;
+                if (cached)
+                    keyOptions.scanIds = &ids;
+                timer.restart();
+                ws::NameSearchOutput out = ws::searchNames(*index, keyMatcher, keyOptions, pool, {});
+                const double ms = static_cast<double>(timer.nsecsElapsed()) / 1e6;
+                const std::size_t candidates = cached ? ids.size() : 0;
+                const bool narrowed = cached;
+                cached = out.idsTotal <= ws::kMaxCollectedIds;
+                ids = std::move(out.ids);
+                ws::NameSearchOptions wholeOptions = keyOptions;
+                wholeOptions.scanIds = nullptr;
+                timer.restart();
+                const ws::NameSearchOutput whole = ws::searchNames(*index, keyMatcher, wholeOptions, pool, {});
+                const double wholeMs = static_cast<double>(timer.nsecsElapsed()) / 1e6;
+                bool same = whole.totalMatches == out.totalMatches && whole.hits.size() == out.hits.size();
+                for (std::size_t i = 0; same && i < out.hits.size(); ++i)
+                    same = whole.hits[i].id == out.hits[i].id;
+                std::printf("  \"%s\": %6.2f ms%s (%zu of %zu matches), whole %6.2f ms, %s\n", qPrintable(key), ms,
+                    narrowed ? qPrintable(u" narrowed"_s) : "", out.totalMatches, candidates, wholeMs,
+                    same ? "same" : "DIFFERENT");
+                failures += same ? 0 : 1;
+            }
+        }
         double best = 1e9;
         std::vector<double> timings;
         ws::NameSearchOutput out;
