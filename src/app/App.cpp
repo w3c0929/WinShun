@@ -29,6 +29,7 @@
 #include "FavoritesSettings.h"
 #include "FileIconProvider.h"
 #include "FilePreview.h"
+#include "Backdrop.h"
 #include "ThumbnailProvider.h"
 #include "ClipThumbnailProvider.h"
 #include "DropPie.h"
@@ -395,32 +396,6 @@ UINT driveType(const QString& folder)
 bool isDarkMode()
 {
     return QGuiApplication::styleHints()->colorScheme() == Qt::ColorScheme::Dark;
-}
-
-// Before create(): see-through where the window's background is (Theme.qml),
-// for the Mica behind it. And it stays so: the window's color turns opaque
-// while it is inactive, QQuickWindow::setColor() then takes the alpha out of
-// the format, though the swap chain made with it keeps its alpha, and Qt's
-// D3D11 backend logged a warning about that on every resize after.
-void prepareBackdrop(QQuickWindow* window)
-{
-    // Without Mica too (Windows 10) wherever Direct3D draws: a swap chain
-    // without alpha is not scaled, and the frame in which its size and the
-    // window's differ (every time the window grows or shrinks) had the
-    // difference filled black: the box typed open in a folder flashed black
-    // under its rows (GitHub #234). With alpha it is a composition swap
-    // chain, stretched for that frame. The software renderer has none.
-    if (!SystemTheme::backdropAvailable() && QQuickWindow::graphicsApi() != QSGRendererInterface::Direct3D11)
-        return;
-    const auto keepAlpha = [window] {
-        QSurfaceFormat format = window->requestedFormat();
-        if (format.alphaBufferSize() < 8) {
-            format.setAlphaBufferSize(8);
-            window->setFormat(format);
-        }
-    };
-    keepAlpha();
-    QObject::connect(window, &QQuickWindow::colorChanged, window, keepAlpha);
 }
 
 // What is remembered between runs that is not a setting: the windows'

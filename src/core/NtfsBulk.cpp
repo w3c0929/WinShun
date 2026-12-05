@@ -1,5 +1,7 @@
 #include "NtfsBulk.h"
 
+#include "NtfsRecord.h"
+
 #include <windows.h>
 #include <winioctl.h>
 
@@ -17,21 +19,15 @@ namespace ws::ntfs {
 
 namespace {
 
-template <typename T> T load(const std::byte* p) noexcept
-{
-    T v;
-    std::memcpy(&v, p, sizeof v);
-    return v;
-}
+using record::forEachAttribute;
+using record::load;
 
 // File record layout (as Ntfs.cpp has it; the few more fields read here).
 constexpr std::uint32_t kFileSignature = 0x454C4946; // "FILE"
 constexpr std::size_t kLsn = 0x08;
 constexpr std::size_t kSequence = 0x10;
 constexpr std::size_t kLinks = 0x12;
-constexpr std::size_t kFirstAttribute = 0x14;
 constexpr std::size_t kRecordFlags = 0x16;
-constexpr std::size_t kBytesInUse = 0x18;
 constexpr std::size_t kBaseRecord = 0x20;
 constexpr std::uint16_t kInUse = 0x0001;
 constexpr std::uint16_t kIsDirectory = 0x0002;
@@ -43,25 +39,6 @@ constexpr std::uint32_t kSecurityDescriptor = 0x50;
 constexpr std::uint8_t kDosNamespace = 2;
 constexpr std::uint32_t kData = 0x80;
 constexpr std::uint32_t kReparsePoint = 0xC0;
-constexpr std::uint32_t kEndOfAttributes = 0xFFFF'FFFF;
-
-// Calls f(type, header, length) for each attribute of a fixed-up record.
-template <typename F> bool forEachAttribute(const std::byte* data, std::size_t size, F&& f)
-{
-    const std::size_t used = std::min<std::size_t>(load<std::uint32_t>(data + kBytesInUse), size);
-    std::size_t pos = load<std::uint16_t>(data + kFirstAttribute);
-    while (pos + 4 <= used) {
-        const auto type = load<std::uint32_t>(data + pos);
-        if (type == kEndOfAttributes)
-            break;
-        const auto length = pos + 8 <= used ? load<std::uint32_t>(data + pos + 4) : 0;
-        if (length < 16 || length > used - pos)
-            return false;
-        f(type, data + pos, static_cast<std::size_t>(length));
-        pos += length;
-    }
-    return true;
-}
 
 std::span<const std::byte> residentValue(const std::byte* attribute, std::size_t length)
 {

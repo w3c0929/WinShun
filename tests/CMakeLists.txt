@@ -1412,9 +1412,10 @@ set_tests_properties(tst_cpubusy PROPERTIES RUN_SERIAL TRUE
 # Win顺's own search, the rows from an index, the bytes of both kinds of
 # list, and the window asked as a program asks Everything's (under a class of
 # the test's own: never the real one).
-qt_add_executable(tst_everything tst_everything.cpp ${PROJECT_SOURCE_DIR}/src/app/platform/EverythingServer.cpp)
+qt_add_executable(tst_everything tst_everything.cpp ${PROJECT_SOURCE_DIR}/src/app/platform/EverythingServer.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/platform/Integrity.cpp)
 target_include_directories(tst_everything PRIVATE ${PROJECT_SOURCE_DIR}/src/app ${PROJECT_SOURCE_DIR}/src/core)
-target_link_libraries(tst_everything PRIVATE wscore miniz Qt6::Test user32)
+target_link_libraries(tst_everything PRIVATE wscore miniz Qt6::Test user32 advapi32)
 set_target_properties(tst_everything PROPERTIES WIN32_EXECUTABLE FALSE QT_QML_MODULE_NO_IMPORT_SCAN TRUE)
 add_test(NAME tst_everything COMMAND tst_everything -o -,txt)
 set_tests_properties(tst_everything PROPERTIES
@@ -2180,7 +2181,7 @@ set_tests_properties(tst_clipfiles PROPERTIES
 # Picking the whole clipboard list (Ctrl+A, delete all): ClipModel with a real store.
 qt_add_executable(tst_clipselect tst_clipselect.cpp ${PROJECT_SOURCE_DIR}/src/app/ClipModel.cpp
     ${PROJECT_SOURCE_DIR}/src/app/ClipThumbnailProvider.cpp ${PROJECT_SOURCE_DIR}/src/app/PictureFile.cpp
-    ${PROJECT_SOURCE_DIR}/src/app/ColorText.cpp)
+    ${PROJECT_SOURCE_DIR}/src/app/ColorText.cpp ${PROJECT_SOURCE_DIR}/src/app/Elide.cpp)
 target_include_directories(tst_clipselect PRIVATE ${PROJECT_SOURCE_DIR}/src/app)
 target_link_libraries(tst_clipselect PRIVATE wscore Qt6::Quick Qt6::Test ole32 windowscodecs)
 set_target_properties(tst_clipselect PROPERTIES WIN32_EXECUTABLE FALSE QT_QML_MODULE_NO_IMPORT_SCAN TRUE)

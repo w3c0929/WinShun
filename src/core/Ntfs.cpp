@@ -1,5 +1,7 @@
 #include "Ntfs.h"
 
+#include "NtfsRecord.h"
+
 #include <windows.h>
 #include <winioctl.h>
 
@@ -11,20 +13,14 @@ namespace ws::ntfs {
 
 namespace {
 
-template <typename T> T load(const std::byte* p) noexcept
-{
-    T v;
-    std::memcpy(&v, p, sizeof v);
-    return v;
-}
+using record::forEachAttribute;
+using record::load;
 
 // File record layout (offsets into the record).
 constexpr std::uint32_t kFileSignature = 0x454C4946; // "FILE"
 constexpr std::size_t kUsaOffset = 0x04;
 constexpr std::size_t kUsaCount = 0x06;
-constexpr std::size_t kFirstAttribute = 0x14;
 constexpr std::size_t kRecordFlags = 0x16;
-constexpr std::size_t kBytesInUse = 0x18;
 constexpr std::size_t kBaseRecord = 0x20;
 constexpr std::uint16_t kInUse = 0x0001;
 constexpr std::uint16_t kIsDirectory = 0x0002;
@@ -37,7 +33,6 @@ constexpr std::uint32_t kFileName = 0x30;
 constexpr std::uint32_t kData = 0x80;
 constexpr std::uint32_t kBitmap = 0xB0;
 constexpr std::uint32_t kReparsePoint = 0xC0;
-constexpr std::uint32_t kEndOfAttributes = 0xFFFF'FFFF;
 constexpr std::uint8_t kDosNamespace = 2; // the 8.3 alias of a long name
 
 constexpr std::uint64_t kBlockBytes = 4u << 20; // per read: larger gains nothing, even on a hard disk
@@ -82,24 +77,6 @@ bool applyFixups(std::byte* data, std::size_t size)
         if (load<std::uint16_t>(tail) != check)
             return false;
         std::memcpy(tail, data + usaOffset + i * 2, 2);
-    }
-    return true;
-}
-
-// Calls f(type, header, length) for each attribute of a fixed-up record.
-template <typename F> bool forEachAttribute(const std::byte* data, std::size_t size, F&& f)
-{
-    const std::size_t used = std::min<std::size_t>(load<std::uint32_t>(data + kBytesInUse), size);
-    std::size_t pos = load<std::uint16_t>(data + kFirstAttribute);
-    while (pos + 4 <= used) {
-        const auto type = load<std::uint32_t>(data + pos);
-        if (type == kEndOfAttributes)
-            break;
-        const auto length = pos + 8 <= used ? load<std::uint32_t>(data + pos + 4) : 0;
-        if (length < 16 || length > used - pos)
-            return false;
-        f(type, data + pos, static_cast<std::size_t>(length));
-        pos += length;
     }
     return true;
 }

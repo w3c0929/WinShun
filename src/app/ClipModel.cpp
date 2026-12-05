@@ -3,6 +3,7 @@
 #include "ClipImage.h"
 #include "ClipThumbnailProvider.h"
 #include "ColorText.h"
+#include "Elide.h"
 #include "FileIconProvider.h"
 #include "Query.h"
 
@@ -21,28 +22,11 @@ namespace ws {
 
 namespace {
 
+// Wraps the given ranges of `text` in the match colour (Elide.cpp).
+using elide::highlighted;
+
 constexpr qsizetype kTitleChars = 200; // more never fits on a row
 constexpr qsizetype kLeadIn = 16; // characters before a match deep in the text, when the title shows it
-
-// Wraps the given ranges of `text` in the match colour, bold where `bold` (Text.StyledText).
-QString highlighted(const QString& text, QList<std::pair<qsizetype, qsizetype>> ranges, const QColor& color, bool bold)
-{
-    std::sort(ranges.begin(), ranges.end());
-    QString html;
-    html.reserve(text.size() + 64);
-    const QString open = u"<font color=\"%1\">%2"_s.arg(color.name(), bold ? u"<b>"_s : QString());
-    const QString close = bold ? u"</b></font>"_s : u"</font>"_s;
-    qsizetype pos = 0;
-    for (const auto& [start, length] : ranges) {
-        if (start < pos || length <= 0)
-            continue; // overlapping ranges: keep the first
-        html += text.mid(pos, start - pos).toHtmlEscaped();
-        html += open + text.mid(start, length).toHtmlEscaped() + close;
-        pos = start + length;
-    }
-    html += text.mid(pos).toHtmlEscaped();
-    return html;
-}
 
 // One line of text, its runs of white space (tabs, line breaks) as one space.
 QString oneLine(QStringView text)
