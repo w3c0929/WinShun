@@ -632,6 +632,16 @@ private slots:
         QVERIFY(QDir(dir.path()).isEmpty());
     }
 
+    // A job left behind (cancelled, or replaced by a newer one) removes its
+    // file only while no current job downloads to the same name (audit M11).
+    void aLeftBehindJobKeepsTheNextAttemptsFile()
+    {
+        QVERIFY(update::leftBehindOwnsFile(false, false));
+        QVERIFY(update::leftBehindOwnsFile(false, true));
+        QVERIFY(update::leftBehindOwnsFile(true, false));
+        QVERIFY(!update::leftBehindOwnsFile(true, true));
+    }
+
     void heldFileRefusesChanges()
     {
         QTemporaryDir dir;

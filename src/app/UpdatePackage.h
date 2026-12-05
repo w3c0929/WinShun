@@ -14,6 +14,14 @@
 
 namespace ws::update {
 
+// Whether a download cancelled or left behind may delete the file at its
+// path: not while a newer job downloads to the same one (the same version's
+// next attempt has the same name; audit M11).
+constexpr bool leftBehindOwnsFile(bool anotherIsCurrent, bool sameFile) noexcept
+{
+    return !(anotherIsCurrent && sameFile);
+}
+
 // How this copy was installed, which decides how an update is put in place
 // (Updater): Setup again in the same mode (the Inno Setup uninstall key's
 // hive, for this very folder), or the portable zip unpacked over it. Scoop:

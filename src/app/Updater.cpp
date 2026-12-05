@@ -737,13 +737,18 @@ void Updater::cancelInstall()
         return;
     m_job->cancel = true;
     m_installProblem.clear();
-    setStage(Stage::Idle); // the worker ends by itself and cleans up after it
+    setStage(Stage::Idle); // the worker ends by itself; its file goes unless a new job has that name
 }
 
 void Updater::downloaded(const std::shared_ptr<Job>& job, const update::DownloadResult& result)
 {
     if (job != m_job || job->cancel || result.cancelled) {
-        QFile::remove(job->file);
+        // The same version's next attempt downloads to the same name: a job
+        // left behind removes its file only while no current job has it
+        // (audit M11).
+        const bool anotherIsCurrent = m_job && m_job != job;
+        if (update::leftBehindOwnsFile(anotherIsCurrent, anotherIsCurrent && m_job->file == job->file))
+            QFile::remove(job->file);
         return;
     }
     const QString why = result.failures.join(u'\n');

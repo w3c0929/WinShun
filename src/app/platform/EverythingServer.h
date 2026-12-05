@@ -17,6 +17,17 @@ namespace ws {
 
 class FileIndex;
 
+// Whether a query sent by `sender` may be answered: one from a program of
+// lower rights is not while Win顺 runs elevated, as the answer is a
+// WM_COPYDATA to the window it names, which UIPI would keep that program from
+// sending itself (audit H4).
+bool acceptQuery(HWND sender);
+// The decision itself, from its two facts (the test checks the table).
+constexpr bool acceptQueryFrom(bool weAreElevated, bool senderLower) noexcept
+{
+    return !weAreElevated || !senderLower;
+}
+
 // Win顺 answering where programs look for Everything (GitHub #40): a window
 // of Everything's class that takes its queries (core/EverythingIpc), so that
 // Directory Opus, Total Commander, es.exe and the like search Win顺's index

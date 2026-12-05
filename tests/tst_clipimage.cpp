@@ -722,6 +722,38 @@ private slots:
         QCOMPARE(captures[4].text, text);
     }
 
+    // A copied file list without number is capped as the text is, and says so
+    // (audit H10): a folder or a program cannot put an endless list in.
+    void fileListsAreCapped()
+    {
+        if (!m_isolated)
+            QSKIP("Private clipboard unavailable; the user's clipboard is never used");
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        QStringList files;
+        for (int i = 0; i < 10'050; ++i)
+            files.append(dir.filePath(u"f%1.txt"_s.arg(i)));
+        const HWND owner = ::CreateWindowExW(
+            0, L"STATIC", L"", 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, ::GetModuleHandleW(nullptr), nullptr);
+        QVERIFY(owner);
+        const auto destroy = qScopeGuard([owner] { ::DestroyWindow(owner); });
+        QVERIFY(::OpenClipboard(owner));
+        ::EmptyClipboard();
+        ::CloseClipboard();
+        QList<ClipCapture> captures;
+        ClipboardWatcher watcher({.record = true}, {.captured = [this, &captures](ClipCapture capture) {
+            QMetaObject::invokeMethod(
+                this, [&captures, capture = std::move(capture)] { captures.append(capture); }, Qt::QueuedConnection);
+        }});
+        QVERIFY(watcher.listening());
+        QTest::qWait(200);
+        QVERIFY(copyFiles(owner, files));
+        QTest::qWait(700);
+        QTRY_COMPARE_WITH_TIMEOUT(captures.size(), 1, 15000); // 10 000 names are read and held first
+        QCOMPARE(captures[0].kind, ClipKind::Files);
+        QCOMPARE(captures[0].text.count(u'\n') + 1, 10'000); // as many as the cap
+    }
+
     // The rows' thumbnails: the size and pixels Qt itself makes of a file
     // for a sourceSize, kept for the next request, errors as Qt reports them.
     void clipThumbnailsMatchQtAndAreKept()

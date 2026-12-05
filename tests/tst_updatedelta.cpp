@@ -356,6 +356,17 @@ private slots:
         ws::release::Asset elsewhere = full;
         elsewhere.url = u"https://github.com/LingCore/WinShun/releases/download/v0.35.0/setup.exe"_s;
         QVERIFY(!delta::offer(info, elsewhere, u"0.34.2"_s)); // the URL is not the package's
+        // Where the release lists the asset itself, the notes' line must be
+        // that asset's: size and digest (audit H6).
+        ws::release::Info listed = info;
+        listed.assets.append({.name = u"WinShun-0.35.0-x64-delta-from-0.34.2.zip"_s, .size = 5400000,
+            .sha256 = QString(64, u'c')});
+        QVERIFY(delta::offer(listed, full, u"0.34.2"_s));
+        listed.assets[0].size = 5400001;
+        QVERIFY(!delta::offer(listed, full, u"0.34.2"_s));
+        listed.assets[0].size = 5400000;
+        listed.assets[0].sha256 = QString(64, u'd');
+        QVERIFY(!delta::offer(listed, full, u"0.34.2"_s));
     }
 };
 

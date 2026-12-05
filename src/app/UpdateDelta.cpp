@@ -16,6 +16,7 @@
 #include <miniz.h>
 #include <zstd.h>
 
+#include <algorithm>
 #include <cstring>
 
 using namespace Qt::StringLiterals;
@@ -193,6 +194,14 @@ std::optional<release::Asset> offer(const release::Info& info, const release::As
         // Only the name a release gives it: nothing in the notes becomes a
         // path or another URL.
         if (!release::sameVersion(o.from, from) || o.name != packageName(info.version, o.from))
+            continue;
+        // Where the release lists the asset itself, the notes' line must be
+        // that asset's: a digest taken from the release's own data is the
+        // trust anchor, the notes only a copy of it (audit H6).
+        if (const auto listed = std::find_if(info.assets.begin(), info.assets.end(),
+                [&](const release::Asset& a) { return a.name == o.name; });
+            listed != info.assets.end()
+            && (listed->size != o.size || listed->sha256.compare(o.sha256, Qt::CaseInsensitive) != 0))
             continue;
         release::Asset asset;
         asset.name = o.name;

@@ -1,6 +1,7 @@
 #include "EverythingServer.h"
 
 #include "FileIndex.h"
+#include "Integrity.h"
 #include "WorkerPool.h"
 
 #include <QDebug>
@@ -26,6 +27,11 @@ HWND windowOf(std::uint32_t handle) noexcept
 }
 
 } // namespace
+
+bool acceptQuery(HWND sender)
+{
+    return acceptQueryFrom(integrity::processElevated(), integrity::lowerThanOurs(sender));
+}
 
 EverythingServer::EverythingServer(IndexSource index, std::wstring windowClass, Observer observer)
     : m_index(std::move(index))
@@ -65,6 +71,12 @@ LRESULT CALLBACK EverythingServer::proc(HWND window, UINT message, WPARAM wParam
     case WM_COPYDATA: {
         const auto* data = reinterpret_cast<const COPYDATASTRUCT*>(lParam);
         if (!data || !data->lpData)
+            return FALSE;
+        // wParam, the window that sent it: one of lower rights is refused
+        // while Win顺 runs elevated. Its answer is a WM_COPYDATA to the
+        // window it names, which UIPI would keep that program from sending
+        // itself: no relay across integrity levels (audit H4).
+        if (!acceptQuery(reinterpret_cast<HWND>(wParam)))
             return FALSE;
         auto query = everything::readQuery(static_cast<std::uint32_t>(data->dwData),
             std::span(static_cast<const std::byte*>(data->lpData), data->cbData));

@@ -1,5 +1,7 @@
 #include "ClipBackupFiles.h"
 
+#include "Win32Util.h"
+
 #include <QCoreApplication>
 #include <QDir>
 #include <QFile>
@@ -353,9 +355,14 @@ Summary unpack(const QString& zipPath, const QString& folder)
 
 QString apply(const QString& staged, const QString& clipFolder)
 {
-    const QString old = clipFolder + u".replaced"_s;
-    if (QFileInfo::exists(old) && !QDir(old).removeRecursively())
-        return cannotWrite(old);
+    if (!QFileInfo::exists(staged))
+        return cannotWrite(staged);
+    // A name of its own for the history being replaced: a crash between the
+    // two renames then leaves it there, whole, for the next run to find — a
+    // fixed name was deleted first by that run, before it knew the restore
+    // would work (audit H7).
+    const QString old = clipFolder + u".replaced-"_s + QString::number(QDateTime::currentMSecsSinceEpoch()) + u'-'
+        + QString::number(QCoreApplication::applicationPid());
     const bool had = QFileInfo::exists(clipFolder);
     if (had && !renamePatiently(clipFolder, old))
         return tr("剪贴板历史正被别的程序占用，没有还原；重启 Win顺 会再试一次");
@@ -364,7 +371,14 @@ QString apply(const QString& staged, const QString& clipFolder)
             QDir().rename(old, clipFolder);
         return cannotWrite(clipFolder);
     }
-    QDir(old).removeRecursively();
+    // Only now that the backup is the history do the replaced ones go: this
+    // run's, and what an earlier crash left (junctions are not followed).
+    const QFileInfo folder(clipFolder);
+    const QString prefix = folder.fileName() + u".replaced"_s;
+    for (const QFileInfo& leftover : QDir(folder.absolutePath()).entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot)) {
+        if (leftover.fileName() == prefix || leftover.fileName().startsWith(prefix + u'-'))
+            win32::removeTreeNoFollow(leftover.absoluteFilePath().toStdWString());
+    }
     return {};
 }
 
@@ -381,7 +395,8 @@ QString historyFolder(const QString& dataFolder)
 Started applyStaged(const QString& dataFolder)
 {
     const QString staged = stagedFolder(dataFolder);
-    QDir(staged + u".part"_s).removeRecursively(); // one cut short
+    // One cut short: a folder of ours being unpacked, never a link to more.
+    win32::removeTreeNoFollow((staged + u".part"_s).toStdWString());
     if (QFileInfo(staged).isDir()) {
         g_started.problem = apply(staged, historyFolder(dataFolder));
         g_started.what = g_started.problem.isEmpty() ? Start::Restored : Start::Failed;

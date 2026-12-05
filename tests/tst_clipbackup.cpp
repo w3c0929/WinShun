@@ -334,6 +334,48 @@ private slots:
         QVERIFY(store.open(kNow + 5));
         QCOMPARE(store.clips().size(), 3u);
     }
+
+    // An interrupted restore left both: the history it was replacing, under a
+    // name of its own, and the staged one. The staged one becomes the history,
+    // and only then does the leftover go — never it first (audit H7).
+    void anInterruptedRestoreKeepsItsHistory()
+    {
+        QTemporaryDir dir;
+        const QString data = dir.filePath(u"data"_s);
+        QDir().mkpath(data);
+        // The previous crash: the history was moved aside, the staged had not
+        // taken its place yet.
+        const QString old = clipbackup::historyFolder(data) + u".replaced-1234-5"_s;
+        QVERIFY(QDir().mkpath(old));
+        QFile marker(old + u"/keep.txt"_s);
+        QVERIFY(marker.open(QIODevice::WriteOnly) && marker.write("kept") == 4);
+        marker.close();
+        fill(clipbackup::stagedFolder(data));
+        QCOMPARE(clipbackup::applyStaged(data).what, clipbackup::Start::Restored);
+        ClipStore store(clipbackup::historyFolder(data));
+        QVERIFY(store.open(kNow + 5));
+        QCOMPARE(store.clips().size(), 3u);
+        QVERIFY(!QFileInfo::exists(old)); // only now that the backup is the history
+    }
+
+    // Nothing staged: a history moved aside by a crash stays where it is.
+    void nothingStagedKeepsAReplacedHistory()
+    {
+        QTemporaryDir dir;
+        const QString data = dir.filePath(u"data"_s);
+        QDir().mkpath(data);
+        fill(clipbackup::historyFolder(data));
+        const QString old = clipbackup::historyFolder(data) + u".replaced-1234-5"_s;
+        QVERIFY(QDir().mkpath(old));
+        QFile marker(old + u"/keep.txt"_s);
+        QVERIFY(marker.open(QIODevice::WriteOnly) && marker.write("kept") == 4);
+        marker.close();
+        // Nothing waits to be put in place: neither the history nor what a
+        // crash left beside it is touched.
+        clipbackup::applyStaged(dir.filePath(u"elsewhere"_s));
+        QVERIFY(QFileInfo::exists(clipbackup::historyFolder(data) + u"/clipboard.db"_s));
+        QVERIFY(QFileInfo::exists(old + u"/keep.txt"_s));
+    }
 };
 
 QTEST_GUILESS_MAIN(TestClipBackup)

@@ -4,6 +4,7 @@
 #include <archive_entry.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cerrno>
 #include <memory>
 #include <string_view>
@@ -19,6 +20,16 @@ using Clock = std::chrono::steady_clock;
 
 constexpr std::size_t kBlock = 256 * 1024;
 constexpr int kRetries = 8; // ARCHIVE_RETRY in a row
+
+// The extraction's own temporary name beside `target`: not a fixed ".part",
+// which would truncate a file of the user's named just that (`foo.txt.part`).
+// A process's and a write's own, opened with CREATE_NEW (audit H8).
+std::wstring partialOf(const std::wstring& target)
+{
+    static std::atomic<unsigned long> writes {0};
+    return target + L"." + std::to_wstring(::GetCurrentProcessId()) + L'-' + std::to_wstring(writes.fetch_add(1) + 1)
+        + L".part";
+}
 
 std::string utf8(std::wstring_view w)
 {
@@ -388,8 +399,8 @@ Taken take(const std::wstring& file, const std::string& path, std::size_t index,
             if (archive_entry_size_is_set(entry) && static_cast<std::uint64_t>(archive_entry_size(entry)) > limits.maxBytes)
                 return fail(Taken::TooLarge, "larger than the limit");
 
-            const std::wstring partial = target + L".part";
-            const HANDLE to = ::CreateFileW(openable(partial).c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+            const std::wstring partial = partialOf(target);
+            const HANDLE to = ::CreateFileW(openable(partial).c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
             if (to == INVALID_HANDLE_VALUE)
                 return fail(Taken::Failed, "cannot write (" + std::to_string(::GetLastError()) + ")");
             Taken taken = Taken::Done;

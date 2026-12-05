@@ -230,18 +230,36 @@ QString readText(qint64* tooBig, QJsonObject& metadata)
     return text;
 }
 
-QStringList readFiles()
+// Files copied without number: a folder copied holds as many as it has, and
+// a program can put an endless list there. Capped as the text is, the rest
+// left out and said so in the diagnostic (audit H10).
+constexpr qsizetype kMaxFiles = 10'000;
+constexpr qsizetype kMaxFileChars = kMaxText;
+
+QStringList readFiles(bool* truncated)
 {
+    *truncated = false;
     const auto drop = static_cast<HDROP>(::GetClipboardData(CF_HDROP));
     if (!drop)
         return {};
     QStringList files;
     const UINT count = ::DragQueryFileW(drop, 0xFFFFFFFF, nullptr, 0);
+    qsizetype chars = 0;
     for (UINT i = 0; i < count; ++i) {
+        if (files.size() >= kMaxFiles || chars >= kMaxFileChars) {
+            *truncated = true;
+            break;
+        }
         const UINT length = ::DragQueryFileW(drop, i, nullptr, 0);
+        if (length >= kMaxFileChars - chars) {
+            *truncated = true; // one path is all that is left, or more
+            break;
+        }
         std::wstring path(length + 1, L'\0');
-        if (::DragQueryFileW(drop, i, path.data(), length + 1) == length)
+        if (::DragQueryFileW(drop, i, path.data(), length + 1) == length) {
             files.append(QString::fromWCharArray(path.c_str(), length));
+            chars += static_cast<qsizetype>(length) + 1; // with the newline joining them
+        }
     }
     return files;
 }
@@ -1016,7 +1034,10 @@ void ClipboardWatcher::read()
         diagnostic[u"word_plain_text"_s] = true;
     bool readRichFormats = !wordDocument;
     if (::IsClipboardFormatAvailable(CF_HDROP)) {
-        const QStringList files = timedRead(u"file_list", [] { return readFiles(); }, CF_HDROP);
+        bool fileListTruncated = false;
+        QStringList files = timedRead(u"file_list", [&] { return readFiles(&fileListTruncated); }, CF_HDROP);
+        if (fileListTruncated)
+            diagnostic[u"file_list_truncated"_s] = true;
         if (!files.isEmpty()) {
             capture.kind = ClipKind::Files;
             capture.text = files.join(u'\n');

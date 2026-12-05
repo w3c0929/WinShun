@@ -501,6 +501,17 @@ private slots:
     }
 
     // The window, asked as a program asks Everything's.
+    // A query is answered from our own rights or higher; one from lower
+    // rights not while we are elevated (its answer would be a message UIPI
+    // keeps that program from sending itself, audit H4).
+    void acceptsQueriesOnlyFromOurRights()
+    {
+        QVERIFY(acceptQueryFrom(false, false));
+        QVERIFY(acceptQueryFrom(false, true));
+        QVERIFY(acceptQueryFrom(true, false));
+        QVERIFY(!acceptQueryFrom(true, true));
+    }
+
     void answersOverTheWindow()
     {
         const auto index = sampleIndex();

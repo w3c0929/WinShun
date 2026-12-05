@@ -418,6 +418,26 @@ private slots:
         QCOMPARE(take(u"names-utf8.zip"_s, u"合同"_s, 0, u"h"_s).value(u"taken"_s).toString(), u"not found"_s); // a folder
         QCOMPARE(QDir(dir.path()).entryList(QDir::Files, QDir::Name), (QStringList {u"a.xlsx"_s, u"b.md"_s, u"c.txt"_s, u"d.txt"_s, u"e.txt"_s}));
     }
+
+    // A file the user has called "name.txt.part" stays as it is: the
+    // extraction's temporary name is its own, and only that one goes
+    // (audit H8).
+    void aPartFileOfTheUserStays()
+    {
+        QTemporaryDir dir;
+        const QString target = QDir::toNativeSeparators(dir.path() + u"/taken.txt"_s);
+        const QString users = target + u".part"_s;
+        QFile file(users);
+        QVERIFY(file.open(QIODevice::WriteOnly) && file.write("mine") == 4);
+        file.close();
+        const QJsonObject out = run({u"--take"_s, kFixtures + u"/files.7z"_s, u"notes\\会议纪要.md"_s, u"3"_s, target, u"936"_s});
+        QCOMPARE(out.value(u"taken"_s).toString(), u"done"_s);
+        QFile kept(users);
+        QVERIFY(kept.open(QIODevice::ReadOnly));
+        QCOMPARE(kept.readAll(), QByteArray("mine"));
+        QVERIFY(QFileInfo::exists(target));
+        QCOMPARE(QDir(dir.path()).entryList(QDir::Files, QDir::Name), (QStringList {u"taken.txt"_s, u"taken.txt.part"_s}));
+    }
 };
 
 QTEST_GUILESS_MAIN(TestArchive)
