@@ -6576,7 +6576,8 @@ private slots:
             const EntryId f = index->addRoot("F:");
             const EntryId top = index->add(f, "wsnarrow", EntryFlag::Directory);
             const EntryId docs = index->add(top, "pdf notes", EntryFlag::Directory);
-            for (const char* name : {"pdf", "pdfx", "xpdf", "project.pdf", "PDF report.pdf", "pd", "p.pdf"})
+            for (const char* name : {"pdf", "pdfx", "xpdf", "project.pdf", "PDF report.pdf", "pd", "p.pdf",
+                     "报告.pdf", "周报.docx", "中国 notes.txt", "张伟.txt", "Background Batch.exe", "博格.txt"})
                 index->add(top, name, 0);
             index->add(docs, "deep pdfx plan.pdf", 0);
             FileTime t = 1'700'000'000;
@@ -6614,8 +6615,18 @@ private slots:
             const auto lock = index->writeLock();
             index->add(index->findPath(u"F:\\wsnarrow"_s.toStdWString()), "pdfxy", 0);
         }
-        SearchEngine whole(&service);
-        QCOMPARE(rows(typing, u"pdfxy"_s), rows(whole, u"pdfxy"_s));
+        {
+            SearchEngine whole(&service);
+            QCOMPARE(rows(typing, u"pdfxy"_s), rows(whole, u"pdfxy"_s));
+        }
+        // Pinyin and programs' initials switch on at two characters: "b" and
+        // "z" matched no Han name at all (no pinyin, no initials), "bg" (报告,
+        // 博格) and "zh" (中国, 张伟, 周报) do. The two-letter key must look at
+        // the whole index again; the keys after it may narrow as before.
+        for (const QString& text : {u"z"_s, u"zh"_s, u"zho"_s, u"b"_s, u"bg"_s, u"bao"_s, u"bb"_s}) {
+            SearchEngine whole(&service);
+            QCOMPARE(rows(typing, text), rows(whole, text));
+        }
     }
 
     void pinyinBasics()

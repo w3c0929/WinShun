@@ -1596,7 +1596,19 @@ bool termsExtended(const std::vector<std::string>& before, const ParsedQuery& af
         if (before[i] != after.terms[i].text)
             return false;
     }
-    return after.terms.back().text.size() > before.back().size() && after.terms.back().text.starts_with(before.back());
+    const std::string& shortened = before.back();
+    const std::string& extended = after.terms.back().text;
+    if (extended.size() <= shortened.size() || !extended.starts_with(shortened))
+        return false;
+    // Pinyin and programs' initials switch on at two characters (folded
+    // bytes): a one-letter key matched by neither, so a name the two-letter
+    // key finds only by them ("zh" for 中国, "bg" for 报告) was not among the
+    // one-letter key's matches. That key's matches are therefore no bound
+    // for this one, which scans the whole index again (audit: verifier's
+    // regression; the keys after it may narrow again).
+    if (shortened.size() < 2 && extended.size() >= 2)
+        return false;
+    return true;
 }
 
 } // namespace

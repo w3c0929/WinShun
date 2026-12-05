@@ -7785,6 +7785,10 @@ int main(int argc, char* argv[])
                 const std::size_t candidates = cached ? ids.size() : 0;
                 const bool narrowed = cached;
                 cached = out.idsTotal <= ws::kMaxCollectedIds;
+                // Pinyin and initials switch on at two characters: a key of
+                // one holds no bound for the next (SearchEngine: termsExtended).
+                if (!keyParsed.terms.empty() && keyParsed.terms.back().text.size() < 2)
+                    cached = false;
                 ids = std::move(out.ids);
                 ws::NameSearchOptions wholeOptions = keyOptions;
                 wholeOptions.scanIds = nullptr;
