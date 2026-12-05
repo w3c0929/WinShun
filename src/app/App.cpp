@@ -1294,10 +1294,19 @@ bool App::startRuntime(const StartOptions& options, bool firstRun, bool clipboar
     });
     m_updater->setChinese(m_language == u"zh");
     connect(m_updater.get(), &Updater::changed, this, [this] {
+        // Where the tray's badge is, the footer's word is too: the one place
+        // seen with the icon off or folded away, or the notice missed.
+        m_launcher->setUpdateVersion(m_updater->badge() ? m_updater->availableVersion() : QString());
         if (!m_messages)
             return;
         m_messages->setTrayIconBadge(m_updater->badge());
         m_messages->setTrayTooltip(trayTooltip());
+    });
+    connect(m_launcher.get(), &Launcher::updateRequested, this, [this] { showUpdate(); });
+    // A notice nobody could be shown is not counted as given (the next one
+    // would be days away): the tray icon carries it, or the open settings do.
+    m_updater->setNoticeShowable([this] {
+        return (m_messages && m_messages->trayVisible()) || (m_settingsWindow && m_settingsWindow->isVisible());
     });
     connect(m_updater.get(), &Updater::found, this, [this](bool manual) {
         // Asked for, or the settings window is open: show it there. Otherwise
@@ -1548,6 +1557,7 @@ bool App::startRuntime(const StartOptions& options, bool firstRun, bool clipboar
             }
         }
     }
+    QTimer::singleShot(std::chrono::seconds(5), this, &App::noGraphicsDriverHint); // once the tray is up
     m_apps->refresh(true); // in the background; about half a second
     m_places->refresh(true); // likewise
 
@@ -9983,6 +9993,29 @@ void App::serviceUpdateHint()
             if (serviceUpdateDue())
                 installIndexService(true);
         });
+}
+
+// Windows has no graphics driver here (Microsoft Basic Display Adapter, a
+// virtual machine): every window is drawn by the processor, which on a weak
+// one makes Win顺 slow and the fan loud. Not something Win顺 can mend, so it is
+// said: in the log and the journal each run, in a notification once ever (if
+// the tray icon is there to show it, else tried again the next run).
+void App::noGraphicsDriverHint()
+{
+    if (!diagnostics::noGraphicsDriver())
+        return;
+    diagnostics::record(u"no-graphics-driver"_s);
+    qWarning().noquote() << u"Windows has no graphics driver on this PC: the windows are drawn by the processor"_s;
+    if (m_settings.noGraphicsDriverHinted || !m_messages || !m_messages->trayVisible())
+        return;
+    m_settings.noGraphicsDriverHinted = true;
+    m_settings.save();
+    if (m_settingsEditor)
+        m_settingsEditor->setSettings(m_settings); // its copy must not forget it with its next change
+    if (m_backup)
+        m_backup->soon();
+    m_messages->showNotification(tr("这台电脑没有装显卡驱动"),
+        tr("界面只能由处理器来画，Win顺 可能卡顿、处理器占用偏高。装上显卡驱动后会顺畅很多；在虚拟机里可以忽略。"));
 }
 
 bool App::foldersInEffect(bool walked) const

@@ -180,6 +180,9 @@ class Launcher : public QObject {
     Q_PROPERTY(bool shortcutHelp READ shortcutHelp NOTIFY resultOptionsChanged FINAL)
     Q_PROPERTY(bool footerHints READ footerHints NOTIFY resultOptionsChanged FINAL)
     Q_PROPERTY(bool pureSearch READ pureSearch NOTIFY resultOptionsChanged FINAL)
+    // A newer Win顺 to tell of in the footer ("" none): the tray's badge and
+    // notice are not seen with the icon off or folded away, the footer is.
+    Q_PROPERTY(QString updateVersion READ updateVersion NOTIFY updateVersionChanged FINAL)
     // The scopes as one key in place of the tabs (the settings, GitHub #185).
     Q_PROPERTY(bool scopeButton READ scopeButton NOTIFY resultOptionsChanged FINAL)
     // The most rows the search box shows before its list scrolls (Settings::maxRows).
@@ -696,6 +699,8 @@ public:
     bool shortcutHelp() const { return m_shortcutHelp; }
     bool footerHints() const { return m_footerHints; }
     void setKeyboardHints(bool help, bool footer);
+    QString updateVersion() const { return m_updateVersion; }
+    void setUpdateVersion(const QString& version);
     bool pureSearch() const { return m_pureSearch; }
     bool scopeButton() const { return m_scopeButton; }
     void setScopeButton(bool on);
@@ -743,6 +748,7 @@ public:
     Q_INVOKABLE bool navigateQueryHistory(int direction);
     Q_INVOKABLE void recallQuery(int index);
     Q_INVOKABLE void removeQuery(int index);
+    Q_INVOKABLE void clearQueryHistory(); // the searches typed alone: what was opened stays (clearHistory() takes both)
     void rememberQuery();
     bool appsTab() const { return m_appsTabWanted && !m_panel && !m_folderSearch; }
     void setAppsTab(bool wanted);
@@ -1026,6 +1032,7 @@ public:
     // the settings window (settingsRequested).
     Q_INVOKABLE void openSettings() { emit settingsRequested(); }
     Q_INVOKABLE void openShortcutSettings() { emit shortcutSettingsRequested(); } // the shortcut panel's last row
+    Q_INVOKABLE void openUpdate() { emit updateRequested(); } // the footer's 新版本: what is new, and the update
     // Ctrl++ / Ctrl+- / Ctrl+0: request a step of 界面大小 (+1 larger, -1 smaller, 0 reset).
     Q_INVOKABLE void adjustUiSize(int delta) { emit uiSizeStepRequested(delta); }
     void notifyUiSize(const QString& message, int level)
@@ -1172,6 +1179,8 @@ signals:
     void closingChanged();
     void settingsRequested();
     void shortcutSettingsRequested(); // the settings' overview of all shortcuts
+    void updateVersionChanged();
+    void updateRequested(); // the update dialog (App::showUpdate)
     void uiSizeStepRequested(int delta); // Ctrl++ / Ctrl+- / Ctrl+0 (App::stepUiSize)
     void uiSizeNotified(const QString& message, int level); // for pureEmpty where Footer is hidden
     void folderSettingsRequested(); // the settings' page of the chosen folders
@@ -1793,6 +1802,7 @@ private:
     QStringList m_rowActions = rowactions::defaults();
     bool m_shortcutHelp = true;
     bool m_footerHints = true;
+    QString m_updateVersion;
     bool m_pureSearch = false;
     bool m_panelListsAll = true;
     bool m_scopeButton = false;

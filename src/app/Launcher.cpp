@@ -1009,6 +1009,15 @@ void Launcher::removeQuery(int index)
     }
 }
 
+void Launcher::clearQueryHistory()
+{
+    if (!m_queryHistory.clear())
+        return;
+    m_queryRecorded = true; // what is in the box now is not put back as it is left
+    emit queryHistoryChanged();
+    emit historyChanged();
+}
+
 void Launcher::setScope(Scope scope)
 {
     m_keywordFrom.reset(); // chosen: the box stays there, a command typed or not
@@ -2517,6 +2526,14 @@ void Launcher::setKeyboardHints(bool help, bool footer)
     m_shortcutHelp = help;
     m_footerHints = footer;
     emit resultOptionsChanged();
+}
+
+void Launcher::setUpdateVersion(const QString& version)
+{
+    if (m_updateVersion == version)
+        return;
+    m_updateVersion = version;
+    emit updateVersionChanged();
 }
 
 void Launcher::setMaxRows(int rows)

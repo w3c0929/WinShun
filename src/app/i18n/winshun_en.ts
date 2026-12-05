@@ -3550,6 +3550,14 @@
         <translation>Clear recent items</translation>
     </message>
     <message>
+        <source>新版本</source>
+        <translation>Update</translation>
+    </message>
+    <message>
+        <source>Win顺 %1 可以更新了，点这里看更新内容</source>
+        <translation>WinShun %1 is available. Click to see what’s new</translation>
+    </message>
+    <message>
         <source>确认清除</source>
         <translation>Clear</translation>
     </message>
@@ -7038,8 +7046,8 @@ Double-click grip: expand/collapse search panel</translation>
         <translation>automatic updates;upgrade;new version;reminder;update</translation>
     </message>
     <message>
-        <source>启动后和每隔 10 分钟检查 Win顺 新版本，在托盘提示</source>
-        <translation>Checks for new versions of WinShun at startup and every 10 minutes and shows them in the tray</translation>
+        <source>启动后和每隔 10 分钟检查 Win顺 新版本，在托盘和搜索框底部提示</source>
+        <translation>Checks for new versions of WinShun at startup and every 10 minutes and shows them in the tray and at the bottom of the search box</translation>
     </message>
     <message>
         <source>自动更新插件</source>
@@ -13137,6 +13145,14 @@ Double-click grip: expand/collapse search panel</translation>
     <message>
         <source>在 Rustyfiles 的“设置 › 高级”里打开“Let scripts read the open folders”，Ctrl+G 和对话框的建议就能用上它打开的文件夹。</source>
         <translation>Turn on “Let scripts read the open folders” in Rustyfiles (Settings › Advanced), and Ctrl+G and the dialog suggestions can use the folders open in it.</translation>
+    </message>
+    <message>
+        <source>这台电脑没有装显卡驱动</source>
+        <translation>This PC has no graphics driver</translation>
+    </message>
+    <message>
+        <source>界面只能由处理器来画，Win顺 可能卡顿、处理器占用偏高。装上显卡驱动后会顺畅很多；在虚拟机里可以忽略。</source>
+        <translation>Windows are drawn by the processor, so WinShun may feel slow and keep the processor busy. Installing the graphics driver makes it much smoother; in a virtual machine you can ignore this.</translation>
     </message>
     <message>
         <source>正在加载索引…</source>
