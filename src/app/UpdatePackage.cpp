@@ -1,6 +1,7 @@
 #include "UpdatePackage.h"
 #include "Download.h"
 #include "ScoopInstall.h"
+#include "Win32Util.h"
 
 #include "platform/Http.h"
 #include "platform/IniStore.h"
@@ -505,7 +506,7 @@ QString unpackPortable(const QByteArray& zip, const QString& stage, bool* writeF
         return cannotWrite(u"cannot create %1"_s.arg(QDir::toNativeSeparators(stage)));
     const QString rootPath = QFileInfo(stage).absoluteFilePath() + u'/';
     const auto fail = [&](const QString& why) {
-        QDir(stage).removeRecursively();
+        win32::removeTreeNoFollow(stage.toStdWString());
         return why;
     };
     for (const Entry& e : std::as_const(files)) {

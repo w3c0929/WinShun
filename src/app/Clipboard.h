@@ -481,8 +481,11 @@ public:
     // formatted, group}.
     Q_INVOKABLE QVariantMap preview(int row) const;
 
-    // Context menus (ContextMenu.qml): of a row, of a category tab.
+    // Context menus (ContextMenu.qml): of a row, of a category tab. `flipped`
+    // (the window over the caret, ClipboardPage's flipped): up and down mean
+    // as on the screen there, as Ctrl+↑/↓ do.
     Q_INVOKABLE QVariantList menuItems(int row) const;
+    Q_INVOKABLE QVariantList menuItems(int row, bool flipped);
     Q_INVOKABLE QVariantList categoryMenuItems(int category) const;
     Q_INVOKABLE void trigger(int row, int action);
     Q_INVOKABLE void triggerCategory(int category, int action);
@@ -555,6 +558,7 @@ signals:
     void editRequested(qint64 id, const QString& file);
 
 private:
+    QVariantList menuItemsFor(int row, bool flipped) const;
     struct { bool pin = false; bool edit = false; } m_pictureVerbs;
     struct Category {
         ClipFilter::Category kind;
@@ -701,6 +705,7 @@ private:
     QString m_pictureSize = QStringLiteral("standard");
     QString m_uiSize = QStringLiteral("standard");
     bool m_flipAbove = true;
+    bool m_menuFlipped = false; // the open context menu's up and down: on the screen, as Ctrl+↑/↓
     bool m_searchFar = false;
     bool m_searchBox = true;
     bool m_simple = false;

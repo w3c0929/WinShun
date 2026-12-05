@@ -104,6 +104,13 @@ inline bool equalsIgnoreCase(std::wstring_view a, std::wstring_view b) noexcept
 // "C:\dir" -> "\\?\C:\dir" so paths longer than MAX_PATH keep working.
 std::wstring longPath(std::wstring_view path);
 
+// Removes a directory and what is in it without ever following a reparse
+// point (a junction or symlink): the link itself goes, what it points to is
+// left alone. QDir::removeRecursively() does follow junctions into other
+// trees (docs/pitfalls.md), so removing ours uses this. True when the tree
+// is gone (or was not there); false when something could not be removed.
+bool removeTreeNoFollow(std::wstring_view folder);
+
 // Expands %VAR% references, e.g. "%WINDIR%\WinSxS".
 std::wstring expandEnvironment(std::wstring_view text);
 

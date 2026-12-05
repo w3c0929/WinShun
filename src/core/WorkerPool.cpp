@@ -1,12 +1,28 @@
 #include "WorkerPool.h"
 
+#include <QDebug>
+
 #include <algorithm>
+#include <exception>
 
 namespace ws {
 
 namespace {
 thread_local WorkerPool::Waits t_waits;
+
+// An exception leaving one item of a loop must not end the thread that ran
+// it (std::terminate) or the caller's: logged, the rest of the loop goes on.
+void runItem(const std::function<void(std::size_t)>& fn, std::size_t i) noexcept
+{
+    try {
+        fn(i);
+    } catch (const std::exception& error) {
+        qWarning().noquote() << "WinShun: a parallel loop item failed:" << error.what();
+    } catch (...) {
+        qWarning().noquote() << "WinShun: a parallel loop item failed with an unknown exception";
+    }
 }
+} // namespace
 
 WorkerPool::Waits WorkerPool::waits() noexcept
 {
@@ -43,7 +59,7 @@ void WorkerPool::drain()
 {
     const auto& fn = *m_fn;
     for (std::size_t i = m_next.fetch_add(1); i < m_count; i = m_next.fetch_add(1))
-        fn(i);
+        runItem(fn, i);
 }
 
 void WorkerPool::work()
@@ -75,7 +91,7 @@ void WorkerPool::parallelFor(std::size_t count, const std::function<void(std::si
     t_waits.forTurn += std::chrono::steady_clock::now() - asked;
     if (m_threads.empty() || count == 1) {
         for (std::size_t i = 0; i < count; ++i)
-            fn(i);
+            runItem(fn, i);
         return;
     }
     {

@@ -1,7 +1,9 @@
 #include "PreviewHost.h"
 
+#include "Integrity.h"
 #include "WindowEffects.h"
 
+#include <QDebug>
 #include <QPointer>
 
 #include <windows.h>
@@ -574,6 +576,22 @@ std::optional<QUuid> PreviewHost::handlerFor(const QString& path)
     GUID guid;
     if (FAILED(::CLSIDFromString(clsid, &guid)))
         return std::nullopt;
+    // A class registered for this user alone (HKCU\Software\Classes\CLSID)
+    // can be written by any program the user runs: with administrator rights
+    // it would run with them, which Explorer never does. Machine-registered
+    // handlers only, then (管理员直读).
+    if (integrity::processElevated()) {
+        wchar_t text[64] {};
+        if (::StringFromGUID2(guid, text, 64) > 0) {
+            const std::wstring key = L"Software\\Classes\\CLSID\\" + std::wstring(text);
+            HKEY at = nullptr;
+            if (::RegOpenKeyExW(HKEY_CURRENT_USER, key.c_str(), 0, KEY_READ, &at) == ERROR_SUCCESS) {
+                ::RegCloseKey(at);
+                qWarning() << "Preview: a handler registered for this user alone is not run with administrator rights";
+                return std::nullopt;
+            }
+        }
+    }
     const QUuid handler(guid);
     std::lock_guard lock(g_hungMutex);
     if (g_hung.contains(handler))

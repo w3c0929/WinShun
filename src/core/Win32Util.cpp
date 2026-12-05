@@ -31,6 +31,54 @@ std::wstring longPath(std::wstring_view path)
     return L"\\\\?\\" + std::wstring(path);
 }
 
+namespace {
+
+// `path` already in longPath() form. A reparse point (junction, symlink,
+// mount) is deleted as itself: its target is never entered.
+bool removeEntryNoFollow(const std::wstring& path)
+{
+    const DWORD attributes = ::GetFileAttributesW(path.c_str());
+    if (attributes == INVALID_FILE_ATTRIBUTES) {
+        const DWORD error = ::GetLastError();
+        return error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND;
+    }
+    const bool directory = (attributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
+    const bool link = (attributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0;
+    if (directory && !link) {
+        bool ok = true;
+        WIN32_FIND_DATAW found {};
+        const std::wstring pattern = path + L"\\*";
+        const HANDLE find = ::FindFirstFileW(pattern.c_str(), &found);
+        if (find != INVALID_HANDLE_VALUE) {
+            do {
+                if (::wcscmp(found.cFileName, L".") != 0 && ::wcscmp(found.cFileName, L"..") != 0)
+                    ok = removeEntryNoFollow(path + L"\\" + found.cFileName) && ok;
+            } while (::FindNextFileW(find, &found));
+            ::FindClose(find);
+        }
+        ::SetFileAttributesW(path.c_str(), FILE_ATTRIBUTE_DIRECTORY);
+        return ::RemoveDirectoryW(path.c_str()) != 0 && ok;
+    }
+    if (directory) { // a junction or a directory symlink: the link only
+        ::SetFileAttributesW(path.c_str(), FILE_ATTRIBUTE_DIRECTORY);
+        return ::RemoveDirectoryW(path.c_str()) != 0;
+    }
+    ::SetFileAttributesW(path.c_str(), FILE_ATTRIBUTE_NORMAL); // read-only, hidden
+    return ::DeleteFileW(path.c_str()) != 0;
+}
+
+} // namespace
+
+bool removeTreeNoFollow(std::wstring_view folder)
+{
+    if (folder.empty())
+        return false;
+    // Qt hands paths with '/' (and the \\?\ namespace takes only '\').
+    std::wstring path(folder);
+    std::replace(path.begin(), path.end(), L'/', L'\\');
+    return removeEntryNoFollow(longPath(path));
+}
+
 std::wstring expandEnvironment(std::wstring_view text)
 {
     const std::wstring input(text);

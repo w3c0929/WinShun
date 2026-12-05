@@ -1674,7 +1674,15 @@ void IndexService::launch(Pass pass)
 {
     stopWorker();
     m_running = true;
-    m_worker = std::jthread([this, pass](std::stop_token stop) { run(stop, pass); });
+    m_worker = std::jthread([this, pass](std::stop_token stop) {
+        try {
+            run(stop, pass);
+        } catch (const std::exception& error) {
+            qWarning().noquote() << "Index: the pass ended with an exception:" << error.what();
+        } catch (...) {
+            qWarning().noquote() << "Index: the pass ended with an unknown exception";
+        }
+    });
 }
 
 bool passOver(std::atomic<bool>& running, const std::function<bool()>& owed)

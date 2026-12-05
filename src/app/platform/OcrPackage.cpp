@@ -203,7 +203,7 @@ QString installPrecise(const QByteArray& model, const Model& spec, const std::at
         return tr("已取消，稍后可以重新安装。");
     // What is left of an earlier copy (no receipt, or one being read) out of the way first.
     const QString destination = preciseFolder();
-    if (QFileInfo::exists(destination) && !QDir(destination).removeRecursively())
+    if (QFileInfo::exists(destination) && !win32::removeTreeNoFollow(destination.toStdWString()))
         return tr("高精度模型正在使用，请关闭识别窗口后重试。");
     if (!QDir().rename(staged.path(), destination))
         return tr("无法完成高精度模型的安装。");
@@ -221,7 +221,7 @@ QString removePrecise()
     QFile::remove(folder + u"/.ready"_s);
     if (!preciseModel().isEmpty())
         return tr("高精度模型正在使用，请关闭识别窗口后重试。");
-    QDir(folder).removeRecursively();
+    win32::removeTreeNoFollow(folder.toStdWString());
     return {};
 }
 
@@ -261,7 +261,7 @@ QString installOwn(const QString& file, const QString& programFolder, const std:
         || !receipt.open(QIODevice::WriteOnly) || receipt.write(name) != name.size() || !receipt.commit())
         return tr("无法保存这个模型，请检查磁盘空间。");
     const QString destination = ownFolder();
-    if (QFileInfo::exists(destination) && !QDir(destination).removeRecursively())
+    if (QFileInfo::exists(destination) && !win32::removeTreeNoFollow(destination.toStdWString()))
         return tr("原来的模型正在使用，请关闭识别窗口后重试。");
     if (!QDir().rename(staged.path(), destination))
         return tr("无法保存这个模型，请检查磁盘空间。");
@@ -277,7 +277,7 @@ QString removeOwn()
     QFile::remove(folder + u"/.ready"_s); // no reader takes it from here on
     if (!ownModel().file.isEmpty())
         return tr("原来的模型正在使用，请关闭识别窗口后重试。");
-    QDir(folder).removeRecursively();
+    win32::removeTreeNoFollow(folder.toStdWString());
     return {};
 }
 

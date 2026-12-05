@@ -1,15 +1,15 @@
 {
-    "version": "0.66.0",
+    "version": "0.67.3",
     "description": "Win顺 (WinShun): instant file, folder and content search | 文件、文件夹与内容搜索",
-    "homepage": "https://github.com/LingCore/WinShun",
+    "homepage": "https://github.com/w3c0929/WinShun",
     "license": "MIT",
     "notes": [
         "The index service is not installed by Scoop: without it Win顺 indexes the folders you pick.",
         "For whole-disk search, turn it on in Settings > Search scope > Disks > Index method (Windows asks for administrator rights).",
         "索引服务不随 Scoop 安装；要索引整个磁盘，到 设置 > 搜索范围 > 磁盘 > 索引方式 里开启。"
     ],
-    "url": "https://github.com/LingCore/WinShun/releases/download/v0.66.0/WinShun-0.66.0-x64-portable.zip",
-    "hash": "bcaa2789646aadd685bb7f35b983ae6130b8fa0dd301bf5a3206b42363c719ff",
+    "url": "https://github.com/w3c0929/WinShun/releases/download/v0.67.3/WinShun-0.67.3-x64-portable.zip",
+    "hash": "47a4c7404d3d97b8c6047bc0111b433fc6497c572aaffe6c3f29144770bb71e2",
     "extract_dir": "WinShun",
     "bin": "bin\\ws.exe",
     "shortcuts": [
@@ -35,7 +35,7 @@
     ],
     "checkver": "github",
     "autoupdate": {
-        "url": "https://github.com/LingCore/WinShun/releases/download/v$version/WinShun-$version-x64-portable.zip",
+        "url": "https://github.com/w3c0929/WinShun/releases/download/v$version/WinShun-$version-x64-portable.zip",
         "hash": {
             "url": "$baseurl/SHA256SUMS.txt",
             "regex": "$sha256\\s+$basename"

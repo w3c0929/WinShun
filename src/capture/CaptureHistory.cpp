@@ -5,6 +5,7 @@
 
 #include <QDir>
 #include <QFile>
+#include <QFileInfo>
 #include <QImageReader>
 #include <QImageWriter>
 #include <QJsonArray>
@@ -181,15 +182,23 @@ void CaptureHistory::write(const QString& folder, const HistoryShot& shot)
 void CaptureHistory::prune(const QString& folder, int limit, const QString& replaces)
 {
     const QDir dir(folder);
+    // A folder linked elsewhere in the history data is not ours to remove:
+    // Qt's removeRecursively() would go through it into what it points to.
+    const auto remove = [&dir](const QString& name) {
+        const QFileInfo info(dir.filePath(name));
+        if (info.isJunction() || info.isSymLink())
+            return;
+        QDir(info.absoluteFilePath()).removeRecursively();
+    };
     QStringList names = dir.entryList(QDir::Dirs | QDir::NoDotAndDotDot);
     for (const QString& name : names) {
         if (name.endsWith(kPart) || (!replaces.isEmpty() && name == replaces)) // a write cut short, or taken again
-            QDir(dir.filePath(name)).removeRecursively();
+            remove(name);
     }
     names.removeIf([&](const QString& n) { return n.endsWith(kPart) || n == replaces; });
     std::ranges::sort(names, newerFirst);
     for (qsizetype i = limit; i < names.size(); ++i)
-        QDir(dir.filePath(names[i])).removeRecursively();
+        remove(names[i]);
 }
 
 std::optional<HistoryShot> CaptureHistory::read(const QString& folder, const QString& id)

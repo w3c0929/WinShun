@@ -126,7 +126,12 @@ Status renderPsd(Source& source, std::uint32_t largest, Picture& out)
     if (compression == 1) {
         const int entry = version == 2 ? 4 : 2;
         const std::size_t rows = static_cast<std::size_t>(channels) * height;
-        std::vector<unsigned char> table(rows * static_cast<std::size_t>(entry));
+        const std::size_t tableBytes = rows * static_cast<std::size_t>(entry);
+        // A header alone (a truncated or crafted file) must not make the
+        // table's memory before its bytes are known to be there.
+        if (in.at > source.size() || tableBytes > source.size() - in.at)
+            return Status::Broken;
+        std::vector<unsigned char> table(tableBytes);
         if (!in.bytes(table.data(), table.size()))
             return Status::Broken;
         packed.resize(static_cast<std::size_t>(planes) * height);
@@ -140,6 +145,19 @@ Status renderPsd(Source& source, std::uint32_t largest, Picture& out)
         }
         data = in.at;
     }
+
+    // The pixels the header promises must be in the file: a 300000 × 300000
+    // header on a few bytes would otherwise take the result's memory (up to
+    // a gigabyte) before the first read fails.
+    std::uint64_t raster = 0;
+    if (compression == 1) {
+        for (const std::uint32_t stored : packed)
+            raster += stored;
+    } else {
+        raster = static_cast<std::uint64_t>(planes) * height * rowBytes;
+    }
+    if (data > source.size() || raster > source.size() - data)
+        return Status::Broken;
 
     // Each `step` × `step` pixels to one of the result.
     largest = std::clamp<std::uint32_t>(largest, 64, 8192);

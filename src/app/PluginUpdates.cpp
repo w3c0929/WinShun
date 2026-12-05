@@ -3,6 +3,7 @@
 #include "Catalog.h"
 #include "Host.h"
 #include "Settings.h"
+#include "Win32Util.h"
 #include "platform/Http.h"
 #include "platform/IniStore.h"
 
@@ -368,7 +369,7 @@ void PluginUpdates::clearStage(const QString& id)
     ini::Store& s = state();
     const QString dir = s.value(key("StagedDir", id)).toString();
     if (!dir.isEmpty() && QFileInfo::exists(dir) && !QFileInfo(dir).isJunction() && !QFileInfo(dir).isSymLink())
-        QDir(dir).removeRecursively();
+        win32::removeTreeNoFollow(dir.toStdWString());
     if (!dir.isEmpty())
         QDir().rmdir(QFileInfo(dir).dir().path()); // the plugin's staging folder, if empty now
     for (const char* what : {"Staged", "StagedFrom", "StagedDir", "StagedTries"})

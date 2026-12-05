@@ -539,7 +539,7 @@ Item {
         menuCategory = -1
         menuLoader.active = true
         const menu = menuLoader.item as ContextMenu
-        menu.popup(index, clipboard.items.idAt(index), clipboard.menuItems(index), globalPos, fromKeyboard,
+        menu.popup(index, clipboard.items.idAt(index), clipboard.menuItems(index, flipped), globalPos, fromKeyboard,
                    fromKeyboard && flipped)
     }
     function openCategoryMenu(category, globalPos) {

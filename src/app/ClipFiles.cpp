@@ -199,7 +199,7 @@ Saved save(const Plan& plan, const QString& folder)
         const QString base = QString::fromStdWString(pf::fitName((folderCopy ? file.base + file.extension : file.base)
                 .toStdWString(), extension.toStdWString(), static_cast<std::size_t>(into.size())));
         QString made;
-        for (int n = 1; n < 1000; ++n) {
+        for (int n = 1; n < 100; ++n) { // " (99)" at most: what fitName left room for
             const QString path
                 = prefix + base + (n > 1 ? u" ("_s + QString::number(n) + u')' : QString()) + extension;
             if (QFileInfo::exists(path))
@@ -208,6 +208,8 @@ Saved save(const Plan& plan, const QString& folder)
             if (file.source.isEmpty()) {
                 QFile out(path);
                 const bool opened = out.open(QIODevice::WriteOnly | QIODevice::NewOnly);
+                if (!opened && QFileInfo::exists(path))
+                    continue; // made by another program since the check: the next name
                 ok = opened && out.write(file.bytes) == file.bytes.size();
                 if (opened) {
                     ok = out.flush() && ok;
@@ -221,6 +223,8 @@ Saved save(const Plan& plan, const QString& folder)
                     QDir(path).removeRecursively(); // the half made just now, never the user's
             } else {
                 ok = QFile::copy(file.source, path);
+                if (!ok && QFileInfo::exists(path))
+                    continue; // made by another program since the check: the next name
             }
             if (ok)
                 made = QDir::toNativeSeparators(path);

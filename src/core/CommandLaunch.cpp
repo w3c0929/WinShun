@@ -8,6 +8,7 @@
 #include <windows.h>
 
 #include <array>
+#include <vector>
 
 namespace ws::commandlaunch {
 
@@ -127,14 +128,27 @@ QString resolveProgram(const QString& program, const QString& directory)
         }
     }
     const std::array<const wchar_t*, 5> extensions = {L".exe", L".com", L".cmd", L".bat", L".ps1"};
-    wchar_t found[MAX_PATH] = {};
+    // A match longer than the buffer makes SearchPathW() return the size it
+    // needs, not a path: that size is asked for instead of launching a
+    // truncated (and then nonexistent) program.
+    std::vector<wchar_t> found(4096);
+    const auto searched = [&found](const wchar_t* file, const wchar_t* extension) -> QString {
+        for (;;) {
+            const DWORD n = ::SearchPathW(nullptr, file, extension, static_cast<DWORD>(found.size()), found.data(), nullptr);
+            if (n == 0)
+                return {};
+            if (n < found.size())
+                return QString::fromWCharArray(found.data(), static_cast<int>(n));
+            found.resize(n); // the size it needs, the terminator in it
+        }
+    };
     if (hasExtension) {
-        if (::SearchPathW(nullptr, wide(name), nullptr, MAX_PATH, found, nullptr))
-            return QString::fromWCharArray(found);
+        if (const QString path = searched(wide(name), nullptr); !path.isEmpty())
+            return path;
     } else {
         for (const wchar_t* extension : extensions) {
-            if (::SearchPathW(nullptr, wide(name), extension, MAX_PATH, found, nullptr))
-                return QString::fromWCharArray(found);
+            if (const QString path = searched(wide(name), extension); !path.isEmpty())
+                return path;
         }
     }
     if (const QString registered = appPath(name); !registered.isEmpty())

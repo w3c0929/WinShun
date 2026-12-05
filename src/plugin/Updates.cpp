@@ -1,6 +1,7 @@
 #include "Updates.h"
 
 #include "Host.h"
+#include "Win32Util.h"
 
 #include <QCoreApplication>
 #include <QDebug>
@@ -63,11 +64,12 @@ void removeStage(QSettings& state, const QString& id)
         state.remove(key(what, id));
 }
 
-// A folder of ours to remove. Never a link: that would reach what it points to.
+// A folder of ours to remove. Never a link: that would reach what it points
+// to. Links inside it are removed as themselves for the same reason.
 void removeFolder(const QString& dir)
 {
     if (!dir.isEmpty() && QFileInfo::exists(dir) && !isLink(dir))
-        QDir(dir).removeRecursively();
+        win32::removeTreeNoFollow(dir.toStdWString());
 }
 
 // What an interrupted install::place() left: <userDir>\.winshun-update-XXXXXX\plugin

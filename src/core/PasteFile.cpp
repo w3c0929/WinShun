@@ -648,7 +648,9 @@ std::wstring htmlTitle(std::wstring_view html)
 
 std::wstring fitName(std::wstring_view base, std::wstring_view extension, std::size_t folderLength)
 {
-    // MAX_PATH less its NUL, the backslash before the name, " (99)".
+    // MAX_PATH less its NUL, the backslash before the name, " (99)", the
+    // longest collision suffix the name writers try (fitName's callers stop
+    // at 99: one more digit would be a character they did not reserve).
     constexpr std::size_t kMaxPath = 260 - 1;
     constexpr std::size_t kCollision = 5;
     const std::size_t taken = folderLength + 1 + extension.size() + kCollision;

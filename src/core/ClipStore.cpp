@@ -373,19 +373,37 @@ public:
         m_wake.notify_one();
     }
 
-    // fn(db) once what was queued before it is done; waits for it.
+    // fn(db) once what was queued before it is done; waits for it. A task
+    // that throws is logged and given its result's default value: the writer
+    // thread goes on and the caller is not left waiting forever.
     template <typename Fn>
     std::invoke_result_t<Fn&, QSqlDatabase&> call(Fn&& fn)
     {
         using Result = std::invoke_result_t<Fn&, QSqlDatabase&>;
+        static_assert(std::is_void_v<Result> || std::is_default_constructible_v<Result>,
+            "a ClipStore task's result needs a default value for when it throws");
         auto promise = std::make_shared<std::promise<Result>>();
         std::future<Result> result = promise->get_future();
         post([&fn, promise](QSqlDatabase& db) {
-            if constexpr (std::is_void_v<Result>) {
-                fn(db);
-                promise->set_value();
-            } else {
-                promise->set_value(fn(db));
+            try {
+                if constexpr (std::is_void_v<Result>) {
+                    fn(db);
+                    promise->set_value();
+                } else {
+                    promise->set_value(fn(db));
+                }
+            } catch (const std::exception& error) {
+                qWarning().noquote() << "Clipboard history: a task failed:" << error.what();
+                if constexpr (std::is_void_v<Result>)
+                    promise->set_value();
+                else
+                    promise->set_value(Result {});
+            } catch (...) {
+                qWarning().noquote() << "Clipboard history: a task failed with an unknown exception";
+                if constexpr (std::is_void_v<Result>)
+                    promise->set_value();
+                else
+                    promise->set_value(Result {});
             }
         });
         return result.get();
@@ -405,7 +423,13 @@ private:
                     task = std::move(m_tasks.front());
                     m_tasks.pop_front();
                 }
-                task(db);
+                try {
+                    task(db);
+                } catch (const std::exception& error) {
+                    qWarning().noquote() << "Clipboard history: a task failed:" << error.what();
+                } catch (...) {
+                    qWarning().noquote() << "Clipboard history: a task failed with an unknown exception";
+                }
             }
             db.close();
         } // no handle left when the connection goes
@@ -1224,11 +1248,19 @@ void ClipStore::dropRows(const std::vector<qint64>& ids)
         db.transaction();
         QSqlQuery query(db);
         query.prepare(u"DELETE FROM clips WHERE id = ?"_s);
+        bool deleted = true;
         for (const qint64 id : ids) {
             query.addBindValue(id);
-            run(query, "Removing an entry");
+            deleted = run(query, "Removing an entry") && deleted;
         }
-        db.commit();
+        // Their pictures and projects go only once the rows are really gone:
+        // a failed commit (a full disk, an I/O error) would leave rows that
+        // point at files that are no longer there.
+        if (!deleted || !db.commit()) {
+            qWarning().noquote() << "Clipboard history: removing entries failed; their files are kept";
+            db.rollback();
+            return;
+        }
         for (const qint64 id : ids) {
             removeImageFiles(id);
             QFile::remove(projectPath(id));

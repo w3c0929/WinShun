@@ -39,6 +39,10 @@ $root = Split-Path -Parent $PSScriptRoot
 $dist = if ($OutputDir) { [IO.Path]::GetFullPath($OutputDir) } else { Join-Path $root 'dist' }
 $deployment = Join-Path $dist 'WinShun'
 $binary = if ($BuildDir) { [IO.Path]::GetFullPath($BuildDir) } else { Join-Path $root 'build\release' }
+# This fork's own repository: the update feed (src/app/Updater.cpp) and the
+# CNB mirror (scripts/cnb-mirror.ps1) read its releases; a release anywhere
+# else would reach no copy.
+$githubRepo = 'w3c0929/WinShun'
 
 $cmake = Get-Content (Join-Path $root 'CMakeLists.txt') -Raw
 if ($cmake -notmatch 'project\(WinShun\s+VERSION\s+(\d+\.\d+\.\d+)') { throw 'No project(VERSION) in CMakeLists.txt' }
@@ -54,9 +58,9 @@ if ($Publish) {
     if ($LASTEXITCODE) { throw 'Commit tracked source changes before publishing.' }
     $branch = (git -C $root rev-parse --abbrev-ref HEAD).Trim()
     if ($branch -ne 'main') { throw 'Publish from main so the Scoop update can be committed there.' }
-    $remoteCommit = gh api "repos/LingCore/WinShun/commits/$releaseCommit" --jq .sha
+    $remoteCommit = gh api "repos/$githubRepo/commits/$releaseCommit" --jq .sha
     if ($LASTEXITCODE -or $remoteCommit -ne $releaseCommit) { throw 'Push the release commit before publishing.' }
-    $existingTags = gh api repos/LingCore/WinShun/releases --paginate --jq '.[].tag_name'
+    $existingTags = gh api "repos/$githubRepo/releases" --paginate --jq '.[].tag_name'
     if ($LASTEXITCODE) { throw 'Could not check existing releases.' }
     if ($tag -in $existingTags) { throw "Release $tag already exists. Inspect it before continuing." }
 }
@@ -265,9 +269,9 @@ if ($Publish) {
     if ($Push -eq 'Now') { $notesText += "`n`n<!-- winshun-push now -->" }
     if ($deltaLine) { $notesText += "`n`n" + $deltaLine }
     [IO.File]::WriteAllText($publishNotes, $notesText + "`n", (New-Object Text.UTF8Encoding($false)))
-    gh release create $tag @assets --repo LingCore/WinShun --title "Win顺 $version" --notes-file $publishNotes --target $releaseCommit --draft
+    gh release create $tag @assets --repo $githubRepo --title "Win顺 $version" --notes-file $publishNotes --target $releaseCommit --draft
     if ($LASTEXITCODE) { throw 'gh release create failed' }
-    $draftJson = gh release view $tag --repo LingCore/WinShun --json isDraft,targetCommitish,assets
+    $draftJson = gh release view $tag --repo $githubRepo --json isDraft,targetCommitish,assets
     if ($LASTEXITCODE) { throw 'Could not inspect the uploaded draft.' }
     $draft = $draftJson | ConvertFrom-Json
     if (-not $draft.isDraft -or $draft.targetCommitish -ne $releaseCommit -or $draft.assets.Count -ne $assets.Count) {
@@ -281,12 +285,12 @@ if ($Publish) {
             throw "Draft attachment failed size/SHA256 verification: $($localFile.Name)"
         }
     }
-    gh release edit $tag --repo LingCore/WinShun --draft=false --latest
+    gh release edit $tag --repo $githubRepo --draft=false --latest
     if ($LASTEXITCODE) { throw 'Publishing the verified draft failed.' }
-    $latestJson = gh api repos/LingCore/WinShun/releases/latest
+    $latestJson = gh api "repos/$githubRepo/releases/latest"
     if ($LASTEXITCODE) { throw 'Could not verify the public release.' }
     $latest = $latestJson | ConvertFrom-Json
-    $tagCommit = gh api "repos/LingCore/WinShun/git/ref/tags/$tag" --jq .object.sha
+    $tagCommit = gh api "repos/$githubRepo/git/ref/tags/$tag" --jq .object.sha
     if ($LASTEXITCODE -or $latest.tag_name -ne $tag -or $latest.draft -or $tagCommit -ne $releaseCommit) {
         throw 'Public release or tag does not match the verified commit.'
     }
@@ -302,14 +306,14 @@ if ($Publish) {
     }
 
     # The Scoop bucket (bucket\winshun.json, `scoop bucket add winshun
-    # https://github.com/LingCore/WinShun`): the new version, the portable
+    # https://github.com/$githubRepo`): the new version, the portable
     # zip's URL and the SHA-256 computed above, only once the release is out
     # (a manifest ahead of its zip would break `scoop update`). Only the three
     # values change, in place (no JSON round trip: formatting and encoding stay).
     $manifestPath = Join-Path $root 'bucket\winshun.json'
     $manifest = [IO.File]::ReadAllText($manifestPath)
     $zipHash = (Get-FileHash $portable -Algorithm SHA256).Hash.ToLower()
-    $zipUrl = "https://github.com/LingCore/WinShun/releases/download/$tag/$(Split-Path $portable -Leaf)"
+    $zipUrl = "https://github.com/$githubRepo/releases/download/$tag/$(Split-Path $portable -Leaf)"
     $manifest = [regex]::Replace($manifest, '(?m)^(    "version": ")[^"]*(",)', { param($m) $m.Groups[1].Value + $version + $m.Groups[2].Value })
     $manifest = [regex]::Replace($manifest, '(?m)^(    "url": ")[^"]*(",)', { param($m) $m.Groups[1].Value + $zipUrl + $m.Groups[2].Value })
     $manifest = [regex]::Replace($manifest, '(?m)^(    "hash": ")[0-9a-f]{64}(",)', { param($m) $m.Groups[1].Value + $zipHash + $m.Groups[2].Value })

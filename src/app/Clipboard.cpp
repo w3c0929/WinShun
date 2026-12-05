@@ -2471,6 +2471,17 @@ QVariantMap Clipboard::preview(int row) const
 
 QVariantList Clipboard::menuItems(int row) const
 {
+    return menuItemsFor(row, false);
+}
+
+QVariantList Clipboard::menuItems(int row, bool flipped)
+{
+    m_menuFlipped = flipped;
+    return menuItemsFor(row, flipped);
+}
+
+QVariantList Clipboard::menuItemsFor(int row, bool flipped) const
+{
     const std::vector<const Clip*> clips = targets(row);
     if (clips.empty())
         return {};
@@ -2570,9 +2581,9 @@ QVariantList Clipboard::menuItems(int row) const
     items.append(separator);
     const bool pinned = std::all_of(clips.begin(), clips.end(), [](const Clip* c) { return c->group == ClipStore::kPinned; });
     items.append(entry(Pin, pinned ? tr("取消固定") : tr("固定"), m_keys.text(ClipKeyAction::Pin), pinned ? u""_s : u""_s));
-    if (!many && canMove(row, row - 1))
+    if (!many && canMove(row, flipped ? row + 1 : row - 1))
         items.append(entry(MoveUp, tr("上移"), u"Ctrl+↑"_s, u""_s));
-    if (!many && canMove(row, row + 1))
+    if (!many && canMove(row, flipped ? row - 1 : row + 1))
         items.append(entry(MoveDown, tr("下移"), u"Ctrl+↓"_s, u""_s));
     for (const ClipGroup& g : m_store->groups()) {
         if (g.id == ClipStore::kPinned)
@@ -2698,10 +2709,10 @@ void Clipboard::trigger(int row, int action)
         moveToGroup(row, 0);
         break;
     case MoveUp:
-        moveRow(row, row - 1);
+        moveRow(row, m_menuFlipped ? row + 1 : row - 1);
         break;
     case MoveDown:
-        moveRow(row, row + 1);
+        moveRow(row, m_menuFlipped ? row - 1 : row + 1);
         break;
     case Remove:
         remove(row);

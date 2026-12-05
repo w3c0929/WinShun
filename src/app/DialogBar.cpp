@@ -907,14 +907,25 @@ void DialogBar::toggleGridView()
     emit gridViewRequested(m_gridView);
 }
 
-void DialogBar::activateApp(int tile)
+void DialogBar::activateApp(int tile, const QString& path)
 {
+    // The list is recomputed here, so an app uninstalled since the view was
+    // drawn shifts every tile after it: `path` (the tile the user saw) wins.
     const QVariantList tiles = appTiles();
-    if (tile < 0 || tile >= tiles.size())
-        return;
-    const QString path = tiles.at(tile).toMap().value(u"path"_s).toString();
-    if (!path.isEmpty() && QFileInfo::exists(path))
-        goTo(path, filedialog::Destination::FileName); // the app's program in the dialog's box
+    QString chosen;
+    if (!path.isEmpty()) {
+        for (const QVariant& value : tiles) {
+            const QString candidate = value.toMap().value(u"path"_s).toString();
+            if (candidate.compare(path, Qt::CaseInsensitive) == 0) {
+                chosen = candidate;
+                break;
+            }
+        }
+    } else if (tile >= 0 && tile < tiles.size()) {
+        chosen = tiles.at(tile).toMap().value(u"path"_s).toString();
+    }
+    if (!chosen.isEmpty() && QFileInfo::exists(chosen))
+        goTo(chosen, filedialog::Destination::FileName); // the app's program in the dialog's box
 }
 
 void DialogBar::setResultOptions(bool showModified, bool thumbnails, const QString& numberKeys)
@@ -1236,10 +1247,15 @@ void DialogBar::setRows(SearchResults rows, QStringList tags, const QStringList&
     const QStringList& fuzzyHighlights)
 {
     m_listPending = false;
-    // Then a key pressed for these rows: once the view has them (resultsReplaced).
+    // Then a key pressed for these rows: once the view has them
+    // (resultsReplaced), and only while the dialog is still the one in
+    // front: setDialog(nullptr) keeps m_dialog for its coming back, but a
+    // held Enter must not open or navigate a dialog left in the background.
     const auto deliverHeld = qScopeGuard([this] {
-        if (const auto held = std::exchange(m_held, std::nullopt))
-            emit heldKey(held->first, held->second);
+        if (auto held = std::exchange(m_held, std::nullopt)) {
+            if (m_inFront && m_dialog && ::IsWindow(m_dialog))
+                emit heldKey(held->first, held->second);
+        }
     });
     // Where the dialog is: going there changes nothing.
     const QString here = m_dialog ? QString::fromStdWString(filedialog::currentFolder(m_dialog)) : QString();

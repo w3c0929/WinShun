@@ -229,8 +229,8 @@ Owner ownerOf(const void* allocationBase)
 {
     wchar_t path[MAX_PATH];
     const DWORD n = ::GetModuleFileNameW(static_cast<HMODULE>(const_cast<void*>(allocationBase)), path, MAX_PATH);
-    if (n == 0)
-        return Owner::System;
+    if (n == 0 || n >= MAX_PATH)
+        return Owner::System; // unknown, or cut at MAX_PATH (not terminated)
     const wchar_t* name = path + n;
     while (name > path && name[-1] != L'\\')
         --name;

@@ -1,5 +1,7 @@
 #include "Install.h"
 
+#include "Win32Util.h"
+
 #include <QDateTime>
 #include <QDir>
 #include <QDirIterator>
@@ -311,7 +313,7 @@ QString place(const Candidate& candidate, const QString& userDir, QString* error
     else
         why = copyTree(candidate.dir, target);
     if (!why.isEmpty()) {
-        QDir(target).removeRecursively();
+        win32::removeTreeNoFollow(target.toStdWString());
         if (had && !QDir().rename(aside, target)) {
             backup.setAutoRemove(false); // retain the old version if rollback fails
             return fail(why + u"；原来的插件保留在 %1"_s.arg(QDir::toNativeSeparators(aside)));
@@ -324,7 +326,7 @@ QString place(const Candidate& candidate, const QString& userDir, QString* error
 void discard(Candidate& candidate)
 {
     if (candidate.archive && !candidate.dir.isEmpty() && QFileInfo::exists(candidate.dir))
-        QDir(candidate.dir).removeRecursively();
+        win32::removeTreeNoFollow(candidate.dir.toStdWString());
     candidate.dir.clear();
 }
 
@@ -349,11 +351,11 @@ QString remove(const QString& userDir, const QString& dataRoot, const QString& i
         const QString aside = holder.filePath(u"plugin"_s);
         if (!QDir().rename(folder, aside))
             return u"删不掉 %1：它的程序可能还在运行"_s.arg(QDir::toNativeSeparators(folder));
-        if (!QDir(aside).removeRecursively())
+        if (!win32::removeTreeNoFollow(aside.toStdWString()))
             holder.setAutoRemove(false); // out of the way of a reinstall; swept at the next start (updates::prepare)
     }
     if (data) {
-        if (QFileInfo::exists(dataDir) && !QDir(dataDir).removeRecursively())
+        if (QFileInfo::exists(dataDir) && !win32::removeTreeNoFollow(dataDir.toStdWString()))
             return u"插件已删除，它的数据 %1 删不掉"_s.arg(QDir::toNativeSeparators(dataDir));
     }
     return {};

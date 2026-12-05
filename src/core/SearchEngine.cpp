@@ -1505,12 +1505,20 @@ void SearchEngine::workerLoop(std::stop_token stop, Lane lane)
         std::atomic<int>& running = scans ? s_scansRunning : s_namesRunning;
         running.fetch_add(1, std::memory_order_relaxed);
         const auto done = qScopeGuard([&] { running.fetch_sub(1, std::memory_order_relaxed); });
-        if (!scans)
-            runNameSearch(job);
-        else if (job.request.scope == Scope::Content)
-            runContentSearch(job);
-        else
-            runDriveWalk(job);
+        try {
+            if (!scans)
+                runNameSearch(job);
+            else if (job.request.scope == Scope::Content)
+                runContentSearch(job);
+            else
+                runDriveWalk(job);
+        } catch (const std::exception& error) {
+            qWarning().noquote() << "WinShun: a search ended with an exception:" << error.what();
+            emit resultsReady(job.id, {}, 0, 0); // the list does not stay waiting
+        } catch (...) {
+            qWarning().noquote() << "WinShun: a search ended with an unknown exception";
+            emit resultsReady(job.id, {}, 0, 0);
+        }
     }
 }
 
@@ -1529,9 +1537,15 @@ void SearchEngine::drivesLoop(std::stop_token stop)
         }
         if (!current(id))
             continue;
-        const LeftOutDrives drives = unindexedDrives(); // told even when there are none: one unplugged goes
-        if (current(id))
-            emit leftOutDrives(id, drives);
+        try {
+            const LeftOutDrives drives = unindexedDrives(); // told even when there are none: one unplugged goes
+            if (current(id))
+                emit leftOutDrives(id, drives);
+        } catch (const std::exception& error) {
+            qWarning().noquote() << "WinShun: telling the unindexed drives failed:" << error.what();
+        } catch (...) {
+            qWarning().noquote() << "WinShun: telling the unindexed drives failed with an unknown exception";
+        }
     }
 }
 

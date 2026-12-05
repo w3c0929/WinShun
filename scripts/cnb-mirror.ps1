@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
     Mirror a GitHub release of w3c0929/WinShun to CNB (cnb.cool, Tencent),
     where people in mainland China download faster: the same tag on the
@@ -73,6 +73,21 @@ function Invoke-Cnb([string] $Method, [string] $Url, $Body) {
 
 function Get-Sha256([string] $File) { (Get-FileHash -LiteralPath $File -Algorithm SHA256).Hash.ToLowerInvariant() }
 
+# The upload's confirm address is presigned: the token goes only to the API
+# host itself, never to a URL the server hands back (an object-storage host,
+# or a tampered answer, would read it otherwise).
+function Invoke-CnbVerify([string] $Url) {
+    $target = $null
+    if (-not [uri]::TryCreate($Url, [UriKind]::Absolute, [ref] $target) -or $target.Scheme -ne 'https') {
+        throw 'CNB gave an invalid verify address.'
+    }
+    if ($target.Host -ieq ([uri]$api).Host) {
+        Invoke-Cnb POST $Url $null | Out-Null
+        return
+    }
+    Invoke-RestMethod -Method POST -Uri $Url -UseBasicParsing | Out-Null
+}
+
 # Upload one file: ask for a one-time upload address, PUT the bytes there,
 # then confirm (only a confirmed upload belongs to the release). A failed
 # try starts over with a new address.
@@ -84,7 +99,7 @@ function Send-Asset([string] $File, [string] $Name, [string] $ReleaseId) {
             if (-not $slot.upload_url -or -not $slot.verify_url) { throw 'CNB gave no upload address.' }
             curl.exe -sS --fail -T $File -H 'Content-Type: application/octet-stream' $slot.upload_url | Out-Null
             if ($LASTEXITCODE) { throw "the upload failed (curl exit $LASTEXITCODE)" }
-            Invoke-Cnb POST $slot.verify_url $null | Out-Null
+            Invoke-CnbVerify $slot.verify_url
             return
         } catch {
             if ($try -ge 3) { throw "${Name}: $($_.Exception.Message)" }
@@ -97,7 +112,7 @@ function Send-Asset([string] $File, [string] $Name, [string] $ReleaseId) {
 function Test-Public($Asset, [string] $Work) {
     $url = "$site/-/releases/download/$Tag/$([uri]::EscapeDataString($Asset.name))"
     if ($SkipDownloadCheck) {
-        $headers = curl.exe -sSI --fail $url 2>$null
+        $headers = curl.exe -sSIL --fail $url 2>$null # -L: the redirect's own size is not the asset's
         if ($LASTEXITCODE) { return $false }
         $length = @($headers | Select-String '^content-length:\s*(\d+)' | ForEach-Object { [long] $_.Matches[0].Groups[1].Value })[-1]
         return $length -eq $Asset.size

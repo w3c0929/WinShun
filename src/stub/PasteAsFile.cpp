@@ -420,7 +420,7 @@ HRESULT writeInto(const std::wstring& folder, const std::wstring& base, std::wst
     std::string_view bytes, std::wstring& path)
 {
     const std::wstring prefix = folder.back() == L'\\' ? folder : folder + L'\\';
-    for (int n = 1; n < 1000; ++n) {
+    for (int n = 1; n < 100; ++n) { // " (99)" at most: what fitName left room for
         path = prefix + base + (n > 1 ? L" (" + std::to_wstring(n) + L')' : std::wstring()) + std::wstring(extension);
         const HRESULT hr = writeNew(path, bytes);
         if (hr != HRESULT_FROM_WIN32(ERROR_FILE_EXISTS) && hr != HRESULT_FROM_WIN32(ERROR_ALREADY_EXISTS))

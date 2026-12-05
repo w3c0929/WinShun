@@ -1,5 +1,7 @@
 #include "ComWorker.h"
 
+#include <QDebug>
+
 #include <objbase.h>
 
 #include <utility>
@@ -38,7 +40,13 @@ void ComWorker::run(std::stop_token stop)
             task = std::move(m_tasks.front());
             m_tasks.pop_front();
         }
-        task();
+        try {
+            task();
+        } catch (const std::exception& error) {
+            qWarning().noquote() << "WinShun: a COM task failed:" << error.what();
+        } catch (...) {
+            qWarning().noquote() << "WinShun: a COM task failed with an unknown exception";
+        }
     }
     if (m_last)
         m_last();

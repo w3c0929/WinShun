@@ -398,8 +398,10 @@ Window {
                 break
             case Qt.Key_Return:
             case Qt.Key_Enter:
-                if (appGrid.count > 0 && appGrid.currentIndex >= 0)
-                    window.bar.activateApp(appGrid.currentIndex)
+                if (appGrid.count > 0 && appGrid.currentIndex >= 0) {
+                    const tile = appGrid.model[appGrid.currentIndex]
+                    window.bar.activateApp(appGrid.currentIndex, tile !== undefined ? tile.path : "")
+                }
                 break
             case Qt.Key_Tab:
             case Qt.Key_Backtab:
@@ -1240,12 +1242,12 @@ Window {
                 anchors.fill: parent
                 hoverEnabled: true
                 cursorShape: Qt.PointingHandCursor
-                onClicked: window.bar.activateApp(appTile.index)
+                onClicked: window.bar.activateApp(appTile.index, appTile.modelData.path)
             }
 
             Accessible.role: Accessible.Button
             Accessible.name: appTile.modelData.name
-            Accessible.onPressAction: window.bar.activateApp(appTile.index)
+            Accessible.onPressAction: window.bar.activateApp(appTile.index, appTile.modelData.path)
         }
     }
 

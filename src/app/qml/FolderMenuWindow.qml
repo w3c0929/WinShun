@@ -697,6 +697,15 @@ Window {
                             menu.hoveredText = toolButton.modelData.text
                             menu.hoveredTool = true
                         }
+                        onExited: {
+                            // The tip goes with the pointer; a row's own
+                            // pointed() takes over where the pointer went.
+                            if (menu.hoveredEntry === toolButton) {
+                                menu.hoveredEntry = null
+                                menu.hoveredText = ""
+                                menu.hoveredTool = false
+                            }
+                        }
                         onClicked: menu.folderMenu.triggerTool(toolButton.index)
                     }
 

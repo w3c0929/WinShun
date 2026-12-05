@@ -685,7 +685,10 @@ std::optional<Contents> load(const QString& filePath)
         const auto nameCount = r.get<std::uint32_t>();
         if (!r.ok() || nameCount > (1u << 28))
             return std::nullopt;
-        names.reserve(nameCount);
+        // Grown as they are read: a damaged header must not reserve a
+        // gigabyte before a single name's bytes are checked (the checksum
+        // is no help against a hand-written file).
+        names.reserve(std::min<std::size_t>(nameCount, std::size_t {1} << 24));
         while (version >= 6 && names.size() < nameCount) {
             const std::size_t n = std::min<std::size_t>(kGroup, nameCount - names.size());
             const auto groupBytes = r.get<std::uint32_t>();

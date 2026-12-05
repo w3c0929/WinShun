@@ -281,7 +281,7 @@ public:
     QVariantList appTiles() const;
     int appsGridHeight() const { return m_appsGridHeight; }
     Q_INVOKABLE void toggleAppsView();
-    Q_INVOKABLE void activateApp(int tile); // its program into the dialog's box, as a row chosen
+    Q_INVOKABLE void activateApp(int tile, const QString& path); // its program into the dialog's box; `path` the one the view drew
     bool gridView() const { return m_gridView; }
     void setGridView(bool on);
     Q_INVOKABLE void toggleGridView(); // and asks for it to be kept (gridViewRequested)

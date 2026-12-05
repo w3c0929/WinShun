@@ -1,6 +1,7 @@
 #include "UpdateDelta.h"
 
 #include "UpdatePackage.h"
+#include "Win32Util.h"
 
 #include <QCryptographicHash>
 #include <QDir>
@@ -307,7 +308,7 @@ QString apply(const QByteArray& package, const QString& base, const QString& out
     const auto fail = [&](const QString& reason) {
         if (options.hold)
             options.hold->resize(static_cast<size_t>(held)); // closed before they are deleted
-        QDir(out).removeRecursively();
+        win32::removeTreeNoFollow(out.toStdWString());
         if (!options.setupTarget.isEmpty())
             QFile::remove(options.setupTarget);
         return reason;

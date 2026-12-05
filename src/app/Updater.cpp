@@ -4,6 +4,7 @@
 #include "Settings.h"
 #include "UpdateDelta.h"
 #include "UsageReport.h"
+#include "Win32Util.h"
 #include "platform/Http.h"
 #include "platform/IniStore.h"
 #include "platform/Integrity.h"
@@ -20,6 +21,7 @@
 #include <QRegularExpression>
 #include <QStandardPaths>
 #include <QThreadPool>
+#include <QUrl>
 #include <QUuid>
 #include <QVariantMap>
 
@@ -103,6 +105,16 @@ bool loopbackHttpAllowed()
 {
     const QString custom = qEnvironmentVariable("WINSHUN_UPDATE_FEED");
     return !custom.isEmpty() && release::loopbackHttpUrl(custom);
+}
+
+// Install counting and the user counts live on the update service's own
+// origin (lcstp.com; a test's loopback). This fork's releases come from
+// GitHub's API, which has no such service: a report there would only 404,
+// after sending the install id to a place the privacy note does not name.
+bool usageServiceHere(const QString& feed)
+{
+    const QString host = QUrl(feed).host().toLower();
+    return host == u"lcstp.com"_s || release::loopbackHttpUrl(feed);
 }
 
 // One argument on a command line: quoted, with the backslashes before the
@@ -287,6 +299,8 @@ void Updater::reportIfDue()
     const QDate today = QDate::currentDate();
     if (!usage::due(state().value(u"Usage/LastReport"_s).toDate(), today))
         return;
+    if (!usageServiceHere(feedUrl(false)))
+        return;
     const QString url = usage::reportUrl(feedUrl(false));
     if (url.isEmpty())
         return;
@@ -319,6 +333,8 @@ void Updater::reportIfDue()
 void Updater::fetchUserCounts()
 {
     if (m_userCountsAsked.isValid() && m_userCountsAsked.secsTo(QDateTime::currentDateTime()) < 600)
+        return;
+    if (!usageServiceHere(feedUrl(false)))
         return;
     const QString url = usage::projectsUrl(feedUrl(false));
     if (url.isEmpty())
@@ -705,9 +721,9 @@ void Updater::fallBackToFull(const std::shared_ptr<Job>& job, const QString& why
     job->held.close();
     QFile::remove(job->file);
     if (!job->deltaDir.isEmpty())
-        QDir(job->deltaDir).removeRecursively();
+        win32::removeTreeNoFollow(job->deltaDir.toStdWString());
     if (job->kind == update::Kind::Portable && !helperRunning())
-        QDir(job->stage).removeRecursively();
+        win32::removeTreeNoFollow(job->stage.toStdWString());
     job->delta = false;
     job->asset = job->full;
     job->deltaDir.clear();
@@ -782,12 +798,12 @@ void Updater::downloaded(const std::shared_ptr<Job>& job, const update::Download
             options.cancel = &job->cancel;
             if (portable) {
                 if (QFileInfo::exists(job->stage) && !helperRunning())
-                    QDir(job->stage).removeRecursively(); // left by an update that did not finish
+                    win32::removeTreeNoFollow(job->stage.toStdWString()); // left by an update that did not finish
                 verdict.why = update::delta::apply(bytes, appDir(), job->stage, options);
                 if (verdict.why.isEmpty())
                     checkVersion(job->stage + u"\\WinShun.exe"_s, u"WinShun.exe"_s);
             } else {
-                QDir(job->deltaDir).removeRecursively();
+                win32::removeTreeNoFollow(job->deltaDir.toStdWString());
                 options.setupTarget = job->deltaDir + u"\\WinShun-setup.exe"_s;
                 options.hold = &job->holds;
                 if (job->kind == update::Kind::CurrentUser)
@@ -818,7 +834,7 @@ void Updater::downloaded(const std::shared_ptr<Job>& job, const update::Download
             checkVersion(job->file, u"Setup"_s);
         if (verdict.why.isEmpty() && portable) {
             if (QFileInfo::exists(job->stage) && !helperRunning())
-                QDir(job->stage).removeRecursively(); // left by an update that did not finish
+                win32::removeTreeNoFollow(job->stage.toStdWString()); // left by an update that did not finish
             bool writeFailed = false;
             verdict.why = update::unpackPortable(bytes, job->stage, &writeFailed);
             verdict.blocked = writeFailed;
@@ -844,9 +860,9 @@ void Updater::verified(const std::shared_ptr<Job>& job, const Verdict& verdict)
         job->held.close();
         QFile::remove(job->file);
         if (!job->deltaDir.isEmpty())
-            QDir(job->deltaDir).removeRecursively();
+            win32::removeTreeNoFollow(job->deltaDir.toStdWString());
         if (job->kind == update::Kind::Portable)
-            QDir(job->stage).removeRecursively();
+            win32::removeTreeNoFollow(job->stage.toStdWString());
     };
     if (job != m_job || job->cancel) {
         discard();
@@ -922,7 +938,7 @@ void Updater::runSetup(const std::shared_ptr<Job>& job)
         job->holds.clear();
         QFile::remove(job->file);
         if (!job->deltaDir.isEmpty())
-            QDir(job->deltaDir).removeRecursively();
+            win32::removeTreeNoFollow(job->deltaDir.toStdWString());
         if (update::blockedOnThisComputer(failure.error))
             failBlocked(); // refused to run (ERROR_VIRUS_INFECTED, ACCESS_DENIED by a policy or security software)
         else
@@ -965,7 +981,7 @@ void Updater::setupEnded(unsigned long exitCode)
     m_job->holds.clear();
     QFile::remove(m_job->file);
     if (!m_job->deltaDir.isEmpty())
-        QDir(m_job->deltaDir).removeRecursively();
+        win32::removeTreeNoFollow(m_job->deltaDir.toStdWString());
     if (exitCode == 0) {
         setStage(Stage::Idle);
         return;
@@ -979,7 +995,7 @@ void Updater::runPortableSwap(const std::shared_ptr<Job>& job)
 {
     const auto give_up = [this, job](const QString& problem) {
         setPending({});
-        QDir(job->stage).removeRecursively();
+        win32::removeTreeNoFollow(job->stage.toStdWString());
         fail(problem);
     };
     // A copy of the one helper file, run from outside the folder it replaces.
@@ -1181,12 +1197,12 @@ void Updater::cleanUp()
     }
     // A delta update's Setup and files (that Setup may still be ending).
     for (const QFileInfo& entry : updates.entryInfoList({u"WinShun-*-x64-delta"_s}, QDir::Dirs | QDir::NoDotAndDotDot))
-        all = QDir(entry.absoluteFilePath()).removeRecursively() && all;
+        all = win32::removeTreeNoFollow(entry.absoluteFilePath().toStdWString()) && all;
     if (m_kind == update::Kind::Portable) {
         for (const auto folder : {kStageFolder, kBackupFolder}) {
-            QDir dir(appDir() + u'\\' + QLatin1StringView(folder));
-            if (dir.exists())
-                all = dir.removeRecursively() && all;
+            const QString dir = appDir() + u'\\' + QLatin1StringView(folder);
+            if (QFileInfo::exists(dir))
+                all = win32::removeTreeNoFollow(dir.toStdWString()) && all;
         }
         // Versions before 0.51 kept a portable copy's downloads on the system drive (GitHub #484).
         if (Settings::profile() == Settings::portableFolder())
