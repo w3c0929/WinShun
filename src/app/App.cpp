@@ -1877,7 +1877,9 @@ bool App::createClipWindow()
 }
 
 // The preview's window (FilePreview, PreviewWindow.qml): made the first time
-// Alt+P is pressed, styled as the launcher, never activated.
+// Alt+P is pressed, styled as the launcher, never activated. Sized at its
+// edges (GitHub #186): the size dragged out is kept (state.ini [Preview]) and
+// is every file's from then on; FilePreview still places it by the launcher.
 QQuickWindow* App::createPreviewWindow()
 {
     m_previewFrame = std::make_unique<WindowFrame>(false);
@@ -1898,6 +1900,12 @@ QQuickWindow* App::createPreviewWindow()
     win::setDarkFrame(window, isDarkMode());
     m_previewFrame->setWindow(window);
     m_previewFrame->setNoActivate(true); // the launcher keeps the keyboard; Mica drawn as active all the same
+    m_previewFrame->setResizable(true);
+    auto* size = new SavedWindowSize(statePath(), u"Preview"_s, window);
+    size->setOwnerPlaced(true);
+    size->setWindow(window);
+    connect(size, &SavedWindowSize::chosenChanged, m_preview.get(), [this, size] { m_preview->setUserSize(size->chosen()); });
+    m_preview->setUserSize(size->chosen());
     return window;
 }
 
@@ -2536,6 +2544,7 @@ void App::applySettings(bool initial)
     m_clipboard->setHoldToStep(m_settings.clipboardHoldToStep);
     m_clipboard->setPasteElevated(m_settings.clipboardPasteElevated);
     m_clipboard->setPreviewRestore(m_settings.clipboardPreviewRestore);
+    m_clipboard->setLinkTitles(m_settings.clipboardLinkTitles);
     m_clipboard->setOpenTab(m_settings.clipboardOpenTab);
     if (!m_settings.clipboardHoldToStep && (m_hold || m_browseHotkey))
         endClipboardHold("setting-off");
@@ -4387,6 +4396,8 @@ void App::endHandoff()
     };
     if (!m_handoff.placed.isEmpty())
         details.insert(u"placed"_s, m_handoff.placed);
+    if (!m_handoff.front.isEmpty())
+        details.insert(u"front"_s, m_handoff.front);
     m_handoff = {};
     diagnostics::record(u"typing-handoff"_s, details);
 }
@@ -7127,8 +7138,23 @@ win::Front App::toFront(QWindow* window)
             ::SetActiveWindow(hwnd);
         qWarning() << "Could not bring the window to the front (WINSHUN_TEST_REFUSE_FRONT)";
     }
+    const double frontMs = static_cast<double>(timer.nsecsElapsed()) / 1e6;
     if (m_triggers && m_triggers->open())
-        m_triggers->front(front, static_cast<double>(timer.nsecsElapsed()) / 1e6);
+        m_triggers->front(front, frontMs);
+    // For keys typed in the Start menu or a folder, with what was closed for
+    // it: that is where their wait for the launcher goes when it is long.
+    if (window == m_window && !m_handoff.surface.isEmpty() && frontMs >= m_handoff.front.value(u"ms"_s).toDouble()) {
+        static constexpr const char* kHow[] {"already", "direct", "input", "refused"};
+        const win::FrontWork work = win::lastFrontWork();
+        m_handoff.front = {{u"how"_s, QString::fromLatin1(kHow[static_cast<int>(front)])},
+            {u"ms"_s, std::round(frontMs * 10) / 10},
+            {u"flyoutEscs"_s, work.flyoutEscs},
+            {u"flyoutMs"_s, work.flyoutMs}};
+        if (!work.view.isEmpty()) {
+            m_handoff.front.insert(u"view"_s, work.view);
+            m_handoff.front.insert(u"viewMs"_s, work.viewMs);
+        }
+    }
     if (front == win::Front::Refused)
         recordFrontRefused(window);
     if (window == m_window && front == win::Front::Refused) {

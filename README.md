@@ -201,6 +201,19 @@ winget install LingCore.WinShun
 
 ### 最近更新
 
+**0.70.1**
+
+- 🖼️ 修复搜索结果里**个别程序那一行没有图标**、重启后搜同一个词还是没有的问题；图标一时取不到的行先显示一个代表“程序 / 文件夹 / 文件”的小图标，取到后换回，不再留空。
+
+详见 [0.70.1 发布说明](docs/release-notes/v0.70.1.md)。
+
+**0.70.0**
+
+- 🔍 文件**预览窗口可以拖边改大小**，之后看哪个文件都是这个大小，换文件也不再闪空白（#186）；📋 剪贴板里的**网址显示网页标题**，一眼认出是哪篇文章（#573）。
+- 📸 截图与录屏 1.1.60：**工具条按钮随意排、换行、隐藏**（#579），什么都没画时**一次 `Esc` 就退出**（#580）；录屏时麦克风**不再有电流声**（#529），远程控制下面板不再是黑块（#581）；开始菜单里打字，搜索框不再偶尔晚 1.6 秒出来。
+
+详见 [0.70.0 发布说明](docs/release-notes/v0.70.0.md)。
+
 **0.69.0**
 
 - 🔔 有新版本时**搜索框底部也会出现“新版本”**，托盘图标关了、被收起来或提示弹出时人不在，也不会错过；没弹出来的提示不再算“已提醒”。
@@ -498,6 +511,19 @@ Standard and portable packages install enhanced text recognition on demand. Open
 
 ### What's new
 
+**0.70.1**
+
+- 🖼️ Fixes **a program's row showing no icon** in the results, the same after every restart; a row whose icon is late shows a small glyph for what it is (program, folder, file) until the icon is there, never a gap.
+
+See the [0.70.1 release notes](docs/release-notes/v0.70.1.md).
+
+**0.70.0**
+
+- 🔍 **The file preview window sizes by its edges**, and every file then shows at that size, with no empty window between files (#186); 📋 **clipboard links show the page's title**, so an article is known at a glance (#573).
+- 📸 Screenshot and recording 1.1.60: **toolbar buttons in any order, in either row, or hidden** (#579), and **one `Esc` leaves** a capture with nothing drawn (#580); **no more buzz** on the microphone in recordings (#529), panels no longer black over remote control (#581); typing in the Start menu no longer brings the search box 1.6 s late.
+
+See the [0.70.0 release notes](docs/release-notes/v0.70.0.md).
+
 **0.69.0**
 
 - 🔔 A newer version is **said in the search box's footer too** (an Update mark), so it is not missed with the tray icon off or folded away, or when you were away for the notification; a notice that could not be shown no longer counts as given.
@@ -510,20 +536,7 @@ See the [0.69.0 release notes](docs/release-notes/v0.69.0.md).
 - 🖱️ Mouse gestures 2.4.0: **turn the wheel with the pointer pushed against a screen edge** to run an action, say the volume on the left and **the brightness** on the right, for a laptop's screen and monitors with DDC/CI (#570); 📂 **`Ctrl+Shift+T` in File Explorer brings back the tab just closed**, as in a browser (#572).
 - 📸 After typing a text on a screenshot, **a click elsewhere starts the next one**, and a quick double click no longer ends the capture (#574); **`Alt+Tab` twice no longer opens the search box** (#575); a PC **without a graphics driver** is told once why WinShun may feel slow.
 
-See the [0.68.0 release notes](docs/release-notes/v0.68.0.md).
-
-**0.67.0**
-
-- 🩺 When WinShun **keeps the processor busy at rest**, the diagnostics log records which threads are busy, where in the program they are, and which window keeps redrawing, so an exported package pins it down; Explorer tabs 1.2.1 **no longer hangs** File Explorer on `Win+E` with a This PC tab open (#567).
-
-See the [0.67.0 release notes](docs/release-notes/v0.67.0.md).
-
-**0.66.0**
-
-- 🔎 **An app's name finds its program** in a window that picks one, such as Open with: type `wechat` and `Weixin.exe` is the first row (#569); 📂 the Explorer tabs plugin **brings back the window just closed**, and can bring its tabs back by itself when File Explorer opens again (#567, #565).
-- 📋 A digit with the clipboard's shortcut held **picks the clipboard's row** (#539); Open file location **no longer says "Class not registered"** when running as administrator (#568), and result icons by the dialog **no longer stay blank** (#552).
-
-See the [0.66.0 release notes](docs/release-notes/v0.66.0.md). Earlier versions are on [Releases](https://github.com/LingCore/WinShun/releases).
+See the [0.68.0 release notes](docs/release-notes/v0.68.0.md). Earlier versions are on [Releases](https://github.com/LingCore/WinShun/releases).
 
 
 

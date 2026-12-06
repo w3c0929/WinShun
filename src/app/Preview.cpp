@@ -8,6 +8,7 @@
 #include "IdleOpenProbe.h"
 #include "ClipboardAnimationProbe.h"
 #include "LauncherSettingsProbe.h"
+#include "SavedWindowSize.h"
 #include "SearchShadowProbe.h"
 #include "PastePlainProbe.h"
 #include "SettingsMotionProbe.h"
@@ -142,6 +143,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <thread>
 
@@ -5864,7 +5866,7 @@ void checkPreviewPlacement(Launcher& launcher, QQuickWindow* window, FilePreview
         preview.show(item);
         QElapsedTimer loaded;
         loaded.start();
-        while ((preview.kind() == FilePreview::Loading || !preview.window() || !preview.window()->isVisible())
+        while ((preview.reading() || !preview.window() || !preview.window()->isVisible())
             && loaded.elapsed() < 3000)
             pump(10);
         pump(50);
@@ -5903,7 +5905,7 @@ void checkPreviewPlacement(Launcher& launcher, QQuickWindow* window, FilePreview
             preview.show(file);
             QElapsedTimer loaded;
             loaded.start();
-            while ((preview.kind() == FilePreview::Loading || !preview.isShowing(file.path) || !preview.window()
+            while ((preview.reading() || !preview.isShowing(file.path) || !preview.window()
                        || !preview.window()->isVisible())
                 && loaded.elapsed() < 3000)
                 pump(10);
@@ -5959,6 +5961,170 @@ void checkPreviewPlacement(Launcher& launcher, QQuickWindow* window, FilePreview
         preview.close();
         pump(50);
     }
+    // Sized at an edge (GitHub #186): that size is every file's, beside the
+    // launcher as before; enlarged goes over it and comes back to it; a
+    // double click on an edge gives the size back to the files.
+    {
+        const QSize size(760, 480);
+        window->setGeometry(area.left() + (area.width() - size.width()) / 2, area.top() + area.height() * 2 / 5, size.width(), size.height());
+        settle(window);
+        const auto showAndWait = [&](const FilePreview::Item& file) {
+            preview.show(file);
+            QElapsedTimer loaded;
+            loaded.start();
+            while ((preview.reading() || !preview.isShowing(file.path) || !preview.window() || !preview.window()->isVisible())
+                && loaded.elapsed() < 3000)
+                pump(10);
+            pump(100);
+        };
+        showAndWait(item);
+        // Beside the launcher is where these look for it: a screen too small
+        // for that at this scale (1280 wide) is not what is checked here.
+        const auto sides = previewplacement::rooms(area, window->geometry());
+        const bool roomBeside = previewplacement::usable(sides[0]) || previewplacement::usable(sides[1]);
+        if (!roomBeside) {
+            say(u"preview placement (sized): no room beside the launcher on this screen at this scale, not checked"_s);
+        } else if (QQuickWindow* shown = preview.window()) {
+            const auto hwnd = reinterpret_cast<HWND>(shown->winId());
+            const qreal dpr = shown->devicePixelRatio();
+            const QRect usual = physical(shown);
+            const auto hit = [&](int x, int y) { return ::SendMessageW(hwnd, WM_NCHITTEST, 0, MAKELPARAM(x, y)); };
+            check(hit(usual.right(), usual.center().y()) == HTRIGHT && hit(usual.center().x(), usual.bottom()) == HTBOTTOM
+                    && hit(usual.left(), usual.bottom()) == HTBOTTOMLEFT,
+                u"sized: the window's edges do not size it"_s);
+            // The system's sizing loop, as an edge dragged: narrower, less tall, and left where the drag ended.
+            const QSize chosen(400, 320); // logical
+            const auto drag = [&](QSize logical, QPoint by) {
+                ::SendMessageW(hwnd, WM_ENTERSIZEMOVE, 0, 0);
+                RECT rect {};
+                ::GetWindowRect(hwnd, &rect);
+                ::SetWindowPos(hwnd, nullptr, rect.left + by.x(), rect.top + by.y(), qRound(logical.width() * dpr), qRound(logical.height() * dpr),
+                    SWP_NOZORDER | SWP_NOACTIVATE);
+                ::GetWindowRect(hwnd, &rect);
+                ::SendMessageW(hwnd, WM_SIZING, WMSZ_BOTTOMRIGHT, reinterpret_cast<LPARAM>(&rect));
+                ::SendMessageW(hwnd, WM_EXITSIZEMOVE, 0, 0);
+                pump(150);
+            };
+            drag(chosen, {37, 23});
+            const QSize chosenPhysical(qRound(chosen.width() * dpr), qRound(chosen.height() * dpr));
+            const auto beside = [&](const QRect& rect) {
+                const QRect launcherRect = physical(window);
+                const int gap = qCeil(8 * dpr) + 2;
+                return !rect.intersects(launcherRect) && std::abs(rect.top() - launcherRect.top()) <= 1
+                    && (std::abs(rect.left() - launcherRect.right()) <= gap || std::abs(launcherRect.left() - rect.right()) <= gap);
+            };
+            const QRect sized = physical(shown);
+            say(u"preview placement (sized): preview %1,%2 %3x%4, before %5x%6 (physical)"_s
+                    .arg(sized.x()).arg(sized.y()).arg(sized.width()).arg(sized.height()).arg(usual.width()).arg(usual.height()));
+            check(preview.userSize() == chosen, u"sized: the size dragged out is not the preview's"_s);
+            check(std::abs(sized.width() - chosenPhysical.width()) <= 1 && std::abs(sized.height() - chosenPhysical.height()) <= 1,
+                u"sized: the window is not the size it was dragged to"_s);
+            check(beside(sized), u"sized: the window was not put back beside the launcher"_s);
+            const QString next = launcher.results()->pathAt(1);
+            showAndWait({next, QFileInfo(next).fileName()});
+            check(physical(shown) == sized, u"sized: the next file changed the window"_s);
+            if (output)
+                check(saveGrab(shown, output->filePath(u"preview-sized.png"_s)), u"sized: screenshot"_s);
+            // Enlarged over it, and back to it.
+            preview.setEnlarged(true);
+            pump(150);
+            check(physical(shown).height() > sized.height() && preview.userSize() == chosen, u"sized: enlarged did not go over the size"_s);
+            preview.setEnlarged(false);
+            pump(150);
+            check(physical(shown) == sized, u"sized: back from enlarged is not the size dragged out"_s);
+            // Dragged out of the enlarged window: that is the size, no longer enlarged.
+            preview.setEnlarged(true);
+            pump(150);
+            drag({520, 360}, {0, 0});
+            check(!preview.enlarged() && preview.userSize() == QSize(520, 360) && beside(physical(shown)),
+                u"sized: an edge dragged while enlarged did not give the window that size"_s);
+            // A double click on an edge: each file's own size again.
+            ::SendMessageW(hwnd, WM_NCLBUTTONDBLCLK, HTRIGHT, 0);
+            pump(150);
+            showAndWait(item);
+            check(preview.userSize().isEmpty() && physical(shown).size() == usual.size(),
+                u"sized: a double click on an edge did not give the size back to the files"_s);
+        } else {
+            check(false, u"sized: preview window shown"_s);
+        }
+        preview.close();
+        pump(50);
+    }
+    // GitHub #186, the report's own: the launcher at the foot of a screen, on
+    // each screen this PC has (a portrait one has no room beside it there,
+    // nor under it: the preview goes above). Wherever there is room, all of
+    // the preview is in the work area and none of it over the launcher; the
+    // launcher nudged a few pixels to and fro, the preview keeps its side
+    // and its size (it shook at the edges). A window of the launcher's size
+    // stands in for it: the real one places itself, and would not stay there.
+    QWindow stand;
+    stand.setFlags(Qt::Tool | Qt::FramelessWindowHint | Qt::WindowDoesNotAcceptFocus);
+    stand.setProperty("_q_showWithoutActivating", true);
+    stand.create();
+    win::setCloaked(&stand, true); // there for the rules, not for the eye
+    const auto launcherAgain = qScopeGuard([&] { preview.setLauncherWindow(window); });
+    preview.setLauncherWindow(&stand);
+    for (QScreen* each : QGuiApplication::screens()) {
+        QWindow* const window = &stand; // the launcher, for this check
+        const QRect on = each->availableGeometry();
+        const QSize size(760, 480);
+        const QPoint foot(on.left() + (on.width() - size.width()) / 2, on.bottom() + 1 - size.height() - 8);
+        stand.setGeometry(QRect(foot, size));
+        stand.show();
+        pump(150);
+        if (stand.screen() != each || stand.geometry() != QRect(foot, size)) {
+            check(false, u"at the foot: the stand-in did not go to the foot of the screen at %1,%2"_s.arg(on.left()).arg(on.top()));
+            continue;
+        }
+        preview.show(item);
+        QElapsedTimer loaded;
+        loaded.start();
+        while ((preview.reading() || !preview.window() || !preview.window()->isVisible()) && loaded.elapsed() < 3000)
+            pump(10);
+        pump(100);
+        QQuickWindow* shown = preview.window();
+        check(shown && shown->isVisible(), u"at the foot: preview window shown"_s);
+        if (shown && shown->isVisible()) {
+            MONITORINFO monitor {.cbSize = sizeof(MONITORINFO)};
+            ::GetMonitorInfoW(::MonitorFromWindow(reinterpret_cast<HWND>(window->winId()), MONITOR_DEFAULTTONEAREST), &monitor);
+            const QRect work(QPoint(monitor.rcWork.left, monitor.rcWork.top), QPoint(monitor.rcWork.right - 1, monitor.rcWork.bottom - 1));
+            const QRect first = physical(shown), launcherRect = physical(window);
+            const auto sideOf = [](const QRect& rect, const QRect& by) {
+                return rect.bottom() < by.top() ? 'A' : rect.left() > by.right() ? 'R' : rect.right() < by.left() ? 'L' : rect.top() > by.bottom() ? 'B' : 'O';
+            };
+            // The rooms as the rules see them (logical): which sides can take a window at all.
+            const auto rooms = previewplacement::rooms(on, window->geometry());
+            const bool beside = previewplacement::usable(rooms[0]) || previewplacement::usable(rooms[1]);
+            const bool room = beside || previewplacement::usable(rooms[2]) || previewplacement::usable(rooms[3]);
+            const char side = sideOf(first, launcherRect);
+            const QString where = u"at the foot of the %1 screen at %2,%3: "_s
+                .arg(on.height() > on.width() ? u"portrait"_s : u"landscape"_s).arg(on.left()).arg(on.top());
+            say(u"preview placement (%1work %2x%3, launcher %4,%5 %6x%7, preview %8,%9 %10x%11, side %12; physical)"_s
+                    .arg(where).arg(work.width()).arg(work.height())
+                    .arg(launcherRect.x()).arg(launcherRect.y()).arg(launcherRect.width()).arg(launcherRect.height())
+                    .arg(first.x()).arg(first.y()).arg(first.width()).arg(first.height()).arg(QChar::fromLatin1(side)));
+            check(work.contains(first), where + u"the preview left the work area"_s);
+            if (room)
+                check(side != 'O', where + u"the preview covered the launcher though there was room"_s);
+            if (!beside && previewplacement::usable(rooms[3]))
+                check(side == 'A', where + u"the preview did not go above the launcher"_s);
+            int changes = 0;
+            for (const int dx : {3, -3, 6, -6, 2, -2, 0}) {
+                window->setPosition(foot + QPoint(dx, 0));
+                pump(80);
+                const QRect now = physical(shown), by = physical(window);
+                if (sideOf(now, by) != side || now.size() != first.size())
+                    ++changes;
+                check(work.contains(now), where + u"nudged, the preview left the work area"_s);
+            }
+            check(changes == 0, where + u"small moves of the launcher changed the preview's side or size"_s);
+            if (output)
+                check(saveGrab(shown, output->filePath(u"preview-at-the-foot.png"_s)), where + u"screenshot"_s);
+        }
+        preview.close();
+        pump(50);
+    }
+    stand.hide();
     window->setGeometry(before);
     settle(window);
 }
@@ -9203,6 +9369,7 @@ void checkFileGallery(Launcher& launcher, IndexService& index, SystemCatalog& pl
     FilePreview filePreview;
     WindowFrame previewFrame(false);
     std::unique_ptr<QObject> previewObject;
+    const QString previewState = temporary.filePath(u"preview-state.ini"_s); // SavedWindowSize: this run's only
     engine->addImageProvider(u"preview"_s, filePreview.imageProvider());
     auto& panelPreview = *launcher.contentPane()->filePreview();
     engine->addImageProvider(u"panepreview"_s, panelPreview.imageProvider());
@@ -9213,8 +9380,17 @@ void checkFileGallery(Launcher& launcher, IndexService& index, SystemCatalog& pl
         previewObject.reset(previewComponent.createWithInitialProperties({
             {u"preview"_s, QVariant::fromValue(&filePreview)}, {u"frame"_s, QVariant::fromValue(&previewFrame)}}));
         auto* previewWindow = qobject_cast<QQuickWindow*>(previewObject.get());
-        if (previewWindow)
+        if (previewWindow) {
+            // As App::createPreviewWindow: its edges size it, the size kept.
+            previewWindow->create();
             previewFrame.setWindow(previewWindow);
+            previewFrame.setResizable(true);
+            auto* size = new SavedWindowSize(previewState, u"Preview"_s, previewWindow);
+            size->setOwnerPlaced(true);
+            size->setWindow(previewWindow);
+            QObject::connect(size, &SavedWindowSize::chosenChanged, &filePreview, [&filePreview, size] { filePreview.setUserSize(size->chosen()); });
+            filePreview.setUserSize(size->chosen());
+        }
         return previewWindow;
     });
     launcher.setPreview(&filePreview);
@@ -9330,7 +9506,7 @@ void checkFileGallery(Launcher& launcher, IndexService& index, SystemCatalog& pl
             settle(window, 1);
             QElapsedTimer loaded;
             loaded.start();
-            while (panelPreview.kind() == FilePreview::Loading && loaded.elapsed() < 3000)
+            while ((panelPreview.reading() || panelPreview.kind() == FilePreview::Loading) && loaded.elapsed() < 3000)
                 pump(10);
             check(panelPreview.kind() == FilePreview::Picture, "preview did not decode the actual selected file");
             check(saveGrab(window, output.filePath(u"preview-space.png"_s)), "could not render the preview inside the panel");
@@ -9423,7 +9599,7 @@ void checkFileGallery(Launcher& launcher, IndexService& index, SystemCatalog& pl
                 text.close();
                 filePreview.show({.path = QDir::toNativeSeparators(text.fileName()), .name = u"lines.txt"_s});
                 timeout.restart();
-                while (filePreview.kind() != FilePreview::Text && timeout.elapsed() < 3000)
+                while ((filePreview.reading() || filePreview.kind() != FilePreview::Text) && timeout.elapsed() < 3000)
                     pump(10);
                 pump(200);
                 auto* previewWindow = qobject_cast<QQuickWindow*>(filePreview.window());
@@ -9476,7 +9652,7 @@ void checkFileGallery(Launcher& launcher, IndexService& index, SystemCatalog& pl
                         pump(10);
                         if (timeout.elapsed() >= 15000)
                             break;
-                        if (filePreview.isShowing(native) && filePreview.kind() != FilePreview::Loading) {
+                        if (filePreview.isShowing(native) && !filePreview.reading()) {
                             pump(300);
                             if (filePreview.isShowing(native))
                                 break;
@@ -9566,11 +9742,21 @@ void checkFileGallery(Launcher& launcher, IndexService& index, SystemCatalog& pl
                     check(file.open(QIODevice::WriteOnly), "could not create a fixture for the colours");
                     file.write(content);
                     file.close();
-                    filePreview.show({.path = QDir::toNativeSeparators(file.fileName()), .name = name, .words = words});
+                    const QString native = QDir::toNativeSeparators(file.fileName());
+                    const QString before = filePreview.path();
+                    const bool textBefore = !filePreview.reading() && filePreview.kind() == FilePreview::Text && before != native;
+                    filePreview.show({.path = native, .name = name, .words = words});
+                    // GitHub #186: the text on the screen stays there, under its
+                    // own name, until this file's is read: no empty window between.
+                    if (textBefore)
+                        check(filePreview.reading() && filePreview.kind() == FilePreview::Text && filePreview.path() == before
+                                && filePreview.isShowing(native),
+                            "the text before it did not stay on the screen while the next file was read");
                     timeout.restart();
-                    while ((filePreview.kind() != FilePreview::Text || !filePreview.isShowing(QDir::toNativeSeparators(file.fileName())))
+                    while ((filePreview.reading() || filePreview.kind() != FilePreview::Text || !filePreview.isShowing(native))
                         && timeout.elapsed() < 3000)
                         pump(10);
+                    check(filePreview.path() == native, "the file read is not the one in the preview's header");
                     pump(300);
                     return qobject_cast<QQuickWindow*>(filePreview.window());
                 };
@@ -9699,10 +9885,10 @@ void checkFileGallery(Launcher& launcher, IndexService& index, SystemCatalog& pl
                     } while (!(filePreview.isShowing(path) && done()) && timeout.elapsed() < ms);
                     return filePreview.isShowing(path) && done();
                 };
-                check(!showUntil(stuck, 2300, [&] { return filePreview.kind() != FilePreview::Loading; }) && filePreview.slow(),
+                check(!showUntil(stuck, 2300, [&] { return !filePreview.reading(); }) && filePreview.slow() && filePreview.kind() == FilePreview::Loading,
                     "a file that does not read is not shown as being read");
                 check(!filePreview.stalled(), "a file is said not to answer within its first seconds");
-                check(showUntil(fine, 2000, [&] { return filePreview.kind() == FilePreview::Text; }),
+                check(showUntil(fine, 2000, [&] { return !filePreview.reading() && filePreview.kind() == FilePreview::Text; }),
                     "after a file that does not read, the next one is not shown");
                 check(held.load() == 1, "the file that does not read was asked for again behind itself");
                 // Back on it: seconds later the window says so (and the log where it stands).
@@ -9712,7 +9898,7 @@ void checkFileGallery(Launcher& launcher, IndexService& index, SystemCatalog& pl
                     check(saveGrab(filePreview.window(), output.filePath(u"preview-stalled.png"_s)), "could not save the stalled preview's picture");
                 // It answers at last: shown, and nothing said of waiting any more.
                 answer = true;
-                check(showUntil(stuck, 2000, [&] { return filePreview.kind() == FilePreview::Text; }) && !filePreview.slow() && !filePreview.stalled(),
+                check(showUntil(stuck, 2000, [&] { return !filePreview.reading() && filePreview.kind() == FilePreview::Text; }) && !filePreview.slow() && !filePreview.stalled(),
                     "a file that answered at last is not shown");
                 timeout.restart();
                 while (held.load() > 0 && timeout.elapsed() < 2000)
@@ -9723,7 +9909,7 @@ void checkFileGallery(Launcher& launcher, IndexService& index, SystemCatalog& pl
                 // the first where the launcher's row took the preview back).
                 check(g_warnings - warned >= 2, "the log does not tell of the file that did not read");
                 g_warnings = warned;
-                check(showUntil(fine, 2000, [&] { return filePreview.kind() == FilePreview::Text; }), "the threads freed do not read the next file");
+                check(showUntil(fine, 2000, [&] { return !filePreview.reading() && filePreview.kind() == FilePreview::Text; }), "the threads freed do not read the next file");
                 filePreview.close();
                 say(u"preview of a file that does not read: the next file shown on another thread, the wait said after seconds"_s);
             }
@@ -14607,6 +14793,228 @@ bool checkClipboardTextSelection(QQmlEngine* engine, const QDir& output)
     return ok;
 }
 
+// --clipboard-link-page (GitHub #573): a copied link says what page it leads
+// to. Nothing is asked for while it is only listed; opening its preview asks
+// for its page once, the preview saying so meanwhile; the title then leads
+// the preview and is the row's line, the site in the row's details, the
+// address still there to select and a button to open it. A link copied with
+// its title (Edge's address bar) shows it without asking; a page that gives
+// nothing is not asked for twice; with the setting off none is asked for.
+// The page comes from a reader of the check's own (no network), unless
+// --link-address <address> names a real one to read: then that page's title
+// and summary are printed. The button is not pressed here (it would open the
+// browser). Real QML, a temporary history.
+bool checkClipboardLinkPage(QQmlEngine* engine, const QDir& output, const QString& liveAddress)
+{
+    QTemporaryDir temporary;
+    ClipStore store(temporary.path());
+    bool ok = true;
+    const auto check = [&](bool condition, const char* reason) {
+        ok = condition && ok;
+        if (!condition) qWarning("clipboard link page regression: %s", reason);
+    };
+    if (!store.open(QDateTime::currentMSecsSinceEpoch())) { check(false, "temporary history could not open"); return false; }
+    const bool live = !liveAddress.isEmpty();
+    const QString address = live ? liveAddress : u"https://fitness.example.com/articles/plank?from=share&id=2650999898&lang=zh"_s;
+    const QString silent = u"https://intranet.example.org/login"_s;
+    const QString title = u"三步掌握标准平板支撑"_s;
+    const QString summary = u"核心稳定训练的入门动作：手肘在肩的正下方，身体成一条直线，每天 3 组，每组 30 到 45 秒。"_s;
+    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    store.add(ClipCapture {.kind = ClipKind::Text, .text = u"核心稳定训练动作"_s, .source = u"记事本"_s}, now - 3000);
+    const qint64 fromEdge = store.add(ClipCapture {.kind = ClipKind::Link, .text = u"https://doc.qt.io/qt-6/qtquick-index.html"_s,
+        .html = "Version:0.9\r\n<html><body><!--StartFragment--><a href=\"https://doc.qt.io/qt-6/qtquick-index.html\">Qt Quick | Qt 6.12</a>"
+                "<!--EndFragment--></body></html>",
+        .source = u"Microsoft Edge"_s}, now - 2000);
+    const qint64 unanswered = store.add(ClipCapture {.kind = ClipKind::Link, .text = silent, .source = u"企业微信"_s}, now - 1000);
+    const qint64 link = store.add(ClipCapture {.kind = ClipKind::Link, .text = address, .source = u"微信"_s}, now);
+    ClipboardWatcher watcher({}, {});
+    Clipboard clipboard(&store, &watcher);
+    // The check's reader: counts what it is asked, and answers the first link only once let go.
+    struct Asked {
+        std::mutex mutex;
+        QStringList addresses;
+        std::atomic<bool> held {true};
+    };
+    const auto asked = std::make_shared<Asked>();
+    const auto askedFor = [&] {
+        const std::scoped_lock lock(asked->mutex);
+        return asked->addresses;
+    };
+    if (!live) {
+        clipboard.setPageReader([asked, address, title, summary](const QString& wanted) {
+            {
+                const std::scoped_lock lock(asked->mutex);
+                asked->addresses.append(wanted);
+            }
+            if (wanted != address)
+                return linkpage::Page(); // a page that says nothing of itself
+            while (asked->held)
+                std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            return linkpage::Page {title, summary};
+        });
+    }
+    clipboard.setRowOptions(false, u"standard"_s, SystemTheme::uiSize());
+    clipboard.setPreviewOpen(false);
+    clipboard.setActive(true);
+    clipboard.handleShown();
+    Placement placement(temporary.filePath(u"state.ini"_s), u"Clipboard"_s);
+    WindowFrame frame(false);
+    QQmlComponent component(engine, u"WinShun"_s, u"ClipboardWindow"_s);
+    std::unique_ptr<QObject> object(component.createWithInitialProperties({{u"clipboard"_s, QVariant::fromValue(&clipboard)},
+        {u"placement"_s, QVariant::fromValue(&placement)}, {u"frame"_s, QVariant::fromValue(&frame)}}));
+    auto* window = qobject_cast<QQuickWindow*>(object.get());
+    if (!window) { qWarning().noquote() << "clipboard link page regression:" << component.errorString(); return false; }
+    window->create();
+    frame.setWindow(window);
+    placement.setWindow(window);
+    placement.enableWindowSizing();
+    showOffScreen(window);
+    clipboard.handlePlaced();
+    clipboard.setSeen(true);
+    settle(window);
+    auto* page = visualNamed(window->contentItem(), u"clipboardPage"_s);
+    auto* entries = visualNamed(window->contentItem(), u"clipboardEntries"_s);
+    if (!page || !entries) { check(false, "production clipboard page missing"); return false; }
+    const auto waitFor = [&](const std::function<bool()>& done, int ms) {
+        QElapsedTimer timeout;
+        timeout.start();
+        while (!done() && timeout.elapsed() < ms)
+            pump(20);
+        return done();
+    };
+    const auto role = [&](qint64 id, int which) {
+        return clipboard.items()->data(clipboard.items()->index(clipboard.items()->rowOf(id)), which).toString();
+    };
+    const auto shown = [&](const QString& name) {
+        auto* item = visualNamed(window->contentItem(), name);
+        return item && item->isVisible() ? item : nullptr;
+    };
+    const auto textOf = [&](const QString& name) {
+        auto* item = shown(name);
+        return item ? item->property("text").toString() : QString();
+    };
+
+    // Listed only: its address, and nobody asked. The one Edge copied has its title already.
+    check(role(link, ClipModel::TitleRole).startsWith(address.left(40).toHtmlEscaped()), // a row shows the start of a long one
+        "a link not looked at is not listed by its address");
+    check(role(fromEdge, ClipModel::TitleRole) == u"Qt Quick | Qt 6.12" && role(fromEdge, ClipModel::DetailRole).endsWith(u"doc.qt.io"),
+        "a link copied with its title is not listed by it, with its site");
+    pump(150);
+    if (!live)
+        check(askedFor().isEmpty(), "a page was asked for before anyone looked at the link");
+
+    // Its preview opened: asked for once, and said so.
+    QMetaObject::invokeMethod(page, "togglePreview", Q_ARG(QVariant, QVariant(0)));
+    settle(window);
+    if (!live) {
+        check(waitFor([&] { return askedFor().size() == 1; }, 3000) && askedFor().value(0) == address,
+            "opening the link's preview did not ask for its page");
+        settle(window);
+        check(clipboard.preview(0).value(u"pageReading"_s).toBool() && shown(u"clipboardPreviewPageReading"_s)
+                && !shown(u"clipboardPreviewPageTitle"_s),
+            "the preview does not say the page is being read");
+        check(textOf(u"clipboardPreviewText"_s) == address && shown(u"clipboardPreviewOpenLink"_s),
+            "the link's address or its button is missing while the page is read");
+        check(saveGrab(window, output.filePath(u"clipboard-link-reading.png"_s)), "the link being read did not render");
+        asked->held = false;
+    }
+    const bool came = waitFor([&] { return !clipboard.preview(0).value(u"pageReading"_s).toBool(); }, live ? 30000 : 5000);
+    check(came, "the page never came");
+    settle(window);
+    const Clip* read = store.clip(link);
+    if (live) {
+        say(u"clipboard link page: title: %1"_s.arg(read ? read->title : QString()));
+        say(u"clipboard link page: summary: %1"_s.arg(read ? read->summary : QString()));
+        say(u"clipboard link page: row: %1 | %2"_s.arg(role(link, ClipModel::TitleRole), role(link, ClipModel::DetailRole)));
+        check(read && !read->title.isEmpty(), "the real page gave no title");
+        check(saveGrab(window, output.filePath(u"clipboard-link-live.png"_s)), "the real link's page did not render");
+        window->hide();
+        return ok;
+    }
+    check(read && read->title == title && read->summary == summary, "the page read was not kept with the entry");
+    check(role(link, ClipModel::TitleRole) == title && role(link, ClipModel::SpokenRole) == title
+            && role(link, ClipModel::DetailRole).endsWith(u"fitness.example.com"),
+        "the row is not listed by the page's title, with its site");
+    check(textOf(u"clipboardPreviewPageTitle"_s) == title && textOf(u"clipboardPreviewPageSummary"_s) == summary
+            && !shown(u"clipboardPreviewPageReading"_s),
+        "the preview does not show the page's title and summary");
+    check(textOf(u"clipboardPreviewText"_s) == address && shown(u"clipboardPreviewOpenLink"_s),
+        "the link's address or its button went with the title");
+    if (QQuickItem* heading = shown(u"clipboardPreviewPageTitle"_s), *words = shown(u"clipboardPreviewPageSummary"_s),
+        *body = shown(u"clipboardPreviewText"_s), *button = shown(u"clipboardPreviewOpenLink"_s); heading && words && body && button) {
+        const auto top = [](QQuickItem* item) { return item->mapToScene(QPointF()).y(); };
+        check(top(heading) + heading->height() <= top(words) && top(words) + words->height() <= top(body)
+                && top(body) + body->height() <= top(button),
+            "the title, the summary, the address and the button are not one below the other");
+        check(qAbs(heading->mapToScene(QPointF()).x() - body->mapToScene(QPointF()).x()) < 0.01
+                && qAbs(button->mapToScene(QPointF()).x() - body->mapToScene(QPointF()).x()) < 0.01,
+            "the title and the button do not start where the address does");
+    }
+    check(saveGrab(window, output.filePath(u"clipboard-link-page.png"_s)), "the link's page did not render");
+    // Looked at again: known, not asked again.
+    entries->setProperty("currentIndex", 3);
+    settle(window);
+    check(!shown(u"clipboardPreviewOpenLink"_s) && !shown(u"clipboardPreviewPageTitle"_s), "words show a link's button or title");
+    entries->setProperty("currentIndex", 0);
+    settle(window);
+    check(askedFor().size() == 1 && textOf(u"clipboardPreviewPageTitle"_s) == title, "a page that is known was asked for again");
+
+    // The one Edge copied: its title, nobody asked.
+    entries->setProperty("currentIndex", clipboard.items()->rowOf(fromEdge));
+    settle(window);
+    pump(100);
+    check(textOf(u"clipboardPreviewPageTitle"_s) == u"Qt Quick | Qt 6.12" && askedFor().size() == 1,
+        "a link copied with its title was asked for its page");
+
+    // A page that says nothing: asked for once, the address stays, nothing is said to be read.
+    entries->setProperty("currentIndex", clipboard.items()->rowOf(unanswered));
+    settle(window);
+    check(waitFor([&] { return askedFor().size() == 2; }, 3000) && askedFor().value(1) == silent, "the second link's page was not asked for");
+    check(waitFor([&] { return !clipboard.preview(clipboard.items()->rowOf(unanswered)).value(u"pageReading"_s).toBool(); }, 3000),
+        "a page that gave nothing is still being read");
+    settle(window);
+    check(!shown(u"clipboardPreviewPageReading"_s) && !shown(u"clipboardPreviewPageTitle"_s)
+            && role(unanswered, ClipModel::TitleRole) == silent && textOf(u"clipboardPreviewText"_s) == silent,
+        "a link whose page gave nothing does not show as its address");
+    entries->setProperty("currentIndex", 0);
+    settle(window);
+    entries->setProperty("currentIndex", clipboard.items()->rowOf(unanswered));
+    settle(window);
+    pump(100);
+    check(askedFor().size() == 2, "a page that gave nothing was asked for again");
+    check(saveGrab(window, output.filePath(u"clipboard-link-no-page.png"_s)), "the link without a page did not render");
+
+    // Words searched for that the title has: found, and marked in it; in the address alone: the address shown.
+    clipboard.setQuery(u"平板支撑"_s);
+    settle(window);
+    check(clipboard.items()->count() == 1 && role(link, ClipModel::TitleRole).contains(u"<font") && role(link, ClipModel::TitleRole).contains(u"平板支撑"),
+        "the link is not found by its page's title");
+    clipboard.setQuery(u"fitness"_s);
+    settle(window);
+    check(clipboard.items()->count() == 1 && role(link, ClipModel::TitleRole).startsWith(u"https://<font"),
+        "words found in the address alone do not show the address");
+    clipboard.setQuery(QString());
+    settle(window);
+
+    // The setting off: a link looked at is asked for nothing.
+    clipboard.setLinkTitles(false);
+    const qint64 later = store.add(ClipCapture {.kind = ClipKind::Link, .text = u"https://news.example.net/today"_s, .source = u"微信"_s},
+        now + 1000);
+    clipboard.historyChanged();
+    settle(window);
+    entries->setProperty("currentIndex", clipboard.items()->rowOf(later));
+    settle(window);
+    pump(150);
+    check(askedFor().size() == 2 && !clipboard.preview(clipboard.items()->rowOf(later)).value(u"pageReading"_s).toBool()
+            && textOf(u"clipboardPreviewText"_s) == u"https://news.example.net/today",
+        "with the setting off a link's page was asked for");
+    check(role(link, ClipModel::TitleRole) == title, "turning the setting off took away a title already known");
+    window->hide();
+    say(u"clipboard link page: real QML, temporary history, the check's own page reader (no network): %1"_s
+            .arg(ok ? u"checked"_s : u"FAILED"_s));
+    return ok;
+}
+
 // --clipboard-hover-copy (GitHub #439): text selected with the mouse in the
 // preview that resting on a row brings up (a window that never takes the
 // keys) is what the page's Ctrl+C copies and Enter pastes, not the row the
@@ -15691,6 +16099,136 @@ bool checkAppsGrid(QQmlEngine* qmlEngine, const QDir& output)
     while (launcher.searching() && settling.elapsed() < 2000)
         pump(10);
     launcher.setSwitches(nullptr, {});
+    return ok;
+}
+
+// --icon-stand-in: a row whose icon Windows keeps waiting (its lookup held
+// here as a shell call that does not come back holds it) shows what it is, a
+// program's glyph, where its icon will be, not a hole; the other rows have
+// their icons meanwhile; the icon takes the glyph's place the moment it is
+// there. Programs of Windows' own stand for the user's apps.
+std::atomic<bool> g_iconHeld {false};
+QString g_iconHeldOf; // the path whose icon is held, set before any lookup
+
+bool checkIconStandIn(QQmlEngine* qmlEngine, const QDir& output)
+{
+    bool ok = true;
+    const auto check = [&](bool condition, const QString& reason) {
+        ok = condition && ok;
+        if (!condition)
+            qWarning().noquote() << u"icon stand-in: "_s + reason;
+    };
+    QTemporaryDir temporary;
+    IndexService index(temporary.path(), IndexService::Options {});
+    AppCatalog apps;
+    SystemCatalog places;
+    const QString windows = QDir::toNativeSeparators(qEnvironmentVariable("SystemRoot", u"C:\\Windows"_s));
+    const auto program = [&](const QString& name, const QString& file) {
+        AppInfo app;
+        app.name = name;
+        app.id = app.target = windows + u'\\' + file;
+        app.portable = true; // opened by its path, its icon the file's
+        app.prepare();
+        return app;
+    };
+    const AppList list {program(u"记事本"_s, u"System32\\notepad.exe"_s), program(u"记事清理"_s, u"System32\\cleanmgr.exe"_s),
+        program(u"记事计算"_s, u"System32\\charmap.exe"_s)};
+    apps.setApps(std::make_shared<const AppList>(list));
+    places.setPlaces(std::make_shared<const PlaceList>());
+    History history(temporary.filePath(u"history.tsv"_s));
+    Favorites favorites(temporary.filePath(u"favorites.json"_s));
+    SearchEngine search(&index, &apps, &places);
+    const QString stateFile = temporary.filePath(u"state.ini"_s);
+    Launcher launcher(&index, &apps, &places, &search, &history);
+    launcher.setFavorites(&favorites);
+    launcher.setSwitches(nullptr, stateFile);
+    ClipStore store(temporary.filePath(u"clipboard"_s));
+    check(store.open(QDateTime::currentMSecsSinceEpoch()), u"could not open isolated history"_s);
+    ClipboardWatcher watcher({}, {});
+    Clipboard clipboard(&store, &watcher);
+    Placement placement(stateFile, u"Launcher"_s);
+    WindowFrame frame(false);
+
+    g_iconHeldOf = FileIconProvider::iconUrl(list[0].target, false).section(u'/', -1); // the address's last part
+    g_iconHeld = true;
+    FileIconProvider::setLoadHook([](const QString& id) {
+        while (g_iconHeld.load() && id.endsWith(g_iconHeldOf))
+            ::Sleep(5);
+    });
+    const auto letGo = qScopeGuard([] {
+        g_iconHeld = false;
+        FileIconProvider::setLoadHook(nullptr);
+    });
+
+    QQmlComponent component(qmlEngine, u"WinShun"_s, u"Main"_s);
+    std::unique_ptr<QObject> object(component.createWithInitialProperties({
+        {u"launcher"_s, QVariant::fromValue(&launcher)}, {u"clipboard"_s, QVariant::fromValue(&clipboard)},
+        {u"frame"_s, QVariant::fromValue(&frame)}, {u"placement"_s, QVariant::fromValue(&placement)}}));
+    auto* window = qobject_cast<QQuickWindow*>(object.get());
+    if (!window) { qWarning().noquote() << component.errorString(); return false; }
+    window->create();
+    launcher.setWindow(window);
+    frame.setWindow(window);
+    placement.setWindow(window);
+    showOffScreen(window);
+    settle(window);
+
+    // Every row's icon slot with its Image and, where one was made, its stand-in.
+    struct Slot { QQuickItem* slot; QQuickItem* image; QQuickItem* standIn; };
+    const auto iconSlots = [&] {
+        std::vector<Slot> found;
+        std::function<void(QQuickItem*)> walk = [&](QQuickItem* item) {
+            if (item->objectName() == u"resultIcon" && item->isVisible()) {
+                Slot slot {item, nullptr, nullptr};
+                for (QQuickItem* child : item->childItems()) {
+                    if (QString::fromLatin1(child->metaObject()->className()).startsWith(u"QQuickImage") && !slot.image)
+                        slot.image = child;
+                    if (QQuickItem* glyph = visualNamed(child, u"iconStandIn"_s))
+                        slot.standIn = glyph;
+                }
+                found.push_back(slot);
+                return;
+            }
+            for (QQuickItem* child : item->childItems())
+                walk(child);
+        };
+        walk(window->contentItem());
+        std::ranges::sort(found, {}, [](const Slot& s) { return s.slot->mapToScene(QPointF()).y(); });
+        return found;
+    };
+    constexpr int kReady = 1, kLoading = 2; // Image.status
+
+    launcher.setQuery(u"记事"_s);
+    settle(window, 2);
+    check(launcher.results()->count() == 3, u"%1 rows for the three programs"_s.arg(launcher.results()->count()));
+    std::vector<Slot> rows = iconSlots();
+    check(rows.size() == 3 && rows[0].image && rows[1].image && rows[2].image, u"the rows' icons were not found"_s);
+    if (rows.size() != 3 || !rows[0].image)
+        return false;
+    check(rows[0].image->property("status").toInt() == kLoading, u"the first row's icon is not held"_s);
+    pump(900); // later than any icon that is only slow to start
+    settle(window, 1);
+    rows = iconSlots();
+    check(rows[0].standIn && rows[0].standIn->isVisible(), u"the row whose icon is held shows no stand-in"_s);
+    if (rows[0].standIn) {
+        const QPointF glyph = rows[0].standIn->mapToItem(rows[0].slot, QPointF(rows[0].standIn->width() / 2, rows[0].standIn->height() / 2));
+        say(u"stand-in %1 px in a %2 px slot, its middle at %3, %4"_s.arg(rows[0].standIn->width()).arg(rows[0].slot->width())
+                .arg(glyph.x()).arg(glyph.y()));
+        check(rows[0].standIn->width() == 24 && qAbs(glyph.x() - 16) <= 0.5 && qAbs(glyph.y() - 16) <= 0.5,
+            u"the stand-in is not 24 px in the middle of the slot"_s);
+    }
+    for (int row = 1; row < 3; ++row)
+        check(rows[row].image->property("status").toInt() == kReady && !rows[row].standIn,
+            u"row %1 does not simply have its icon"_s.arg(row + 1));
+    check(saveGrab(window, output.filePath(u"icon-stand-in-held.png"_s)), u"render the held icon"_s);
+
+    g_iconHeld = false;
+    pump(300);
+    settle(window, 1);
+    rows = iconSlots();
+    check(rows.size() == 3 && rows[0].image->property("status").toInt() == kReady && !rows[0].standIn,
+        u"the icon did not take the stand-in's place when it came"_s);
+    check(saveGrab(window, output.filePath(u"icon-stand-in-back.png"_s)), u"render the icon back"_s);
     return ok;
 }
 
@@ -18918,6 +19456,8 @@ int runResults(const QStringList& args)
         return checkClipboardTextSelection(&engine, out) ? std::min(g_warnings, 100) : 4;
     if (args.contains(u"--clipboard-hover-copy"_s))
         return checkClipboardHoverCopy(&engine, out) ? std::min(g_warnings, 100) : 4;
+    if (args.contains(u"--clipboard-link-page"_s))
+        return checkClipboardLinkPage(&engine, out, valueAfter(args, u"--link-address")) ? std::min(g_warnings, 100) : 4;
     if (args.contains(u"--content-kinds"_s))
         return checkContentKinds(&engine, out) ? std::min(g_warnings, 100) : 4;
     if (args.contains(u"--type-strip-scroll"_s))
@@ -18963,6 +19503,8 @@ int runResults(const QStringList& args)
         return checkPureSearch(&engine, out) ? std::min(g_warnings, 100) : 4;
     if (args.contains(u"--apps-grid"_s))
         return checkAppsGrid(&engine, out) ? std::min(g_warnings, 100) : 4;
+    if (args.contains(u"--icon-stand-in"_s))
+        return checkIconStandIn(&engine, out) ? 0 : 4; // the held lookup is named in the log, as it should be
     if (args.contains(u"--home-apps"_s))
         return checkHomeApps(&engine, out) ? std::min(g_warnings, 100) : 4;
     if (args.contains(u"--result-row-spacing"_s))
