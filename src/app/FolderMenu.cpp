@@ -1,5 +1,7 @@
 #include "FolderMenu.h"
 
+#include <shlobj.h>
+
 #include "DiagnosticLog.h"
 #include "AppCatalog.h"
 #include "FileIconProvider.h"
@@ -879,21 +881,29 @@ void FolderMenu::populate(const QString& folder, const QStringList& recent, cons
         // The pinned places (Settings › 结果列表), above the favorites: each a
         // group opening beside the menu — 主文件夹 its known folders, 此电脑
         // its drives, 我的文档 its own folders; each with Windows' own icon.
-        const auto pinnedFolderRow = [this, &action](const QString& path, const QString& name, const QString& iconPath) {
-            return action(Kind::Folder, path, name, {}, QString(),
-                FileIconProvider::shellIconUrl(iconPath), path);
+        const auto specialIcon = [](const GUID& id, const QString& guidText) {
+            // The shell's own reference for a known folder's icon
+            // ("%SystemRoot%\system32\imageres.dll,-112"); the item factory
+            // refuses some of these CLSIDs and would show a plain folder.
+            const QString reference = FileIconProvider::knownFolderIconReference(id);
+            return reference.isEmpty() ? FileIconProvider::shellIconUrl(guidText)
+                                       : FileIconProvider::placeIconUrl(reference);
         };
-        const auto pinnedGroupRow = [](const QString& name, const QString& iconPath, QVariantList children) {
+        const auto pinnedFolderRow = [this, &action](const QString& path, const QString& name,
+                                                     const QString& iconUrl) {
+            return action(Kind::Folder, path, name, {}, QString(), iconUrl, path);
+        };
+        const auto pinnedGroupRow = [](const QString& name, const QString& iconUrl, QVariantList children) {
             const bool empty = children.isEmpty();
-            return QVariantMap {{u"text"_s, name}, {u"icon"_s, FileIconProvider::shellIconUrl(iconPath)},
+            return QVariantMap {{u"text"_s, name}, {u"icon"_s, iconUrl},
                 {u"glyph"_s, u""_s}, {u"children"_s, std::move(children)}, {u"disabled"_s, empty}};
         };
-        const auto knownFolder = [&](QStandardPaths::StandardLocation location, const QString& guid,
-                                     const QString& name) {
+        const auto knownFolder = [&](QStandardPaths::StandardLocation location, const GUID& id,
+                                     const QString& guidText, const QString& name) {
             const QString path = QStandardPaths::writableLocation(location);
             if (path.isEmpty())
                 return QVariantMap();
-            return pinnedFolderRow(QDir::toNativeSeparators(path), name, guid);
+            return pinnedFolderRow(QDir::toNativeSeparators(path), name, specialIcon(id, guidText));
         };
         if (m_startPlaceHome) {
             QVariantList children;
@@ -901,19 +911,21 @@ void FolderMenu::populate(const QString& folder, const QStringList& recent, cons
                 if (!row.isEmpty())
                     children.append(row);
             };
-            add(knownFolder(QStandardPaths::DesktopLocation, u"::{B4BFCC3A-DB2C-424C-B029-7FE99A87C641}"_s, tr("桌面")));
-            add(knownFolder(QStandardPaths::DownloadLocation, u"::{374DE290-123F-4565-9164-39C4925E467B}"_s, tr("下载")));
-            add(knownFolder(QStandardPaths::DocumentsLocation, u"::{FDD39AD0-238F-46AF-ADB4-6C85480369C7}"_s, tr("文档")));
-            add(knownFolder(QStandardPaths::PicturesLocation, u"::{33E28130-4E1E-4676-835A-98395C3BC3BB}"_s, tr("图片")));
-            add(knownFolder(QStandardPaths::MusicLocation, u"::{4BD8D571-6D19-48D3-BE97-422220080E43}"_s, tr("音乐")));
-            add(knownFolder(QStandardPaths::MoviesLocation, u"::{18989B1D-99B5-455B-841C-AB7C74E4DDFC}"_s, tr("视频")));
-            m_favoritePrimary.append(pinnedGroupRow(tr("主文件夹"), u"::{5E6C858F-0E22-4760-9AFE-EA3317B67173}"_s, children));
+            add(knownFolder(QStandardPaths::DesktopLocation, FOLDERID_Desktop, u"::{B4BFCC3A-DB2C-424C-B029-7FE99A87C641}"_s, tr("桌面")));
+            add(knownFolder(QStandardPaths::DownloadLocation, FOLDERID_Downloads, u"::{374DE290-123F-4565-9164-39C4925E467B}"_s, tr("下载")));
+            add(knownFolder(QStandardPaths::DocumentsLocation, FOLDERID_Documents, u"::{FDD39AD0-238F-46AF-ADB4-6C85480369C7}"_s, tr("文档")));
+            add(knownFolder(QStandardPaths::PicturesLocation, FOLDERID_Pictures, u"::{33E28130-4E1E-4676-835A-98395C3BC3BB}"_s, tr("图片")));
+            add(knownFolder(QStandardPaths::MusicLocation, FOLDERID_Music, u"::{4BD8D571-6D19-48D3-BE97-422220080E43}"_s, tr("音乐")));
+            add(knownFolder(QStandardPaths::MoviesLocation, FOLDERID_Videos, u"::{18989B1D-99B5-455B-841C-AB7C74E4DDFC}"_s, tr("视频")));
+            m_favoritePrimary.append(pinnedGroupRow(tr("主文件夹"),
+                specialIcon(FOLDERID_Profile, u"::{5E6C858F-0E22-4760-9AFE-EA3317B67173}"_s), children));
         }
         if (m_startPlaceComputer) {
             QVariantList children;
             for (const auto& [root, name] : driveRoots())
-                children.append(pinnedFolderRow(root, name, root));
-            m_favoritePrimary.append(pinnedGroupRow(tr("此电脑"), u"::{20D04FE0-3AEA-1069-A2D8-08002B30309D}"_s, children));
+                children.append(pinnedFolderRow(root, name, FileIconProvider::shellIconUrl(root)));
+            m_favoritePrimary.append(pinnedGroupRow(tr("此电脑"),
+                FileIconProvider::shellIconUrl(u"::{20D04FE0-3AEA-1069-A2D8-08002B30309D}"_s), children));
         }
         if (m_startPlaceDocuments) {
             QVariantList children;
@@ -922,9 +934,10 @@ void FolderMenu::populate(const QString& folder, const QStringList& recent, cons
                 const QDir root(docs);
                 for (const QString& sub : listing(docs, false, 100).folders)
                     children.append(pinnedFolderRow(QDir::toNativeSeparators(root.filePath(sub)), sub,
-                        QDir::toNativeSeparators(root.filePath(sub))));
+                        FileIconProvider::shellIconUrl(QDir::toNativeSeparators(root.filePath(sub)))));
             }
-            m_favoritePrimary.append(pinnedGroupRow(tr("我的文档"), u"::{FDD39AD0-238F-46AF-ADB4-6C85480369C7}"_s, children));
+            m_favoritePrimary.append(pinnedGroupRow(tr("我的文档"),
+                specialIcon(FOLDERID_Documents, u"::{FDD39AD0-238F-46AF-ADB4-6C85480369C7}"_s), children));
         }
         for (const Favorite& f : m_favorites ? m_favorites->items() : FavoriteList()) {
             if (!includesKind(m_favoriteKinds, f.kind))

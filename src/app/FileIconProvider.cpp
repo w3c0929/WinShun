@@ -693,6 +693,29 @@ QString FileIconProvider::shellIconUrl(const QString& path)
     return u"image://fileicon/file/"_s + encode(path);
 }
 
+QString FileIconProvider::knownFolderIconReference(const GUID& id)
+{
+    // The shell keeps each known folder's icon as the Icon value of its
+    // FolderDescriptions key ("%SystemRoot%\system32\imageres.dll,-112").
+    wchar_t guid[64] = {};
+    if (::StringFromGUID2(id, guid, 64) <= 0)
+        return {};
+    const QString key = u"SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\FolderDescriptions\\"_s
+        + QString::fromWCharArray(guid);
+    HKEY folder = nullptr;
+    if (::RegOpenKeyExW(HKEY_LOCAL_MACHINE, reinterpret_cast<LPCWSTR>(key.utf16()), 0, KEY_READ, &folder)
+        != ERROR_SUCCESS)
+        return {};
+    wchar_t data[512] = {};
+    DWORD bytes = sizeof data, type = 0;
+    const LSTATUS got = ::RegGetValueW(folder, nullptr, L"Icon", RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ, &type,
+        data, &bytes);
+    ::RegCloseKey(folder);
+    if (got != ERROR_SUCCESS)
+        return {};
+    return QString::fromWCharArray(data);
+}
+
 QString FileIconProvider::commandIconUrl(const QString& command, const QString& directory, const QString& icon, bool dark)
 {
     return u"image://fileicon/command/"_s + encode(command) + u'/' + encode(directory) + u'/' + encode(icon)

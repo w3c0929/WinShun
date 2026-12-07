@@ -6,6 +6,8 @@
 #include <QMutex>
 #include <QQuickAsyncImageProvider>
 
+#include <guiddef.h>
+
 #include <memory>
 
 namespace ws {
@@ -38,6 +40,10 @@ public:
     // draws it (known folders, "::{...}" places, "C:\\"), not the plain
     // folder icon iconUrl gives every directory.
     static QString shellIconUrl(const QString& path);
+    // A known folder's own icon as Explorer draws it, as the shell's
+    // "<module>,<index>" reference (for placeIconUrl); empty when Windows
+    // does not tell. The item factory refuses several of these places.
+    static QString knownFolderIconReference(const GUID& id);
     // A custom command's embedded picture, else its program (resolved only
     // on the image-loader thread); a command glyph if it cannot be found.
     static QString commandIconUrl(const QString& command, const QString& directory, const QString& icon, bool dark);
