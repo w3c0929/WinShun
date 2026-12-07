@@ -1937,7 +1937,15 @@ private slots:
             QVERIFY2(driveName.match(row.toMap().value(u"text"_s).toString()).hasMatch(),
                 qPrintable(row.toMap().value(u"text"_s).toString()));
         QVERIFY(drives.first().toMap().contains(u"action"_s));
+        // At the bottom, the three close the favorites instead.
+        menu.setStartPlacesAtBottom(true);
+        menu.previewMenu();
+        const QVariantList bottom = menu.entries().first().toMap().value(u"children"_s).toList();
+        QCOMPARE(bottom.first().toMap().value(u"text"_s).toString(), u"收藏目录"_s);
+        QCOMPARE(bottom.value(bottom.size() - 3).toMap().value(u"text"_s).toString(), u"主文件夹"_s);
+        QCOMPARE(bottom.last().toMap().value(u"text"_s).toString(), u"我的文档"_s);
         // Off, the favorites start with the favorite again.
+        menu.setStartPlacesAtBottom(false);
         menu.setStartPlaces(false, false, false);
         menu.previewMenu();
         const QVariantList plain = menu.entries().first().toMap().value(u"children"_s).toList();

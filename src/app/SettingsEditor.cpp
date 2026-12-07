@@ -584,6 +584,14 @@ void SettingsEditor::setStartPlaceDocuments(bool on)
     commit();
 }
 
+void SettingsEditor::setStartPlacesAtBottom(bool on)
+{
+    if (m_settings.startPlacesAtBottom == on)
+        return;
+    m_settings.startPlacesAtBottom = on;
+    commit();
+}
+
 void SettingsEditor::setFavoriteTiles(bool on)
 {
     if (m_settings.favoriteTiles == on)

@@ -268,6 +268,7 @@ class SettingsEditor : public QObject {
     Q_PROPERTY(bool startPlaceHome READ startPlaceHome WRITE setStartPlaceHome NOTIFY changed FINAL)
     Q_PROPERTY(bool startPlaceComputer READ startPlaceComputer WRITE setStartPlaceComputer NOTIFY changed FINAL)
     Q_PROPERTY(bool startPlaceDocuments READ startPlaceDocuments WRITE setStartPlaceDocuments NOTIFY changed FINAL)
+    Q_PROPERTY(bool startPlacesAtBottom READ startPlacesAtBottom WRITE setStartPlacesAtBottom NOTIFY changed FINAL)
     Q_PROPERTY(bool favoriteTiles READ favoriteTiles WRITE setFavoriteTiles NOTIFY changed FINAL)
     Q_PROPERTY(int favoriteTileLines READ favoriteTileLines WRITE setFavoriteTileLines NOTIFY changed FINAL) // 1..10
     Q_PROPERTY(bool clearOnOpen READ clearOnOpen WRITE setClearOnOpen NOTIFY changed FINAL)
@@ -1035,6 +1036,8 @@ public:
     void setStartPlaceComputer(bool on);
     bool startPlaceDocuments() const { return m_settings.startPlaceDocuments; }
     void setStartPlaceDocuments(bool on);
+    bool startPlacesAtBottom() const { return m_settings.startPlacesAtBottom; }
+    void setStartPlacesAtBottom(bool on);
     bool favoriteTiles() const { return m_settings.favoriteTiles; }
     void setFavoriteTiles(bool on);
     int favoriteTileLines() const { return m_settings.favoriteTileLines; }

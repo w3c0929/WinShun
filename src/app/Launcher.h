@@ -755,6 +755,8 @@ public:
     // The first rows of the empty 全部 list: 主文件夹, 此电脑 and 我的文档,
     // each shown or not (Settings › 结果列表), above the favorite folders.
     void setStartPlaces(bool home, bool computer, bool documents);
+    // At the favorite folders' foot instead of their head.
+    void setStartPlacesAtBottom(bool on);
     AppsView appsView() const { return m_appsView; }
     void setAppsView(AppsView view);
     Q_INVOKABLE void cycleAppsView(int delta); // Ctrl+Tab in 程序
@@ -1833,6 +1835,7 @@ private:
     bool m_startPlaceHome = true;
     bool m_startPlaceComputer = true;
     bool m_startPlaceDocuments = true;
+    bool m_startPlacesAtBottom = false;
     AppsView m_appsView = FrequentApps; // kept in the state file (Search/AppsView)
     AppsView m_shownAppsView = FrequentApps; // of the rows on screen, as m_shownText
     QList<int> m_appCounts {0, 0, 0, 0};

@@ -3087,6 +3087,15 @@ void Launcher::setStartPlaces(bool home, bool computer, bool documents)
         searchFor("the start places changed");
 }
 
+void Launcher::setStartPlacesAtBottom(bool on)
+{
+    if (m_startPlacesAtBottom == on)
+        return;
+    m_startPlacesAtBottom = on;
+    if (m_window && m_window->isVisible() && m_scope == All && searchText().trimmed().isEmpty())
+        searchFor("the start places moved");
+}
+
 // The tab came or went (the setting, the panel, a file dialog's bar): 程序
 // cannot stay without it, and is come back to when it went only for a while.
 void Launcher::appsTabMoved()
@@ -4353,11 +4362,16 @@ void Launcher::showRows(SearchResults rows, QStringList highlights, QStringList 
             add(tr("此电脑"), u"::{20D04FE0-3AEA-1069-A2D8-08002B30309D}"_s);
         if (m_startPlaceDocuments)
             add(tr("我的文档"), QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation));
-        for (qsizetype i = first.size() - 1; i >= 0; --i)
-            rows.prepend(first.at(i));
-        // With the favorites as tiles, the places stand over them too.
-        for (qsizetype i = first.size() - 1; i >= 0; --i)
-            tiles.prepend(first.at(i));
+        if (m_startPlacesAtBottom) {
+            for (const SearchResult& row : std::as_const(first))
+                rows.append(row);
+        } else {
+            for (qsizetype i = first.size() - 1; i >= 0; --i)
+                rows.prepend(first.at(i));
+            // With the favorites as tiles, the places stand over them too.
+            for (qsizetype i = first.size() - 1; i >= 0; --i)
+                tiles.prepend(first.at(i));
+        }
     }
     const int tileRows = static_cast<int>(tiles.size());
     m_tiles.assign(std::move(tiles), {}); // what the tiles draw: these rows' copies

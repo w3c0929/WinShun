@@ -5714,6 +5714,18 @@ Window {
                 }
 
                 SettingRow {
+                    title: qsTr("置顶文件夹放在底部")
+                    description: qsTr("关：主文件夹、此电脑、我的文档排在收藏夹最上面；开：排在收藏夹的最后面")
+                    keywords: qsTr("置顶;位置;顶部;底部;排序;主文件夹;position;bottom;top").split(";")
+                    ToggleSwitch {
+                        objectName: "startPlacesBottomToggle"
+                        dpr: window.dpr
+                        checked: window.editor.startPlacesAtBottom
+                        onToggled: (on) => window.editor.startPlacesAtBottom = on
+                    }
+                }
+
+                SettingRow {
                     title: qsTr("运行里的托盘程序")
                     description: qsTr("“应用 › 运行”也列出通知区域里没有窗口的图标，“全部”搜索也能找到它们；关掉后不读取托盘图标，只列窗口")
                     keywords: qsTr("托盘;通知区域;图标;运行;全部;tray;notification").split(";")

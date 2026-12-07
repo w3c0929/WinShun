@@ -346,6 +346,9 @@ struct Settings {
     bool startPlaceHome = true;
     bool startPlaceComputer = true;
     bool startPlaceDocuments = true;
+    // Where those three stand among the favorites: closing them (true) or
+    // opening them (false, the default).
+    bool startPlacesAtBottom = false;
     // Those favorites as a grid of icons over the rows, their names under
     // them (feedback 2026-11-12/15); off: rows like the rest.
     bool favoriteTiles = false;

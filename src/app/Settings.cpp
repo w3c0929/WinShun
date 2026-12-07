@@ -1205,6 +1205,7 @@ void Settings::load()
     startPlaceHome = readOrDefault(s, u"Results/StartPlaceHome"_s, d.startPlaceHome);
     startPlaceComputer = readOrDefault(s, u"Results/StartPlaceComputer"_s, d.startPlaceComputer);
     startPlaceDocuments = readOrDefault(s, u"Results/StartPlaceDocuments"_s, d.startPlaceDocuments);
+    startPlacesAtBottom = readOrDefault(s, u"Results/StartPlacesAtBottom"_s, d.startPlacesAtBottom);
     favoriteTiles = readOrDefault(s, u"Results/FavoriteTiles"_s, d.favoriteTiles);
     favoriteTileLines = std::clamp(readOrDefault(s, u"Results/FavoriteTileLines"_s, d.favoriteTileLines), 1, 10);
     if (startList != u"modified" && startList != u"none")
@@ -1753,6 +1754,7 @@ void Settings::writeTo(QSettings& s) const
     s.setValue(u"Results/StartPlaceHome"_s, startPlaceHome);
     s.setValue(u"Results/StartPlaceComputer"_s, startPlaceComputer);
     s.setValue(u"Results/StartPlaceDocuments"_s, startPlaceDocuments);
+    s.setValue(u"Results/StartPlacesAtBottom"_s, startPlacesAtBottom);
     s.setValue(u"Results/FavoriteTiles"_s, favoriteTiles);
     s.setValue(u"Results/FavoriteTileLines"_s, favoriteTileLines);
     s.setValue(u"Launcher/ClearOnOpen"_s, clearOnOpen);

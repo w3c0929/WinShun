@@ -2458,6 +2458,7 @@ void App::applySettings(bool initial)
     m_launcher->setMergeFileScope(m_settings.mergeFileScope);
     m_launcher->setAppsTab(m_settings.appsTab);
     m_launcher->setStartPlaces(m_settings.startPlaceHome, m_settings.startPlaceComputer, m_settings.startPlaceDocuments);
+    m_launcher->setStartPlacesAtBottom(m_settings.startPlacesAtBottom);
     m_launcher->setHistoryKeys(m_settings.queryHistoryKeys);
     m_launcher->setLogoRightClick(m_settings.logoRightClick);
     m_launcher->setSearchLogo(m_settings.searchLogo);
@@ -6288,6 +6289,7 @@ void App::applyFolderMenu()
         m_folderMenu->setItems(m_settings.folderMenuItemSearch, m_settings.folderMenuItemCopyPath, m_settings.folderMenuItemCmd, m_settings.folderMenuItemPowerShell,
             m_settings.folderMenuItemFavorite, m_settings.folderMenuItemSettings);
         m_folderMenu->setStartPlaces(m_settings.startPlaceHome, m_settings.startPlaceComputer, m_settings.startPlaceDocuments);
+        m_folderMenu->setStartPlacesAtBottom(m_settings.startPlacesAtBottom);
         m_folderMenu->setListFiles(m_settings.folderMenuFiles);
         m_folderMenu->setRecordHistory(m_settings.recordHistory);
     }
