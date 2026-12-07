@@ -34,6 +34,10 @@ public:
     QImage image(const QString& id, const QSize& requestedSize);
 
     static QString iconUrl(const QString& path, bool isDir);
+    // A folder's, a drive's or a shell namespace place's own icon as Windows
+    // draws it (known folders, "::{...}" places, "C:\\"), not the plain
+    // folder icon iconUrl gives every directory.
+    static QString shellIconUrl(const QString& path);
     // A custom command's embedded picture, else its program (resolved only
     // on the image-loader thread); a command glyph if it cannot be found.
     static QString commandIconUrl(const QString& command, const QString& directory, const QString& icon, bool dark);

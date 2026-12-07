@@ -295,6 +295,31 @@ constexpr int clampInline(int count) noexcept
     return count == FolderMenu::kInlineAll ? FolderMenu::kInlineAll : std::clamp(count, 0, FolderMenu::kInlineMax);
 }
 
+// The fixed and removable drives, letter order, as {root, "Label (X:)"}.
+QList<std::pair<QString, QString>> driveRoots()
+{
+    QList<std::pair<QString, QString>> drives;
+    const DWORD mask = ::GetLogicalDrives();
+    for (int i = 0; i < 26; ++i) {
+        if (!(mask & (1u << i)))
+            continue;
+        const QString root = QString(QChar(u'A' + i)) + u":\\"_s;
+        const UINT type = ::GetDriveTypeW(reinterpret_cast<LPCWSTR>(root.utf16()));
+        if (type != DRIVE_FIXED && type != DRIVE_REMOVABLE)
+            continue;
+        wchar_t label[128] = {};
+        DWORD serial = 0, maxComponent = 0, flags = 0;
+        QString name = ::GetVolumeInformationW(reinterpret_cast<LPCWSTR>(root.utf16()), label, 128, &serial,
+                          &maxComponent, &flags, nullptr, 0)
+            ? QString::fromWCharArray(label)
+            : QString();
+        if (name.isEmpty())
+            name = FolderMenu::tr("本地磁盘");
+        drives.append({root, name + u" ("_s + QChar(u'A' + i) + u":)"_s});
+    }
+    return drives;
+}
+
 bool includesKind(const FolderMenu::FavoriteKinds& kinds, Favorite::Kind kind) noexcept
 {
     switch (kind) {
@@ -851,28 +876,55 @@ void FolderMenu::populate(const QString& folder, const QStringList& recent, cons
         const bool dark = QGuiApplication::styleHints()->colorScheme() == Qt::ColorScheme::Dark;
         const FavoriteGroupList customGroups = m_favorites ? m_favorites->groups() : FavoriteGroupList();
         QHash<QString, QVariantList> groupedRows;
-        // The pinned places first (Settings › 结果列表), above the favorites:
-        // the user's home folder, This PC and Documents.
+        // The pinned places (Settings › 结果列表), above the favorites: each a
+        // group opening beside the menu — 主文件夹 its known folders, 此电脑
+        // its drives, 我的文档 its own folders; each with Windows' own icon.
+        const auto pinnedFolderRow = [this, &action](const QString& path, const QString& name, const QString& iconPath) {
+            return action(Kind::Folder, path, name, {}, QString(),
+                FileIconProvider::shellIconUrl(iconPath), path);
+        };
+        const auto pinnedGroupRow = [](const QString& name, const QString& iconPath, QVariantList children) {
+            const bool empty = children.isEmpty();
+            return QVariantMap {{u"text"_s, name}, {u"icon"_s, FileIconProvider::shellIconUrl(iconPath)},
+                {u"glyph"_s, u""_s}, {u"children"_s, std::move(children)}, {u"disabled"_s, empty}};
+        };
+        const auto knownFolder = [&](QStandardPaths::StandardLocation location, const QString& guid,
+                                     const QString& name) {
+            const QString path = QStandardPaths::writableLocation(location);
+            if (path.isEmpty())
+                return QVariantMap();
+            return pinnedFolderRow(QDir::toNativeSeparators(path), name, guid);
+        };
         if (m_startPlaceHome) {
-            const QString home = QStandardPaths::writableLocation(QStandardPaths::HomeLocation);
-            if (!home.isEmpty()) {
-                const QString path = QDir::toNativeSeparators(home);
-                m_favoritePrimary.append(action(Kind::Folder, path, tr("主文件夹"), {}, u"\uE8B7"_s,
-                    FileIconProvider::iconUrl(path, true), path));
-            }
+            QVariantList children;
+            const auto add = [&children](const QVariantMap& row) {
+                if (!row.isEmpty())
+                    children.append(row);
+            };
+            add(knownFolder(QStandardPaths::DesktopLocation, u"::{B4BFCC3A-DB2C-424C-B029-7FE99A87C641}"_s, tr("桌面")));
+            add(knownFolder(QStandardPaths::DownloadLocation, u"::{374DE290-123F-4565-9164-39C4925E467B}"_s, tr("下载")));
+            add(knownFolder(QStandardPaths::DocumentsLocation, u"::{FDD39AD0-238F-46AF-ADB4-6C85480369C7}"_s, tr("文档")));
+            add(knownFolder(QStandardPaths::PicturesLocation, u"::{33E28130-4E1E-4676-835A-98395C3BC3BB}"_s, tr("图片")));
+            add(knownFolder(QStandardPaths::MusicLocation, u"::{4BD8D571-6D19-48D3-BE97-422220080E43}"_s, tr("音乐")));
+            add(knownFolder(QStandardPaths::MoviesLocation, u"::{18989B1D-99B5-455B-841C-AB7C74E4DDFC}"_s, tr("视频")));
+            m_favoritePrimary.append(pinnedGroupRow(tr("主文件夹"), u"::{5E6C858F-0E22-4760-9AFE-EA3317B67173}"_s, children));
         }
         if (m_startPlaceComputer) {
-            const QString path = u"::{20D04FE0-3AEA-1069-A2D8-08002B30309D}"_s;
-            m_favoritePrimary.append(action(Kind::Folder, path, tr("此电脑"), {}, u"\uE8B7"_s,
-                FileIconProvider::iconUrl(path, true), tr("此电脑")));
+            QVariantList children;
+            for (const auto& [root, name] : driveRoots())
+                children.append(pinnedFolderRow(root, name, root));
+            m_favoritePrimary.append(pinnedGroupRow(tr("此电脑"), u"::{20D04FE0-3AEA-1069-A2D8-08002B30309D}"_s, children));
         }
         if (m_startPlaceDocuments) {
+            QVariantList children;
             const QString docs = QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation);
             if (!docs.isEmpty()) {
-                const QString path = QDir::toNativeSeparators(docs);
-                m_favoritePrimary.append(action(Kind::Folder, path, tr("我的文档"), {}, u"\uE8B7"_s,
-                    FileIconProvider::iconUrl(path, true), path));
+                const QDir root(docs);
+                for (const QString& sub : listing(docs, false, 100).folders)
+                    children.append(pinnedFolderRow(QDir::toNativeSeparators(root.filePath(sub)), sub,
+                        QDir::toNativeSeparators(root.filePath(sub))));
             }
+            m_favoritePrimary.append(pinnedGroupRow(tr("我的文档"), u"::{FDD39AD0-238F-46AF-ADB4-6C85480369C7}"_s, children));
         }
         for (const Favorite& f : m_favorites ? m_favorites->items() : FavoriteList()) {
             if (!includesKind(m_favoriteKinds, f.kind))

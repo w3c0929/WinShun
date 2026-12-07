@@ -963,6 +963,7 @@ private slots:
         FolderMenu menu(nullptr, &favorites);
         menu.setRecordHistory(false);
         menu.setGroups(true, false, false);
+        menu.setStartPlaces(false, false, false); // the pinned places aside: this tests the favorites themselves
         Pointer pointer;
         menu.setCursorSource([&pointer] { return pointer.at; });
         QQmlEngine engine;
@@ -998,16 +999,16 @@ private slots:
         QCOMPARE(::GetForegroundWindow(), sourceHandle);
         const auto root = menu.entries();
         QCOMPARE(root.first().toMap().value(u"text"_s).toString(), u"收藏夹"_s);
-        QCOMPARE(root.first().toMap().value(u"detail"_s).toString(), u"57"_s);
+        QCOMPARE(root.first().toMap().value(u"detail"_s).toString(), u"54"_s);
         const auto children = root.first().toMap().value(u"children"_s).toList();
-        QCOMPARE(children.size(), 58); // 3 pinned places, 53 non-apps, separator, the 应用 group row
-        QCOMPARE(children[53].toMap().value(u"detail"_s).toString(), u"verify"_s);
-        QVERIFY(children[53].toMap().value(u"icon"_s).toString().startsWith(u"image://fileicon/command/"));
+        QCOMPARE(children.size(), 55); // 53 non-apps, separator, the 应用 group row
+        QCOMPARE(children[50].toMap().value(u"detail"_s).toString(), u"verify"_s);
+        QVERIFY(children[50].toMap().value(u"icon"_s).toString().startsWith(u"image://fileicon/command/"));
         QCOMPARE(children.first().toMap().value(u"detail"_s).toString(), QString());
         QVERIFY(!children.first().toMap().value(u"tooltip"_s).toString().isEmpty());
-        QVERIFY(children[56].toMap().value(u"separator"_s).toBool());
-        QCOMPARE(children[57].toMap().value(u"group"_s).toString(), u"apps"_s);
-        QCOMPARE(children[57].toMap().value(u"children"_s).toList().size(), 1); // 记事本
+        QVERIFY(children[53].toMap().value(u"separator"_s).toBool());
+        QCOMPARE(children[54].toMap().value(u"group"_s).toString(), u"apps"_s);
+        QCOMPARE(children[54].toMap().value(u"children"_s).toList().size(), 1); // 记事本
         QVERIFY(shot(window, u"root"_s));
 
         // A click on a group's row opens its column beside the menu, which
@@ -1050,10 +1051,10 @@ private slots:
         QTest::qWait(150); // asynchronous shell icons before visual evidence
         QVERIFY(shot(favoritesColumn, u"favorites"_s));
         key(Qt::Key_End);
-        QCOMPARE(highlighted(), 57);
+        QCOMPARE(highlighted(), 54);
         QTRY_VERIFY(scroll->property("contentY").toReal() > 0);
-        QTRY_VERIFY(visualItem(favoritesColumn->contentItem(), u"folderMenuEntry57"_s));
-        const auto* last = visualItem(favoritesColumn->contentItem(), u"folderMenuEntry57"_s);
+        QTRY_VERIFY(visualItem(favoritesColumn->contentItem(), u"folderMenuEntry54"_s));
+        const auto* last = visualItem(favoritesColumn->contentItem(), u"folderMenuEntry54"_s);
         const auto bottom = last->mapToItem(scroll, QPointF(0, last->height())).y();
         QVERIFY(bottom <= scroll->height() + 1);
         QVERIFY(shot(favoritesColumn, u"favorites-end"_s));
@@ -1074,7 +1075,7 @@ private slots:
         key(Qt::Key_Down);
         key(Qt::Key_Return);
         QCOMPARE(depth(), 2);
-        object->setProperty("highlighted", 53);
+        object->setProperty("highlighted", 50);
         key(Qt::Key_Return);
         QTRY_VERIFY_WITH_TIMEOUT(QFile::exists(output), 10000);
         QVERIFY(!menu.isOpen());
@@ -1895,6 +1896,52 @@ private slots:
 
     // Favorite apps can be collapsed in place inside the menu (remembered) and
     // any favorite kind can be hidden completely via setFavoriteKinds.
+    // The pinned places above the favorites (Settings › 结果列表): each a
+    // group opening beside the menu — the known folders, the drives, and
+    // Documents' own folders, with Windows' own icons.
+    void pinnedStartPlaces()
+    {
+        QTemporaryDir temporary;
+        QVERIFY(temporary.isValid());
+        Favorites favorites(temporary.filePath(u"favorites.json"_s));
+        const QString folder = temporary.filePath(u"收藏目录"_s);
+        QVERIFY(QDir().mkpath(folder));
+        QVERIFY(favorites.add({Favorite::Kind::Folder, QDir::toNativeSeparators(folder), u"收藏目录"_s, {}}));
+        FolderMenu menu(nullptr, &favorites);
+        menu.setRecordHistory(false);
+        menu.setGroups(true, false, false);
+        menu.setInlineCounts(0, 0, 0);
+        menu.previewMenu();
+        const QVariantList children = menu.entries().first().toMap().value(u"children"_s).toList();
+        QVERIFY(children.size() >= 4); // the three places, then the favorite
+        const auto groupAt = [&](int i) { return children.value(i).toMap(); };
+        QCOMPARE(groupAt(0).value(u"text"_s).toString(), u"主文件夹"_s);
+        QCOMPARE(groupAt(1).value(u"text"_s).toString(), u"此电脑"_s);
+        QCOMPARE(groupAt(2).value(u"text"_s).toString(), u"我的文档"_s);
+        for (int i = 0; i < 3; ++i) {
+            QVERIFY(!groupAt(i).contains(u"action"_s)); // a group, not a row of its own
+            QVERIFY(groupAt(i).value(u"children"_s).toList().size() >= (i == 2 ? 0 : 1));
+            QVERIFY(groupAt(i).value(u"icon"_s).toString().startsWith(u"image://fileicon/file/"));
+        }
+        QStringList known;
+        for (const QVariant& row : groupAt(0).value(u"children"_s).toList())
+            known.append(row.toMap().value(u"text"_s).toString());
+        QVERIFY2(known.contains(u"桌面"_s) && known.contains(u"下载"_s) && known.contains(u"文档"_s),
+            qPrintable(known.join(u'|')));
+        const QVariantList drives = groupAt(1).value(u"children"_s).toList();
+        QVERIFY(!drives.isEmpty());
+        static const QRegularExpression driveName(u" \\([A-Z]:\\)$"_s);
+        for (const QVariant& row : drives)
+            QVERIFY2(driveName.match(row.toMap().value(u"text"_s).toString()).hasMatch(),
+                qPrintable(row.toMap().value(u"text"_s).toString()));
+        QVERIFY(drives.first().toMap().contains(u"action"_s));
+        // Off, the favorites start with the favorite again.
+        menu.setStartPlaces(false, false, false);
+        menu.previewMenu();
+        const QVariantList plain = menu.entries().first().toMap().value(u"children"_s).toList();
+        QCOMPARE(plain.first().toMap().value(u"text"_s).toString(), u"收藏目录"_s);
+    }
+
     void favoriteKindsAndCollapsibleApps()
     {
         QTemporaryDir temporary;
@@ -1923,6 +1970,7 @@ private slots:
         FolderMenu menu(nullptr, &favorites);
         menu.setRecordHistory(false);
         menu.setGroups(true, false, false);
+        menu.setStartPlaces(false, false, false); // the pinned places aside: this tests the favorites themselves
         Pointer pointer;
         menu.setCursorSource([&pointer] { return pointer.at; });
         QQmlEngine engine;
@@ -1971,18 +2019,18 @@ private slots:
         // separator 6, 应用 7), opening a column of its apps as 最近的文件夹.
         QVERIFY(open());
         QVERIFY(QTest::qWaitForWindowExposed(window));
-        QCOMPARE(menu.entries().first().toMap().value(u"detail"_s).toString(), u"21"_s);
+        QCOMPARE(menu.entries().first().toMap().value(u"detail"_s).toString(), u"18"_s);
         QTRY_VERIFY(rowItem(window, 0));
         pointer.click(window, on(window, 0));
         QCOMPARE(depth(), 2);
         auto* favColumn = column(object.get(), 1);
         QVERIFY(favColumn && favColumn->isVisible());
-        QTRY_VERIFY(rowItem(favColumn, 10));
-        QCOMPARE(value(object.get(), u"pages[0].children.length"_s).toInt(), 11); // 3 pinned places, 6 non-apps, sep, 应用
-        QCOMPARE(value(object.get(), u"pages[0].children[10].group"_s).toString(), u"apps"_s);
+        QTRY_VERIFY(rowItem(favColumn, 7));
+        QCOMPARE(value(object.get(), u"pages[0].children.length"_s).toInt(), 8); // 6 non-apps, sep, 应用
+        QCOMPARE(value(object.get(), u"pages[0].children[7].group"_s).toString(), u"apps"_s);
         QVERIFY(capture({window, favColumn}, u"apps-group-row"_s));
 
-        pointer.click(favColumn, on(favColumn, 10));
+        pointer.click(favColumn, on(favColumn, 7));
         QVERIFY(window->isVisible()); // the menu stays
         QCOMPARE(depth(), 3);
         auto* appsColumn = column(object.get(), 2);
@@ -1996,7 +2044,7 @@ private slots:
         key(Qt::Key_Left);
         QCOMPARE(depth(), 2);
         key(Qt::Key_End);
-        QCOMPARE(highlighted(), 10);
+        QCOMPARE(highlighted(), 7);
         key(Qt::Key_Right);
         QCOMPARE(depth(), 3);
         QTRY_VERIFY(appsColumn->isVisible());
@@ -2006,7 +2054,7 @@ private slots:
         QVERIFY(!appsColumn->isVisible());
 
         // The command among the favorites still runs (its action ID intact).
-        object->setProperty("highlighted", 6); // 运行检查
+        object->setProperty("highlighted", 3); // 运行检查
         key(Qt::Key_Return);
         QTRY_VERIFY_WITH_TIMEOUT(QFile::exists(output), 10000);
         QVERIFY(!window->isVisible());
@@ -2018,15 +2066,15 @@ private slots:
         // one row of icons, no longer entries.
         menu.setInlineCounts(FolderMenu::kInlineAll, 0, 0);
         QVERIFY(open());
-        // heading(0), 3 pinned places(1..3), 6 non-apps(4..9), 应用(10)
-        QCOMPARE(menu.entries()[10].toMap().value(u"group"_s).toString(), u"apps"_s);
-        QCOMPARE(menu.entries().size(), 11);
+        // heading(0), 6 non-apps(1..6), 应用(7)
+        QCOMPARE(menu.entries()[7].toMap().value(u"group"_s).toString(), u"apps"_s);
+        QCOMPARE(menu.entries().size(), 8);
         QVERIFY(toolEntry(menu, u"Win顺 设置"_s) >= 0);
         QVERIFY(toolEntry(menu, u"在此打开命令提示符"_s) >= 0);
         QVERIFY(!menu.toolEntries().isEmpty());
-        QTRY_VERIFY(rowItem(window, 10));
+        QTRY_VERIFY(rowItem(window, 7));
         QVERIFY(capture({window}, u"inline-groups"_s));
-        pointer.click(window, on(window, 10));
+        pointer.click(window, on(window, 7));
         QVERIFY(window->isVisible());
         QCOMPARE(depth(), 2);
         QVERIFY(column(object.get(), 1) && column(object.get(), 1)->isVisible());
@@ -2034,29 +2082,28 @@ private slots:
         QVERIFY(capture({window, column(object.get(), 1)}, u"inline-apps-column"_s));
         menu.dismiss();
 
-        // 3. Top-N inline mode (12 > 9 non-apps: 3 pinned places and 6 others):
-        // the 应用 group row follows them.
-        menu.setInlineCounts(12, 0, 0);
+        // 3. Top-N inline mode (8 > 6 non-apps): the 应用 group row follows them.
+        menu.setInlineCounts(8, 0, 0);
         QVERIFY(open());
-        QCOMPARE(menu.entries()[10].toMap().value(u"group"_s).toString(), u"apps"_s);
-        QCOMPARE(menu.entries().size(), 11);
+        QCOMPARE(menu.entries()[7].toMap().value(u"group"_s).toString(), u"apps"_s);
+        QCOMPARE(menu.entries().size(), 8);
         menu.dismiss();
 
         // 4. Favorite kind filtering: hiding apps removes the 应用 group row and separator completely.
         menu.setInlineCounts(0, 0, 0);
         menu.setFavoriteKinds({true, true, false, true, true});
         QVERIFY(open());
-        QCOMPARE(menu.entries().first().toMap().value(u"detail"_s).toString(), u"9"_s);
-        QCOMPARE(menu.entries().first().toMap().value(u"children"_s).toList().size(), 9);
+        QCOMPARE(menu.entries().first().toMap().value(u"detail"_s).toString(), u"6"_s);
+        QCOMPARE(menu.entries().first().toMap().value(u"children"_s).toList().size(), 6);
         menu.dismiss();
 
         // Folders only: badge shows 3 and only folders appear.
         menu.setFavoriteKinds({true, false, false, false, false});
         QVERIFY(open());
-        QCOMPARE(menu.entries().first().toMap().value(u"detail"_s).toString(), u"6"_s);
+        QCOMPARE(menu.entries().first().toMap().value(u"detail"_s).toString(), u"3"_s);
         const auto folderOnly = menu.entries().first().toMap().value(u"children"_s).toList();
-        QCOMPARE(folderOnly.size(), 6);
-        QCOMPARE(folderOnly[3].toMap().value(u"text"_s).toString(), u"不忘初心"_s);
+        QCOMPARE(folderOnly.size(), 3);
+        QCOMPARE(folderOnly[0].toMap().value(u"text"_s).toString(), u"不忘初心"_s);
         menu.dismiss();
 
         QCOMPARE(warnings.count(), 0);
@@ -2095,6 +2142,7 @@ private slots:
 
         FolderMenu menu(nullptr, &favorites);
         menu.setGroups(true, false, false);
+        menu.setStartPlaces(false, false, false); // the pinned places aside: this tests the favorites themselves
         menu.setItems(false, false, false, false, false, false);
 
         // Submenu mode (inlineCount = 0): 收藏夹(6) contains ungrouped 日常目录,
@@ -2104,41 +2152,41 @@ private slots:
         menu.previewMenu();
         QCOMPARE(menu.entries().size(), 1);
         const QVariantMap favRoot = menu.entries().first().toMap();
-        QCOMPARE(favRoot.value(u"detail"_s).toString(), u"9"_s);
+        QCOMPARE(favRoot.value(u"detail"_s).toString(), u"6"_s);
         const QVariantList children = favRoot.value(u"children"_s).toList();
-        QCOMPARE(children.size(), 8); // 3 pinned places, 日常目录, 工作›, 常用软件›, separator, 应用
-        QCOMPARE(children[3].toMap().value(u"text"_s).toString(), u"日常目录"_s);
-        QCOMPARE(children[4].toMap().value(u"text"_s).toString(), u"工作"_s);
-        QCOMPARE(children[4].toMap().value(u"glyph"_s).toString(), u"ph:folders"_s);
-        QCOMPARE(children[4].toMap().value(u"detail"_s).toString(), u"3"_s);
-        const QVariantList workChildren = children[4].toMap().value(u"children"_s).toList();
+        QCOMPARE(children.size(), 5); // 日常目录, 工作›, 常用软件›, separator, 应用 toggle
+        QCOMPARE(children[0].toMap().value(u"text"_s).toString(), u"日常目录"_s);
+        QCOMPARE(children[1].toMap().value(u"text"_s).toString(), u"工作"_s);
+        QCOMPARE(children[1].toMap().value(u"glyph"_s).toString(), u"ph:folders"_s);
+        QCOMPARE(children[1].toMap().value(u"detail"_s).toString(), u"3"_s);
+        const QVariantList workChildren = children[1].toMap().value(u"children"_s).toList();
         QCOMPARE(workChildren.size(), 3);
         QCOMPARE(workChildren[0].toMap().value(u"text"_s).toString(), u"项目资料"_s);
         QCOMPARE(workChildren[1].toMap().value(u"text"_s).toString(), u"方案.txt"_s);
         QCOMPARE(workChildren[2].toMap().value(u"text"_s).toString(), u"工作软件"_s); // stays inside user's group
-        QCOMPARE(children[5].toMap().value(u"text"_s).toString(), u"常用软件"_s);
-        QCOMPARE(children[5].toMap().value(u"detail"_s).toString(), u"1"_s);
-        QVERIFY(children[6].toMap().value(u"separator"_s).toBool());
-        QCOMPARE(children[7].toMap().value(u"group"_s).toString(), u"apps"_s);
-        QCOMPARE(children[7].toMap().value(u"detail"_s).toString(), u"1"_s); // only ungrouped app
-        QCOMPARE(children[7].toMap().value(u"children"_s).toList().size(), 1);
+        QCOMPARE(children[2].toMap().value(u"text"_s).toString(), u"常用软件"_s);
+        QCOMPARE(children[2].toMap().value(u"detail"_s).toString(), u"1"_s);
+        QVERIFY(children[3].toMap().value(u"separator"_s).toBool());
+        QCOMPARE(children[4].toMap().value(u"group"_s).toString(), u"apps"_s);
+        QCOMPARE(children[4].toMap().value(u"detail"_s).toString(), u"1"_s); // only ungrouped app
+        QCOMPARE(children[4].toMap().value(u"children"_s).toList().size(), 1);
 
-        // Inline-all mode (-1): heading(9), 3 pinned places, 日常目录, 工作›, 常用软件›, the 应用 group row(1).
+        // Inline-all mode (-1): heading(6), 日常目录, 工作›, 常用软件›, the 应用 group row(1).
         menu.setInlineCounts(FolderMenu::kInlineAll, 0, 0);
         menu.previewMenu();
-        QCOMPARE(menu.entries().size(), 8);
-        QCOMPARE(menu.entries()[0].toMap().value(u"detail"_s).toString(), u"9"_s);
-        QCOMPARE(menu.entries()[4].toMap().value(u"text"_s).toString(), u"日常目录"_s);
-        QCOMPARE(menu.entries()[5].toMap().value(u"text"_s).toString(), u"工作"_s);
-        QCOMPARE(menu.entries()[6].toMap().value(u"text"_s).toString(), u"常用软件"_s);
-        QCOMPARE(menu.entries()[7].toMap().value(u"group"_s).toString(), u"apps"_s);
+        QCOMPARE(menu.entries().size(), 5);
+        QCOMPARE(menu.entries()[0].toMap().value(u"detail"_s).toString(), u"6"_s);
+        QCOMPARE(menu.entries()[1].toMap().value(u"text"_s).toString(), u"日常目录"_s);
+        QCOMPARE(menu.entries()[2].toMap().value(u"text"_s).toString(), u"工作"_s);
+        QCOMPARE(menu.entries()[3].toMap().value(u"text"_s).toString(), u"常用软件"_s);
+        QCOMPARE(menu.entries()[4].toMap().value(u"group"_s).toString(), u"apps"_s);
 
-        // Top-N inline mode (2): heading(9), the first 2 pinned places, 更多› (我的文档 + 日常目录 + 工作(3) + 常用软件(1)).
+        // Top-N inline mode (2): heading(6), 日常目录, 工作›, 更多›(2 actual items: 常用软件(1) + 未分组软件(1)).
         menu.setInlineCounts(2, 0, 0);
         menu.previewMenu();
         QCOMPARE(menu.entries().size(), 4);
         QCOMPARE(menu.entries()[3].toMap().value(u"text"_s).toString(), FolderMenu::tr("更多…"));
-        QCOMPARE(menu.entries()[3].toMap().value(u"detail"_s).toString(), u"7"_s);
+        QCOMPARE(menu.entries()[3].toMap().value(u"detail"_s).toString(), u"2"_s);
 
         // Kind filter hiding apps removes 常用软件 group (now empty) and 未分组软件 toggle,
         // while keeping 工作 with its 2 non-app items.
@@ -2146,11 +2194,11 @@ private slots:
         menu.setFavoriteKinds({true, true, false, true, true});
         menu.previewMenu();
         const QVariantMap noAppsRoot = menu.entries().first().toMap();
-        QCOMPARE(noAppsRoot.value(u"detail"_s).toString(), u"6"_s);
+        QCOMPARE(noAppsRoot.value(u"detail"_s).toString(), u"3"_s);
         const QVariantList noAppsChildren = noAppsRoot.value(u"children"_s).toList();
-        QCOMPARE(noAppsChildren.size(), 5); // 3 pinned places, 日常目录, 工作›(2)
-        QCOMPARE(noAppsChildren[4].toMap().value(u"text"_s).toString(), u"工作"_s);
-        QCOMPARE(noAppsChildren[4].toMap().value(u"detail"_s).toString(), u"2"_s);
+        QCOMPARE(noAppsChildren.size(), 2); // 日常目录, 工作›(2)
+        QCOMPARE(noAppsChildren[1].toMap().value(u"text"_s).toString(), u"工作"_s);
+        QCOMPARE(noAppsChildren[1].toMap().value(u"detail"_s).toString(), u"2"_s);
 
         // Triggering an action inside a custom group opens that favorite cleanly.
         QString opened;
