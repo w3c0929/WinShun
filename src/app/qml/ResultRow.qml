@@ -177,6 +177,7 @@ Item {
     signal dragRequested(int index) // its file or folder dragged out of the window
     signal previewRequested(int index) // middle click: the preview of this row, the file stays shut
     signal hoverMoved(int index, point globalPos) // the mouse moved over it (not pressed)
+    signal hoverLeft(int index) // the mouse went off it
 
     // For screen readers: its name and folder; pressed, it opens, as a
     // double click (a click only selects with Launcher.doubleClickToOpen).
@@ -647,6 +648,7 @@ Item {
         anchors.fill: parent
         hoverEnabled: true
         acceptedButtons: Qt.LeftButton | Qt.MiddleButton | Qt.RightButton
+        onExited: row.hoverLeft(row.index)
         onPressed: (mouse) => {
             if (row.nameTip)
                 row.nameTip.dismiss()

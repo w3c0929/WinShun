@@ -217,6 +217,30 @@ private slots:
         QVERIFY(!CaptureOptions::load(file).pinAutoOcr);
     }
 
+    // 贴图带边框和阴影 (on) and 识别出的文字自动合并换行 (off): saved at once, read back.
+    void pinFrameAndOcrMergeLines()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString file = dir.filePath(u"capture.ini"_s);
+        QVERIFY(CaptureOptions::load(file).pinFrame);
+        QVERIFY(!CaptureOptions::load(file).ocrMergeLines);
+        ws::captureplugin::CaptureSettings settings(file);
+        QVERIFY(settings.capturePinFrame() && !settings.captureOcrMergeLines());
+        QSignalSpy changed(&settings, &ws::captureplugin::CaptureSettings::changed);
+        settings.setCapturePinFrame(false);
+        settings.setProperty("captureOcrMergeLines", true);
+        QCOMPARE(changed.count(), 2);
+        settings.setCapturePinFrame(false);
+        QCOMPARE(changed.count(), 2);
+        QVERIFY(!CaptureOptions::load(file).pinFrame);
+        QVERIFY(CaptureOptions::load(file).ocrMergeLines);
+        writeByHand(file, "PinFrame", "true");
+        writeByHand(file, "OcrMergeLines", "false");
+        QVERIFY(CaptureOptions::load(file).pinFrame);
+        QVERIFY(!CaptureOptions::load(file).ocrMergeLines);
+    }
+
     // The capture's and the pins' keys (#187), Capture/Keys/<id>: missing is
     // the default, empty is none, garbage (or a key the rules refuse) is the
     // default; only the keys changed are written, and a reset removes one.
@@ -723,6 +747,11 @@ private slots:
         const CaptureOptions odd7 = CaptureOptions::load(file);
         QCOMPARE(odd7.delay, 5);
         QCOMPARE(odd7.colorFormat, u"hex"_s);
+        {
+            QSettings ini(settled(file), QSettings::IniFormat);
+            ini.setValue(u"Capture/ColorFormat"_s, u" HexBare "_s); // HEX without the #
+        }
+        QCOMPARE(CaptureOptions::load(file).colorFormat, u"hexbare"_s);
         QCOMPARE(odd7.pinDoubleClick, u"reset"_s);
 
         QVERIFY(typed.smartPrescan && !typed.smartIpMac && !typed.smartAllText);
@@ -792,6 +821,52 @@ private slots:
     // OCR result card settings & dismissal rules (#531): show switch, auto-hide
     // duration (0 / 2 / 4 seconds, default 2), INI round-trip, and outside-click /
     // foreground-change decision helpers.
+    // 晾衣绳 ([Capture] Line, LineEdge, LinePeek, LineCount): on by default,
+    // 12 pictures; only 6, 12 and 20 are counts.
+    void lineOptions()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString file = dir.filePath(u"capture.ini"_s);
+        const CaptureOptions fresh = CaptureOptions::load(file);
+        QVERIFY(fresh.line && fresh.lineEdge && fresh.linePeek);
+        QVERIFY(fresh.lineZoom); // a picture rested on is shown larger (GitHub #596), unless turned off
+        QCOMPARE(fresh.lineCount, 12);
+
+        ws::captureplugin::CaptureSettings settings(file);
+        QSignalSpy changed(&settings, &ws::captureplugin::CaptureSettings::changed);
+        settings.setCaptureLineCount(20);
+        settings.setCaptureLineCount(7); // not a count: ignored
+        QCOMPARE(changed.count(), 1);
+        QCOMPARE(settings.captureLineCount(), 20);
+        settings.setCaptureLineEdge(false);
+        settings.setCaptureLinePeek(false);
+        settings.setCaptureLine(false);
+        QCOMPARE(changed.count(), 4);
+        settings.setCaptureLineZoom(false);
+        QCOMPARE(changed.count(), 5);
+        const CaptureOptions saved = CaptureOptions::load(file);
+        QVERIFY(!saved.line && !saved.lineEdge && !saved.linePeek && !saved.lineZoom);
+        QCOMPARE(saved.lineCount, 20);
+
+        {
+            QSettings ini(settled(file), QSettings::IniFormat);
+            ini.setValue(u"Capture/LineCount"_s, 500);
+        }
+        QCOMPARE(CaptureOptions::load(file).lineCount, 12);
+
+        // A double click on a picture: the editing window unless chosen otherwise.
+        QCOMPARE(fresh.lineDoubleClick, u"edit"_s);
+        settings.setCaptureLineDoubleClick(u"pin"_s);
+        settings.setCaptureLineDoubleClick(u"delete"_s); // not a choice: ignored
+        QCOMPARE(CaptureOptions::load(file).lineDoubleClick, u"pin"_s);
+        {
+            QSettings ini(settled(file), QSettings::IniFormat);
+            ini.setValue(u"Capture/LineDoubleClick"_s, u"whatever"_s);
+        }
+        QCOMPARE(CaptureOptions::load(file).lineDoubleClick, u"edit"_s);
+    }
+
     void ocrBubbleOptions()
     {
         QTemporaryDir dir;

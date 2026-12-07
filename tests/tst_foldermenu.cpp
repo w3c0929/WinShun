@@ -453,6 +453,7 @@ private slots:
         menu.setGroups(true, false, false);
         QSignalSpy changed(&menu, &FolderMenu::entriesChanged);
         QSignalSpy settings(&menu, &FolderMenu::settingsRequested);
+        QSignalSpy menuSettings(&menu, &FolderMenu::menuSettingsRequested);
         QSignalSpy notice(&menu, &FolderMenu::notice);
 
         const auto open = [&] {
@@ -461,12 +462,14 @@ private slots:
             return changed.wait(5000);
         };
         QVERIFY(open());
-        const int settingsIndex = toolEntry(menu, u"Win顺 设置"_s);
+        const int settingsIndex = toolEntry(menu, u"菜单设置…"_s);
         const int commandIndex = entry(menu, command.name);
         QVERIFY(settingsIndex >= 0);
         QVERIFY(commandIndex >= 0);
+        // The menu's own icon: its settings, not the window wherever it was left.
         menu.triggerTool(settingsIndex);
-        QCOMPARE(settings.size(), 1);
+        QCOMPARE(menuSettings.size(), 1);
+        QCOMPARE(settings.size(), 0);
 
         QVERIFY(open());
         menu.trigger(entry(menu, command.name));
@@ -532,6 +535,7 @@ private slots:
         menu.setGroups(true, false, false);
         QSignalSpy changed(&menu, &FolderMenu::entriesChanged);
         QSignalSpy opened(&menu, &FolderMenu::settingsRequested);
+        QSignalSpy menuSettings(&menu, &FolderMenu::menuSettingsRequested);
         QSignalSpy plugin(&menu, &FolderMenu::pluginSettingsRequested);
         QSignalSpy notice(&menu, &FolderMenu::notice);
         const auto open = [&] {
@@ -546,6 +550,7 @@ private slots:
         QVERIFY(open());
         menu.trigger(entry(menu, u"我的设置"_s));
         QCOMPARE(opened.size(), 1);
+        QCOMPARE(menuSettings.size(), 0); // the favorite is Win顺's settings as a whole
         QCOMPARE(notice.size(), 0);
     }
 
@@ -589,7 +594,7 @@ private slots:
         QVERIFY(open());
         const int copy = toolEntry(menu, u"复制路径"_s);
         QVERIFY(copy >= 0);
-        QVERIFY(toolEntry(menu, u"Win顺 设置"_s) > copy); // search, copy, the shells, 收藏, 设置
+        QVERIFY(toolEntry(menu, u"菜单设置…"_s) > copy); // search, copy, the shells, 收藏, 设置
         menu.triggerTool(copy);
         QCOMPARE(copied,
             QDir::toNativeSeparators(QStandardPaths::writableLocation(QStandardPaths::DesktopLocation)));
@@ -605,7 +610,7 @@ private slots:
         menu.setItems(true, false, true, true, true, true);
         QVERIFY(open());
         QCOMPARE(toolEntry(menu, u"复制路径"_s), -1);
-        QVERIFY(toolEntry(menu, u"Win顺 设置"_s) >= 0);
+        QVERIFY(toolEntry(menu, u"菜单设置…"_s) >= 0);
     }
 
     void noFolderNoCopyPath()
@@ -625,7 +630,7 @@ private slots:
         menu.hotkeyPressed();
         QVERIFY(changed.wait(5000));
         QCOMPARE(toolEntry(menu, u"复制路径"_s), -1);
-        QVERIFY(toolEntry(menu, u"Win顺 设置"_s) >= 0);
+        QVERIFY(toolEntry(menu, u"菜单设置…"_s) >= 0);
     }
     void directFolderGroups()
     {

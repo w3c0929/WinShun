@@ -139,6 +139,7 @@
 | `报告 \| 总结` | 有“报告”或有“总结” |
 | `项目\readme` | 在名字含“项目”的文件夹里找 readme |
 | `D:\My Files\` | 直接进到这个文件夹，列出里面的东西 |
+| `>ipconfig /all`、`>regedit` | 运行命令，和 `Win+R`、命令提示符一样；只打 `>` 列出运行过的 |
 | `size:>10mb`、`dm:7d` | 大于 10 MB、7 天内改过 |
 
 更多写法（正则、类型筛选等）见 [搜索语法](docs/使用说明.md#搜索语法)。
@@ -201,59 +202,34 @@ winget install LingCore.WinShun
 
 ### 最近更新
 
+**0.73.0**
+
+- 📸 截图与录屏 1.1.63：**工具条第二排靠到鼠标手边**，往右拖出选区就靠右、往左拖就靠左（#586）；💾 **设置备份带上截图的设置**（快捷键、工具条排法等），换电脑不用重设。
+- 🖼️ 图标文件丢了的快捷方式**不再显示成一张白纸**，改为它指向的程序的图标（#597）；开机后第一次双击 `Ctrl` 没反应的情况改了。
+
+详见 [0.73.0 发布说明](docs/release-notes/v0.73.0.md)。
+
+**0.72.0**
+
+- 🪟 输入程序名时，**只是标题里碰巧有这几个字的窗口不再排在程序前面**，也可以完全不列出窗口（#591）；📋 剪贴板可以**自动遮住密钥和令牌**，直播、共享屏幕时只显示头尾 4 位（默认关，#590）。
+- 📸 截图与录屏 1.1.62：**“识别文字”窗口左边显示原图**，两边选中的内容互相对应；晾衣绳上的图**鼠标停一下就按原始大小显示**（#596）；贴图可以不要边框和阴影，标注时放大镜不再挡住画的东西。
+- ⬇️ 识别模型**下载断了接着下**，没网的电脑可以**复制下载地址**到别处下（#594、#595）；音量每次调多少可以自己定（系统开关 1.3.0，#593）。
+
+详见 [0.72.0 发布说明](docs/release-notes/v0.72.0.md)。
+
+**0.71.0**
+
+- ⌨️ 搜索框里**打 `>` 再跟命令，回车就运行**，代替 `Win+R` 和命令提示符：`>ipconfig /all` 在命令提示符里运行并留着窗口，`>regedit`、`>services.msc`、`>%appdata%` 直接打开，`shell:startup` 不用加 `>`；只打 `>` 列出运行过的命令，PATH 里的快捷方式打名字也能启动（#582）。
+- 🧺 **截图晾衣绳**：截过的图挂在屏幕顶上，鼠标在顶边中间停一下就放下来，点一下复制、拖出去是 PNG 文件、双击接着编辑；选区里的二维码旁边有个按钮，点一下就读；贴图右键多了“复制为文件”（截图与录屏 1.1.61，#589）。
+- 🖱️ 关了 UAC 或用内置 Administrator 账户时，**鼠标手势画线、选中文字手势不触发**的问题修好了（#584）；Windows 11 26H2 上开着手势时桌面右键不出菜单的问题也改了（鼠标手势 2.4.4，#588）。
+
+详见 [0.71.0 发布说明](docs/release-notes/v0.71.0.md)。
+
 **0.70.1**
 
 - 🖼️ 修复搜索结果里**个别程序那一行没有图标**、重启后搜同一个词还是没有的问题；图标一时取不到的行先显示一个代表“程序 / 文件夹 / 文件”的小图标，取到后换回，不再留空。
 
-详见 [0.70.1 发布说明](docs/release-notes/v0.70.1.md)。
-
-**0.70.0**
-
-- 🔍 文件**预览窗口可以拖边改大小**，之后看哪个文件都是这个大小，换文件也不再闪空白（#186）；📋 剪贴板里的**网址显示网页标题**，一眼认出是哪篇文章（#573）。
-- 📸 截图与录屏 1.1.60：**工具条按钮随意排、换行、隐藏**（#579），什么都没画时**一次 `Esc` 就退出**（#580）；录屏时麦克风**不再有电流声**（#529），远程控制下面板不再是黑块（#581）；开始菜单里打字，搜索框不再偶尔晚 1.6 秒出来。
-
-详见 [0.70.0 发布说明](docs/release-notes/v0.70.0.md)。
-
-**0.69.0**
-
-- 🔔 有新版本时**搜索框底部也会出现“新版本”**，托盘图标关了、被收起来或提示弹出时人不在，也不会错过；没弹出来的提示不再算“已提醒”。
-- 🕘 搜索历史菜单**挂到时钟按钮正下方，可以一次清空**；压缩包搜索、按意思找两个插件**闲着时把内存还回去**（#577）；排序按钮的提示不再跟着底栏跑（#576）。
-
-详见 [0.69.0 发布说明](docs/release-notes/v0.69.0.md)。
-
-**0.68.0**
-
-- 🖱️ 鼠标手势 2.4.0：**鼠标顶住屏幕边滚滚轮**就做一件事，比如左边调音量、右边**调亮度**，笔记本屏幕和支持 DDC/CI 的显示器都能调（#570）；📂 资源管理器里**按 `Ctrl+Shift+T` 找回刚关掉的标签页**，和浏览器一样（#572）。
-- 📸 截图写完一段字，**在别处点一下就能接着写下一段**，点快了也不会把截图结束掉（#574）；**连按两次 `Alt+Tab` 不再打开搜索框**（#575）；电脑**没装显卡驱动**时提示一次，说明为什么会卡。
-
-详见 [0.68.0 发布说明](docs/release-notes/v0.68.0.md)。
-
-**0.67.0**
-
-- 🩺 Win顺 **空闲时占着处理器**，诊断日志会记下是哪几个线程在忙、在做什么、哪个窗口一直在重画，导出发给开发者就能定位；资源管理器标签页 1.2.1 开着“此电脑”时按 `Win+E` **不再卡住**（#567）。
-
-详见 [0.67.0 发布说明](docs/release-notes/v0.67.0.md)。
-
-**0.66.0**
-
-- 🔎 “打开方式”这类**选程序的窗口里按应用名找**：打 `微信`，`Weixin.exe` 就排在第一行（#569）；📂 资源管理器标签页插件**找回刚关掉的窗口**，也能在下次打开资源管理器时自动带回（#567、#565）。
-- 📋 按住剪贴板快捷键再按数字，**选的就是剪贴板里那一条**（#539）；以管理员身份运行时“打开所在位置”**不再弹“没有注册类”**（#568），对话框旁的结果图标**不再一直空白**（#552）。
-
-详见 [0.66.0 发布说明](docs/release-notes/v0.66.0.md)。
-
-**0.65.0**
-
-- 📋 剪贴板的**页签可以拖动排顺序、收起不常用的**（PR #558）；📸 在**任务视图**（`Win+Tab`）里按截图、启动器和剪贴板的快捷键直接出来，开始菜单搜索框里打了字时按截图和启动器的快捷键也一样；📂 对话框里**再按一次 `Ctrl+G` 换到下一个文件夹**（#553），最小化的文件管理器也认得（#561）；⏺️ 录屏**按 `Enter` 开始**（#563）。
-- 🧠 内存紧张的电脑放一夜后，**打开剪贴板和对话框搜索栏不用再等**（#564）；资源管理器里选中文件的框**只画一条线**、也能在设置里关掉（#556），搜索面板**记得铺满屏幕**（#560），打开所在位置在 XYplorer、Directory Opus、Total Commander 里更准，插件的窗口（`ui_open`）打得开了（PR #559）。
-
-详见 [0.65.0 发布说明](docs/release-notes/v0.65.0.md)。
-
-**0.64.0**
-
-- 📂 在资源管理器里打字搜索时，**选中的文件加一个强调色的框**，跟着上下键、滚动和窗口移动（#548）；“打开”“另存为”对话框旁的搜索框**认类型关键词和快捷筛选**（#552），`Ctrl+G` 支持 **Rustyfiles**（#549）。
-- 🛡️ 别的软件的**缩略图程序崩溃不再带倒 Win顺**（#551），**退出时不会再卡住**；📸 多块屏幕上**第一次按截图快捷键马上出现**，截图后不再一直占着几百 MB 显存；📋 再按快捷键能关掉钉住的剪贴板（#550），“搜索框显示 Logo”也管剪贴板和对话框搜索栏（#547）。
-
-详见 [0.64.0 发布说明](docs/release-notes/v0.64.0.md)。以往版本见 [Releases](https://github.com/w3c0929/WinShun/releases)。
+详见 [0.70.1 发布说明](docs/release-notes/v0.70.1.md)。以往版本见 [Releases](https://github.com/w3c0929/WinShun/releases)。
 
 
 
@@ -449,6 +425,7 @@ All keys: [docs/features.en.md](docs/features.en.md#keys).
 | `report \| summary` | Either word |
 | `project\readme` | readme inside folders named project |
 | `D:\My Files\` | Goes into that folder and lists it |
+| `>ipconfig /all`, `>regedit` | Runs a command, as `Win+R` or a command prompt would; `>` alone lists those run before |
 | `size:>10mb`, `dm:7d` | Over 10 MB, changed in the last 7 days |
 
 Regex, kinds and more: [Query syntax](docs/features.en.md#file-search).
@@ -511,32 +488,34 @@ Standard and portable packages install enhanced text recognition on demand. Open
 
 ### What's new
 
+**0.73.0**
+
+- 📸 Screenshot and recording 1.1.63: **the toolbar's second row comes to the pointer**, the right end after dragging a selection to the right, the left end after dragging to the left (#586); 💾 **the settings backup holds the screenshot's settings** (hotkeys, toolbar layout and the rest), nothing to set again on a new computer.
+- 🖼️ A shortcut whose icon file is gone **is no longer a blank page** but shows the program it starts (#597); the first double tap of `Ctrl` after a start no longer goes unanswered.
+
+See the [0.73.0 release notes](docs/release-notes/v0.73.0.md).
+
+**0.72.0**
+
+- 🪟 Typing a program's name: **a window that only happens to hold the word no longer comes before the program**, and windows can be left out altogether (#591); 📋 the clipboard can **keep keys and tokens from view**, showing the first and last 4 characters while you stream or share the screen (off by default, #590).
+- 📸 Screenshot and recording 1.1.62: **the Recognize text window shows the picture beside its words**, a selection in one marked in the other; a picture on the clothesline **is shown at its own size while the pointer rests on it** (#596); pins can go without border and shadow, and the magnifier stays out of the way while annotating.
+- ⬇️ A recognition model's **download goes on from where it broke**, and its **address can be copied** for a PC without network (#594, #595); the volume's step is yours to choose (System switches 1.3.0, #593).
+
+See the [0.72.0 release notes](docs/release-notes/v0.72.0.md).
+
+**0.71.0**
+
+- ⌨️ **Type `>` and a command in the search box, and Enter runs it**, in place of `Win+R` and a command prompt: `>ipconfig /all` runs in a command prompt that stays open, `>regedit`, `>services.msc` and `>%appdata%` open as the Run box opens them, `shell:startup` needs no `>`; `>` alone lists the commands run before, and a shortcut in a folder of PATH starts by its name (#582).
+- 🧺 **A clothesline for screenshots**: pictures taken hang along the top of the screen and come down when the pointer rests at the middle of the top edge; a click copies, a drag takes the PNG file, a double click edits on. A QR code in the selection gets a button that reads it, and a pin's menu has Copy as file (Screenshot and recording 1.1.61, #589).
+- 🖱️ With UAC off or on the built-in Administrator account, **drawn and selected-text mouse gestures never started**; fixed (#584). No menu on a right click on the desktop with gestures on, Windows 11 26H2: changed (Mouse gestures 2.4.4, #588).
+
+See the [0.71.0 release notes](docs/release-notes/v0.71.0.md).
+
 **0.70.1**
 
 - 🖼️ Fixes **a program's row showing no icon** in the results, the same after every restart; a row whose icon is late shows a small glyph for what it is (program, folder, file) until the icon is there, never a gap.
 
-See the [0.70.1 release notes](docs/release-notes/v0.70.1.md).
-
-**0.70.0**
-
-- 🔍 **The file preview window sizes by its edges**, and every file then shows at that size, with no empty window between files (#186); 📋 **clipboard links show the page's title**, so an article is known at a glance (#573).
-- 📸 Screenshot and recording 1.1.60: **toolbar buttons in any order, in either row, or hidden** (#579), and **one `Esc` leaves** a capture with nothing drawn (#580); **no more buzz** on the microphone in recordings (#529), panels no longer black over remote control (#581); typing in the Start menu no longer brings the search box 1.6 s late.
-
-See the [0.70.0 release notes](docs/release-notes/v0.70.0.md).
-
-**0.69.0**
-
-- 🔔 A newer version is **said in the search box's footer too** (an Update mark), so it is not missed with the tray icon off or folded away, or when you were away for the notification; a notice that could not be shown no longer counts as given.
-- 🕘 The search history menu **hangs under its clock button and can be cleared at once**; Archive search and Search by meaning **give idle memory back** (#577); the order chips' tip no longer rides with the footer (#576).
-
-See the [0.69.0 release notes](docs/release-notes/v0.69.0.md).
-
-**0.68.0**
-
-- 🖱️ Mouse gestures 2.4.0: **turn the wheel with the pointer pushed against a screen edge** to run an action, say the volume on the left and **the brightness** on the right, for a laptop's screen and monitors with DDC/CI (#570); 📂 **`Ctrl+Shift+T` in File Explorer brings back the tab just closed**, as in a browser (#572).
-- 📸 After typing a text on a screenshot, **a click elsewhere starts the next one**, and a quick double click no longer ends the capture (#574); **`Alt+Tab` twice no longer opens the search box** (#575); a PC **without a graphics driver** is told once why WinShun may feel slow.
-
-See the [0.68.0 release notes](docs/release-notes/v0.68.0.md). Earlier versions are on [Releases](https://github.com/LingCore/WinShun/releases).
+See the [0.70.1 release notes](docs/release-notes/v0.70.1.md). Earlier versions are on [Releases](https://github.com/w3c0929/WinShun/releases).
 
 
 

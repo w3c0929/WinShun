@@ -40,6 +40,7 @@
 #include "Launcher.h"
 #include "PathText.h"
 #include "Placement.h"
+#include "PointerAfterKeys.h"
 #include "SystemCatalog.h"
 #include "CliSetup.h"
 #include "CommandLine.h"
@@ -94,6 +95,7 @@
 #include <QImage>
 #include <QPixmap>
 #include <QCryptographicHash>
+#include <QCursor>
 #include <QProcess>
 #include <QRegularExpression>
 #include <QClipboard>
@@ -2916,6 +2918,16 @@ int runSettings(const QStringList& args)
         SystemTheme::setBackdropOn(editor->transparency() == u"on");
         SystemTheme::setUiSize(editor->uiSize());
     });
+    // --ocr-missing: 增强文字识别 and its models as on a computer without
+    // them, whatever this one has (their 下载并安装, 从本地安装 and
+    // 复制下载地址, GitHub #595): an empty components folder beside the
+    // pictures, and the screenshot plugin there for 公式识别模型's row.
+    if (args.contains(u"--ocr-missing"_s)) {
+        const QString none = QDir(valueAfter(args, kSettingsFlag)).filePath(u"no-components"_s);
+        ocr::setComponentsRoot(none);
+        editor->useOcrPackage(new OcrPackage(editor, none));
+        editor->setScreenshotPlugin(true, false, {});
+    }
     auto* frame = new WindowFrame(true, editor);
     auto* updater = new Updater(editor); // never setAutomatic() or check(): no network
     { // the apps the 应用 tab lists: made up, nothing read from this PC
@@ -19269,7 +19281,7 @@ bool checkStyleWindows(QQmlEngine* engine, const QDir& output)
                 entry(u"在“项目资料”里搜索"_s, u"\uE721"_s), entry(u"在此打开命令提示符"_s, u"\uE756"_s),
                 entry(u"收藏这个文件夹"_s, u"\uE734"_s),
                 QVariantMap {{u"separator"_s, true}},
-                entry(u"Win顺 设置…"_s, u"\uE713"_s)});
+                entry(u"菜单设置…"_s, u"\uE713"_s)});
             showOffScreen(window);
             pump(100);
             window->setProperty("highlighted", 3);
@@ -20175,6 +20187,57 @@ bool probeFolderTyping(App& app, const QDir& out, const QString& folder, QJsonOb
         "the frame moves with the row");
     key(Qt::Key_Up);
     check(launcher->currentRow() == 1 && follows() && framed(nullptr), "the frame comes back with the row");
+    // The mouse moved onto another row: the keys are for that one from then
+    // on (PointerAfterKeys), so its file is the one Explorer selects and the
+    // frame is on; off the rows, or the keyboard moving again, the keyboard's
+    // row's. A stand-in pointer: the real mouse is never touched.
+    {
+        QPoint pointer = QCursor::pos();
+        PointerAfterKeys::setSource([&pointer] { return pointer; });
+        const auto real = qScopeGuard([] { PointerAfterKeys::setSource({}); });
+        auto* rows = window->property("view").value<QQuickItem*>();
+        const auto moveTo = [&](QPointF scene) {
+            const QPointF global = window->mapToGlobal(scene);
+            pointer = global.toPoint();
+            QMouseEvent move(QEvent::MouseMove, scene, global, Qt::NoButton, Qt::NoButton, Qt::NoModifier);
+            QCoreApplication::sendEvent(window, &move);
+        };
+        const auto rowPoint = [&](int index, qreal dx = 0) {
+            QQuickItem* row = nullptr;
+            if (rows)
+                QMetaObject::invokeMethod(rows, "itemAtIndex", Q_RETURN_ARG(QQuickItem*, row), Q_ARG(int, index));
+            return row ? row->mapToScene({row->width() * 0.3 + dx, row->height() / 2}) : QPointF();
+        };
+        const auto shows = [&](int index) {
+            const auto* row = launcher->results()->at(index);
+            const QString expected = row ? row->path : QString();
+            waiting.restart();
+            while (selected() != expected && waiting.elapsed() < 3000) pump(20);
+            return !expected.isEmpty() && selected() == expected;
+        };
+        RECT pointedMark {}, keyMark {};
+        framed(&keyMark);
+        moveTo(rowPoint(2));
+        check(launcher->pointedRow() == 2 && launcher->currentRow() == 1 && shows(2) && framed(&pointedMark)
+                && !::EqualRect(&pointedMark, &keyMark),
+            "the file of the row the mouse moved onto is selected and framed, the current row stays");
+        moveTo(rowPoint(0));
+        check(launcher->pointedRow() == 0 && shows(0) && framed(nullptr), "the frame follows the mouse from row to row");
+        check(::GetForegroundWindow() == reinterpret_cast<HWND>(window->winId()), "following the mouse never took keyboard focus");
+        moveTo(rows ? rows->mapToScene({rows->width() / 2, -8}) : QPointF()); // above the rows: the search field
+        check(launcher->pointedRow() == -1 && shows(1) && framed(&pointedMark) && ::EqualRect(&pointedMark, &keyMark),
+            "off the rows, the current row's file is selected and framed again");
+        moveTo(rowPoint(0));
+        check(launcher->pointedRow() == 0 && shows(0), "back on a row, its file again");
+        key(Qt::Key_Down);
+        check(launcher->pointedRow() == -1 && launcher->currentRow() == 2 && shows(2),
+            "the keyboard moving takes the selection back from a mouse left on a row");
+        moveTo(rowPoint(0, 1)); // a hand's tremor: a pixel, not a move
+        pump(200);
+        check(launcher->pointedRow() == -1 && shows(2), "a mouse that only trembled after the keys takes nothing");
+        key(Qt::Key_Up);
+        check(launcher->currentRow() == 1 && follows(), "the keyboard's row again for what follows");
+    }
     RECT searchRect {}, sourceRect {};
     ::GetWindowRect(reinterpret_cast<HWND>(window->winId()), &searchRect);
     ::GetWindowRect(root, &sourceRect);

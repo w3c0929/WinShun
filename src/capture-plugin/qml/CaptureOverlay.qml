@@ -181,6 +181,15 @@ Window {
         keyHintsShowing: keyHints.showing
     }
 
+    CaptureCodeMarks { // a button by each QR code found in the selection
+        anchors.fill: parent
+        session: overlay.session
+        screenModel: overlay.screenModel
+        area: overlay.annotationArea
+        shown: overlay.selectedHere && !overlay.screenModel.adjusting && !overlay.session.sizeEditing
+               && overlay.annotation !== null && overlay.annotation.tool < 0 && !overlay.annotation.gestureActive
+    }
+
     CaptureKeyHints { // the keys for now, in a bottom corner (under the toolbar and the magnifier)
         id: keyHints
         anchors.fill: parent
@@ -218,6 +227,29 @@ Window {
         property point manualPosition: Qt.point(0, 0)
         property point dragOrigin: Qt.point(0, 0)
         property string manualSide: "below"
+        // The shorter rows (the toolbar's second card, the style panel) at the
+        // end of the first one where the pointer is as the toolbar comes up for
+        // a selection: its right end after a drag down to the right, its left
+        // end after one to the left, so they are not a toolbar's length away
+        // (GitHub #586). Kept until another selection is made: showing and
+        // hiding the toolbar moves nothing.
+        property bool atEnd: true
+        property string sidedFor: ""
+        function chooseEnd() {
+            const s = overlay.selection
+            const picked = s.x + "," + s.y + "," + s.width + "," + s.height
+            if (!visible || manuallyPlaced || sidedFor === picked)
+                return
+            sidedFor = picked
+            if (overlay.screenModel.cursorHere)
+                atEnd = overlay.px(overlay.screenModel.cursor.x) >= x + width / 2
+        }
+        onVisibleChanged: chooseEnd()
+        Component.onCompleted: chooseEnd()
+        // The x of a row `wide` in this item: at the chosen end, kept on the screen when it is wider than the toolbar.
+        function rowX(wide) {
+            return Math.round(Math.max(4 - x, Math.min(atEnd ? width - wide : 0, overlay.width - 4 - x - wide)) * overlay.dpr) / overlay.dpr
+        }
         // Placed as two rows always, so the toolbar stays put when the panel comes and goes.
         readonly property point place: overlay.screenModel.placeToolbar(overlay.selection, bar.width, bar.height + gap + panelHeight)
         // Where placeToolbar put it: below the selection, above it, or inside at its bottom.
@@ -295,6 +327,7 @@ Window {
             dpr: overlay.dpr
             blockRect: toolbar.visibleRows
             opensDown: toolbar.side === "below"
+            atEnd: toolbar.atEnd
             onKeyForwarded: (event) => keys.handleKey(event)
             onKeyReleased: (event) => keys.handleRelease(event)
             onMoveStarted: {
@@ -309,15 +342,16 @@ Window {
             annot: overlay.annotation
             dpr: overlay.dpr
             visible: !toolbar.panelShown && found > 0
-            x: Math.round(Math.max(4 - toolbar.x, Math.min(0, overlay.width - 4 - toolbar.x - width)) * overlay.dpr) / overlay.dpr
+            x: toolbar.rowX(width)
             y: panel.y + Math.round((toolbar.panelHeight - height) / 2 * overlay.dpr) / overlay.dpr
         }
 
         AnnotateStylePanel {
             id: panel
+            objectName: "captureStylePanel"
             visible: toolbar.panelShown
-            // Left edges together; kept on the screen when it is wider than the toolbar.
-            x: Math.round(Math.max(4 - toolbar.x, Math.min(0, overlay.width - 4 - toolbar.x - width)) * overlay.dpr) / overlay.dpr
+            // Its edge and the toolbar's together, at the second card's end.
+            x: toolbar.rowX(width)
             y: toolbar.side === "below" ? bar.height + toolbar.gap : 0
             height: toolbar.panelHeight
             annot: overlay.annotation
@@ -433,7 +467,9 @@ Window {
             Text {
                 id: hint
                 width: parent.width
-                text: overlay.screenModel.flash.length > 0 ? overlay.screenModel.flash : qsTr("C 复制 · Shift 换格式")
+                // With the eyedropper on (I) the magnifier is its: a click takes the colour for the tool.
+                text: overlay.annotation !== null && overlay.annotation.picking ? qsTr("单击取色 · Esc 取消")
+                    : overlay.screenModel.flash.length > 0 ? overlay.screenModel.flash : qsTr("C 复制 · Shift 换格式")
                 color: Theme.subtext
                 font.pixelSize: Theme.fontCaption
                 elide: Text.ElideRight

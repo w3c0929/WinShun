@@ -32,6 +32,16 @@ struct CaptureOptions {
     bool ocrBubble = true; // 识别屏幕文字 says what it copied in a card (OcrBubble.qml); off: only a failure is said
     // How long the OCR result card stays before auto-hiding when untouched (0: no timer; 2 or 4 seconds; #531).
     int ocrBubbleSeconds = 2;
+    // The words read have each paragraph's lines joined (合并换行) before they are shown or copied.
+    bool ocrMergeLines = false;
+    bool ocrPicture = true; // 识别文字's window shows the picture beside its words (the button in its header)
+    // 晾衣绳 (Clothesline.h): the screenshots just taken hang at the top of the screen.
+    bool line = true;
+    bool lineEdge = true; // the pointer resting at the middle of the top edge brings it down
+    bool linePeek = true; // it comes down for a moment with each new screenshot
+    bool lineZoom = true; // the pointer resting on a picture shows it at its own size (GitHub #596)
+    int lineCount = 12; // how many hang besides the kept ones: 6, 12 or 20
+    QString lineDoubleClick = QStringLiteral("edit"); // a double click on a picture there: edit, pin or ocr
     bool pinOnCopy = false;
     QString mouseDoubleLeft = QStringLiteral("copy");
     QString mouseRight = QStringLiteral("back");
@@ -93,6 +103,8 @@ struct CaptureOptions {
     QString pinDoubleClick = QStringLiteral("reset");
     // Quietly OCR pinned pictures in the background so text can be drag-selected directly.
     bool pinAutoOcr = true;
+    // The border and shadow round a pin; off: the picture alone (each pin's menu can differ).
+    bool pinFrame = true;
     // 连按贴图键按顺序贴出历史截图/贴图 (#446): 0 disables history cycling (only current/last).
     int pinHistoryCount = 20;
     // "closed": most recently closed or captured first; "created": strictly by capture/creation time.
@@ -125,6 +137,13 @@ class CaptureSettings : public QObject {
     Q_PROPERTY(bool captureKeyHints READ captureKeyHints WRITE setCaptureKeyHints NOTIFY changed FINAL)
     Q_PROPERTY(bool captureOcrBubble READ captureOcrBubble WRITE setCaptureOcrBubble NOTIFY changed FINAL)
     Q_PROPERTY(int captureOcrBubbleSeconds READ captureOcrBubbleSeconds WRITE setCaptureOcrBubbleSeconds NOTIFY changed FINAL)
+    Q_PROPERTY(bool captureOcrMergeLines READ captureOcrMergeLines WRITE setCaptureOcrMergeLines NOTIFY changed FINAL)
+    Q_PROPERTY(bool captureLine READ captureLine WRITE setCaptureLine NOTIFY changed FINAL)
+    Q_PROPERTY(bool captureLineEdge READ captureLineEdge WRITE setCaptureLineEdge NOTIFY changed FINAL)
+    Q_PROPERTY(bool captureLinePeek READ captureLinePeek WRITE setCaptureLinePeek NOTIFY changed FINAL)
+    Q_PROPERTY(bool captureLineZoom READ captureLineZoom WRITE setCaptureLineZoom NOTIFY changed FINAL)
+    Q_PROPERTY(int captureLineCount READ captureLineCount WRITE setCaptureLineCount NOTIFY changed FINAL)
+    Q_PROPERTY(QString captureLineDoubleClick READ captureLineDoubleClick WRITE setCaptureLineDoubleClick NOTIFY changed FINAL)
     Q_PROPERTY(bool capturePinOnCopy READ capturePinOnCopy WRITE setCapturePinOnCopy NOTIFY changed FINAL)
     Q_PROPERTY(QString captureMouseDoubleLeft READ captureMouseDoubleLeft WRITE setCaptureMouseDoubleLeft NOTIFY changed FINAL)
     Q_PROPERTY(QString captureMouseRight READ captureMouseRight WRITE setCaptureMouseRight NOTIFY changed FINAL)
@@ -161,6 +180,7 @@ class CaptureSettings : public QObject {
     Q_PROPERTY(QString captureRecordingDefaultFolder READ captureRecordingDefaultFolder CONSTANT FINAL)
     Q_PROPERTY(QString capturePinDoubleClick READ capturePinDoubleClick WRITE setCapturePinDoubleClick NOTIFY changed FINAL)
     Q_PROPERTY(bool capturePinAutoOcr READ capturePinAutoOcr WRITE setCapturePinAutoOcr NOTIFY changed FINAL)
+    Q_PROPERTY(bool capturePinFrame READ capturePinFrame WRITE setCapturePinFrame NOTIFY changed FINAL)
     Q_PROPERTY(int capturePinHistoryCount READ capturePinHistoryCount WRITE setCapturePinHistoryCount NOTIFY changed FINAL)
     Q_PROPERTY(QString capturePinHistoryOrder READ capturePinHistoryOrder WRITE setCapturePinHistoryOrder NOTIFY changed FINAL)
     Q_PROPERTY(QString captureHotkeyError READ captureHotkeyError NOTIFY problemsChanged FINAL)
@@ -204,6 +224,20 @@ public:
     void setCaptureOcrBubble(bool v) { change(m_options.ocrBubble, v); }
     int captureOcrBubbleSeconds() const { return m_options.ocrBubbleSeconds; }
     void setCaptureOcrBubbleSeconds(int seconds);
+    bool captureOcrMergeLines() const { return m_options.ocrMergeLines; }
+    void setCaptureOcrMergeLines(bool v) { change(m_options.ocrMergeLines, v); }
+    bool captureLine() const { return m_options.line; }
+    void setCaptureLine(bool v) { change(m_options.line, v); }
+    bool captureLineEdge() const { return m_options.lineEdge; }
+    void setCaptureLineEdge(bool v) { change(m_options.lineEdge, v); }
+    bool captureLinePeek() const { return m_options.linePeek; }
+    void setCaptureLinePeek(bool v) { change(m_options.linePeek, v); }
+    bool captureLineZoom() const { return m_options.lineZoom; }
+    void setCaptureLineZoom(bool v) { change(m_options.lineZoom, v); }
+    int captureLineCount() const { return m_options.lineCount; }
+    void setCaptureLineCount(int count);
+    QString captureLineDoubleClick() const { return m_options.lineDoubleClick; }
+    void setCaptureLineDoubleClick(const QString& action);
     bool capturePinOnCopy() const { return m_options.pinOnCopy; }
     void setCapturePinOnCopy(bool v) { change(m_options.pinOnCopy, v); }
     QString captureMouseDoubleLeft() const { return m_options.mouseDoubleLeft; }
@@ -239,6 +273,7 @@ public:
     bool captureWindowsOnly() const { return m_options.windowsOnly; }
     void setCaptureWindowsOnly(bool v) { change(m_options.windowsOnly, v); }
     void setFormulaFormat(const QString& v) { change(m_options.formulaFormat, v); }
+    void setOcrPicture(bool v) { change(m_options.ocrPicture, v); }
     int captureDelay() const { return m_options.delay; }
     void setCaptureDelay(int v);
     int captureHistoryCount() const { return m_options.historyCount; }
@@ -275,6 +310,8 @@ public:
     void setCapturePinDoubleClick(const QString& v);
     bool capturePinAutoOcr() const { return m_options.pinAutoOcr; }
     void setCapturePinAutoOcr(bool v) { change(m_options.pinAutoOcr, v); }
+    bool capturePinFrame() const { return m_options.pinFrame; }
+    void setCapturePinFrame(bool v) { change(m_options.pinFrame, v); }
     int capturePinHistoryCount() const { return m_options.pinHistoryCount; }
     void setCapturePinHistoryCount(int count) { change(m_options.pinHistoryCount, std::clamp(count, 0, 100)); }
     QString capturePinHistoryOrder() const { return m_options.pinHistoryOrder; }

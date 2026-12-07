@@ -94,6 +94,12 @@ class Launcher : public QObject {
     Q_PROPERTY(ws::PanelColumns* panelColumns READ panelColumns CONSTANT FINAL)
     Q_PROPERTY(ws::ContentPane* contentPane READ contentPane CONSTANT FINAL)
     Q_PROPERTY(QString statusText READ statusText NOTIFY statusChanged FINAL)
+    // The sign of a line to run typed alone (">", core/RunLine.h): an empty
+    // list then says what to type, not that nothing was found.
+    Q_PROPERTY(bool runPrompt READ runPrompt NOTIFY statusChanged FINAL)
+    // A line to run is typed, the sign alone too: the type strip, which
+    // narrows files, has nothing to narrow.
+    Q_PROPERTY(bool runTyped READ runTyped NOTIFY statusChanged FINAL)
     Q_PROPERTY(bool busy READ busy NOTIFY statusChanged FINAL)
     // Scrolled to the end, there is more to list (loadMore()): names beyond
     // those listed, a content scan stopped at its limit, more files written
@@ -204,6 +210,8 @@ class Launcher : public QObject {
     // The row the keyboard is on (Main.qml's), -1 for none: content matches
     // coming in are placed by how well they match, but only below it.
     Q_PROPERTY(int currentRow READ currentRow WRITE setCurrentRow NOTIFY currentRowChanged FINAL)
+    // The pointer's row while the keys are for it, -1 otherwise (pointRow).
+    Q_PROPERTY(int pointedRow READ pointedRow NOTIFY pointedRowChanged FINAL)
     // The footer's key hints for the row the keyboard is on: what Enter
     // does ("打开", a plugin action's name; empty for a row Enter does
     // nothing on), what the second key does with its name ("Ctrl+Enter" /
@@ -503,6 +511,13 @@ public:
     void restoreScope();
     int currentRow() const { return m_currentRow; }
     void setCurrentRow(int row);
+    // The row the keys for a row are for when that is the pointer's and not
+    // the keyboard's (Main.qml's takePointerRow), -1 when it is the
+    // keyboard's: the file a folder typed in shows as chosen is this row's
+    // first (App::followTypingSelection), so what Explorer frames is what
+    // Enter takes.
+    Q_INVOKABLE void pointRow(int row);
+    int pointedRow() const { return m_pointedRow; }
     QVariantMap keyHints() const { return m_keyHints; }
     ResultModel* results() { return &m_results; }
     ResultModel* favoriteTiles() { return &m_tiles; }
@@ -522,6 +537,8 @@ public:
     // changed so (Favorites::move).
     Q_INVOKABLE void moveFavoriteTile(int from, int to);
     QString statusText() const { return m_flash.isEmpty() ? m_status : m_flash; }
+    bool runPrompt() const;
+    bool runTyped() const { return !m_keyword && runLine(); }
     bool busy() const;
     qreal progress() const;
     bool moreAvailable() const;
@@ -844,7 +861,7 @@ public:
     // Whether Enter on this row switches something and the window stays (a
     // system switch's row with a backend): a held key must not repeat it.
     Q_INVOKABLE bool isSwitchRow(int row) const;
-    // Alt+← → on the volume's row: `steps` steps of 5 down (< 0) or up
+    // Alt+← → on the volume's row: `steps` steps (Switches::levelStep) down (< 0) or up
     // (Switches::step), the window left as it is. False on any other row:
     // the keys are the box's then.
     Q_INVOKABLE bool stepSwitch(int row, int steps);
@@ -932,6 +949,8 @@ public:
     // 运行 also lists the notification-area icons, and 全部 finds them
     // (Settings::runningTray); off, the tray is not read at all.
     void setRunningTray(bool on);
+    // … and the windows that are open (Settings::searchWindows, GitHub #591).
+    void setSearchWindows(bool on);
     // A chip of the strip: kFoldersChip (文件夹), -1 (不限), or a kind
     // (fileTypes); in 文件 (or 文件夹) from any scope.
     static constexpr int kFoldersChip = -2;
@@ -1145,6 +1164,7 @@ signals:
     // The place "以管理员身份重新启动 Win顺" (GitHub #288).
     void elevatedRestartRequested();
     void currentRowChanged();
+    void pointedRowChanged();
     void keyHintsChanged();
     void sortChanged();
     void startListChanged();
@@ -1673,12 +1693,14 @@ private:
     bool m_approximate = false; // the rows were found by reading or fuzzy fallback (approximateHeading)
     bool m_approximateFuzzy = false; // specifically FZF fuzzy fallback (not homophone reading)
     int m_currentRow = -1;
+    int m_pointedRow = -1;
     QVariantMap m_keyHints; // see keyHints
     FileTypes m_fileTypes;
     int m_folderChipAt = 0; // see folderChipAt
     FileTypes m_countedTypes; // the kinds the last count asked for was made with (onTypeCounts)
     QString m_folderKeyword = QStringLiteral("folder");
     bool m_searchApps = true;
+    bool m_searchWindows = true; // with m_searchApps: the open windows too (GitHub #591)
     bool m_searchPlaces = true;
     bool m_regexMode = false;
     bool m_shownRegex = false; // of the rows on screen, as m_shownText
@@ -1884,6 +1906,11 @@ private:
     void openWebAddress(const QString& url) const; // in m_webBrowser, or the default one
     std::optional<SearchResult> webFallbackRow() const;
     std::optional<SearchResult> webAddressRow() const;
+    // A line to run typed in 全部 (core/RunLine.h, GitHub #582): the line, and
+    // the list it makes: its own row, then the lines run before that hold it
+    // (all of them for the sign alone), newest first.
+    std::optional<QString> runLine() const;
+    SearchResults runRows(const QString& line) const;
     WebSuggester m_suggester;
     SearchResults m_suggestRows; // the latest answer's, for the site typed; kept until the next answer
     QPointer<Favorites> m_favorites;

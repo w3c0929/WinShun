@@ -364,8 +364,8 @@
         <translation>Read the QR codes in the selection</translation>
     </message>
     <message>
-        <source>复制颜色并结束截图；单按 Shift 换颜色格式（HEX、RGB、HSL）</source>
-        <translation>Copy the colour and end the capture; Shift alone changes its format (HEX, RGB, HSL)</translation>
+        <source>复制颜色并结束截图；单按 Shift 换颜色格式（HEX 带或不带 #、RGB、HSL）</source>
+        <translation>Copy the colour and end the capture; Shift alone changes its format (HEX with or without #, RGB, HSL)</translation>
     </message>
     <message>
         <source>识别选区里的文字并复制</source>
@@ -712,6 +712,17 @@
     </message>
 </context>
 <context>
+    <name>CaptureCodeMarks</name>
+    <message>
+        <source>二维码里的链接：%1</source>
+        <translation>Link in the QR code: %1</translation>
+    </message>
+    <message>
+        <source>二维码：%1</source>
+        <translation>QR code: %1</translation>
+    </message>
+</context>
+<context>
     <name>CaptureKeyHints</name>
     <message>
         <source>滚轮</source>
@@ -979,6 +990,22 @@
 </context>
 <context>
     <name>CaptureOptions</name>
+    <message>
+        <source>贴图带边框和阴影</source>
+        <translation>Border and shadow round pins</translation>
+    </message>
+    <message>
+        <source>关闭后贴图只有图片本身，贴在原处和屏幕连成一片。单张贴图可在它的右键菜单“边框和阴影”里单独开关；收起的小块和顶边标签始终带边框</source>
+        <translation>Off: a pin is the picture alone, flush with the screen where it was taken. One pin can differ through Border and shadow in its menu; a collapsed tile or tab always has its border</translation>
+    </message>
+    <message>
+        <source>识别出的文字自动合并换行</source>
+        <translation>Join line breaks in recognized text</translation>
+    </message>
+    <message>
+        <source>一段话被屏幕宽度拆成的几行接回一段再显示和复制，句末、列表项和空行处仍然断开。“识别文字”窗口右上角的“合并换行”亮着，点一下看原来的换行</source>
+        <translation>Lines a paragraph was wrapped into are joined before the text is shown or copied; sentence ends, list items and empty lines still break. Merge lines in the text window is lit: a click on it shows the lines as read</translation>
+    </message>
     <message>
         <source>贴图后自动识别文字</source>
         <translation>Recognize text automatically on pins</translation>
@@ -1533,6 +1560,78 @@
         <source>贴图操作</source>
         <translation>Pin actions</translation>
     </message>
+    <message>
+        <source>截图晾衣绳</source>
+        <translation>Screenshot clothesline</translation>
+    </message>
+    <message>
+        <source>把刚截的图挂在屏幕顶部</source>
+        <translation>Hang new screenshots at the top of the screen</translation>
+    </message>
+    <message>
+        <source>复制、保存或贴图的截图会挂到屏幕顶部的一根绳上，平时收在屏幕外。单击复制，拖到聊天窗口、文档或文件夹里就是图片文件，双击继续编辑，右键还有贴到屏幕、识别文字、固定等。也可以从托盘菜单的“截图晾衣绳”放下它</source>
+        <translation>A screenshot you copy, save or pin hangs on a line along the top of the screen, out of sight until wanted. Click one to copy it, drag it into a chat, a document or a folder as a picture file, double-click to go on editing, right-click to pin it to the screen, recognize its text, keep it and more. “Screenshot clothesline” in the tray menu brings the line down too</translation>
+    </message>
+    <message>
+        <source>鼠标停在屏幕顶边中间时放下</source>
+        <translation>Bring it down when the pointer rests at the middle of the top edge</translation>
+    </message>
+    <message>
+        <source>鼠标在屏幕顶边中间三分之一处停一下，晾衣绳就滑下来，移开后自动收起。只是路过、按着鼠标键或有程序全屏时不会放下</source>
+        <translation>Rest the pointer for a moment within the middle third of the screen’s top edge and the line slides down; it goes back up when the pointer leaves. Not while only passing, with a mouse button held, or with a program in full screen</translation>
+    </message>
+    <message>
+        <source>鼠标停在图上时放大查看</source>
+        <translation>Show a picture larger while the pointer rests on it</translation>
+    </message>
+    <message>
+        <source>鼠标在绳上的某张图上停一下，就在它下方按原始大小显示这张图（屏幕放不下时缩小到放得下），移开就收起；单击、拖动和右键照常</source>
+        <translation>Rest the pointer on a picture on the line and it is shown under it at its own size (fitted to the screen when larger); it goes when the pointer leaves. Clicks, drags and the right-click menu work as before</translation>
+    </message>
+    <message>
+        <source>截图后放下来看一眼</source>
+        <translation>Show it for a moment after each screenshot</translation>
+    </message>
+    <message>
+        <source>每次截图后晾衣绳滑下来约 2 秒，新截的图挂在最右边；鼠标移上去就留住</source>
+        <translation>After each screenshot the line comes down for about 2 seconds, the new picture at the right; move the pointer onto it and it stays</translation>
+    </message>
+    <message>
+        <source>最多挂几张</source>
+        <translation>Pictures on the line</translation>
+    </message>
+    <message>
+        <source>挂满后最早的一张让位给新的，右键“固定在绳上”的不会被挤掉</source>
+        <translation>When it is full the oldest makes room for the new one; a picture kept with “Keep on the line” is not pushed off</translation>
+    </message>
+    <message>
+        <source>6 张</source>
+        <translation>6</translation>
+    </message>
+    <message>
+        <source>12 张</source>
+        <translation>12</translation>
+    </message>
+    <message>
+        <source>20 张</source>
+        <translation>20</translation>
+    </message>
+    <message>
+        <source>双击绳上的图</source>
+        <translation>Double-click a picture on the line</translation>
+    </message>
+    <message>
+        <source>编辑：打开编辑窗口，原来的标注还能改；贴到屏幕：钉在屏幕上，可缩放、移动；识别文字：读出图里的字。单击始终是复制，三项在右键菜单里都有</source>
+        <translation>Edit: opens the editing window, its annotations still editable; Pin to screen: stays on the screen, to zoom and move; Recognize text: reads the words in it. A click always copies, and all three are in the right-click menu</translation>
+    </message>
+    <message>
+        <source>编辑</source>
+        <translation>Edit</translation>
+    </message>
+    <message>
+        <source>贴到屏幕</source>
+        <translation>Pin to screen</translation>
+    </message>
 </context>
 <context>
     <name>CaptureOverlay</name>
@@ -1543,6 +1642,10 @@
     <message>
         <source>C 复制 · Shift 换格式</source>
         <translation>C copies · Shift changes the format</translation>
+    </message>
+    <message>
+        <source>单击取色 · Esc 取消</source>
+        <translation>Click to pick · Esc cancels</translation>
     </message>
     <message>
         <source>截图</source>
@@ -2131,6 +2234,26 @@
     <message>
         <source>合并段落内的换行</source>
         <translation>Merge line breaks within paragraphs</translation>
+    </message>
+    <message>
+        <source>原图对照</source>
+        <translation>Show the picture beside the text</translation>
+    </message>
+    <message>
+        <source>收起原图</source>
+        <translation>Hide the picture</translation>
+    </message>
+    <message>
+        <source>按原始大小显示</source>
+        <translation>Show at actual size</translation>
+    </message>
+    <message>
+        <source>缩小到整张可见</source>
+        <translation>Fit the whole picture</translation>
+    </message>
+    <message>
+        <source>（Ctrl+滚轮缩放）</source>
+        <translation> (Ctrl+wheel zooms)</translation>
     </message>
 </context>
 <context>
@@ -2962,6 +3085,10 @@ The unfinished recording is kept at: %1</translation>
         <translation>Colour format: %1</translation>
     </message>
     <message>
+        <source>HEX 不带 #</source>
+        <translation>HEX, no #</translation>
+    </message>
+    <message>
         <source>已有标注：拖边框调整选区，Esc 放弃标注</source>
         <translation>There are annotations: drag the edge to resize the selection, Esc to give them up</translation>
     </message>
@@ -3298,6 +3425,10 @@ click here to cancel</translation>
         <translation>Copy picture</translation>
     </message>
     <message>
+        <source>复制为文件</source>
+        <translation>Copy as file</translation>
+    </message>
+    <message>
         <source>保存到原文件（%1）</source>
         <translation>Save to original (%1)</translation>
     </message>
@@ -3320,6 +3451,10 @@ click here to cancel</translation>
     <message>
         <source>鼠标穿透（按住 Ctrl 可操作）</source>
         <translation>Click through (hold Ctrl to use it)</translation>
+    </message>
+    <message>
+        <source>边框和阴影</source>
+        <translation>Border and shadow</translation>
     </message>
     <message>
         <source>关闭</source>
@@ -3768,6 +3903,14 @@ Original video kept at: %2</translation>
         <translation>This picture cannot be read.</translation>
     </message>
     <message>
+        <source>没能复制为文件</source>
+        <translation>Could not copy as a file</translation>
+    </message>
+    <message>
+        <source>图片没能写到磁盘，或剪贴板正被别的程序占用</source>
+        <translation>The picture could not be written to disk, or another program is using the clipboard</translation>
+    </message>
+    <message>
         <source>这段文字只有空白，没有可贴的内容。</source>
         <translation>The text is only spaces: there is nothing to pin.</translation>
     </message>
@@ -3919,6 +4062,10 @@ Original video kept at: %2</translation>
         <source>剪贴板正被别的程序占用，请再试一次。</source>
         <translation>Another program is using the clipboard. Try again.</translation>
     </message>
+    <message>
+        <source>截图晾衣绳</source>
+        <translation>Screenshot clothesline</translation>
+    </message>
 </context>
 <context>
     <name>ws::captureplugin::CaptureSettings</name>
@@ -3973,6 +4120,64 @@ Original video kept at: %2</translation>
     <message>
         <source>和“%1”的快捷键相同，请换一个。</source>
         <translation>Same as the “%1” shortcut. Please choose another.</translation>
+    </message>
+</context>
+<context>
+    <name>ws::captureplugin::LineHost</name>
+    <message>
+        <source>复制</source>
+        <translation>Copy</translation>
+    </message>
+    <message>
+        <source>取消固定</source>
+        <translation>Let go</translation>
+    </message>
+    <message>
+        <source>固定在绳上</source>
+        <translation>Keep on the line</translation>
+    </message>
+    <message>
+        <source>复制为文件</source>
+        <translation>Copy as file</translation>
+    </message>
+    <message>
+        <source>贴到屏幕</source>
+        <translation>Pin to screen</translation>
+    </message>
+    <message>
+        <source>编辑</source>
+        <translation>Edit</translation>
+    </message>
+    <message>
+        <source>识别文字</source>
+        <translation>Recognize text</translation>
+    </message>
+    <message>
+        <source>另存为…</source>
+        <translation>Save as…</translation>
+    </message>
+    <message>
+        <source>取下</source>
+        <translation>Take down</translation>
+    </message>
+    <message>
+        <source>全部取下（固定的留下）</source>
+        <translation>Take all down (kept ones stay)</translation>
+    </message>
+</context>
+<context>
+    <name>ws::captureplugin::LineWindow</name>
+    <message>
+        <source>截图后会挂在这里</source>
+        <translation>Screenshots will hang here</translation>
+    </message>
+    <message>
+        <source>已复制</source>
+        <translation>Copied</translation>
+    </message>
+    <message>
+        <source>%1 × %2 · %3</source>
+        <translation>%1 × %2 · %3</translation>
     </message>
 </context>
 </TS>

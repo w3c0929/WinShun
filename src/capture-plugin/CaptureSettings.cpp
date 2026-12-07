@@ -157,8 +157,18 @@ CaptureOptions CaptureOptions::load(const QString& file)
     o.magnifier = readOrDefault(s, u"Capture/Magnifier"_s, d.magnifier);
     o.keyHints = readOrDefault(s, u"Capture/KeyHints"_s, d.keyHints);
     o.ocrBubble = readOrDefault(s, u"Capture/OcrBubble"_s, d.ocrBubble);
+    o.ocrPicture = readOrDefault(s, u"Capture/OcrPicture"_s, d.ocrPicture);
     const int bubbleSeconds = readOrDefault(s, u"Capture/OcrBubbleSeconds"_s, d.ocrBubbleSeconds);
     o.ocrBubbleSeconds = bubbleSeconds == 0 || bubbleSeconds == 2 || bubbleSeconds == 4 ? bubbleSeconds : d.ocrBubbleSeconds;
+    o.ocrMergeLines = readOrDefault(s, u"Capture/OcrMergeLines"_s, d.ocrMergeLines);
+    o.line = readOrDefault(s, u"Capture/Line"_s, d.line);
+    o.lineEdge = readOrDefault(s, u"Capture/LineEdge"_s, d.lineEdge);
+    o.linePeek = readOrDefault(s, u"Capture/LinePeek"_s, d.linePeek);
+    o.lineZoom = readOrDefault(s, u"Capture/LineZoom"_s, d.lineZoom);
+    const int lineCount = readOrDefault(s, u"Capture/LineCount"_s, d.lineCount);
+    o.lineCount = lineCount == 6 || lineCount == 12 || lineCount == 20 ? lineCount : d.lineCount;
+    const QString lineAction = readOrDefault(s, u"Capture/LineDoubleClick"_s, d.lineDoubleClick).trimmed().toLower();
+    o.lineDoubleClick = lineAction == u"pin" || lineAction == u"ocr" ? lineAction : u"edit"_s;
     o.pinOnCopy = readOrDefault(s, u"Capture/PinOnCopy"_s, d.pinOnCopy);
     const auto mouse = [&](const QString& key, const QString& fallback, bool allowBack) {
         const QString v = readOrDefault(s, key, fallback).trimmed().toLower();
@@ -183,8 +193,9 @@ CaptureOptions CaptureOptions::load(const QString& file)
     const int seconds = readOrDefault(s, u"Capture/DelaySeconds"_s, d.delay);
     o.delay = seconds == 3 || seconds == 5 || seconds == 10 ? seconds : d.delay;
     o.historyCount = std::clamp(readOrDefault(s, u"Capture/HistoryCount"_s, d.historyCount), 0, 100);
+    // capture::colorFormatName's names; one it does not know is hex.
     const QString format = readOrDefault(s, u"Capture/ColorFormat"_s, d.colorFormat).trimmed().toLower();
-    o.colorFormat = format == u"rgb" || format == u"hsl" ? format : u"hex"_s;
+    o.colorFormat = format == u"rgb" || format == u"hsl" || format == u"hexbare" ? format : u"hex"_s;
     const QString formula = readOrDefault(s, u"Formula/Format"_s, d.formulaFormat).trimmed().toLower();
     o.formulaFormat = formula == u"markdown" || formula == u"word" || formula == u"typst" ? formula : u"latex"_s;
     o.sizePresets = capture::sizePresetsText(capture::parseSizePresets(listOrText(s, u"Capture/SizePresets"_s, d.sizePresets)));
@@ -227,6 +238,7 @@ CaptureOptions CaptureOptions::load(const QString& file)
     const QString action = readOrDefault(s, u"Capture/PinDoubleClick"_s, d.pinDoubleClick).trimmed().toLower();
     o.pinDoubleClick = action == u"close" || action == u"collapse" || action == u"none" ? action : u"reset"_s;
     o.pinAutoOcr = readOrDefault(s, u"Capture/PinAutoOcr"_s, d.pinAutoOcr);
+    o.pinFrame = readOrDefault(s, u"Capture/PinFrame"_s, d.pinFrame);
     o.pinHistoryCount = std::clamp(readOrDefault(s, u"Capture/PinHistoryCount"_s, d.pinHistoryCount), 0, 100);
     const QString order = readOrDefault(s, u"Capture/PinHistoryOrder"_s, d.pinHistoryOrder).trimmed().toLower();
     o.pinHistoryOrder = order == u"created" ? u"created"_s : u"closed"_s;
@@ -265,7 +277,15 @@ void CaptureOptions::writeTo(QSettings& s) const
     s.setValue(u"Capture/Magnifier"_s, magnifier);
     s.setValue(u"Capture/KeyHints"_s, keyHints);
     s.setValue(u"Capture/OcrBubble"_s, ocrBubble);
+    s.setValue(u"Capture/OcrPicture"_s, ocrPicture);
     s.setValue(u"Capture/OcrBubbleSeconds"_s, ocrBubbleSeconds);
+    s.setValue(u"Capture/OcrMergeLines"_s, ocrMergeLines);
+    s.setValue(u"Capture/Line"_s, line);
+    s.setValue(u"Capture/LineEdge"_s, lineEdge);
+    s.setValue(u"Capture/LinePeek"_s, linePeek);
+    s.setValue(u"Capture/LineZoom"_s, lineZoom);
+    s.setValue(u"Capture/LineCount"_s, lineCount);
+    s.setValue(u"Capture/LineDoubleClick"_s, lineDoubleClick);
     s.setValue(u"Capture/PinOnCopy"_s, pinOnCopy);
     s.setValue(u"Capture/MouseDoubleLeft"_s, mouseDoubleLeft);
     s.setValue(u"Capture/MouseRight"_s, mouseRight);
@@ -313,6 +333,7 @@ void CaptureOptions::writeTo(QSettings& s) const
     s.setValue(u"Capture/RecordingCursorTrail"_s, recordingCursorTrail);
     s.setValue(u"Capture/PinDoubleClick"_s, pinDoubleClick);
     s.setValue(u"Capture/PinAutoOcr"_s, pinAutoOcr);
+    s.setValue(u"Capture/PinFrame"_s, pinFrame);
     s.setValue(u"Capture/PinHistoryCount"_s, pinHistoryCount);
     s.setValue(u"Capture/PinHistoryOrder"_s, pinHistoryOrder);
     // Only the keys changed: a default changed later reaches whoever never set one.
@@ -377,6 +398,18 @@ void CaptureSettings::setCaptureOcrBubbleSeconds(int seconds)
 {
     if (seconds == 0 || seconds == 2 || seconds == 4)
         change(m_options.ocrBubbleSeconds, seconds);
+}
+
+void CaptureSettings::setCaptureLineDoubleClick(const QString& action)
+{
+    if (action == u"edit" || action == u"pin" || action == u"ocr")
+        change(m_options.lineDoubleClick, action);
+}
+
+void CaptureSettings::setCaptureLineCount(int count)
+{
+    if (count == 6 || count == 12 || count == 20)
+        change(m_options.lineCount, count);
 }
 
 void CaptureSettings::setCapturePinDoubleClick(const QString& action)

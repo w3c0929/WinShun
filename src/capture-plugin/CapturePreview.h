@@ -20,6 +20,8 @@
 //     --save-options: real native Save As, cancellation, overwrite, split menu and old-folder save.
 //     --key-hints: the shortcut hints in the real overlay over a made-up desktop (keyhints-*.png):
 //     the rows per state, see-through near the pointer, 不再显示 / 一直显示 / ?, moving and hiding.
+//     --code-marks: a selection's QR codes marked without being asked, in the real overlay over a
+//     made-up screen (codemarks-*.png): the button by the code, away while a tool is on, its click.
 //     --pick-windows: Tab's 只检测窗口 (#360) in the real overlay over a made-up desktop
 //     (pick-*.png): control / whole window with the pointer still, the size label's mark,
 //     the notice and hint row, the taskbar, Tab to the toolbar with a selection, 识别屏幕文字.
@@ -89,6 +91,7 @@ int runLongCapture(const QStringList& args); // generated scroll fixture through
 int runCaptureSave(const QStringList& args); // isolated native save and QML menu checks
 int runOverlayPixels(const QStringList& args); // the overlay's picture read back off the screen (OverlayPixelsPreview.cpp)
 int runOverlayMemory(const QStringList& args); // what the overlays hold between captures, how fast they come back (OverlayMemoryPreview.cpp)
+int runLine(const QStringList& args); // 晾衣绳 on the real screen, read back (LinePreview.cpp)
 int runStartSearch(const QStringList& args); // the hotkey, and a window of ours, over Start with words in its search box (TaskViewPreview.cpp)
 int runTaskView(const QStringList& args); // the hotkey over Task View, a window of ours brought over it (TaskViewPreview.cpp)
 

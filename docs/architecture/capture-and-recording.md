@@ -79,7 +79,7 @@
 
 - 每张贴图是独立原生窗 `WinShun.Pin`（`WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_TOPMOST`），经 32 位预乘 DIB + `UpdateLayeredWindow` 提交（不建 `QQuickWindow`，避免 D3D 持久 commit 堆积），PMv2 下保持物理像素 1:1。
 - 滚轮 / `+`/`-` 定点缩放（上限 `kZoomBudget = 24,000,000` 像素，整数倍最近邻），拖角自由缩放，支持无滤波 90° 旋转与翻转；收起为缩略小块（`Tile`）或顶边小条（`Edge`）并在后台 PNG 编码后释放大位图。
-- 穿透贴图仅在存在实例时由 `PinManager` 40 ms 轮询 `GetAsyncKeyState(VK_CONTROL)` + 指针位置，按住 `Ctrl` 临时移除 `WS_EX_TRANSPARENT`（不装键盘钩子）。支持剪贴板文本贴图（`PinImage::renderText`，留 256K 原文）与 `PinAutoOcr` 后台静默识字供直接拖选或按 `T` 框选复制。
+- 穿透贴图仅在存在实例时由 `PinManager` 40 ms 轮询 `GetAsyncKeyState(VK_CONTROL)` + 指针位置，按住 `Ctrl` 临时移除 `WS_EX_TRANSPARENT`（不装键盘钩子）。支持剪贴板文本贴图（`PinImage::renderText`，留 256K 原文）与 `PinAutoOcr` 后台静默识字供直接拖选或按 `T` 框选复制。`PinFrame`（默认开）关掉或贴图菜单“边框和阴影”取消后，`pinFrame(dpr, false)` 的边框与阴影均为 0，窗口矩形即图片矩形（收起的小块、顶边标签始终带框）；`PinManager::setFramed` 只在设置值变化时改已有贴图，保留单张贴图的菜单选择。`OcrMergeLines`（默认关）让识别文字窗口、识别后直接复制和贴图“复制全部文字”先过 `ocrMergeLines`。
 
 ### 3.4 图片编辑窗口（`EditWindow.qml` / `CaptureEditor` / `EditView`）
 
@@ -88,8 +88,11 @@
 ### 3.5 OCR、表格复制、二维码与原地翻译
 
 - **OCR 与表格（`CaptureOcr` / `OcrPanel.qml` / `OcrBubble.qml` / `OcrBubbleWatch`）**：单低优先级线程运行 `PaddleOcr`（`clamp(核数/2, 1, 4)` 线程，空闲 30 秒卸载模型并触发 `modelUnloaded` 归还内存）；屏 DPR < 1.5 时预放大（最多 2× 且宽 ≤2000 px）。快捷识字、复制/搜索（`CaptureOcr::readText`，跳过表格结构模型 `slanet-plus.onnx`）、原地贴图翻译与贴图自动识字统一复用同一个 `CaptureOcr` 实例，避免并行加载多份 ONNX 模型。快捷识字与贴图/截图 `Shift+C` 按 `Capture/OcrBubble` 决定是否弹出不抢焦点的 `OcrBubble.qml`；卡片支持拖拽、钉住（`pinned`）与可配自动消失时长（`Capture/OcrBubbleSeconds`：2 秒 / 4 秒 / 不限时），未钉住时悬停移出后 300 ms 收起，并由 `OcrBubbleWatch` 仅在显示期监听外部点击与前台切换（`EVENT_SYSTEM_FOREGROUND` + 25 ms 键态上升沿，不装全局鼠标钩子）实现即时关闭。
+- **原图对照（`OcrTextMap` / `CaptureImage.resized`）**：从图片读出的文字，窗口左边放原图（标题栏按钮收起，`Capture/OcrPicture` 记住；二维码内容、卡片“编辑”进来的文字没有图）。`readTable` 的 `placed` 交出各行在原图上的四角和每个字的位置，`ocrLaidLines` 按与显示文字相同的拼行给出每行文字在整段里的起点，`CaptureOcr` 据此建 `OcrTextMap`：`selectionBoxes` 把右侧选区换成原图上的框（每行一段），`positionAt` 把原图上的点换成文字里的光标位置（左半个字算字前，行外取最近一行的近端），图上拖动、双击取词、`Shift`+单击都落到右侧 `TextEdit` 的选区上，`Ctrl+C` 走文本框自己的复制。文字可改：每次变化经 `wordsEdited` 按公共前后缀对齐，中间只增删空白（合并换行）时逐字保留位置，其余新字没有位置。图按整张可见缩小显示（带 mipmap），不放大；标题栏百分比在适应与原始大小之间切换，`Ctrl`+滚轮缩放（最大 4 倍），放大后滚轮上下、`Shift`+滚轮左右、在文字以外拖动平移，右侧选区变化时把对应位置移到视野中间。窗口关闭即 `releasePicture`。测试：`tst_stage7`（`OcrTextMap`）、`--preview-ocr <dir> --picture --ocr-dir <含 onnxruntime.dll 和 ocr\ 的目录>`（真实识别后核对标记位置、图上拖选/双击/Shift 单击、编辑与合并换行后的对应、收起、缩放与平移）。
 - **复制为表格（`PaddleOcr::readTable` / `platform/OcrTable`）**：文字按放大后的图识别，表格结构在原图上找，三级依次尝试，前一级不成立才用后一级：① `table::ruledStructure` 按像素找框线（相邻两行/两列像素亮度差 ≥10 且沿线两侧各自颜色不变的长直段；竖线两端须落在横线上，横线须有一段从一条竖线伸到另一条，文字笔画、链接下划线、色块边缘都过不了），线间方格无线相隔即合并为一格，选区落在外框以内时补上隐含的外边；② 表格模型 SLANet_plus（`table\slanet-plus.onnx`，7.4 MB，随插件包，首次读表格时才加载；长边缩到 488，暗底先反色）给出行列与合并，把握度 < 0.98 或把同一行文字拆进两行（`tornLines`）时不用；③ 原有的按文字空隙分列（`ocrTable`）。`table::filled` 把识别出的行放进格子：跨两格的一行按字符位置切开，格内多行自上而下拼接，表格上下方的文字各占一行。`standsAsTable`（至少两列各有两行字）不成立就不算表格。结果以 `QMimeData` 同时写入制表符文本和 HTML（`rowspan`/`colspan`，前导 0、超过 11 位的数字、`3-4`、`1E5` 加 `mso-number-format:"\@"`），由插件直接放剪贴板。
 - **二维码（`QrCode`）**：静态链接 `zxing-cpp`（仅 QRCode/MicroQRCode，最多 8 个；未检出时 2×/3× 重试且不超过 1200 万像素）。
+- **二维码自动标记（`CodeMarks` / `CaptureCodeMarks.qml`）**：选区停住 300 ms 后，`CaptureSession` 把选区内的像素交给 `CodeMarks` 在单独线程读一遍（`findQrCodes(thorough=false)`：不旋转、不放大重试，2560×1600 整屏约 20 ms；边长不足 40 px 不读，最多标 5 个），结果的框换回标注图片的像素，经 `codeMarks` 给界面。每个码右上角外 6 逻辑像素处一个 28 px 的小按钮（到屏幕边时收进屏内），悬停提示写内容，点击走 `readCode` → `Action::Qr`，`Capture::finish` 用 `takePickedCode()` 直接把这一个码交给结果窗口，不再读一遍。拿着标注工具、拖动选区、尺寸面板开着时不显示；`识别屏幕文字` 等一次性框选不读。`Q` 和工具条按钮仍是完整读法。测试：`tst_stage7`（位置、停住才读、放开作废）、`--preview-capture-tools <dir> --code-marks`（真实界面里的位置、让开、点击）。
+- **复制为文件（`FileClip`，#589）**：贴图和晾衣绳右键菜单。晾衣绳用卡片自己的 PNG；贴图先在线程里写到插件数据目录 `copied\WinShun_日期_时间.png`（写前删掉该目录里一天前的普通文件，不碰子目录和链接）。放剪贴板用文件的外壳数据对象 `OleSetClipboard` + `OleFlushClipboard`，和资源管理器“复制”一样，文件夹里 `Ctrl+V` 得到文件。测试：`tst_pinclipboard`（独立窗口站上的真实剪贴板）。
 - **原地贴图翻译（`TranslateOverlay`）**：`ocrBlocks` 按行高、对齐与段宽合段（跳过倾角 >3°），经宿主 `translate_text` 调 `winshun.translate`。`translatedPicture` 按底色中位数、最远像素字色、字重门槛（深字 `0.085`、浅字深底 `0.105`）与居中边距覆盖重排，经 `PinWindow::setTranslation` 支持 `Tab` 翻面切换；行数不匹配且 ≤24 块时逐块降级重试，超限或未配置服务时新建翻译贴图回退至 OCR 窗口译文区；`translate_text` 答复 `service` 时带 `message`（服务拒绝密钥的 `setup` 行标题），OCR 窗口把它写在“设置翻译服务…”上方，旧宿主没有 `message` 则退回原来的措辞（#444）。
 
 ### 3.6 公式识别（`CaptureFormula` / `FormulaPanel.qml` / `FormulaReader` / `FormulaPicture`）
@@ -99,6 +102,24 @@
 - **线程（`CaptureFormula`）**：一个低于正常优先级的线程，读完 30 秒不用就卸载模型并触发 `modelUnloaded` 归还内存。新图片在同一把锁里放进 `m_job` 并置 `m_newer`，旧的读一半即停；窗口关闭 `discard()` 同步清空 `m_picture` 与待识别图。模型不在时图先留着，装好后接着读。
 - **模型（`FormulaModel`，主程序）**：组件目录 `formula-mfr-1.5`，三个文件固定 Hugging Face 提交，先 hf-mirror.com 后 huggingface.co，逐个按大小与 SHA256 校验，暂存目录齐了才改名并写 `.ready`；`QLockFile` 防两个窗口同时装。没有 ONNX Runtime 时先装增强 OCR。插件经宿主工具 `formula_model`（`status`/`install`/`cancel`，仅 `winshun.capture`）问状态和下载，下载中每 400 ms 再问；插件本身不联网。设置 › 剪贴板 › 记录 里的 `FormulaModelRow` 可下载、移除、从本地文件夹安装。
 - **显示与格式（`FormulaPicture` / `FormulaView` / `latex`）**：模型输出先经 `latex::tidyModel` 整理成人写的样子；源码每次改动由 MicroTeX（`third_party/microtex`，Latin Modern Math 的 `.clm2` 轮廓画成路径，不依赖系统字体）重画，画不出（如多出的 `}`）时显示中文提示、禁用导出。复制格式：LaTeX 原样、Markdown 包 `$$`、Typst 与 MathML 由 `latex::toTypst` / `latex::toMathMl` 从解析树转写、Word 为 MathML。Word 公式同时写入文本、`MathML` 与 `MathML Presentation` 三种剪贴板格式（Word 认后两种和文本里的 MathML，只给 `application/mathml+xml` 时拒绝粘贴，见 `docs/validation/formula-ocr`）。选中的格式存 `Formula/Format`。导出：复制为图片或存 PNG（白底黑字，30 px 字号画 3 倍，供文档用），存 SVG（透明底）。
+
+### 3.7 截图晾衣绳（`Clothesline` / `LineHost` / `LineWindow`）
+
+复制、保存或贴图的截图（`Capture::Callbacks::copy` / `record`，以及编辑窗口的同名回调）挂到屏幕顶部的一根绳上，平时收在屏幕外。`[Capture] Line` 默认开，`LineEdge`（停在顶边放下）、`LinePeek`（截图后放下约 2 秒）、`LineCount`（6 / 12 / 20，固定的另算）、`LineDoubleClick`（`edit` 默认 / `pin` / `ocr`）。
+
+- **纯逻辑（`src/capture/Clothesline`，`tst_clothesline`）**：
+  - 几何：绳子是两端在屏幕边、中间下垂的抛物线（`ropeY` / `sag`）；卡片中心按 `kPitch` 居中排开，放不下就挤近但不出屏（`centres`）；缩略图只缩不放（`thumbPixels`），卡片四边落在整设备像素上（`cardSize`）；窗口尺寸取“整数逻辑像素 × 缩放”（`windowPixels`）。
+  - 何时放下（`EdgeWatch`）：鼠标在所在显示器顶边中间三分之一（`restBand`：顶上没有别的显示器时是顶边 2 逻辑像素，有则 6 逻辑像素）内停住 250 ms；期间移动超过 6 逻辑像素重新计时（只是沿顶边路过去点标签页不触发），按着鼠标键不触发，在顶边点过一下后要先离开再回来。
+  - 何时收起（`AwayWatch`）：鼠标离开卡片周围（外扩 28 逻辑像素、向上到屏幕顶）120 ms（只够容忍滑出卡片边缘又回来）；拖拽中、菜单开着、新图展示期内不收。
+  - 存储（`Store`）：`<插件数据目录>\line\` 下每张一个 PNG（文件名同保存截图的 `WinShun_日期_时间.png`，拖出去就是这个文件）、`thumb-<id>.png`（3 倍缩略图）和可选的 `project-<id>.wsedit`，清单在 `index.json`（`QSaveFile` 写）。超过上限时最早的非固定项让位；固定最多 12 张，取消固定后不立刻被挤掉。**删除只针对清单里登记、且直接位于该目录下的普通文件**（不删目录、链接和清单指向别处的路径），不做递归删除。
+- **窗口是原生分层窗口，不是 Qt Quick 窗口（`LineWindow`）**：和贴图一样，`QPainter` 画进 32 位预乘 DIB 后 `UpdateLayeredWindow` 整幅提交（`WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE`）。每个 `QQuickWindow` 有自己的显卡设备：实测（NVIDIA，2560×1600、150%，截图遮罩已预建的进程里）Qt Quick 版第一次放下提交内存 +70 MB，收起并 `releaseResources()` 后仍有 68 MB 不还；原生窗口放下时 +7 MB（其中画布 3 MB），收起即释放画布，之后每次放下 +2.9 MB、收起后回到原值。
+  - 只在放下时存在于屏幕上；有东西在动才出帧（定时器 8 ms，屏幕刷新更慢时按屏幕的节拍），静止时不画。实测 240 Hz 屏：滑下 200 ms 共 27 帧、帧间隔平均 7.9 ms、最长 9.8 ms；新图落下并摆动 89 帧、最长 9.7 ms；静止 3 秒 0 帧。
+  - 卡片静止时缩略图按整像素 1:1 贴上（缩略图在工作线程读出并缩到卡片的设备像素）；摆动、落下时整张卡片绕夹子与绳子的交点旋转，`QPainter` 抗锯齿 + 平滑变换，边缘不出台阶。阴影按卡片尺寸模糊一次后缓存。图标用 Phosphor 字体画（`phosphor::forName`）。
+  - 放下期间 `LineHost` 每 33 ms 看一次鼠标：在卡片上才去掉 `WS_EX_TRANSPARENT`，其余位置鼠标穿透到下面的程序（那里通常是别人的标题栏和标签页；分层窗口的阴影和绳子像素本身会接鼠标，所以不靠逐像素透明）。
+  - 收起时不留任何窗口，改为定时看鼠标位置：80 ms 一次，5 秒无人操作降到 400 ms，绳上没图或关了顶边触发则完全停表；每次约 0.1 ms（实测 6 秒 14 次共 1.4 ms），显示器刷新率只在放下时才查。只有鼠标已在触发带里才去问前台是否全屏（`blocked`：截图进行中、演示打开、全屏程序）。截图开始时 `hideNow()` 立即隐藏并等一次合成，不进画面。
+- **停留放大（`LineZoom`，#596，`[Capture] LineZoom`）**：鼠标在卡片上停 `kZoomRestMs`（从另一张放大图移过来时 `kZoomNextMs`），在卡片和它的说明下方按图片自身像素显示（`line::zoomRect`：放不下时等比缩进显示器余下的空间，比卡片上已显示的大不到 1.25 倍就不显示）。单独一个原生分层窗口，鼠标穿透、不取焦点；文件在线程里读取、缩放和合成，隐藏时把位图换成 1×1 让系统放掉。按下、拖动、右键、指到“取下”或晾衣绳收起时立即隐藏。卡片的悬停状态在窗口开始接收鼠标时按当前指针位置算一次（`hoverAt`），指针先停稳、窗口后接管时也有悬停。
+- **动作**：单击复制（`copyImage`，进剪贴板历史，带标注工程）；拖出走 `SHDoDragDrop` + 该文件的外壳数据对象（只允许复制，图留在绳上）；双击按 `LineDoubleClick`：进编辑窗口（借用 `m_history` 的负数编号走 `CaptureEditor::openHistory`，有工程就能改原来的标注，未改动时 `copyOriginal` 回到晾衣绳复制）、贴到屏幕或识别文字；右键菜单（`traymenu::popup`，关闭后把前台还给原来的程序）：复制、贴到屏幕、编辑、识别文字、另存为、固定在绳上、取下、全部取下（固定的留下）。托盘菜单 **截图 › 截图晾衣绳** 手动放下或收起（空绳时显示“截图后会挂在这里”）。
+- **读写都不在界面线程**：挂图时 PNG、缩略图、工程在独立线程写完才进清单；复制、贴图、识别前的读图也在工作线程。
 
 ## 4. 长截图
 
@@ -152,7 +173,9 @@
 | 截屏与状态机 | `tst_capture`、`tst_captureui`、`tst_capturekeys`、`tst_capturesettings`、`tst_printscreen`、`tst_numberhints` |
 | 标注与打码 | `tst_annotate`、`tst_annotmodel`、`tst_smartredact` |
 | 编辑、贴图与 UIA | `tst_editor`、`tst_pinwindow`、`tst_pinclipboard`、`tst_stage7` |
+| 晾衣绳 | `tst_clothesline`（几何、触发与收起、存储与文件删除边界）、`tst_capturesettings`（`lineOptions`） |
 | 长截图与录屏 | `tst_stitch`、`tst_scrollalignment`、`tst_recording`、`tst_keycaps` |
 | OCR、公式与演示 | `tst_ocr`、`tst_formula`、`tst_formulareader`、`tst_presenter`、`tst_lasertrail`、`tst_displaypulse`、`tst_graphicsloss` |
 | 独立离屏预览 | `WinShunCapture.exe --app-dir <Win顺目录>` 配 `--preview-capture-tools` / `--preview-capture-settings` / `--preview-recording` / `--preview-long-capture` / `--preview-ocr` / `--preview-formula` / `--preview-presenter`（退出码为 QML 警告数，校验失败返 4）；`--preview-capture-tools <目录> --overlay-memory --renderer d3d11` 在真实各屏上预建后连续截图、取消，每次交还驱动缓存后报提交内存与专用/共享显存（显存须回到 64 MB / 16 MB 以内）、唤起耗时，并核对每次截图的第一帧按整屏尺寸绘制（缩小过的遮罩若先按旧尺寸画，揭开时会闪一帧拉伸图），最后把设备保留时间改成 2 秒，核对设备释放后再截图；`--preview-capture-tools <目录> --overlay-pixels --renderer d3d11 [--scale 1.5] [--prewarmed]`（`--prewarmed` 先像插件启动后那样预建并缩小遮罩，核对放回整屏后的画面）在屏幕上用随机像素铺满每块显示器、起真实遮罩、轮流在各屏框选并回读屏幕，逐像素核对冻结图（选区内完全一致、其余部分与其他屏压暗后一致，并查遮罩多出的像素不盖相邻屏、不接它的点击，#510），不带 `--scale` 时用各显示器自己的缩放；`--preview-capture-tools <目录> --brush-performance` / `--arrow-performance --renderer d3d11 --scale 1.5` 在真实遮罩上以最高 500 Hz 送鼠标事件，前者连画 12 秒画笔，后者先画 16 条曲线箭头（一半空心）再悬停 4 秒、拖出一条大空心曲线箭头 8 秒，写出 CPU（单核 %）、每帧间隔与每次移动的处理耗时（`performance.json` / `arrow-performance.json`）；不带 `--renderer d3d11` 时走软件渲染，数字不代表真实截图 |
+| 晾衣绳实屏自检 | `WinShunCapture.exe --app-dir <Win顺目录> --preview-capture-tools <目录> --line --renderer d3d11 [--pointer] [--drop-target x,y --drop-log <文件>] [--dark]`：先像插件那样预建截图遮罩，再在真实屏幕上用自造图片和独立数据目录跑真实的 `LineHost` / `LineWindow`，回读屏幕核对窗口尺寸、不抢前台、卡片图片逐像素一致、新图自动放下，并写出 `performance.txt`（收起时看鼠标的次数与耗时、滑下和摆动的帧数与帧间隔、静止时的帧数与 CPU、放下前后与收起后的提交内存）；`--pointer` 另外移动真实鼠标（结束放回）核对顶边停留放下、路过不放下、卡片上接鼠标而卡片之间穿透、单击复制不抢焦点、双击按所选动作、移开收起；`--drop-target` 把一张卡片用真实鼠标拖到另一个程序的窗口上，由它把收到的文件名写进日志 |
 | 专用探针 | `recording-probe`、`wsbench --scroll-replay <目录>` |

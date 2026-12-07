@@ -2,6 +2,7 @@
 
 #include "FuzzyMatch.h"
 #include "History.h"
+#include "Mojibake.h"
 #include "Pinyin.h"
 #include "Query.h"
 #include "TextUtil.h"
@@ -612,6 +613,26 @@ const AppInfo* findApp(const AppList& apps, QStringView launchPath)
     return it == apps.end() ? nullptr : &*it;
 }
 
+QString startMenuNameOf(const AppList& apps, QStringView programPath)
+{
+    if (programPath.isEmpty())
+        return {};
+    const QString path = QDir::toNativeSeparators(programPath.toString());
+    const AppInfo* found = nullptr;
+    for (const AppInfo& a : apps) {
+        if (a.kind != AppKind::Desktop || a.hosted || a.auxiliary)
+            continue;
+        if (a.portable ? a.ownName.isEmpty() || a.id.compare(path, Qt::CaseInsensitive) != 0
+                       : QDir::toNativeSeparators(a.target).compare(path, Qt::CaseInsensitive) != 0)
+            continue;
+        if (a.arguments.isEmpty())
+            return a.name;
+        if (!found)
+            found = &a;
+    }
+    return found ? found->name : QString();
+}
+
 std::vector<AppHit> searchApps(
     const AppList& apps, const ParsedQuery& query, const NameMatcher& matcher, const QStringList& history,
     const History::Affinities& affinities, FuzzyMode fuzzyMode)
@@ -1051,7 +1072,7 @@ QString fileDescription(const QString& path)
         wchar_t* text = nullptr;
         UINT chars = 0;
         if (::VerQueryValueW(info.data(), key, reinterpret_cast<void**>(&text), &chars) && text && chars > 1)
-            return QString::fromWCharArray(text, static_cast<qsizetype>(chars - 1)).trimmed();
+            return ungarbledName(QString::fromWCharArray(text, static_cast<qsizetype>(chars - 1)).trimmed());
     }
     return {};
 }

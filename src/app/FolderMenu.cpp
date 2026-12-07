@@ -1065,7 +1065,7 @@ void FolderMenu::populate(const QString& folder, const QStringList& recent, cons
         }
     }
     if (m_itemSettings)
-        tool(Kind::Settings, {}, tr("Win顺 设置"), u"\uE713"_s);
+        tool(Kind::Settings, {}, tr("菜单设置…"), u"\uE713"_s);
     rebuildEntries();
 }
 
@@ -1269,7 +1269,7 @@ void FolderMenu::runEntry(const Entry& entry)
             QGuiApplication::clipboard()->setText(text);
         break;
     case Kind::Settings:
-        emit settingsRequested();
+        emit menuSettingsRequested();
         break;
     }
 }

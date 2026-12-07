@@ -48,6 +48,7 @@
 #include "McpTools.h"
 #include "MissingFiles.h"
 #include "Onboarding.h"
+#include "Mojibake.h"
 #include "MovedPlugins.h"
 #include "Pipe.h"
 #include "Placement.h"
@@ -921,11 +922,15 @@ bool App::startRuntime(const StartOptions& options, bool firstRun, bool clipboar
     m_typingSelectionTimer.setSingleShot(true);
     m_typingSelectionTimer.setInterval(60ms);
     connect(m_launcher.get(), &Launcher::currentRowChanged, this, &App::followTypingSelection);
+    // The row the mouse moved onto, which the keys are for until the keyboard
+    // moves again: its file, and back to the keyboard's once the mouse is off the rows.
+    connect(m_launcher.get(), &Launcher::pointedRowChanged, this, &App::followTypingSelection);
     // Another query can replace the current file without changing its row or the result count (#182).
     connect(m_launcher.get(), &Launcher::resultsReplaced, this, &App::followTypingSelection);
     connect(m_launcher->results(), &ResultModel::countChanged, this, &App::followTypingSelection);
     connect(&m_typingSelectionTimer, &QTimer::timeout, this, [this] {
-        const auto* row = m_launcher->results()->at(m_launcher->currentRow());
+        const int pointed = m_launcher->pointedRow();
+        const auto* row = m_launcher->results()->at(pointed >= 0 ? pointed : m_launcher->currentRow());
         if (!row || row->isApp() || row->elsewhere || !m_typingOrigin.tab || m_typingOrigin.in != TypingIn::Explorer
             || !launcherShown()) {
             hideSelectionMark(); // no file of that folder: what Explorer has selected is not the row's
@@ -1123,6 +1128,10 @@ bool App::startRuntime(const StartOptions& options, bool firstRun, bool clipboar
     clipCallbacks.captured = [this](ClipCapture capture) {
         auto copied = std::make_shared<ClipCapture>(std::move(capture));
         QMetaObject::invokeMethod(this, [this, copied] { clipCaptured(*copied); }, Qt::QueuedConnection);
+    };
+    clipCallbacks.startMenuName = [this](const QString& programPath) { // the list is safe to read on that thread
+        const std::shared_ptr<const AppList> apps = m_apps->apps();
+        return apps ? startMenuNameOf(*apps, programPath) : QString();
     };
     clipCallbacks.reused = [this](qint64 id) { // pasted from the history: it moves up
         QMetaObject::invokeMethod(this, [this, id] {
@@ -2471,6 +2480,7 @@ void App::applySettings(bool initial)
     m_launcher->setTabEntersFavoriteFolder(m_settings.tabEntersFavoriteFolder);
     m_launcher->setSearchKinds(m_settings.searchApps, m_settings.searchSystem);
     m_launcher->setRunningTray(m_settings.runningTray);
+    m_launcher->setSearchWindows(m_settings.searchWindows);
     m_launcher->setRegexMode(m_settings.regexMode);
     m_launcher->setFuzzyMode(m_settings.fuzzyMode);
     m_launcher->setFolderTyping(m_settings.folderTyping);
@@ -2547,6 +2557,7 @@ void App::applySettings(bool initial)
     m_clipboard->setPasteElevated(m_settings.clipboardPasteElevated);
     m_clipboard->setPreviewRestore(m_settings.clipboardPreviewRestore);
     m_clipboard->setLinkTitles(m_settings.clipboardLinkTitles);
+    m_clipboard->setMaskSecrets(m_settings.clipboardMaskSecrets);
     m_clipboard->setOpenTab(m_settings.clipboardOpenTab);
     if (!m_settings.clipboardHoldToStep && (m_hold || m_browseHotkey))
         endClipboardHold("setting-off");
@@ -5387,6 +5398,9 @@ void App::showSettingsNow(const std::function<void(QQuickWindow*)>& at)
             // switches, the last check and each plugin against the list.
             context[u"updates"_s] = QJsonObject {{u"app_automatic"_s, m_settings.autoUpdate},
                 {u"plugins"_s, m_pluginUpdates ? m_pluginUpdates->facts() : QJsonObject()}};
+            // "It downloads without the proxy, not with it" (GitHub #594):
+            // which proxy Win顺 goes through and what Windows has set, no address.
+            context[u"network"_s] = http::proxyFacts();
             // "The screenshot key does nothing" with only a journal to go on:
             // which keys each plugin holds (the screenshot's), those Windows
             // refused, and who has Win+S, Win+Shift+S, Win+V and PrtScn.
@@ -6258,6 +6272,8 @@ void App::applyFolderMenu()
             showLauncher(folder.endsWith(u'\\') ? folder + u' ' : folder + u"\\ "_s);
         });
         connect(menu.get(), &FolderMenu::settingsRequested, this, [this] { showSettings(); });
+        // Its own 菜单设置…: what it lists and how (favorites directly or in a submenu) is right there.
+        connect(menu.get(), &FolderMenu::menuSettingsRequested, this, [this] { showSettingsFor(u"Launcher/FolderMenu"_s); });
         connect(menu.get(), &FolderMenu::pluginSettingsRequested, this, &App::showPluginSettings);
         connect(menu.get(), &FolderMenu::notice, this, [this](const QString& text) {
             m_messages->showNotification(tr("文件夹菜单"), text);
@@ -8884,7 +8900,7 @@ namespace {
 
 // The program's own name for itself ("注册表编辑器", "微信"): its file
 // description, else its file name without ".exe".
-QString programTitle(HWND window)
+QString programTitle(HWND window, const std::shared_ptr<const AppList>& apps)
 {
     DWORD pid = 0;
     ::GetWindowThreadProcessId(window, &pid);
@@ -8913,7 +8929,9 @@ QString programTitle(HWND window)
                 translations[0].codePage);
             wchar_t* description = nullptr;
             if (::VerQueryValueW(info.data(), key, reinterpret_cast<void**>(&description), &length) && length > 1)
-                title = QString::fromWCharArray(description).trimmed();
+                title = programLabel(QString::fromWCharArray(description).trimmed(), [&] {
+                    return apps ? startMenuNameOf(*apps, QString::fromWCharArray(path, static_cast<int>(size))) : QString();
+                });
         }
     }
     return title.isEmpty() ? QFileInfo(QString::fromWCharArray(path, static_cast<int>(size))).completeBaseName() : title;
@@ -9031,7 +9049,7 @@ void App::adminTapCheck()
     }
     else if (advice.click == Click::Hotkey)
         onClick = [this] { showSettingsFor(u"Launcher/Hotkey"_s); };
-    QString who = programTitle(front);
+    QString who = programTitle(front, m_apps->apps());
     if (who.isEmpty())
         who = f.program;
     m_messages->showNotification(tr("“%1”以管理员身份运行").arg(shortTitle(who)), text, std::move(onClick));
@@ -9101,7 +9119,7 @@ void App::adminDialogFront(HWND dialog)
     } else {
         text = tr("它的对话框 Win顺 转不过去，只能复制路径。以管理员身份运行 Win顺 就能转过去。");
     }
-    QString who = programTitle(dialog);
+    QString who = programTitle(dialog, m_apps->apps());
     if (who.isEmpty())
         who = f.program;
     m_messages->showNotification(tr("“%1”以管理员身份运行").arg(admintap::shortTitle(who)), text, std::move(onClick));
@@ -11098,6 +11116,8 @@ void App::applySwitches()
         return;
     if (m_places) // 关机 and the like come with the plugin (GitHub #477)
         m_places->setPowerCommands(SwitchPlugin::powerCommands(*m_pluginHost));
+    if (m_switches) // the plugin's 音量每次调整 (GitHub #593)
+        m_switches->setLevelStep(SwitchPlugin::levelStep(*m_pluginHost));
     const QString provider = SwitchPlugin::provider(m_pluginHost->catalog());
     if ((m_switchPlugin && m_switchPlugin->id() == provider) || (!m_switchPlugin && provider.isEmpty()))
         return;
@@ -11107,6 +11127,7 @@ void App::applySwitches()
     if (!provider.isEmpty()) {
         m_switchPlugin = std::make_unique<SwitchPlugin>(m_pluginHost.get(), provider);
         m_switches = std::make_unique<Switches>(m_switchPlugin->remote());
+        m_switches->setLevelStep(SwitchPlugin::levelStep(*m_pluginHost));
         m_launcher->setSwitches(m_switches.get(), statePath());
         connect(m_switchPlugin.get(), &SwitchPlugin::changed, m_switches.get(), [this](const QString& id) {
             if (id.isEmpty())

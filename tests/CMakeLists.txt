@@ -1725,6 +1725,8 @@ qt_add_executable(tst_switches tst_switches.cpp ${PROJECT_SOURCE_DIR}/src/app/Sw
     ${PROJECT_SOURCE_DIR}/src/switches-plugin/platform/SwitchKeepAwake.cpp # keep awake is built in, over a fake clock
     ${PROJECT_SOURCE_DIR}/src/switches-plugin/platform/LidOverride.cpp) # and fake power plans
 target_include_directories(tst_switches PRIVATE ${PROJECT_SOURCE_DIR}/src/app ${PROJECT_SOURCE_DIR}/src/app/platform ${PROJECT_SOURCE_DIR}/src/switches-plugin)
+target_compile_definitions(tst_switches PRIVATE
+    WINSHUN_SWITCH_MANIFEST="${PROJECT_SOURCE_DIR}/src/switches-plugin/package/plugin.json") # its 音量每次调整 against the app's steps
 target_link_libraries(tst_switches PRIVATE wscore Qt6::Test ole32 powrprof)
 set_target_properties(tst_switches PROPERTIES WIN32_EXECUTABLE FALSE)
 add_test(NAME tst_switches COMMAND tst_switches)
@@ -1918,6 +1920,22 @@ target_link_libraries(tst_gestures PRIVATE winshun_options Qt6::Test)
 set_target_properties(tst_gestures PROPERTIES WIN32_EXECUTABLE FALSE)
 add_test(NAME tst_gestures COMMAND tst_gestures)
 set_tests_properties(tst_gestures PROPERTIES
+    ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
+
+# The gestures' engine with the real mouse hook: a click held back is sent
+# again as a hand clicks (GitHub #588). It moves the pointer onto a window of
+# its own and skips itself while someone is using the PC.
+qt_add_executable(tst_gestureclick tst_gestureclick.cpp)
+target_sources(tst_gestureclick PRIVATE
+    ${PROJECT_SOURCE_DIR}/src/gestures-plugin/Brightness.cpp ${PROJECT_SOURCE_DIR}/src/gestures-plugin/Cards.cpp
+    ${PROJECT_SOURCE_DIR}/src/gestures-plugin/EdgeMark.cpp ${PROJECT_SOURCE_DIR}/src/gestures-plugin/Engine.cpp
+    ${PROJECT_SOURCE_DIR}/src/gestures-plugin/Gesture.cpp ${PROJECT_SOURCE_DIR}/src/gestures-plugin/Selection.cpp)
+target_include_directories(tst_gestureclick PRIVATE ${PROJECT_SOURCE_DIR}/src/gestures-plugin ${PROJECT_SOURCE_DIR}/src/plugins-sdk)
+target_link_libraries(tst_gestureclick PRIVATE winshun_options Qt6::Test
+    user32 gdi32 gdiplus shcore shell32 advapi32 ole32 oleaut32 dwmapi dxva2 wbemuuid)
+set_target_properties(tst_gestureclick PROPERTIES WIN32_EXECUTABLE FALSE)
+add_test(NAME tst_gestureclick COMMAND tst_gestureclick)
+set_tests_properties(tst_gestureclick PROPERTIES
     ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
 
 # The gestures' settings window: its drawing pad takes a press only where the
@@ -2265,6 +2283,7 @@ set_tests_properties(tst_scoopinstall PROPERTIES
 # The history's watcher and winshun.sync's (ClipboardWin) on the same station.
 qt_add_executable(tst_pinclipboard tst_pinclipboard.cpp
     ${PROJECT_SOURCE_DIR}/src/capture-plugin/PinImage.cpp
+    ${PROJECT_SOURCE_DIR}/src/capture-plugin/FileClip.cpp
     ${PROJECT_SOURCE_DIR}/src/app/PictureFile.cpp
     ${PROJECT_SOURCE_DIR}/src/app/ClipImage.cpp
     ${PROJECT_SOURCE_DIR}/src/app/platform/ClipboardWatcher.cpp
@@ -2272,7 +2291,7 @@ qt_add_executable(tst_pinclipboard tst_pinclipboard.cpp
     ${PROJECT_SOURCE_DIR}/src/sync-plugin/ClipboardWin.cpp)
 target_include_directories(tst_pinclipboard PRIVATE ${PROJECT_SOURCE_DIR}/src/capture-plugin ${PROJECT_SOURCE_DIR}/src/capture ${PROJECT_SOURCE_DIR}/src/app)
 target_compile_definitions(tst_pinclipboard PRIVATE WINSHUN_TEST_DATA="${CMAKE_CURRENT_SOURCE_DIR}/data")
-target_link_libraries(tst_pinclipboard PRIVATE wscore wsshunsync Qt6::Gui Qt6::Test user32 gdi32 shell32 shcore ole32 windowscodecs version)
+target_link_libraries(tst_pinclipboard PRIVATE wscore wscapture wsshunsync Qt6::Gui Qt6::Test user32 gdi32 shell32 shcore ole32 windowscodecs version)
 set_target_properties(tst_pinclipboard PROPERTIES WIN32_EXECUTABLE FALSE QT_QML_MODULE_NO_IMPORT_SCAN TRUE)
 add_test(NAME tst_pinclipboard COMMAND tst_pinclipboard -o -,txt)
 set_tests_properties(tst_pinclipboard PROPERTIES
@@ -2344,6 +2363,16 @@ target_link_libraries(tst_pinhistory PRIVATE wscapture Qt6::Test)
 set_target_properties(tst_pinhistory PROPERTIES WIN32_EXECUTABLE FALSE)
 add_test(NAME tst_pinhistory COMMAND tst_pinhistory -o -,txt)
 set_tests_properties(tst_pinhistory PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+    ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
+
+# 晾衣绳 (src/capture/Clothesline): where the pictures hang, when the line comes
+# down and goes back, and what hangs with its files (only its own are deleted).
+qt_add_executable(tst_clothesline tst_clothesline.cpp)
+target_link_libraries(tst_clothesline PRIVATE wscapture Qt6::Test)
+set_target_properties(tst_clothesline PROPERTIES WIN32_EXECUTABLE FALSE)
+add_test(NAME tst_clothesline COMMAND tst_clothesline -o -,txt)
+set_tests_properties(tst_clothesline PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
     ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
 
