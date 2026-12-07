@@ -202,6 +202,13 @@ winget install LingCore.WinShun
 
 ### 最近更新
 
+**0.73.1**（自用构建）
+
+- ⌨️ 搜索框里**打 `>` 再跟命令，回车就运行**，代替 `Win+R` 和命令提示符；PATH 里的快捷方式打名字也能启动（#582）。🧺 **截图晾衣绳**；🪟 输入程序名时只是标题碰巧同名的窗口不再排在程序前面（#591）；🔑 剪贴板可自动遮住密钥和令牌（#590）；⬇️ 模型下载断了接着下（#594、#595）。
+- ⚙️ 文件夹快捷菜单的齿轮改为打开菜单自己的设置（“菜单设置…”）；**自建功能全部保留**：运行托盘、对话框栏「应用」视图、文件夹菜单图标行与「应用」列、置顶三项、应用视图去重、开始菜单监听、自建更新源（CNB 镜像）等。
+
+详见 [0.73.1 发布说明](docs/release-notes/v0.73.1.md)。以往版本见 [Releases](https://github.com/w3c0929/WinShun/releases)。
+
 **0.73.0**
 
 - 📸 截图与录屏 1.1.63：**工具条第二排靠到鼠标手边**，往右拖出选区就靠右、往左拖就靠左（#586）；💾 **设置备份带上截图的设置**（快捷键、工具条排法等），换电脑不用重设。
@@ -487,6 +494,13 @@ Standard and portable packages install enhanced text recognition on demand. Open
 </details>
 
 ### What's new
+
+**0.73.1** (a personal build)
+
+- ⌨️ **Type `>` and a command in the search box, and Enter runs it**, in place of `Win+R` and a command prompt; a shortcut in a folder of PATH starts by its name (#582). 🧺 **A clothesline for screenshots**; 🪟 a window that only happens to hold a program's name no longer comes before the program (#591); 🔑 the clipboard can hide keys and tokens (#590); ⬇️ a broken model download goes on (#594, #595).
+- ⚙️ The folder menu's gear opens the menu's own settings (菜单设置…), and **every self-build feature is kept**: the 运行 tray icons, the dialog bar's 应用 view, the folder menu's icon row and 应用 column, the three pinned start places, the app view dedup, the Start-menu watcher, the fork's own update source with the CNB mirror.
+
+See the [0.73.1 release notes](docs/release-notes/v0.73.1.md). Earlier versions are on [Releases](https://github.com/w3c0929/WinShun/releases).
 
 **0.73.0**
 
