@@ -140,7 +140,7 @@ private slots:
         ws::Settings settings;
         settings.load();
         QVERIFY(!settings.mergeFileScope);
-        QVERIFY(!settings.appsTab);
+        QVERIFY(settings.appsTab); // the self-build turns the 应用 tab on by default
         settings.appsTab = true;
         QCOMPARE(settings.rowActions, ws::rowactions::defaults()); // GitHub #316: delete among them unless taken out
         QVERIFY(!settings.scopeButton); // GitHub #185: the tabs side by side unless chosen

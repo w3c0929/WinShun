@@ -2084,7 +2084,7 @@ private slots:
         // heading(0), 6 non-apps(1..6), 应用(7)
         QCOMPARE(menu.entries()[7].toMap().value(u"group"_s).toString(), u"apps"_s);
         QCOMPARE(menu.entries().size(), 8);
-        QVERIFY(toolEntry(menu, u"Win顺 设置"_s) >= 0);
+        QVERIFY(toolEntry(menu, u"菜单设置…"_s) >= 0);
         QVERIFY(toolEntry(menu, u"在此打开命令提示符"_s) >= 0);
         QVERIFY(!menu.toolEntries().isEmpty());
         QTRY_VERIFY(rowItem(window, 7));
