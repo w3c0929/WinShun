@@ -4317,7 +4317,9 @@ void Launcher::showRows(SearchResults rows, QStringList highlights, QStringList 
     // The empty 全部 list starts with 主文件夹, 此电脑 and 我的文档 (each on or
     // off in Settings › 结果列表), the favorite folders following them. Put
     // before the rows the favorites took; the tiles above copy the rows only.
-    if (m_scope == All && searchText().trimmed().isEmpty() && !m_panel && !m_folderSearch && !m_keyword) {
+    // A quick filter, a file type or a path typed alone is no empty list.
+    if (m_scope == All && searchText().trimmed().isEmpty() && !m_panel && !m_folderSearch && !m_keyword
+        && !m_filePrefix.has_value() && m_fileType < 0 && typedQuick().filters.isEmpty()) {
         SearchResults first;
         const auto add = [&first](const QString& name, const QString& path) {
             if (path.isEmpty())
