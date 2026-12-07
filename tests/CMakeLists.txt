@@ -748,7 +748,7 @@ qt_add_resources(tst_foldermenu "menu_icons"
     FILES "${PROJECT_SOURCE_DIR}/third_party/phosphor/Phosphor.ttf"
           "${PROJECT_SOURCE_DIR}/third_party/phosphor/Phosphor-Fill.ttf")
 set_target_properties(tst_foldermenu PROPERTIES WIN32_EXECUTABLE FALSE QT_QML_MODULE_NO_IMPORT_SCAN TRUE)
-add_test(NAME tst_foldermenu COMMAND tst_foldermenu -o -,txt)
+add_test(NAME tst_foldermenu COMMAND tst_foldermenu -o tst_foldermenu.log,txt)
 set_tests_properties(tst_foldermenu PROPERTIES
     RUN_SERIAL TRUE
     ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
