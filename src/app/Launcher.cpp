@@ -3332,8 +3332,18 @@ void Launcher::showApps()
                 = m_appsView == FavoriteApps ? favorites : m_appsView == AllApps ? all : frequent;
             if (text.trimmed().isEmpty()) {
                 rows.reserve(static_cast<qsizetype>(chosen.size()));
-                for (const std::size_t i : chosen)
-                    rows.push_back(ws::appResult((*apps)[i]));
+                // Two shortcuts to one program (one in the Start menu, one in
+                // its own folder): the same program under the same name once.
+                QSet<QString> seen;
+                for (const std::size_t i : chosen) {
+                    const AppInfo& app = (*apps)[i];
+                    const QString key = pathtext::pathKey(app.target.isEmpty() ? app.launchPath() : app.target)
+                        + u'\n' + app.name;
+                    if (seen.contains(key))
+                        continue;
+                    seen.insert(key);
+                    rows.push_back(ws::appResult(app));
+                }
             } else if (const ParsedQuery query = parseQuery(text, regexTerms()); query.error.isEmpty()) {
                 const FuzzyMode appFuzzy = regexTerms() ? FuzzyMode::Off : fuzzyModeFromName(m_fuzzyMode);
                 const NameMatcher matcher(query, appFuzzy == FuzzyMode::On);
@@ -3341,10 +3351,17 @@ void Launcher::showApps()
                 const QStringList history = m_recordHistory ? m_history->ranked(text, now) : QStringList();
                 const History::Affinities affinities
                     = m_recordHistory ? m_history->affinities(text, now) : History::Affinities();
+                QSet<QString> seen; // as with nothing typed: one tile per program
                 for (const AppHit& hit : searchApps(*apps, query, matcher, history, affinities, appFuzzy)) {
                     if (!among.contains(hit.index))
                         continue;
-                    rows.push_back(ws::appResult((*apps)[hit.index], false, hit.otherName));
+                    const AppInfo& app = (*apps)[hit.index];
+                    const QString key = pathtext::pathKey(app.target.isEmpty() ? app.launchPath() : app.target)
+                        + u'\n' + app.name;
+                    if (seen.contains(key))
+                        continue;
+                    seen.insert(key);
+                    rows.push_back(ws::appResult(app, false, hit.otherName));
                     rows.back().exact = hit.exact;
                     rows.back().fuzzy = hit.fuzzy;
                 }
@@ -4338,6 +4355,9 @@ void Launcher::showRows(SearchResults rows, QStringList highlights, QStringList 
             add(tr("我的文档"), QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation));
         for (qsizetype i = first.size() - 1; i >= 0; --i)
             rows.prepend(first.at(i));
+        // With the favorites as tiles, the places stand over them too.
+        for (qsizetype i = first.size() - 1; i >= 0; --i)
+            tiles.prepend(first.at(i));
     }
     const int tileRows = static_cast<int>(tiles.size());
     m_tiles.assign(std::move(tiles), {}); // what the tiles draw: these rows' copies

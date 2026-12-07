@@ -282,6 +282,13 @@ void FolderMenu::setFavoriteKinds(FavoriteKinds kinds)
     m_favoriteKinds = kinds;
 }
 
+void FolderMenu::setStartPlaces(bool home, bool computer, bool documents)
+{
+    m_startPlaceHome = home;
+    m_startPlaceComputer = computer;
+    m_startPlaceDocuments = documents;
+}
+
 namespace {
 constexpr int clampInline(int count) noexcept
 {
@@ -844,6 +851,29 @@ void FolderMenu::populate(const QString& folder, const QStringList& recent, cons
         const bool dark = QGuiApplication::styleHints()->colorScheme() == Qt::ColorScheme::Dark;
         const FavoriteGroupList customGroups = m_favorites ? m_favorites->groups() : FavoriteGroupList();
         QHash<QString, QVariantList> groupedRows;
+        // The pinned places first (Settings › 结果列表), above the favorites:
+        // the user's home folder, This PC and Documents.
+        if (m_startPlaceHome) {
+            const QString home = QStandardPaths::writableLocation(QStandardPaths::HomeLocation);
+            if (!home.isEmpty()) {
+                const QString path = QDir::toNativeSeparators(home);
+                m_favoritePrimary.append(action(Kind::Folder, path, tr("主文件夹"), {}, u"\uE8B7"_s,
+                    FileIconProvider::iconUrl(path, true), path));
+            }
+        }
+        if (m_startPlaceComputer) {
+            const QString path = u"::{20D04FE0-3AEA-1069-A2D8-08002B30309D}"_s;
+            m_favoritePrimary.append(action(Kind::Folder, path, tr("此电脑"), {}, u"\uE8B7"_s,
+                FileIconProvider::iconUrl(path, true), tr("此电脑")));
+        }
+        if (m_startPlaceDocuments) {
+            const QString docs = QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation);
+            if (!docs.isEmpty()) {
+                const QString path = QDir::toNativeSeparators(docs);
+                m_favoritePrimary.append(action(Kind::Folder, path, tr("我的文档"), {}, u"\uE8B7"_s,
+                    FileIconProvider::iconUrl(path, true), path));
+            }
+        }
         for (const Favorite& f : m_favorites ? m_favorites->items() : FavoriteList()) {
             if (!includesKind(m_favoriteKinds, f.kind))
                 continue;
@@ -1067,7 +1097,10 @@ void FolderMenu::runEntry(const Entry& entry)
     dismiss();
     switch (entry.kind) {
     case Kind::Folder:
-        goTo(entry.path);
+        if (entry.path.startsWith(u"::"_s)) // a shell namespace place (This PC): the shell opens it
+            shell::open(entry.path, false, done);
+        else
+            goTo(entry.path);
         break;
     case Kind::File:
         if (m_recordHistory && m_history)

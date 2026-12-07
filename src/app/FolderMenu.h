@@ -98,6 +98,9 @@ public:
         friend bool operator==(const FavoriteKinds&, const FavoriteKinds&) = default;
     };
     void setFavoriteKinds(FavoriteKinds kinds);
+    // The pinned places at the head of the favorites (Settings › 结果列表:
+    // 主文件夹, 此电脑, 我的文档), each shown or not.
+    void setStartPlaces(bool home, bool computer, bool documents);
     // -1: all items directly in the top column; 0: submenu; 1..20: first N directly, then More.
     static constexpr int kInlineAll = -1;
     static constexpr int kInlineMax = 20;
@@ -285,6 +288,9 @@ private:
     std::atomic<bool> m_listRecent {true};
     std::atomic<bool> m_listWindows {true};
     FavoriteKinds m_favoriteKinds;
+    bool m_startPlaceHome = true;
+    bool m_startPlaceComputer = true;
+    bool m_startPlaceDocuments = true;
     int m_favoritesInline = 0;
     int m_recentInline = 0;
     int m_windowsInline = 0;
