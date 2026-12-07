@@ -1202,6 +1202,9 @@ void Settings::load()
     startList = readOrDefault(s, u"Results/StartList"_s, d.startList).trimmed().toLower();
     recentItems = std::clamp(readOrDefault(s, u"Results/RecentItems"_s, d.recentItems), 1, 200);
     favoritesOnStart = readOrDefault(s, u"Results/FavoritesOnStart"_s, d.favoritesOnStart);
+    startPlaceHome = readOrDefault(s, u"Results/StartPlaceHome"_s, d.startPlaceHome);
+    startPlaceComputer = readOrDefault(s, u"Results/StartPlaceComputer"_s, d.startPlaceComputer);
+    startPlaceDocuments = readOrDefault(s, u"Results/StartPlaceDocuments"_s, d.startPlaceDocuments);
     favoriteTiles = readOrDefault(s, u"Results/FavoriteTiles"_s, d.favoriteTiles);
     favoriteTileLines = std::clamp(readOrDefault(s, u"Results/FavoriteTileLines"_s, d.favoriteTileLines), 1, 10);
     if (startList != u"modified" && startList != u"none")
@@ -1747,6 +1750,9 @@ void Settings::writeTo(QSettings& s) const
     s.setValue(u"Launcher/SearchLogo"_s, searchLogo);
     s.setValue(u"Launcher/LogoRightClick"_s, logoRightClick);
     s.setValue(u"Results/FavoritesOnStart"_s, favoritesOnStart);
+    s.setValue(u"Results/StartPlaceHome"_s, startPlaceHome);
+    s.setValue(u"Results/StartPlaceComputer"_s, startPlaceComputer);
+    s.setValue(u"Results/StartPlaceDocuments"_s, startPlaceDocuments);
     s.setValue(u"Results/FavoriteTiles"_s, favoriteTiles);
     s.setValue(u"Results/FavoriteTileLines"_s, favoriteTileLines);
     s.setValue(u"Launcher/ClearOnOpen"_s, clearOnOpen);

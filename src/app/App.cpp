@@ -2457,6 +2457,7 @@ void App::applySettings(bool initial)
     m_launcher->setRememberAdmin(m_settings.rememberAdmin);
     m_launcher->setMergeFileScope(m_settings.mergeFileScope);
     m_launcher->setAppsTab(m_settings.appsTab);
+    m_launcher->setStartPlaces(m_settings.startPlaceHome, m_settings.startPlaceComputer, m_settings.startPlaceDocuments);
     m_launcher->setHistoryKeys(m_settings.queryHistoryKeys);
     m_launcher->setLogoRightClick(m_settings.logoRightClick);
     m_launcher->setSearchLogo(m_settings.searchLogo);

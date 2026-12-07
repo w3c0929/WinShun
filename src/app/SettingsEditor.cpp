@@ -560,6 +560,30 @@ void SettingsEditor::setFavoritesOnStart(bool on)
     commit();
 }
 
+void SettingsEditor::setStartPlaceHome(bool on)
+{
+    if (m_settings.startPlaceHome == on)
+        return;
+    m_settings.startPlaceHome = on;
+    commit();
+}
+
+void SettingsEditor::setStartPlaceComputer(bool on)
+{
+    if (m_settings.startPlaceComputer == on)
+        return;
+    m_settings.startPlaceComputer = on;
+    commit();
+}
+
+void SettingsEditor::setStartPlaceDocuments(bool on)
+{
+    if (m_settings.startPlaceDocuments == on)
+        return;
+    m_settings.startPlaceDocuments = on;
+    commit();
+}
+
 void SettingsEditor::setFavoriteTiles(bool on)
 {
     if (m_settings.favoriteTiles == on)

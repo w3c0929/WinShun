@@ -5678,6 +5678,42 @@ Window {
                 }
 
                 SettingRow {
+                    title: qsTr("初始面板显示“主文件夹”")
+                    description: qsTr("不输入时，列表最前面显示主文件夹（用户目录），紧接着是收藏的文件夹")
+                    keywords: qsTr("主文件夹;主目录;用户目录;置顶;初始;home;start").split(";")
+                    ToggleSwitch {
+                        objectName: "startPlaceHomeToggle"
+                        dpr: window.dpr
+                        checked: window.editor.startPlaceHome
+                        onToggled: (on) => window.editor.startPlaceHome = on
+                    }
+                }
+
+                SettingRow {
+                    title: qsTr("初始面板显示“此电脑”")
+                    description: qsTr("不输入时，列表最前面显示此电脑（与主文件夹、我的文档一起排在收藏的文件夹之前）")
+                    keywords: qsTr("此电脑;我的电脑;计算机;置顶;初始;computer;this pc;start").split(";")
+                    ToggleSwitch {
+                        objectName: "startPlaceComputerToggle"
+                        dpr: window.dpr
+                        checked: window.editor.startPlaceComputer
+                        onToggled: (on) => window.editor.startPlaceComputer = on
+                    }
+                }
+
+                SettingRow {
+                    title: qsTr("初始面板显示“我的文档”")
+                    description: qsTr("不输入时，列表最前面显示我的文档（与主文件夹、此电脑一起排在收藏的文件夹之前）")
+                    keywords: qsTr("我的文档;文档;置顶;初始;documents;start").split(";")
+                    ToggleSwitch {
+                        objectName: "startPlaceDocumentsToggle"
+                        dpr: window.dpr
+                        checked: window.editor.startPlaceDocuments
+                        onToggled: (on) => window.editor.startPlaceDocuments = on
+                    }
+                }
+
+                SettingRow {
                     title: qsTr("运行里的托盘程序")
                     description: qsTr("“应用 › 运行”也列出通知区域里没有窗口的图标，“全部”搜索也能找到它们；关掉后不读取托盘图标，只列窗口")
                     keywords: qsTr("托盘;通知区域;图标;运行;全部;tray;notification").split(";")

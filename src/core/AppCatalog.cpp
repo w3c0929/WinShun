@@ -11,6 +11,7 @@
 #include <QCollator>
 #include <QDir>
 #include <QFile>
+#include <QFileSystemWatcher>
 #include <QHash>
 #include <QMetaObject>
 #include <QSet>
@@ -1273,6 +1274,15 @@ AppList withUserApps(const AppList& shell, const AppList& programs, const UserAp
 AppCatalog::AppCatalog(QObject* parent)
     : QObject(parent)
 {
+    // A program installed while WinShun runs: the Start menu changes under
+    // the watcher, and the list is read again in the background (the
+    // fingerprint check keeps a touch that changes nothing cheap).
+    m_watch = std::make_unique<QFileSystemWatcher>();
+    connect(m_watch.get(), &QFileSystemWatcher::directoryChanged, this, [this] {
+        refresh();
+        ensureWatched(); // a new or gone subfolder of the Start menu
+    });
+    ensureWatched();
 }
 
 AppCatalog::~AppCatalog()
@@ -1429,6 +1439,32 @@ void AppCatalog::publish(const Outcome& outcome)
     const bool checkAgain = std::exchange(m_checkAgain, false);
     if (again || checkAgain || m_userChanged) // the user's apps changed while this list was made
         start(again, checkAgain);
+    ensureWatched();
+}
+
+void AppCatalog::ensureWatched()
+{
+    if (!m_watch)
+        return;
+    QStringList wanted;
+    for (const KNOWNFOLDERID& folder : {FOLDERID_Programs, FOLDERID_CommonPrograms}) { // the Start menu
+        PWSTR path = nullptr;
+        if (FAILED(::SHGetKnownFolderPath(folder, KF_FLAG_DEFAULT, nullptr, &path)))
+            continue;
+        const QString dir = QString::fromWCharArray(path);
+        ::CoTaskMemFree(path);
+        wanted.append(dir);
+        const QDir root(dir);
+        for (const QString& sub : root.entryList(QDir::Dirs | QDir::NoDotAndDotDot))
+            wanted.append(root.filePath(sub));
+    }
+    const QStringList watched = m_watch->directories();
+    if (wanted == watched)
+        return;
+    if (!watched.isEmpty())
+        m_watch->removePaths(watched); // one gone since is dropped with them
+    if (!wanted.isEmpty())
+        m_watch->addPaths(wanted);
 }
 
 namespace {

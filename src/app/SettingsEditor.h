@@ -265,6 +265,9 @@ class SettingsEditor : public QObject {
     Q_PROPERTY(QString logoRightClick READ logoRightClick WRITE setLogoRightClick NOTIFY changed FINAL)
     Q_PROPERTY(bool searchLogo READ searchLogo WRITE setSearchLogo NOTIFY changed FINAL)
     Q_PROPERTY(bool favoritesOnStart READ favoritesOnStart WRITE setFavoritesOnStart NOTIFY changed FINAL)
+    Q_PROPERTY(bool startPlaceHome READ startPlaceHome WRITE setStartPlaceHome NOTIFY changed FINAL)
+    Q_PROPERTY(bool startPlaceComputer READ startPlaceComputer WRITE setStartPlaceComputer NOTIFY changed FINAL)
+    Q_PROPERTY(bool startPlaceDocuments READ startPlaceDocuments WRITE setStartPlaceDocuments NOTIFY changed FINAL)
     Q_PROPERTY(bool favoriteTiles READ favoriteTiles WRITE setFavoriteTiles NOTIFY changed FINAL)
     Q_PROPERTY(int favoriteTileLines READ favoriteTileLines WRITE setFavoriteTileLines NOTIFY changed FINAL) // 1..10
     Q_PROPERTY(bool clearOnOpen READ clearOnOpen WRITE setClearOnOpen NOTIFY changed FINAL)
@@ -1026,6 +1029,12 @@ public:
     void setMaxRows(int rows);
     bool favoritesOnStart() const { return m_settings.favoritesOnStart; }
     void setFavoritesOnStart(bool on);
+    bool startPlaceHome() const { return m_settings.startPlaceHome; }
+    void setStartPlaceHome(bool on);
+    bool startPlaceComputer() const { return m_settings.startPlaceComputer; }
+    void setStartPlaceComputer(bool on);
+    bool startPlaceDocuments() const { return m_settings.startPlaceDocuments; }
+    void setStartPlaceDocuments(bool on);
     bool favoriteTiles() const { return m_settings.favoriteTiles; }
     void setFavoriteTiles(bool on);
     int favoriteTileLines() const { return m_settings.favoriteTileLines; }

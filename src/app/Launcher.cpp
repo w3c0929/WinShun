@@ -60,6 +60,7 @@
 #include <QScreen>
 #include <QSet>
 #include <QSettings>
+#include <QStandardPaths>
 #include <QTimer>
 #include <QUrl>
 #include <QStyleHints>
@@ -3075,6 +3076,17 @@ void Launcher::setAppsTab(bool wanted)
     appsTabMoved();
 }
 
+void Launcher::setStartPlaces(bool home, bool computer, bool documents)
+{
+    if (m_startPlaceHome == home && m_startPlaceComputer == computer && m_startPlaceDocuments == documents)
+        return;
+    m_startPlaceHome = home;
+    m_startPlaceComputer = computer;
+    m_startPlaceDocuments = documents;
+    if (m_window && m_window->isVisible() && m_scope == All && searchText().trimmed().isEmpty())
+        searchFor("the start places changed");
+}
+
 // The tab came or went (the setting, the panel, a file dialog's bar): 程序
 // cannot stay without it, and is come back to when it went only for a while.
 void Launcher::appsTabMoved()
@@ -3354,6 +3366,22 @@ void Launcher::showApps()
         emit appCountsChanged();
     }
     if (!keepRows) {
+        // 运行/常用/收藏/全部: the same app under the same name once — two
+        // shortcuts to one program, or one found both by its name and an
+        // other name, must not take two tiles of the grid.
+        {
+            QSet<QString> seen;
+            SearchResults unique;
+            unique.reserve(rows.size());
+            for (SearchResult& row : rows) {
+                const QString key = pathtext::pathKey(row.path) + u'\n' + row.name;
+                if (seen.contains(key))
+                    continue;
+                seen.insert(key);
+                unique.append(std::move(row));
+            }
+            rows = std::move(unique);
+        }
         m_totalMatches = rows.size();
         m_shownAppsView = m_appsView;
         showRows(std::move(rows), std::move(highlights), std::move(fuzzyHighlights));
@@ -4285,6 +4313,29 @@ void Launcher::showRows(SearchResults rows, QStringList highlights, QStringList 
             return r.favorite && !r.statusRow && !liveSwitch(r);
         });
         tiles.assign(rows.begin(), firstRow);
+    }
+    // The empty 全部 list starts with 主文件夹, 此电脑 and 我的文档 (each on or
+    // off in Settings › 结果列表), the favorite folders following them. Put
+    // before the rows the favorites took; the tiles above copy the rows only.
+    if (m_scope == All && searchText().trimmed().isEmpty() && !m_panel && !m_folderSearch && !m_keyword) {
+        SearchResults first;
+        const auto add = [&first](const QString& name, const QString& path) {
+            if (path.isEmpty())
+                return;
+            SearchResult row;
+            row.name = name;
+            row.path = QDir::toNativeSeparators(path);
+            row.isDir = true;
+            first.append(std::move(row));
+        };
+        if (m_startPlaceHome)
+            add(tr("主文件夹"), QStandardPaths::writableLocation(QStandardPaths::HomeLocation));
+        if (m_startPlaceComputer)
+            add(tr("此电脑"), u"::{20D04FE0-3AEA-1069-A2D8-08002B30309D}"_s);
+        if (m_startPlaceDocuments)
+            add(tr("我的文档"), QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation));
+        for (qsizetype i = first.size() - 1; i >= 0; --i)
+            rows.prepend(first.at(i));
     }
     const int tileRows = static_cast<int>(tiles.size());
     m_tiles.assign(std::move(tiles), {}); // what the tiles draw: these rows' copies

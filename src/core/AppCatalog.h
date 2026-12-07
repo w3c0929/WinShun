@@ -20,6 +20,8 @@
 #include <utility>
 #include <vector>
 
+class QFileSystemWatcher;
+
 namespace ws {
 
 class AppAliases;
@@ -312,6 +314,10 @@ private:
 
     void start(bool force, bool check);
     void publish(const Outcome& outcome);
+    // Watches the Start-menu folders (and their subfolders) so a program
+    // installed while WinShun runs is in the list at once, not at the next
+    // start or the next fingerprint check.
+    void ensureWatched();
 
     mutable std::mutex m_mutex;
     std::shared_ptr<const AppList> m_apps; // guarded by m_mutex
@@ -328,6 +334,7 @@ private:
     std::optional<std::chrono::steady_clock::time_point> m_checkedAt; // the programs last looked at
     bool m_again = false; // refresh(true) arrived while busy
     bool m_checkAgain = false; // checkPrograms() arrived while busy
+    std::unique_ptr<QFileSystemWatcher> m_watch; // the Start-menu folders
     std::jthread m_worker; // last: stopped and joined before the members above go
 };
 

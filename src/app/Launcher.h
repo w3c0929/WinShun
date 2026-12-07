@@ -752,6 +752,9 @@ public:
     void rememberQuery();
     bool appsTab() const { return m_appsTabWanted && !m_panel && !m_folderSearch; }
     void setAppsTab(bool wanted);
+    // The first rows of the empty 全部 list: 主文件夹, 此电脑 and 我的文档,
+    // each shown or not (Settings › 结果列表), above the favorite folders.
+    void setStartPlaces(bool home, bool computer, bool documents);
     AppsView appsView() const { return m_appsView; }
     void setAppsView(AppsView view);
     Q_INVOKABLE void cycleAppsView(int delta); // Ctrl+Tab in 程序
@@ -1827,6 +1830,9 @@ private:
     HomeApps m_homeApps = FrequentHome;
     QStringList m_homeHidden;
     bool m_appsTabWanted = false; // the settings' 程序 tab
+    bool m_startPlaceHome = true;
+    bool m_startPlaceComputer = true;
+    bool m_startPlaceDocuments = true;
     AppsView m_appsView = FrequentApps; // kept in the state file (Search/AppsView)
     AppsView m_shownAppsView = FrequentApps; // of the rows on screen, as m_shownText
     QList<int> m_appCounts {0, 0, 0, 0};

@@ -75,7 +75,11 @@ Window {
     flags: Qt.Tool | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.WindowDoesNotAcceptFocus
     color: Theme.menuBackground
     // Each column as wide as its rows want, within these (GitHub #384).
-    readonly property int minWidth: Theme.menuColumnMinWidth
+    // The icon row under the rows sets the least width too: its buttons (32
+    // each, 2 apart) and the padding must fit without cutting.
+    readonly property real toolRowWidth: folderMenu.toolEntries.length > 0
+        ? folderMenu.toolEntries.length * 32 + (folderMenu.toolEntries.length - 1) * 2 : 0
+    readonly property int minWidth: Math.max(Theme.menuColumnMinWidth, Math.ceil(toolRowWidth + 2 * padding))
     readonly property int maxWidth: Theme.menuColumnMaxWidth
     function columnWidth(natural: real): real {
         const width = Math.min(Math.max(natural, minWidth), maxWidth)

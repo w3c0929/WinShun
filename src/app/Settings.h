@@ -333,7 +333,7 @@ struct Settings {
     // their launch paths. Left out of 应用 › 常用 as well.
     QStringList homeAppsHidden;
     bool mergeFileScope = false;
-    bool appsTab = false; // 程序 among the launcher's tabs: the apps as a grid of icons (GitHub #296)
+    bool appsTab = true; // 程序 among the launcher's tabs: the apps as a grid of icons (GitHub #296)
     QString queryHistoryKeys = QStringLiteral("ctrl"); // ctrl | alt | off, local Up/Down navigation
     QString logoRightClick = QStringLiteral("menu"); // menu | top | center | restore
     // The Logo at the search box's left end (GitHub #433). Off: the words
@@ -341,6 +341,11 @@ struct Settings {
     // a key at its right, the settings open by Ctrl+, or the tray.
     bool searchLogo = true;
     bool favoritesOnStart = true; // show favorites before typing; keywords always work (#135)
+    // The first rows of the empty 全部 list, above the favorite folders: the
+    // user's home folder, This PC and Documents, each on or off.
+    bool startPlaceHome = true;
+    bool startPlaceComputer = true;
+    bool startPlaceDocuments = true;
     // Those favorites as a grid of icons over the rows, their names under
     // them (feedback 2026-11-12/15); off: rows like the rest.
     bool favoriteTiles = false;
