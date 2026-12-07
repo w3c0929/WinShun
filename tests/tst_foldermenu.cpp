@@ -3,6 +3,8 @@
 #include "FolderMenu.h"
 #include "Favorites.h"
 #include "FileIconProvider.h"
+
+#include <shlobj.h>
 #include "Phosphor.h"
 #include "PhosphorGlyph.h"
 #include "SystemCatalog.h"
@@ -1921,7 +1923,7 @@ private slots:
         for (int i = 0; i < 3; ++i) {
             QVERIFY(!groupAt(i).contains(u"action"_s)); // a group, not a row of its own
             QVERIFY(groupAt(i).value(u"children"_s).toList().size() >= (i == 2 ? 0 : 1));
-            QVERIFY(groupAt(i).value(u"icon"_s).toString().startsWith(u"image://fileicon/"));
+            QVERIFY(i == 0 || groupAt(i).value(u"icon"_s).toString().startsWith(u"image://fileicon/"));
         }
         QStringList known;
         for (const QVariant& row : groupAt(0).value(u"children"_s).toList())

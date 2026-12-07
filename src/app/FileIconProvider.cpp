@@ -700,7 +700,7 @@ QString FileIconProvider::knownFolderIconReference(const GUID& id)
     wchar_t guid[64] = {};
     if (::StringFromGUID2(id, guid, 64) <= 0)
         return {};
-    const QString key = u"SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\FolderDescriptions\\"_s
+    const QString key = u"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FolderDescriptions\\"_s
         + QString::fromWCharArray(guid);
     HKEY folder = nullptr;
     if (::RegOpenKeyExW(HKEY_LOCAL_MACHINE, reinterpret_cast<LPCWSTR>(key.utf16()), 0, KEY_READ, &folder)
