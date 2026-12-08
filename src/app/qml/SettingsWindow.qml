@@ -242,6 +242,8 @@ Window {
             return
         arriving = false
         editor.windowActivated()
+        if (refreshedSinceOpen)
+            fillInBackground() // back from another window: the pages put away meanwhile (leftPages)
     }
 
     // Closed (the title bar, Alt+F4, the taskbar): hidden and kept, not
@@ -266,7 +268,9 @@ Window {
     // global hotkeys suspended).
     function resetForReopen() {
         clearFocus()
+        refreshedSinceOpen = false
         fillTimer.stop()
+        editor.hurryIncubation(window, false)
         navPrefetch.stop()
         navPending = -1
         navHovered = -1
@@ -282,6 +286,9 @@ Window {
         if (pluginDialog.open)
             pluginDialog.reject()
         donateDialog.close()
+        donateWays.close()
+        donateDialog.release() // their cards: made again when next pointed at
+        donateWays.release()
         webEditing = -2
         webReturnFocus = null
         closePopups()
@@ -318,21 +325,27 @@ Window {
 
     // App::showSettings, after the first frame of each opening: what may have
     // changed while the window was hidden, read again.
+    property bool refreshedSinceOpen: false // this opening's first frame is on the screen
     function refreshAfterOpen() {
+        refreshedSinceOpen = true
         for (let i = 0; i < pageSlots.length; ++i)
             pageSlots[i].item?.opened()
-        // The pages not looked at stay unmade: each costs ~20 MB, all ten
-        // ~250 MB (2026-11-06). Made when gone to, or for the search (fillFast).
+        // The other pages are made behind the one on show, a few ms a frame
+        // (fillTimer): a press in the list on the left then finds its page
+        // made, not 40 to 150 ms of making it. All ten are ~50 MB now (they
+        // were ~250 MB when this was left out), and go half a minute after
+        // the window is closed or left (unloadPages, leftPages).
+        fillInBackground()
     }
 
     // ---- The pages, made when needed (PageSlot) -----------------------------
-    // Opening makes only the page shown (onVisibleChanged). Whatever needs a
-    // page not made yet makes it at once: going to it (showPage, part),
-    // showSetting (loadAllPages). The search waits for them all (searchReady),
-    // never makes them all at once: the box taking the keyboard starts making
-    // the others one at a time between frames (fillTimer, fillFast), then
-    // 按键一览's sections one by one; something typed makes the rest one per
-    // turn (fillNow).
+    // Opening makes only the page shown (onVisibleChanged); after its first
+    // frame the others are made one at a time between frames (refreshAfterOpen,
+    // fillTimer), then 按键一览's sections one by one. Whatever needs a page
+    // not made yet makes it at once: going to it (showPage, part), showSetting
+    // (loadAllPages). The search waits for them all (searchReady), never makes
+    // them all at once: the box taking the keyboard hurries the filling
+    // (fillFast); something typed makes the rest one per turn (fillNow).
     property bool allPagesLoaded: false
     readonly property list<PageSlot> pageSlots: [generalSlot, keysSlot, appearanceSlot, scopeSlot, resultsSlot, integrationSlot,
         favoritesSlot, clipboardSlot, pluginsSlot, aiSlot, healthSlot] // in the order of `pages`
@@ -369,16 +382,18 @@ Window {
         if (!visible)
             putPagesAway(false)
     }
-    // Open, too: the pages left behind go half a minute after the last move
-    // to another one, all but the one on show. They stayed for as long as the
-    // window was open, which is hours when it is left open to look at 运行状况
-    // (GitHub #467: 250 to 430 MB of 窗口和数据 with the window open). A page
-    // gone back to is made again (20–120 ms) where it was left (navHistory).
-    // Not while the search has them (it looks in every page), nor during a
-    // dialog or a hotkey being recorded.
+    // Open, but left for another window: the pages not on show go half a
+    // minute later. They stayed for as long as the window was open, which is
+    // hours when it is left open to look at 运行状况 (GitHub #467: 250 to
+    // 430 MB of 窗口和数据 with the window open). Not while the window is the
+    // one in use: a page put away is 40 to 150 ms of making it again at the
+    // press that goes to it, felt as a hitch each time. Back in front, they
+    // are made again in the background (onActiveChanged), each where it was
+    // left (navHistory). Not while the search has them (it looks in every
+    // page), nor during a dialog or a hotkey being recorded.
     property int leftPagesMs: 30000
     property bool leftPagesGone: false // putPagesAway(true) put some away, and has not said so yet
-    readonly property bool leftPagesIdle: visible && !searching && !fillFast && navPending < 0 && !modalOpen
+    readonly property bool leftPagesIdle: visible && !active && !searching && !fillFast && navPending < 0 && !modalOpen
                                           && !editor.recordingHotkey
     onLeftPagesIdleChanged: leftPagesIdle ? leftPages.restart() : leftPages.stop()
     Timer {
@@ -509,14 +524,18 @@ Window {
     }
     Timer {
         id: fillTimer
-        interval: window.fillFast ? 16 : 80
+        interval: 16
         repeat: true
         onTriggered: window.fillStep()
     }
-    // One page at a time, made in the background a few milliseconds per frame
-    // (PageSlot.prefetch: the engine's incubation), not 20–60 ms at once; none
-    // started while the page is being scrolled. Then 按键一览's sections, one
-    // per step (a few rows each).
+    // One page at a time, made in the background 8 ms at a time whenever the
+    // event loop is idle (PageSlot.prefetch: the engine's incubation, hurried:
+    // SettingsEditor.hurryIncubation), frames and input in between, not 40 to
+    // 150 ms at once; the next as soon as one is made (pageMade). At the
+    // window's own pace, a third of a frame now and then, the ten took 5 s
+    // and a press in the list a second after opening still made its page
+    // itself. None started while the page is being scrolled. Then 按键一览's
+    // sections, one per step (a few rows each).
     function fillStep(): void {
         if (!visible || searchReady) {
             fillTimer.stop()
@@ -530,8 +549,10 @@ Window {
         }
         const next = nextToMake()
         if (next >= 0) {
-            if (!flick.moving && !flick.flicking && !wheelScroll.running)
+            if (!flick.moving && !flick.flicking && !wheelScroll.running) {
                 pageSlots[next].prefetch(window.pageMade)
+                editor.hurryIncubation(window, true) // stops by itself once the page is made
+            }
             return
         }
         allPagesLoaded = true // the last one made since
@@ -540,9 +561,9 @@ Window {
         if (searchReady)
             fillTimer.stop()
     }
-    // A page made in the background: the next one at once while fillFast.
+    // A page made in the background: the next one at once.
     function pageMade(): void {
-        if (fillFast && !fillWaited && fillTimer.running)
+        if (!fillWaited && fillTimer.running)
             Qt.callLater(window.fillStep)
     }
 
@@ -983,7 +1004,7 @@ Window {
     // That page made faster than the window's own pace meanwhile.
     readonly property bool navHurry: visible && navHovered >= 0 && navHovered < pageSlots.length
                                      && pageSlots[navHovered].incubator !== null
-    onNavHurryChanged: editor.hurryIncubation(window, navHurry)
+    onNavHurryChanged: if (navHurry) editor.hurryIncubation(window, true) // off by itself; the filling hurries too (fillStep)
 
     function showTab(tab) {
         if (tab === currentTab)
@@ -1692,7 +1713,8 @@ Window {
             DonateButton {
                 anchors.verticalCenter: parent.verticalCenter
                 dpr: window.dpr
-                onClicked: window.editor.openUrl(Gleaning.donateUrl)
+                onHoveredChanged: if (hovered) donateWays.prepare()
+                onClicked: donateWays.show()
             }
             DonateSideKey {
                 objectName: "titleDonateTuck"
@@ -1700,6 +1722,7 @@ Window {
                 iconName: "x"
                 tip: qsTr("挪到%1页").arg(Gleaning.title)
                 dpr: window.dpr
+                onHoveredChanged: if (hovered) donateDialog.prepare()
                 onClicked: donateDialog.ask()
             }
         }
@@ -2053,6 +2076,8 @@ Window {
 
     GleaningPage {
         id: gleaningView
+        onDonate: donateWays.show()
+        onDonateNear: donateWays.prepare()
         visible: window.warm
         Accessible.role: Accessible.Pane // hidden: one element skipped whole (see nav)
         Accessible.name: Gleaning.title
@@ -5520,13 +5545,13 @@ Window {
 
                 SettingRow {
                     title: qsTr("文件和文件夹的顺序")
-                    keywords: qsTr("排序;顺序;文件夹在前;目录;sort;folder").split(";")
-                    description: qsTr("文件和文件夹分两组排，选哪组在前")
+                    keywords: qsTr("排序;顺序;文件夹在前;混合;混排;一起排;目录;sort;folder;mixed").split(";")
+                    description: qsTr("分两组排时选哪组在前；“混合”不分组，文件夹和文件一起按下面的排序排")
 
                     ScopeTabs {
-                        labels: [qsTr("文件在前"), qsTr("文件夹在前")]
-                        current: window.editor.foldersFirst ? 1 : 0
-                        onActivated: (index) => window.editor.foldersFirst = index === 1
+                        labels: [qsTr("文件在前"), qsTr("文件夹在前"), qsTr("混合")]
+                        current: window.editor.kindOrder
+                        onActivated: (index) => window.editor.kindOrder = index
                     }
                 }
 
@@ -7136,6 +7161,21 @@ Window {
                     }
                 }
 
+                SettingRow {
+                    title: qsTr("资源管理器右键“挂到晾衣绳（Win顺）”")
+                    keywords: qsTr("挂到晾衣绳;晾衣绳;晾衣架;图片;右键;右键菜单;上下文菜单;资源管理器;截图;clothesline;hang;picture;context menu").split(";")
+                    description: window.editor.screenshotHistory
+                        ? qsTr("右键图片文件，把它挂到屏幕顶部的截图晾衣绳上，之后随手复制或拖出去；排在“贴到屏幕”下面")
+                        : qsTr("右键图片文件，把它挂到屏幕顶部的截图晾衣绳上；需先在“插件”里启用“截图”插件才会显示")
+
+                    ToggleSwitch {
+                        objectName: "explorerHangPictureSwitch"
+                        dpr: window.dpr
+                        checked: window.editor.explorerHangPicture
+                        onToggled: (on) => window.editor.explorerHangPicture = on
+                    }
+                }
+
                 SettingRow { // GitHub #358
                     title: qsTr("winshun:// 链接")
                     keywords: qsTr("链接;协议;网址;URL;网页;笔记;Obsidian;scheme;protocol;winshun").split(";")
@@ -7841,8 +7881,8 @@ Window {
                     title: qsTr("什么时候转")
                     keywords: qsTr("自动跳转;切回来;上次保存的位置;对话框").split(";")
                     description: window.editor.dialogAutoJumpWhen === "back"
-                                 ? qsTr("对话框先停在 Windows 记住的上次位置，从文件管理器切回来时再转过去")
-                                 : qsTr("对话框一出现就转过去")
+                                 ? qsTr("对话框先停在程序或 Windows 原本选的位置，从文件管理器切回来时再转过去")
+                                 : qsTr("对话框一出现就转过去，不停在程序或 Windows 原本选的位置；想回去，点对话框搜索框上的“回到…”")
 
                     ScopeTabs {
                         labels: [qsTr("打开时"), qsTr("切回来时")]
@@ -9386,10 +9426,23 @@ Window {
         z: 1
         Accessible.role: Accessible.Dialog
         anchors.fill: parent
-        onDonate: window.editor.openUrl(Gleaning.donateUrl)
+        onDonate: donateWays.show()
+        onDonateNear: donateWays.prepare()
+        onMaking: window.editor.hurryIncubation(window, true) // stops by itself once the card is made
         onVisitSite: window.editor.openUrl(Gleaning.siteUrl)
         onConfirmed: window.editor.donateOnGleaningPage = true
         Component.onCompleted: window.frame.addPopup(donateDialog)
+    }
+
+    DonateDialog { // what 捐赠 opens: the WeChat code first, then 爱发电; over the question above
+        id: donateWays
+        z: 1
+        Accessible.role: Accessible.Dialog
+        anchors.fill: parent
+        onVisitPage: window.editor.openUrl(Gleaning.donateUrl)
+        onMaking: window.editor.hurryIncubation(window, true)
+        onOpenChanged: if (!open && donateDialog.open) donateDialog.refocus()
+        Component.onCompleted: window.frame.addPopup(donateWays)
     }
 
     Image { // the window as it looked before a theme or language change, fading out (see changeAppearance)

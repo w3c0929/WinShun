@@ -95,6 +95,10 @@ public:
         // read when a capture starts, written when one ends with a change.
         std::function<QString()> annotateStyles;
         std::function<void(const QString&)> annotateStylesChanged;
+        // The annotation tool last in hand ([Capture] LastTool, annot::kindName()):
+        // read when a capture starts, written when one ends with another.
+        std::function<QString()> lastTool;
+        std::function<void(const QString&)> lastToolChanged;
         std::function<void(const QString&)> copyColor; // C: "#RRGGBB"
         std::function<QString()> saveFolder;
         std::function<void(const QString& path, const QString& error)> saved; // Ctrl+S
@@ -169,6 +173,8 @@ public:
     ~Capture() override;
 
     void setCopyOnSelect(bool on) { m_session.setCopyOnSelect(on); }
+    void setKeepTool(bool on) { m_session.setKeepTool(on); }
+    void setGridLines(bool on) { m_session.setGridLines(on); }
     void setMagnifier(bool on)
     {
         m_session.setMagnifier(on);
@@ -232,6 +238,18 @@ public:
     // with a selection, pins that selection immediately; with no selection (or in
     // OCR/translate picking), switches to quick pin picking.
     void triggerPin();
+    // 截图并直接复制 (#612): the same picking, what is picked copied and the
+    // capture closed, as 选好就复制 does for every capture; for one key beside
+    // the capture's own, which goes on to the toolbar. Again, during a
+    // capture and during another picking: as triggerPin().
+    void triggerCopy();
+    // 截当前窗口, 截当前屏幕: a capture that begins with its selection made,
+    // the window in front (as the picture has it) or the monitor the pointer
+    // is on, and then does `after` by itself: "copy", "save", "pin", or
+    // anything else to stay in the capture, where the selection is adjusted
+    // and annotated as any other. Nothing while a capture is up already.
+    enum class Whole { None, Window, Screen };
+    void triggerWhole(Whole what, const QString& after);
     // The 贴图 hotkey pressed while a capture is open (#469): what its 贴到屏幕
     // key does there, the selection (or the window under the pointer) pinned.
     // False when no capture is open, and the hotkey pins the clipboard as ever.
@@ -290,7 +308,13 @@ private:
         int closingFrames = 0; // frames to draw without the picture, shrunk, before hiding
     };
 
-    enum class QuickPurpose { None, ReadText, Translate, Pin };
+    enum class QuickPurpose { None, ReadText, Translate, Pin, Copy };
+    // The picking a purpose is in the session.
+    static CaptureSession::QuickMode quickMode(QuickPurpose purpose);
+    // What a purpose that takes the picture as it is (Pin, Copy) does with
+    // it, a selection made in a capture before its key too; none for those
+    // that read words.
+    static std::optional<CaptureSession::Action> pictureAction(QuickPurpose purpose);
 
     Grabber& grabber();
     void buildOverlays(bool warmWithGrab = false);
@@ -375,7 +399,9 @@ private:
     bool m_delayAfter = false; // Ctrl+Shift+D in the overlay: countdown once it is gone
     std::unique_ptr<CountdownWindow> m_countdown;
     bool m_quietStart = false; // start() by the countdown: no key hints by themselves
-    QuickPurpose m_quickPurpose = QuickPurpose::None; // this capture is triggerOcr()'s or triggerPin()'s
+    QuickPurpose m_quickPurpose = QuickPurpose::None; // this capture is triggerOcr()'s, triggerPin()'s or triggerCopy()'s
+    Whole m_whole = Whole::None; // the capture about to start is triggerWhole()'s
+    std::optional<CaptureSession::Action> m_wholeAfter; // what it does once its selection is on the screen
     QElapsedTimer m_countClock;
     QTimer m_countTimer;
     int m_countTotal = 0;

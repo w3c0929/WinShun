@@ -84,6 +84,7 @@ enum class HotkeySlot : std::size_t {
     Translate,
     PinCapture,
     PinGroup,
+    CopyCapture,
 };
 
 std::vector<std::pair<QString, const char*>> ownHotkeys(const CaptureOptions& o)
@@ -99,6 +100,7 @@ std::vector<std::pair<QString, const char*>> ownHotkeys(const CaptureOptions& o)
         {o.translateHotkey, QT_TRANSLATE_NOOP("ws::captureplugin::CaptureSettings", "截图翻译")},
         {o.pinCaptureHotkey, QT_TRANSLATE_NOOP("ws::captureplugin::CaptureSettings", "截图并直接贴图")},
         {o.pinGroupHotkey, QT_TRANSLATE_NOOP("ws::captureplugin::CaptureSettings", "切换贴图分组")},
+        {o.copyCaptureHotkey, QT_TRANSLATE_NOOP("ws::captureplugin::CaptureSettings", "截图并直接复制")},
     };
 }
 
@@ -154,6 +156,11 @@ CaptureOptions CaptureOptions::load(const QString& file)
     o.pauseInFullScreen = readOrDefault(s, u"Capture/PauseInFullScreen"_s, d.pauseInFullScreen);
     o.printScreenBefore = readOrDefault(s, u"Capture/PrintScreenBefore"_s, d.printScreenBefore).trimmed();
     o.copyOnSelect = readOrDefault(s, u"Capture/CopyOnSelect"_s, d.copyOnSelect);
+    o.keepTool = readOrDefault(s, u"Capture/KeepTool"_s, d.keepTool);
+    o.gridLines = readOrDefault(s, u"Capture/GridLines"_s, d.gridLines);
+    o.windowAction = normalizedWholeAction(readOrDefault(s, u"Capture/WindowAction"_s, d.windowAction));
+    o.screenAction = normalizedWholeAction(readOrDefault(s, u"Capture/ScreenAction"_s, d.screenAction));
+    o.lastTool = readOrDefault(s, u"Capture/LastTool"_s, d.lastTool).trimmed();
     o.magnifier = readOrDefault(s, u"Capture/Magnifier"_s, d.magnifier);
     o.keyHints = readOrDefault(s, u"Capture/KeyHints"_s, d.keyHints);
     o.ocrBubble = readOrDefault(s, u"Capture/OcrBubble"_s, d.ocrBubble);
@@ -163,12 +170,15 @@ CaptureOptions CaptureOptions::load(const QString& file)
     o.ocrMergeLines = readOrDefault(s, u"Capture/OcrMergeLines"_s, d.ocrMergeLines);
     o.line = readOrDefault(s, u"Capture/Line"_s, d.line);
     o.lineEdge = readOrDefault(s, u"Capture/LineEdge"_s, d.lineEdge);
+    const QString lineKey = readOrDefault(s, u"Capture/LineKey"_s, d.lineKey).trimmed().toLower();
+    o.lineKey = lineKey == u"ctrl" || lineKey == u"shift" ? lineKey : u"none"_s;
     o.linePeek = readOrDefault(s, u"Capture/LinePeek"_s, d.linePeek);
     o.lineZoom = readOrDefault(s, u"Capture/LineZoom"_s, d.lineZoom);
     const int lineCount = readOrDefault(s, u"Capture/LineCount"_s, d.lineCount);
     o.lineCount = lineCount == 6 || lineCount == 12 || lineCount == 20 ? lineCount : d.lineCount;
     const QString lineAction = readOrDefault(s, u"Capture/LineDoubleClick"_s, d.lineDoubleClick).trimmed().toLower();
     o.lineDoubleClick = lineAction == u"pin" || lineAction == u"ocr" ? lineAction : u"edit"_s;
+    o.lineStyle = readOrDefault(s, u"Capture/LineStyle"_s, d.lineStyle).trimmed().toLower() == u"twine" ? u"twine"_s : u"glass"_s;
     o.pinOnCopy = readOrDefault(s, u"Capture/PinOnCopy"_s, d.pinOnCopy);
     const auto mouse = [&](const QString& key, const QString& fallback, bool allowBack) {
         const QString v = readOrDefault(s, key, fallback).trimmed().toLower();
@@ -206,6 +216,7 @@ CaptureOptions CaptureOptions::load(const QString& file)
     o.ocrHotkey = readOrDefault(s, u"Capture/OcrHotkey"_s, d.ocrHotkey).trimmed();
     o.translateHotkey = readOrDefault(s, u"Capture/TranslateHotkey"_s, d.translateHotkey).trimmed();
     o.pinCaptureHotkey = readOrDefault(s, u"Capture/PinCaptureHotkey"_s, d.pinCaptureHotkey).trimmed();
+    o.copyCaptureHotkey = readOrDefault(s, u"Capture/CopyCaptureHotkey"_s, d.copyCaptureHotkey).trimmed();
     o.pinGroupHotkey = readOrDefault(s, u"Capture/PinGroupHotkey"_s, d.pinGroupHotkey).trimmed();
     capture::PinGroupStore groups;
     groups.loadGroups(listOrText(s, u"Capture/PinGroups"_s, d.pinGroups));
@@ -274,6 +285,11 @@ void CaptureOptions::writeTo(QSettings& s) const
     s.setValue(u"Capture/PauseInFullScreen"_s, pauseInFullScreen);
     s.setValue(u"Capture/PrintScreenBefore"_s, printScreenBefore);
     s.setValue(u"Capture/CopyOnSelect"_s, copyOnSelect);
+    s.setValue(u"Capture/KeepTool"_s, keepTool);
+    s.setValue(u"Capture/GridLines"_s, gridLines);
+    s.setValue(u"Capture/WindowAction"_s, windowAction);
+    s.setValue(u"Capture/ScreenAction"_s, screenAction);
+    s.setValue(u"Capture/LastTool"_s, lastTool);
     s.setValue(u"Capture/Magnifier"_s, magnifier);
     s.setValue(u"Capture/KeyHints"_s, keyHints);
     s.setValue(u"Capture/OcrBubble"_s, ocrBubble);
@@ -282,10 +298,12 @@ void CaptureOptions::writeTo(QSettings& s) const
     s.setValue(u"Capture/OcrMergeLines"_s, ocrMergeLines);
     s.setValue(u"Capture/Line"_s, line);
     s.setValue(u"Capture/LineEdge"_s, lineEdge);
+    s.setValue(u"Capture/LineKey"_s, lineKey);
     s.setValue(u"Capture/LinePeek"_s, linePeek);
     s.setValue(u"Capture/LineZoom"_s, lineZoom);
     s.setValue(u"Capture/LineCount"_s, lineCount);
     s.setValue(u"Capture/LineDoubleClick"_s, lineDoubleClick);
+    s.setValue(u"Capture/LineStyle"_s, lineStyle);
     s.setValue(u"Capture/PinOnCopy"_s, pinOnCopy);
     s.setValue(u"Capture/MouseDoubleLeft"_s, mouseDoubleLeft);
     s.setValue(u"Capture/MouseRight"_s, mouseRight);
@@ -315,6 +333,7 @@ void CaptureOptions::writeTo(QSettings& s) const
     s.setValue(u"Capture/OcrHotkey"_s, ocrHotkey);
     s.setValue(u"Capture/TranslateHotkey"_s, translateHotkey);
     s.setValue(u"Capture/PinCaptureHotkey"_s, pinCaptureHotkey);
+    s.setValue(u"Capture/CopyCaptureHotkey"_s, copyCaptureHotkey);
     s.setValue(u"Capture/PinGroupHotkey"_s, pinGroupHotkey);
     s.setValue(u"Capture/PinGroups"_s, pinGroups);
     s.setValue(u"Capture/ActivePinGroup"_s, activePinGroup);
@@ -406,10 +425,28 @@ void CaptureSettings::setCaptureLineDoubleClick(const QString& action)
         change(m_options.lineDoubleClick, action);
 }
 
+void CaptureSettings::setCaptureLineKey(const QString& key)
+{
+    if (key == u"none" || key == u"ctrl" || key == u"shift")
+        change(m_options.lineKey, key);
+}
+
+void CaptureSettings::setCaptureLineStyle(const QString& style)
+{
+    if (style == u"glass" || style == u"twine")
+        change(m_options.lineStyle, style);
+}
+
 void CaptureSettings::setCaptureLineCount(int count)
 {
     if (count == 6 || count == 12 || count == 20)
         change(m_options.lineCount, count);
+}
+
+QString CaptureOptions::normalizedWholeAction(const QString& text)
+{
+    const QString action = text.trimmed().toLower();
+    return action == u"save" || action == u"pin" || action == u"none" ? action : u"copy"_s;
 }
 
 void CaptureSettings::setCapturePinDoubleClick(const QString& action)
@@ -427,22 +464,9 @@ void CaptureSettings::setCapturePinHistoryOrder(const QString& order)
 
 void CaptureSettings::setProblems(const Problems& p)
 {
-    if (p.hotkey == m_hotkeyError && p.pinsHotkey == m_pinsHotkeyError && p.pinsRestoreHotkey == m_pinsRestoreHotkeyError
-        && p.lastPinHotkey == m_lastPinHotkeyError && p.presentHotkey == m_presentHotkeyError
-        && p.ocrHotkey == m_ocrHotkeyError && p.translateHotkey == m_translateHotkeyError
-        && p.pinCaptureHotkey == m_pinCaptureHotkeyError && p.pinGroupHotkey == m_pinGroupHotkeyError
-        && p.note == m_note)
+    if (p == m_problems)
         return;
-    m_hotkeyError = p.hotkey;
-    m_pinsHotkeyError = p.pinsHotkey;
-    m_pinsRestoreHotkeyError = p.pinsRestoreHotkey;
-    m_lastPinHotkeyError = p.lastPinHotkey;
-    m_presentHotkeyError = p.presentHotkey;
-    m_ocrHotkeyError = p.ocrHotkey;
-    m_translateHotkeyError = p.translateHotkey;
-    m_pinCaptureHotkeyError = p.pinCaptureHotkey;
-    m_pinGroupHotkeyError = p.pinGroupHotkey;
-    m_note = p.note;
+    m_problems = p;
     emit problemsChanged();
 }
 
@@ -560,6 +584,11 @@ QString CaptureSettings::pinCaptureHotkeyClash() const
 QString CaptureSettings::pinGroupHotkeyClash() const
 {
     return clashBefore(ownHotkeys(m_options), static_cast<std::size_t>(HotkeySlot::PinGroup));
+}
+
+QString CaptureSettings::copyCaptureHotkeyClash() const
+{
+    return clashBefore(ownHotkeys(m_options), static_cast<std::size_t>(HotkeySlot::CopyCapture));
 }
 
 QVariantList CaptureSettings::capturePinGroups() const

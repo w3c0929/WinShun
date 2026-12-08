@@ -16,6 +16,7 @@
 
 #include <QDir>
 #include <QFileInfo>
+#include <QGuiApplication>
 #include <QHash>
 #include <QMetaEnum>
 #include <QScopeGuard>
@@ -1010,15 +1011,86 @@ private slots:
         QCOMPARE(rig.screen.cursorShape(), int(Qt::SizeFDiagCursor));
     }
 
-    void clickOutsideKeepsSelectionDragOutsideReplacesIt()
+    void grownToTakesInThePixelBesideTheSelection()
+    {
+        const QRect screen(0, 0, 1000, 800);
+        const QRect sel(100, 100, 200, 100); // pixels 100..299 by 100..199
+        QCOMPARE(handleTowards(sel, {150, 150}), Handle::None);
+        QCOMPARE(handleTowards(sel, {99, 150}), Handle::Left);
+        QCOMPARE(handleTowards(sel, {300, 150}), Handle::Right);
+        QCOMPARE(handleTowards(sel, {150, 99}), Handle::Top);
+        QCOMPARE(handleTowards(sel, {150, 200}), Handle::Bottom);
+        QCOMPARE(handleTowards(sel, {50, 50}), Handle::TopLeft);
+        QCOMPARE(handleTowards(sel, {400, 50}), Handle::TopRight);
+        QCOMPARE(handleTowards(sel, {50, 400}), Handle::BottomLeft);
+        QCOMPARE(handleTowards(sel, {400, 400}), Handle::BottomRight);
+        // The pixel clicked is the selection's last one on that side.
+        QCOMPARE(grownTo(sel, {150, 150}, {}, screen), sel);
+        QCOMPARE(grownTo(sel, {399, 150}, {}, screen), QRect(100, 100, 300, 100));
+        QCOMPARE(grownTo(sel, {50, 150}, {}, screen), QRect(50, 100, 250, 100));
+        QCOMPARE(grownTo(sel, {150, 20}, {}, screen), QRect(100, 20, 200, 180));
+        QCOMPARE(grownTo(sel, {499, 399}, {}, screen), QRect(100, 100, 400, 300));
+        QCOMPARE(grownTo(sel, {0, 799}, {}, screen), QRect(0, 100, 300, 700));
+        // A shape held: the corner goes as a dragged one does.
+        const QRect square(100, 100, 100, 100);
+        QCOMPARE(grownTo(square, {299, 249}, QSize(1, 1), screen),
+            keepRatio(QRect(100, 100, 200, 150), square, Handle::BottomRight, QSize(1, 1), screen));
+        const QRect kept = grownTo(square, {299, 249}, QSize(1, 1), screen);
+        QCOMPARE(kept.width(), kept.height());
+    }
+
+    // A click beside the selection grows it out to the point (PixPin does the
+    // same); a drag there still draws a new one.
+    void clickOutsideGrowsSelectionDragOutsideReplacesIt()
     {
         Rig rig;
         rig.begin();
         rig.drag({100, 100}, {199, 199});
-        rig.click({600, 600});
-        QCOMPARE(rig.session.selectionRect(), QRect(100, 100, 100, 100));
-        rig.drag({600, 600}, {699, 649});
-        QCOMPARE(rig.session.selectionRect(), QRect(600, 600, 100, 50));
+        QSignalSpy changed(&rig.session, &CaptureSession::selectionChanged);
+        rig.click({599, 399});
+        QCOMPARE(rig.session.selectionRect(), QRect(100, 100, 500, 300));
+        QCOMPARE(changed.count(), 1);
+        rig.click({150, 50}); // above only: the top edge
+        QCOMPARE(rig.session.selectionRect(), QRect(100, 50, 500, 350));
+        rig.click({300, 300}); // inside: nothing
+        QCOMPARE(rig.session.selectionRect(), QRect(100, 50, 500, 350));
+        rig.drag({700, 600}, {799, 649});
+        QCOMPARE(rig.session.selectionRect(), QRect(700, 600, 100, 50));
+    }
+
+    // The second click of a double click beside the selection lands on the
+    // edge the first one moved there: it must not copy (or drag that edge).
+    void doubleClickOutsideGrowsOnceAndDoesNotCopy()
+    {
+        Rig rig;
+        rig.begin();
+        rig.drag({100, 100}, {199, 199});
+        QSignalSpy finished(&rig.session, &CaptureSession::finished);
+        rig.click({399, 299});
+        rig.session.pointerPress(0, {399, 299}, Qt::LeftButton);
+        rig.session.doubleClick(0, {399, 299});
+        rig.session.pointerRelease(0, {399, 299}, Qt::LeftButton);
+        QCOMPARE(finished.count(), 0);
+        QCOMPARE(rig.session.selectionRect(), QRect(100, 100, 300, 200));
+        // A double click in it afterwards copies as ever.
+        rig.click({200, 200});
+        rig.session.pointerPress(0, {200, 200}, Qt::LeftButton);
+        rig.session.doubleClick(0, {200, 200});
+        rig.session.pointerRelease(0, {200, 200}, Qt::LeftButton);
+        QCOMPARE(finished.count(), 1);
+    }
+
+    void clickOutsideGrowsOntoTheOtherMonitor()
+    {
+        Rig rig;
+        CaptureScreen other {1};
+        rig.beginTwo(other);
+        rig.drag({800, 300}, {899, 399});
+        rig.session.pointerMove(1, {100, 200}); // desktop (1100, 300)
+        rig.session.pointerPress(1, {100, 200}, Qt::LeftButton);
+        rig.session.pointerRelease(1, {100, 200}, Qt::LeftButton);
+        QCOMPARE(rig.session.selectionScreen(), CaptureSession::kDesktop);
+        QCOMPARE(rig.session.selectionRect(), QRect(800, 300, 301, 100));
     }
 
     void arrowsNudgeAndShiftResizes()
@@ -1544,6 +1616,103 @@ private slots:
         }
     }
 
+    // 截图并直接复制 (#612): QuickMode::Copy copies on release, click or Enter
+    // with 选好就复制 off, as that switch does for every capture (so 复制截图时
+    // 同时贴图 pins it too); no toolbar's keys, and the capture after it is an
+    // ordinary one, which keeps its selection to work on.
+    void copyOnlyCapture()
+    {
+        using Action = CaptureSession::Action;
+        using QuickMode = CaptureSession::QuickMode;
+        const auto actionOf = [](const QList<QVariant>& call) { return call[0].value<Action>(); };
+        {
+            Rig rig;
+            rig.session.setQuickMode(QuickMode::Copy);
+            rig.begin();
+            QVERIFY(rig.session.quickPicking());
+            QVERIFY(!rig.session.ocrOnly()); // the size chip stays, as for a picture pinned
+            QCOMPARE(rig.session.keyHintRows(), (QStringList {u"wheel"_s, u"tab"_s, u"wasd"_s, u"quit"_s}));
+            QSignalSpy finished(&rig.session, &CaptureSession::finished);
+            rig.drag({100, 100}, {249, 179});
+            QCOMPARE(finished.count(), 1);
+            QCOMPARE(actionOf(finished[0]), Action::Copy);
+            QCOMPARE(finished[0][2].toRect(), QRect(100, 100, 150, 80));
+            QCOMPARE(rig.session.selectionHistoryCount(), 1);
+            rig.session.end();
+            QCOMPARE(rig.session.quickMode(), QuickMode::None);
+            // The capture's own key next: the selection stays, to be annotated.
+            rig.begin();
+            QSignalSpy next(&rig.session, &CaptureSession::finished);
+            rig.drag({100, 100}, {199, 199});
+            QCOMPARE(next.count(), 0);
+            QVERIFY(rig.session.hasSelection());
+        }
+        {
+            Rig rig;
+            rig.tops = {QRect(50, 50, 400, 300)};
+            rig.session.setPinOnCopy(true);
+            rig.session.setQuickMode(QuickMode::Copy);
+            rig.begin();
+            QSignalSpy finished(&rig.session, &CaptureSession::finished);
+            rig.click({60, 60});
+            QCOMPARE(finished.count(), 1);
+            QCOMPARE(actionOf(finished[0]), Action::CopyPin);
+            QCOMPARE(finished[0][2].toRect(), QRect(50, 50, 400, 300));
+        }
+        {
+            Rig rig;
+            rig.tops = {QRect(80, 90, 320, 200)};
+            rig.session.setQuickMode(QuickMode::Copy);
+            rig.begin();
+            QSignalSpy finished(&rig.session, &CaptureSession::finished);
+            rig.session.pointerMove(0, {120, 120});
+            for (const auto& [key, mods] : std::initializer_list<std::pair<int, Qt::KeyboardModifiers>> {
+                     {Qt::Key_F3, {}}, {Qt::Key_S, Qt::ControlModifier}, {Qt::Key_C, Qt::ShiftModifier}, {Qt::Key_R, {}},
+                     {Qt::Key_1, {}}})
+                rig.session.key(key, mods);
+            QCOMPARE(finished.count(), 0);
+            rig.session.key(Qt::Key_Return, Qt::NoModifier);
+            QCOMPARE(finished.count(), 1);
+            QCOMPARE(actionOf(finished[0]), Action::Copy);
+            QCOMPARE(finished[0][2].toRect(), QRect(80, 90, 320, 200));
+        }
+        {
+            Rig rig;
+            rig.session.setQuickMode(QuickMode::Copy);
+            rig.begin();
+            QSignalSpy finished(&rig.session, &CaptureSession::finished);
+            rig.session.pointerMove(0, {200, 200});
+            rig.session.key(Qt::Key_Escape, Qt::NoModifier);
+            QCOMPARE(finished.count(), 1);
+            QCOMPARE(actionOf(finished[0]), Action::Cancel);
+        }
+    }
+
+    // GitHub #589: 选好就复制 turned on and then "no toolbar ever comes". The
+    // key hints say first what letting go of the mouse does, before a
+    // selection is made (after it there is no capture left to say it in);
+    // not in a picking, which says what it is for itself.
+    void copyOnSelectIsSaidInTheKeyHints()
+    {
+        Rig rig;
+        rig.begin();
+        QVERIFY(!rig.session.keyHintRows().contains(u"copyOnSelect"_s));
+        QSignalSpy changed(&rig.session, &CaptureSession::keyHintsChanged);
+        rig.session.setCopyOnSelect(true);
+        QVERIFY(rig.session.copyOnSelect());
+        QCOMPARE(rig.session.keyHintRows().value(0), u"copyOnSelect"_s);
+        QVERIFY(rig.session.keyHintRows().contains(u"quit"_s));
+        QVERIFY(changed.count() >= 1);
+        rig.session.setCopyOnSelect(false);
+        QVERIFY(!rig.session.keyHintRows().contains(u"copyOnSelect"_s));
+        rig.session.end();
+
+        rig.session.setCopyOnSelect(true);
+        rig.session.setQuickMode(CaptureSession::QuickMode::Pin);
+        rig.begin();
+        QVERIFY(!rig.session.keyHintRows().contains(u"copyOnSelect"_s));
+    }
+
     void logicalInputAtFractionalScale()
     {
         // 150 %: Qt's logical position × 1.5 is the physical pixel again.
@@ -1781,6 +1950,37 @@ private slots:
         QCOMPARE(annot->document().items.size(), 0);
     }
 
+    // A text being typed is committed, never left to be dropped, when the
+    // press goes somewhere the annotations are not (another monitor here):
+    // the words stay on the picture and the selection stands.
+    void typingThenAPressOnAnotherMonitorKeepsTheWords()
+    {
+        Rig rig;
+        CaptureScreen other(1);
+        rig.beginTwo(other);
+        rig.drag({100, 100}, {499, 399});
+        drawRect(rig, {150, 150}, {300, 250});
+        AnnotationModel* annot = rig.session.annotation();
+        int textTool = -1;
+        for (qsizetype i = 0; i < annot::tools().size(); ++i) {
+            if (annot::tools()[i].kind == annot::Kind::Text)
+                textTool = int(i);
+        }
+        QVERIFY(textTool >= 0);
+        annot->setTool(textTool);
+        rig.click({200, 300});
+        QVERIFY(annot->editingText());
+        annot->setEditingText(u"abc"_s);
+        rig.session.pointerMove(1, {1200, 300});
+        rig.session.pointerPress(1, {1200, 300}, Qt::LeftButton);
+        rig.session.pointerRelease(1, {1200, 300}, Qt::LeftButton);
+        QVERIFY(!annot->editingText());
+        QCOMPARE(annot->itemCount(), 2);
+        QVERIFY(std::ranges::any_of(annot->document().items, [](const annot::Item& item) { return item.text == u"abc"_s; }));
+        QVERIFY(rig.session.hasSelection());
+        QCOMPARE(rig.session.selectionRect(), QRect(100, 100, 400, 300));
+    }
+
     void escapePutsSelectionAndAnnotationsDownTogether()
     {
         Rig rig;
@@ -1904,6 +2104,123 @@ private slots:
         QCOMPARE(rig.session.annotation()->itemCount(), 1);
     }
 
+    // 截当前窗口 / 截当前屏幕: the selection is made for the user as the capture
+    // begins, from a rectangle on the virtual desktop, cut to its monitor.
+    void selectGlobalMakesTheSelectionAtTheStart()
+    {
+        Rig rig;
+        CaptureScreen other {1};
+        rig.beginTwo(other); // 0: (0,0) 1000x800; 1: (1000,100) 800x600
+        QSignalSpy changed(&rig.session, &CaptureSession::selectionChanged);
+        // A maximized window on the second monitor reaches past its edges.
+        QVERIFY(rig.session.selectGlobal(QRect(992, 92, 816, 616)));
+        QCOMPARE(rig.session.selectionScreen(), 1);
+        QCOMPARE(rig.session.selectionRect(), QRect(0, 0, 800, 600));
+        QCOMPARE(changed.count(), 1);
+        QVERIFY(rig.session.hasSelection());
+        // Past choosing: not again. It is adjusted and finished as any other.
+        QVERIFY(!rig.session.selectGlobal(QRect(0, 0, 100, 100)));
+        QSignalSpy finished(&rig.session, &CaptureSession::finished);
+        rig.session.act(static_cast<int>(CaptureSession::Action::Copy));
+        QCOMPARE(finished.count(), 1);
+        QCOMPARE(finished[0][0].value<CaptureSession::Action>(), CaptureSession::Action::Copy);
+
+        Rig one;
+        one.begin();
+        QVERIFY(!one.session.selectGlobal(QRect(5000, 5000, 100, 100))); // on no monitor
+        QVERIFY(!one.session.selectGlobal(QRect()));
+        QVERIFY(!one.session.hasSelection());
+        QVERIFY(one.session.selectGlobal(QRect(100, 100, 300, 200)));
+        QCOMPARE(one.session.selectionRect(), QRect(100, 100, 300, 200));
+    }
+
+    // 选好区域后直接拿起上次的工具: off, a selection has no tool on, as ever.
+    void aNewSelectionHasNoToolByDefault()
+    {
+        Rig rig;
+        rig.session.setLastTool(u"arrow"_s);
+        rig.begin();
+        rig.drag({100, 100}, {499, 399});
+        QCOMPARE(rig.session.annotation()->tool(), -1);
+        // The tool last in hand is kept all the same, for the day the switch goes on.
+        rig.session.key(Qt::Key_E, Qt::NoModifier);
+        QCOMPARE(rig.session.lastTool(), u"ellipse"_s);
+        rig.session.key(Qt::Key_E, Qt::NoModifier);
+        QCOMPARE(rig.session.lastTool(), u"ellipse"_s);
+    }
+
+    void keepToolPutsTheLastToolInHand()
+    {
+        const auto kindOn = [](Rig& rig) {
+            const int tool = rig.session.annotation()->tool();
+            return tool < 0 ? QString() : annot::kindName(annot::tools()[tool].kind);
+        };
+        Rig rig;
+        rig.session.setKeepTool(true);
+        rig.session.setLastTool(u"arrow"_s);
+        rig.begin();
+        QSignalSpy finished(&rig.session, &CaptureSession::finished);
+        rig.drag({100, 100}, {499, 399});
+        QCOMPARE(kindOn(rig), u"arrow"_s);
+        // A drag in the selection draws at once; the selection stays.
+        rig.drag({150, 150}, {300, 250});
+        QCOMPARE(rig.session.selectionRect(), QRect(100, 100, 400, 300));
+        QCOMPARE(rig.session.annotation()->document().items.size(), 1);
+        QCOMPARE(rig.session.annotation()->document().items[0].kind, annot::Kind::Arrow);
+        // With something drawn, Esc goes in its steps: the tool down first.
+        rig.session.key(Qt::Key_Escape, Qt::NoModifier);
+        QCOMPARE(kindOn(rig), QString());
+        QCOMPARE(finished.count(), 0);
+        QCOMPARE(rig.session.lastTool(), u"arrow"_s);
+    }
+
+    // The tool nobody took up, nothing drawn with it: a bare selection still, one Esc leaves (#580).
+    void escapeLeavesWithTheKeptToolUnused()
+    {
+        Rig rig;
+        rig.session.setKeepTool(true);
+        rig.session.setLastTool(u"pen"_s);
+        rig.begin();
+        QSignalSpy finished(&rig.session, &CaptureSession::finished);
+        rig.drag({100, 100}, {499, 399});
+        QVERIFY(rig.session.annotation()->tool() >= 0);
+        rig.session.key(Qt::Key_Escape, Qt::NoModifier);
+        QCOMPARE(finished.count(), 1);
+        QCOMPARE(finished[0][0].value<CaptureSession::Action>(), CaptureSession::Action::Cancel);
+    }
+
+    // A tool put down in a capture stays down for its next selections; one
+    // chosen is the one they get, and the one the next capture starts with.
+    void keepToolFollowsWhatTheUserDoesInTheCapture()
+    {
+        Rig rig;
+        rig.session.setKeepTool(true);
+        rig.session.setLastTool(u"rect"_s);
+        rig.begin();
+        rig.drag({100, 100}, {499, 399});
+        QVERIFY(rig.session.annotation()->tool() >= 0);
+        // The right button on the tool nobody took up goes straight back to
+        // picking, and the next selection has the tool again.
+        rig.session.pointerPress(0, {300, 300}, Qt::RightButton);
+        QVERIFY(!rig.session.hasSelection());
+        rig.drag({200, 200}, {599, 499});
+        QVERIFY(rig.session.annotation()->tool() >= 0);
+        rig.session.key(Qt::Key_1, Qt::NoModifier); // the rectangle's key: down
+        QCOMPARE(rig.session.annotation()->tool(), -1);
+        rig.session.pointerPress(0, {300, 300}, Qt::RightButton);
+        QVERIFY(!rig.session.hasSelection());
+        rig.drag({200, 200}, {599, 499});
+        QCOMPARE(rig.session.annotation()->tool(), -1);
+        QCOMPARE(rig.session.lastTool(), u"rect"_s);
+        rig.session.key(Qt::Key_E, Qt::NoModifier);
+        QCOMPARE(rig.session.lastTool(), u"ellipse"_s);
+        // The next capture.
+        rig.session.end();
+        rig.begin();
+        rig.drag({100, 100}, {499, 399});
+        QCOMPARE(annot::tools()[rig.session.annotation()->tool()].kind, annot::Kind::Ellipse);
+    }
+
     void aPressOutsideTheSelectionKeepsItWhileAnnotated()
     {
         Rig rig;
@@ -1914,6 +2231,11 @@ private slots:
         QCOMPARE(rig.session.selectionRect(), QRect(100, 100, 400, 300));
         QVERIFY(!rig.screen.notice().isEmpty()); // 已有标注：…
         QCOMPARE(rig.session.annotation()->document().items.size(), 1);
+        // A click there grows it, as dragging its edge would: the annotation stays where it is.
+        const annot::Item before = rig.session.annotation()->document().items[0];
+        rig.click({599, 449});
+        QCOMPARE(rig.session.selectionRect(), QRect(100, 100, 500, 350));
+        QCOMPARE(rig.session.annotation()->document().items[0], before);
     }
 
     void hHidesTheToolbar()
@@ -3733,5 +4055,17 @@ private slots:
     }
 };
 
-QTEST_GUILESS_MAIN(TestCapture)
+int main(int argc, char** argv)
+{
+    // Text annotations lay their words out with the fonts: a font database
+    // needs a QGuiApplication, offscreen being enough.
+    if (!qEnvironmentVariableIsSet("QT_QPA_PLATFORM"))
+        qputenv("QT_QPA_PLATFORM", "offscreen");
+    if (!qEnvironmentVariableIsSet("QT_QPA_FONTDIR"))
+        qputenv("QT_QPA_FONTDIR", (qEnvironmentVariable("WINDIR", u"C:\\Windows"_s) + u"\\Fonts"_s).toLocal8Bit());
+    QGuiApplication app(argc, argv);
+    TestCapture test;
+    return QTest::qExec(&test, argc, argv);
+}
+
 #include "tst_capture.moc"

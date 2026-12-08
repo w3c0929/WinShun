@@ -20,6 +20,8 @@
 #include <functional>
 #include <vector>
 
+class QPainter;
+
 namespace ws::captureplugin {
 
 // 晾衣绳's window: one native layered window along the top of a monitor,
@@ -64,6 +66,7 @@ public:
         std::function<void(quint64)> menu;
         std::function<void(quint64)> close;
         std::function<QString(quint64)> file; // what a drag carries
+        std::function<void(quint64, int index)> move; // dragged along the rope to another place
         std::function<void(bool)> dragging;
         std::function<Look()> look;
         std::function<void()> hidden; // slid up and off the screen
@@ -87,6 +90,9 @@ public:
     // The pointer resting on a card shows its picture at its own size under
     // it (LineZoom, GitHub #596; [Capture] LineZoom).
     void setZoom(bool on);
+    // How it looks, and with that where the cards hang: 玻璃丝 or 麻绳木夹.
+    void setStyle(capture::line::Style style);
+    capture::line::Style style() const { return m_style; }
     const LineZoom& zoom() const { return m_zoom; } // for the preview's checks
     static constexpr int kZoomRestMs = 350; // resting this long on a card
     static constexpr int kZoomNextMs = 120; // from one card's larger picture to the next's
@@ -136,11 +142,21 @@ private:
     QRect closePixels(const QRect& card) const;
     int cardAt(QPoint at) const; // index, -1
     const QImage& shadow(QSize card, bool lifted);
+    void drawRope(QPainter& painter, double width) const;
+    void drawClip(QPainter& painter, const QRect& card, bool kept) const;
     void pointerMoved(QPoint at, bool leftDown);
     void hoverAt(QPoint at);
     void zoomLater(); // the hover changed: the larger picture goes, the next comes if the pointer rests
     void zoomNow();
     void dragOut(quint64 id);
+    // A card moved along the rope by the pointer, the others making room
+    // (line::Pull): from the first move to the button's release, or to its
+    // being pulled down off the rope, which hands its file to a drag instead.
+    void sortStart(QPoint at);
+    void sortTo(QPoint at);
+    int sortEnd(bool keep); // where the card is now; -1: none was held
+    QList<double> places() const; // the cards' middles at rest, left to right
+    double shownX(const Hung& hung, qint64 now) const; // its middle as drawn now
 
     Hooks m_hooks;
     HWND m_hwnd = nullptr;
@@ -152,6 +168,7 @@ private:
     double m_scale = 1.0;
     Look m_look;
     std::vector<Hung> m_cards;
+    QList<double> m_places; // the cards' middles after one was taken down, while the line stays down; empty: about the middle
     QHash<quint64, QImage> m_shadows;
     QElapsedTimer m_clock;
     QTimer m_timer;
@@ -168,10 +185,15 @@ private:
     bool m_pressedClose = false;
     QPoint m_pressedAt;
     bool m_dragging = false;
+    bool m_sorting = false; // the pressed card goes with the pointer along the rope
+    double m_sortX = 0; // its middle now, logical
+    double m_sortGrab = 0; // the pointer from its middle where it took hold
+    std::vector<quint64> m_sortBefore; // the row before, should it not be kept
     QRect m_monitor; // physical: the room for a larger picture
     LineZoom m_zoom;
     QTimer m_zoomRest;
     bool m_zoomOn = true;
+    capture::line::Style m_style = capture::line::Style::Glass;
 };
 
 } // namespace ws::captureplugin

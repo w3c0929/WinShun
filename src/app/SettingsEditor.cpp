@@ -277,11 +277,12 @@ void SettingsEditor::setSettings(const Settings& settings)
         refreshNumberKeys();
 }
 
-void SettingsEditor::setFoldersFirst(bool on)
+void SettingsEditor::setKindOrder(int order)
 {
-    if (m_settings.foldersFirst == on)
+    static const QStringList kNames {u"files"_s, u"folders"_s, u"mixed"_s}; // KindOrder's values
+    if (order < 0 || order >= kNames.size() || kNames[order] == m_settings.kindOrder)
         return;
-    m_settings.foldersFirst = on;
+    m_settings.kindOrder = kNames[order];
     commit();
 }
 
@@ -328,6 +329,14 @@ void SettingsEditor::setTypeCounts(bool on)
     if (m_settings.typeCounts == on)
         return;
     m_settings.typeCounts = on;
+    commit();
+}
+
+void SettingsEditor::setTypeKeywordSpace(bool on)
+{
+    if (m_settings.typeKeywordSpace == on)
+        return;
+    m_settings.typeKeywordSpace = on;
     commit();
 }
 
@@ -2020,6 +2029,14 @@ void SettingsEditor::setExplorerPinPicture(bool on)
     if (m_settings.explorerPinPicture == on)
         return;
     m_settings.explorerPinPicture = on;
+    commit();
+}
+
+void SettingsEditor::setExplorerHangPicture(bool on)
+{
+    if (m_settings.explorerHangPicture == on)
+        return;
+    m_settings.explorerHangPicture = on;
     commit();
 }
 

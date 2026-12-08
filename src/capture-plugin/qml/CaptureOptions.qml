@@ -316,7 +316,7 @@ Column {
         group: 0
         content: Component {
             GroupPage {
-                recordingHotkey: hotkeyRecorder.recording || pinCaptureHotkeyRow.recording || ocrHotkeyRow.recording || translateHotkeyRow.recording
+                recordingHotkey: hotkeyRecorder.recording || pinCaptureHotkeyRow.recording || copyCaptureHotkeyRow.recording || ocrHotkeyRow.recording || translateHotkeyRow.recording
 
                 SettingsSection {
                     page: 0
@@ -360,6 +360,16 @@ Column {
                         hotkey: card.editor.capturePinCaptureHotkey
                         error: card.editor.capturePinCaptureHotkeyError
                         onRecorded: (hotkey) => card.editor.capturePinCaptureHotkey = hotkey
+                    }
+
+                    HotkeyRow { // #612: a key that copies beside the one that goes on to the toolbar
+                        id: copyCaptureHotkeyRow
+                        objectName: "captureCopyCaptureHotkey"
+                        title: qsTr("截图并直接复制")
+                        description: qsTr("按下后直接拖选区域或单击窗口，松开鼠标就复制并关闭，没有截图工具条。Esc 或右键取消；普通截图选好区域后按它也能直接复制")
+                        hotkey: card.editor.captureCopyCaptureHotkey
+                        error: card.editor.captureCopyCaptureHotkeyError
+                        onRecorded: (hotkey) => card.editor.captureCopyCaptureHotkey = hotkey
                     }
 
                     SettingRow {
@@ -640,6 +650,16 @@ Column {
                         title: qsTr("识别 WinUI 等程序里的控件")
                         description: qsTr("自动框选设置、计算器等程序中的按钮和侧栏。Chrome、Edge、VS Code 这类 Chromium 程序不问（一问它们就打开屏幕阅读器模式），只框子窗口或整个窗口，可手动框选；管理员权限程序中的控件可能不可用。")
                     }
+                    ToggleRow {
+                        key: "captureGridLines"
+                        title: qsTr("选区显示三分线")
+                        description: qsTr("在选区里横竖各画两条细线，把它分成九格，方便构图和对齐。只在截图界面上，不会出现在图片里；拿起标注工具时收起。")
+                    }
+                    ToggleRow {
+                        key: "captureKeepTool"
+                        title: qsTr("选好区域后直接拿起上次的工具")
+                        description: qsTr("框选完就能接着画，不用先点工具条，用的是上次拿过的标注工具。这时在选区里拖动是画，移动选区请拖它的边框；点工具条最前面的“选择”可以放下工具。")
+                    }
                 }
 
                 SettingsSection {
@@ -652,7 +672,28 @@ Column {
                     ToggleRow {
                         key: "captureCopyOnSelect"
                         title: qsTr("选好就复制")
-                        description: qsTr("松开鼠标或点选窗口后立即复制，跳过标注和调整。关闭时可继续编辑，再按 Enter 复制，或按保存键保存。鼠标动作在“鼠标”分类设置。")
+                        description: qsTr("松开鼠标或点选窗口后立即复制并结束，不出工具条，不能标注和调整。关闭时可继续编辑，再按 Enter 复制，或按保存键保存。只想给某个键这样用，在“快捷键”分类设“截图并直接复制”。")
+                    }
+                    Repeater { // 截当前窗口 / 截当前屏幕: what each does with the picture at once
+                        model: [["captureWindowAction", qsTr("截当前窗口后"), qsTr("“截当前窗口”截的是最前面的那个窗口，不用框选。在托盘菜单“截图”里，或在搜索框输入 cap 选它；收藏后可以在 Win顺 设置里给它设快捷键。")],
+                            ["captureScreenAction", qsTr("截当前屏幕后"), qsTr("“截当前屏幕”截的是鼠标所在的整块屏幕，入口和快捷键的设法同上。选“留下标注”时停在截图界面，可以接着调整和标注。")]]
+
+                        delegate: SettingRow {
+                            id: wholeRow
+
+                            required property var modelData
+
+                            title: modelData[1]
+                            description: modelData[2]
+
+                            ScopeTabs {
+                                objectName: wholeRow.modelData[0] + "Tabs"
+                                readonly property var values: ["copy", "save", "pin", "none"]
+                                labels: [qsTr("复制"), qsTr("保存"), qsTr("贴图"), qsTr("留下标注")]
+                                current: values.indexOf(card.editor[wholeRow.modelData[0]])
+                                onActivated: (index) => card.editor[wholeRow.modelData[0]] = values[index]
+                            }
+                        }
                     }
                     ToggleRow {
                         key: "capturePinOnCopy"
@@ -721,7 +762,7 @@ Column {
 
                     SettingRow {
                         title: qsTr("把刚截的图挂在屏幕顶部")
-                        unlocks: [lineEdgeRow, linePeekRow, lineZoomRow, lineCountRow, lineClickRow]
+                        unlocks: [lineEdgeRow, lineKeyRow, linePeekRow, lineZoomRow, lineStyleRow, lineCountRow, lineClickRow]
                         description: qsTr("复制、保存或贴图的截图会挂到屏幕顶部的一根绳上，平时收在屏幕外。单击复制，拖到聊天窗口、文档或文件夹里就是图片文件，双击继续编辑，右键还有贴到屏幕、识别文字、固定等。也可以从托盘菜单的“截图晾衣绳”放下它")
 
                         ToggleSwitch {
@@ -738,6 +779,23 @@ Column {
                         key: "captureLineEdge"
                         title: qsTr("鼠标停在屏幕顶边中间时放下")
                         description: qsTr("鼠标在屏幕顶边中间三分之一处停一下，晾衣绳就滑下来，移开后自动收起。只是路过、按着鼠标键或有程序全屏时不会放下")
+                        unlocks: [lineKeyRow]
+                    }
+                    SettingRow {
+                        id: lineKeyRow
+                        sub: true
+                        shown: card.editor.captureLine && card.editor.captureLineEdge
+                        title: qsTr("同时要按住的键")
+                        description: qsTr("选 Ctrl 或 Shift 后，要按住它、鼠标又停在顶边中间才放下，平时鼠标碰到顶边不会放下。放下后可以松开键")
+                        keywords: qsTr("按住;按键;误触;不想显示;Ctrl;Shift;hold;key").split(";")
+
+                        ScopeTabs {
+                            objectName: "captureLineKeyTabs"
+                            readonly property var values: ["none", "ctrl", "shift"]
+                            labels: [qsTr("不用按"), "Ctrl", "Shift"]
+                            current: Math.max(0, values.indexOf(card.editor.captureLineKey))
+                            onActivated: (index) => card.editor.captureLineKey = values[index]
+                        }
                     }
                     ToggleRow {
                         id: linePeekRow
@@ -754,6 +812,21 @@ Column {
                         key: "captureLineZoom"
                         title: qsTr("鼠标停在图上时放大查看")
                         description: qsTr("鼠标在绳上的某张图上停一下，就在它下方按原始大小显示这张图（屏幕放不下时缩小到放得下），移开就收起；单击、拖动和右键照常")
+                    }
+                    SettingRow {
+                        id: lineStyleRow
+                        sub: true
+                        shown: card.editor.captureLine
+                        title: qsTr("样式")
+                        description: qsTr("玻璃丝：一根透明的细线和小白夹，图片不加边框，尽量不打扰桌面；麻绳木夹：麻绳、小木夹，图片带一圈相纸白边")
+
+                        ScopeTabs {
+                            objectName: "captureLineStyleTabs"
+                            readonly property var values: ["glass", "twine"]
+                            labels: [qsTr("玻璃丝"), qsTr("麻绳木夹")]
+                            current: Math.max(0, values.indexOf(card.editor.captureLineStyle))
+                            onActivated: (index) => card.editor.captureLineStyle = values[index]
+                        }
                     }
                     SettingRow {
                         id: lineClickRow
@@ -1235,6 +1308,20 @@ Column {
                     title: qsTr("工具条上的按钮")
                     glyph: "" // ViewAll
                     note: qsTr("下面就是截图时的工具条，上面一行靠近选区。按住按钮拖动可以换位置，也能拖到另一行；点一下隐藏或显示，隐藏后快捷键仍可使用。识别文字没有快捷键，隐藏后可在“鼠标”分类设置动作。")
+
+                    SettingRow { // #589: looked for here by who turned 选好就复制 on and then found no toolbar
+                        objectName: "captureToolbarNeverShown"
+                        shown: card.editor.captureCopyOnSelect
+                        title: qsTr("现在截图时不会出现工具条")
+                        description: qsTr("“选好就复制”开着：松开鼠标或点选窗口就直接复制并结束。要用工具条标注，先把它关掉。")
+
+                        FlatButton {
+                            dpr: card.dpr
+                            objectName: "captureToolbarCopyOnSelectOff"
+                            text: qsTr("关闭“选好就复制”")
+                            onClicked: card.editor.captureCopyOnSelect = false
+                        }
+                    }
 
                     SettingRow { // (#57, #579)
                         title: qsTr("按钮的顺序和显示")

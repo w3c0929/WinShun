@@ -184,12 +184,15 @@ bool applyPanel(const QVariantMap& change, Kind kind, annot::Style& style, qreal
             style.cell = annot::toImagePx(logicalValue(value), scale);
             any = true;
         } else if (key == u"lineMode" && annot::isLine(kind)) {
-            if (const auto mode = annot::lineModeFromName(value.toString()); mode && (kind == Kind::Line || *mode != annot::LineMode::Polyline)) {
+            if (const auto mode = annot::lineModeFromName(value.toString()); mode) {
                 style.lineMode = *mode;
                 any = true;
             }
         } else if (key == u"hollowArrow" && kind == Kind::Arrow) {
             style.hollowArrow = value.toBool();
+            any = true;
+        } else if (key == u"endBars" && kind == Kind::Line) {
+            style.endBars = value.toBool();
             any = true;
         } else if (key == u"markerMode" && kind == Kind::Marker) {
             if (const auto mode = annot::markerModeFromName(value.toString())) {
@@ -258,6 +261,8 @@ QPoint handlePixel(const annot::Item& item, int handle)
 {
     if (annot::isLineItem(item))
         return annot::pixelAt(item.points.value(handle));
+    if (item.kind == Kind::Number)
+        return annot::pixelAt(item.points.value(1)); // its one handle: what it points at
     const QRect box = annot::itemBox(item);
     const auto h = annot::BoxHandle(handle);
     const bool left = h == annot::BoxHandle::TopLeft || h == annot::BoxHandle::Left || h == annot::BoxHandle::BottomLeft;
@@ -786,6 +791,7 @@ QVariantMap AnnotationModel::panel() const
         t.width = annot::toLogicalPx(s.width, dpr);
         t.fill = s.fill;
         t.hollowArrow = s.hollowArrow;
+        t.endBars = s.endBars;
         t.size = annot::toLogicalPx(s.fontPx, dpr);
         t.bold = s.bold;
         t.boxed = s.boxed;
@@ -837,6 +843,8 @@ QVariantMap AnnotationModel::panel() const
         m[u"lineMode"_s] = annot::lineModeName(t.lineMode);
     if (kind == Kind::Arrow)
         m[u"hollowArrow"_s] = t.hollowArrow;
+    if (kind == Kind::Line)
+        m[u"endBars"_s] = t.endBars;
     if (kind == Kind::Marker)
         m[u"markerMode"_s] = annot::markerModeName(t.markerMode);
     if (usesFill(kind))
@@ -1434,12 +1442,15 @@ bool AnnotationModel::pressFirst(QPoint p, Qt::KeyboardModifiers modifiers)
     d->afterTyping = std::exchange(d->endedTyping, false);
     if (pathActive()) {
         const QPoint at = clampToSelection(p);
-        if (d->pathNodes.size() >= 3 && QLineF(QPointF(at), d->pathNodes.first()).length() <= reach()) {
+        // A line closes into a shape on its first vertex; an arrow has a head to put somewhere.
+        if (d->before.kind == Kind::Line && d->pathNodes.size() >= 3
+            && QLineF(QPointF(at), d->pathNodes.first()).length() <= reach()) {
             finishPath(true);
             return true;
         }
-        QPointF vertex = annot::pixelCentre(at);
-        if (modifiers & Qt::ShiftModifier)
+        const QPoint joined = clampToSelection(lineEndNear(at, d->before.id, modifiers));
+        QPointF vertex = annot::pixelCentre(joined);
+        if (modifiers & Qt::ShiftModifier && joined == at)
             vertex = annot::snapAngle(d->pathNodes.last(), vertex);
         vertex = annot::pixelCentre(clampToSelection(annot::pixelAt(vertex)));
         if (vertex != d->pathNodes.last())
@@ -1580,7 +1591,8 @@ bool AnnotationModel::pressSecond(QPoint p, Qt::KeyboardModifiers modifiers)
 
 void AnnotationModel::startDraw(Kind kind, QPoint p, Qt::KeyboardModifiers modifiers)
 {
-    const QPoint at = clampToSelection(p);
+    // A line may begin on another one's end as well (Ctrl).
+    const QPoint at = clampToSelection(annot::isLine(kind) ? lineEndNear(clampToSelection(p), 0, modifiers) : p);
     annot::Item item;
     item.id = m_document.nextId;
     item.seq = m_document.nextSeq;
@@ -1604,7 +1616,7 @@ void AnnotationModel::startDraw(Kind kind, QPoint p, Qt::KeyboardModifiers modif
                 }
             }
         }
-        if (annot::isBrush(item)) {
+        if (annot::isBrush(item) || annot::isLasso(item)) {
             item.points = {annot::pixelCentre(QPointF(at))};
             break;
         }
@@ -1640,12 +1652,13 @@ void AnnotationModel::startDraw(Kind kind, QPoint p, Qt::KeyboardModifiers modif
     d->last = at;
     d->modifiers = modifiers;
     m_gesture = Gesture::Draw;
-    if (kind == Kind::Line && item.style.lineMode == annot::LineMode::Polyline) {
+    if (annot::isLine(kind) && item.style.lineMode == annot::LineMode::Polyline) {
         d->pathNodes = {item.points.first()};
         touched(d->command->apply(m_document));
         d->applied = true;
         m_picked = {item.id};
-        emit notice(tr("单击添加节点 · 点击起点闭合 · 双击/回车结束 · 退格撤回 · Esc 取消"));
+        emit notice(kind == Kind::Arrow ? tr("单击添加节点 · 双击/回车结束，箭头在最后一点 · 退格撤回 · Esc 取消")
+                                        : tr("单击添加节点 · 点击起点闭合 · 双击/回车结束 · 退格撤回 · Esc 取消"));
     }
     if (kind == Kind::Number) {
         // One click puts a number down (3.9); a drag then carries it.
@@ -1737,11 +1750,40 @@ void AnnotationModel::startReshape(int handle, QPoint p, Qt::KeyboardModifiers m
     m_gesture = Gesture::Reshape;
 }
 
+QPoint AnnotationModel::lineEndNear(QPoint p, quint32 except, Qt::KeyboardModifiers modifiers) const
+{
+    if (!(modifiers & Qt::ControlModifier))
+        return p;
+    const QPointF from = annot::pixelCentre(QPointF(p));
+    qreal best = 10 * factor(); // logical px on the screen, at any zoom
+    QPoint found = p;
+    for (const annot::Item& item : m_document.items) {
+        if (!annot::isLine(item.kind) || item.id == except)
+            continue;
+        // A curve's two points after its ends shape it: nothing joins there.
+        const qsizetype ends = item.style.lineMode == annot::LineMode::Bezier ? std::min<qsizetype>(2, item.points.size()) : item.points.size();
+        for (qsizetype i = 0; i < ends; ++i) {
+            const qreal distance = QLineF(from, item.points[i]).length();
+            if (distance <= best) {
+                best = distance;
+                found = annot::pixelAt(item.points[i]);
+            }
+        }
+    }
+    return found;
+}
+
 annot::Item AnnotationModel::shapeTo(QPoint p, bool constrain) const
 {
     const QRect room = this->room();
-    const QPoint to = clampToSelection(p);
+    QPoint to = clampToSelection(p);
     const annot::Item& start = d->before;
+    if (annot::isLine(start.kind)) {
+        // Onto another line's end (Ctrl): that point exactly, whatever Shift would make of the angle.
+        const QPoint joined = clampToSelection(lineEndNear(to, start.id, d->modifiers));
+        constrain = constrain && joined == to;
+        to = joined;
+    }
     if (annot::isBoxItem(start)) {
         // The press's pixel and the one under the mouse, both inside (3.4):
         // the box as reshaped() spans it from its 1 x 1 start.
@@ -1758,14 +1800,21 @@ annot::Item AnnotationModel::shapeTo(QPoint p, bool constrain) const
         }
         return constrain ? fitLine(start, made, room) : made;
     }
-    annot::Item made = start; // a Number goes where the mouse is
-    made.points = {annot::pixelCentre(QPointF(to))};
+    annot::Item made = start;
+    // A Number goes where the mouse is; with Shift it stays where it was put
+    // down and points at where the mouse is (annot::numberLeader()).
+    if (constrain)
+        made.points = {start.points.value(0), annot::pixelCentre(QPointF(to))};
+    else
+        made.points = {annot::pixelCentre(QPointF(to))};
     return made;
 }
 
 annot::Item AnnotationModel::strokeTo(const annot::Item& stroke, QPoint p, bool constrain)
 {
     const QPoint to = clampToSelection(p);
+    if (annot::isLasso(stroke))
+        constrain = false; // an outline round an area: Shift has no straight line to make of it
     if (!constrain && !annot::isBrush(stroke)) {
         annot::Item made = stroke;
         // Logical screen distances, also when zooming in the editor.
@@ -1812,8 +1861,9 @@ void AnnotationModel::updateGesture()
         annot::Item next = current;
         if (pathActive()) {
             next.points = d->pathNodes;
-            QPointF preview = annot::pixelCentre(clampToSelection(d->last));
-            if (constrain)
+            const QPoint joined = clampToSelection(lineEndNear(clampToSelection(d->last), current.id, d->modifiers));
+            QPointF preview = annot::pixelCentre(joined);
+            if (constrain && joined == clampToSelection(d->last))
                 preview = annot::pixelCentre(clampToSelection(annot::pixelAt(annot::snapAngle(next.points.last(), preview))));
             if (next.points.size() == 1 || preview != next.points.last())
                 next.points.append(preview);
@@ -1892,8 +1942,15 @@ void AnnotationModel::updateGesture()
             return;
         auto* reshape = static_cast<annot::Reshape*>(d->command.get());
         const QRect canvas(QPoint(0, 0), m_document.canvas);
-        const QPoint to = clampInto(d->own + (d->last - d->pressAt), canvas);
-        annot::Item after = annot::reshaped(d->before, d->handle, QPointF(to), constrain);
+        QPoint to = clampInto(d->own + (d->last - d->pressAt), canvas);
+        bool angled = constrain;
+        // A line's end or corner dragged onto another line's (Ctrl); not a curve's control point.
+        if (annot::isLine(d->before.kind) && (d->before.style.lineMode != annot::LineMode::Bezier || d->handle < 2)) {
+            const QPoint joined = clampInto(lineEndNear(to, d->before.id, d->modifiers), canvas);
+            angled = angled && joined == to;
+            to = joined;
+        }
+        annot::Item after = annot::reshaped(d->before, d->handle, QPointF(to), angled);
         if (after == reshape->after)
             return;
         annot::Change change = reshape->revert(m_document);
@@ -1966,7 +2023,7 @@ void AnnotationModel::finishGesture()
     // its width where it was pressed (GitHub #461). Not the few points a
     // shaking hand left under the drag start.
     if (gesture == Gesture::Draw && command && !applied && shortDrag && annot::isStrokeItem(d->before)
-        && !annot::isBrush(d->before)) {
+        && !annot::isBrush(d->before) && !annot::isLasso(d->before)) {
         auto* add = static_cast<annot::AddItems*>(command.get());
         add->items[0].points = {d->before.points.first()};
         touched(add->apply(m_document));
@@ -1999,15 +2056,18 @@ void AnnotationModel::finishGesture()
         annot::Item& item = add->items[0];
         // A shape is its press and its release: those closer than a drag
         // are a click, not a shape (a stroke shows its path instead).
-        const bool polyline = item.kind == Kind::Line && item.style.lineMode == annot::LineMode::Polyline;
+        const bool polyline = annot::isLine(item.kind) && item.style.lineMode == annot::LineMode::Polyline;
         bool nothing = item.kind != Kind::Number && !annot::isStrokeItem(item) && !polyline && shortDrag;
         if (annot::isLine(item.kind))
             nothing = nothing || item.points.value(0) == item.points.value(1);
+        // An outline that goes round nothing (a click, a stroke there and back) lights nothing.
+        if (annot::isLasso(item))
+            nothing = shortDrag || annot::lassoPath(item).boundingRect().isEmpty();
         if (nothing) {
             touched(add->revert(m_document));
             return;
         }
-        if (annot::isBrush(item)) {
+        if (annot::isBrush(item) || annot::isLasso(item)) {
             const QList<QPointF> simple = annot::simplifyStroke(item.points);
             if (simple != item.points) {
                 annot::Change change = add->revert(m_document);
@@ -2675,7 +2735,11 @@ void AnnotationModel::setPanel(const QVariantMap& change)
                 if (!kinds.contains(item->kind))
                     kinds.append(item->kind);
                 annot::Style style = item->style;
-                if (applyPanel(forObjects, item->kind, style, dpr()) && style != item->style) {
+                // A box and an outline drawn by hand keep their points differently: neither turns into the other.
+                const bool lasso = annot::isLasso(*item);
+                if (applyPanel(forObjects, item->kind, style, dpr()) && annot::isLasso({.kind = item->kind, .style = style}) != lasso)
+                    style.spotlightShape = item->style.spotlightShape;
+                if (style != item->style) {
                     ids.append(id);
                     styles.append(style);
                 }
@@ -2896,6 +2960,8 @@ void AnnotationModel::resetStyle()
             annot::Style style = defaults.forTool(item->kind, dpr());
             style.lineMode = item->style.lineMode;
             style.markerMode = item->style.markerMode;
+            if (annot::isLasso(*item))
+                style.spotlightShape = item->style.spotlightShape; // its points are an outline, not a box
             if (style != item->style) {
                 ids.append(id);
                 styles.append(style);

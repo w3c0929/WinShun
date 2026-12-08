@@ -70,6 +70,8 @@ QJsonObject styleJson(Kind kind, const Style& s)
         o[u"lineMode"_s] = lineModeName(s.lineMode);
     if (kind == Kind::Arrow && s.hollowArrow)
         o[u"hollowArrow"_s] = true;
+    if (kind == Kind::Line && s.endBars)
+        o[u"endBars"_s] = true;
     if (kind == Kind::Marker && s.markerMode != MarkerMode::Freehand)
         o[u"markerMode"_s] = markerModeName(s.markerMode);
     if (!redact || s.redact == RedactMode::Solid || s.color != defaults.color)
@@ -108,6 +110,8 @@ Style styleFrom(Kind kind, const QJsonObject& o)
     s.lineMode = lineModeFromName(o.value(u"lineMode"_s).toString()).value_or(LineMode::Straight);
     if (kind == Kind::Arrow)
         s.hollowArrow = o.value(u"hollowArrow"_s).toBool();
+    if (kind == Kind::Line)
+        s.endBars = o.value(u"endBars"_s).toBool();
     s.markerMode = markerModeFromName(o.value(u"markerMode"_s).toString()).value_or(MarkerMode::Freehand);
     if (const auto color = parseColor(o.value(u"color"_s).toString()))
         s.color = *color;
@@ -198,8 +202,6 @@ std::optional<Item> itemFrom(const QJsonObject& o)
     item.closed = item.kind == Kind::Line && item.style.lineMode == LineMode::Polyline && o.value(u"closed"_s).toBool();
     if (isLine(item.kind) && item.style.lineMode == LineMode::Bezier && item.points.size() != 4)
         return std::nullopt;
-    if (item.kind == Kind::Arrow && item.style.lineMode == LineMode::Polyline)
-        return std::nullopt;
     item.text = o.value(u"text"_s).toString();
     item.series = quint32(wholeFrom(o.value(u"series"_s), 0, 0xFFFFFFFFll).value_or(0));
     if (const auto pinned = wholeFrom(o.value(u"pinned"_s), std::numeric_limits<int>::min(), std::numeric_limits<int>::max()))
@@ -208,8 +210,7 @@ std::optional<Item> itemFrom(const QJsonObject& o)
     const quint64 seed = o.value(u"seed"_s).toString().toULongLong(&ok, 16);
     if (ok)
         item.seed = seed;
-    const bool brush = item.kind == Kind::Redact && item.style.shape == RedactShape::Brush;
-    const qsizetype needed = (isBox(item.kind) && !brush) || isLineItem(item) || isBoxItem(item) ? 2 : 1;
+    const qsizetype needed = isLineItem(item) || isBoxItem(item) ? 2 : 1; // a brush and a lasso: any stroke
     if (item.points.size() < needed)
         return std::nullopt;
     return item;

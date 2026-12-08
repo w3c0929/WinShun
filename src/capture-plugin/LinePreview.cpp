@@ -240,6 +240,7 @@ int runLine(const QStringList& args)
             return look;
         };
         LineHost host(data, std::move(callbacks));
+        host.setStyle(args.contains(u"--twine"_s) ? line::Style::Twine : line::Style::Glass); // 玻璃丝 as in the plugin, unless asked
         // As in the plugin, where the capture's overlays are made and drawn out of sight
         // three seconds after it starts (Capture::prewarm): Qt Quick, the Theme, the fonts
         // and the graphics driver are in the process before the line is ever asked for.
@@ -352,7 +353,8 @@ int runLine(const QStringList& args)
         const double width = window.width() / scale;
         const QList<double> xs = line::centres(int(sizes.size()), width);
         const auto cardOnScreen = [&](int i) {
-            const QRectF card = line::cardRect(xs[i], width, line::cardSize(sizes[i], scale));
+            const line::Style look = host.window().style();
+            const QRectF card = line::cardRect(xs[i], width, line::cardSize(sizes[i], scale, look), look);
             return QRect(window.x() + int(std::lround(card.x() * scale)), window.y() + int(std::lround(card.y() * scale)),
                 int(std::lround(card.width() * scale)), int(std::lround(card.height() * scale)));
         };
@@ -385,10 +387,25 @@ int runLine(const QStringList& args)
                 card.y() - window.y() + (card.height() - pixels.height()) / 2);
             // Sharp is what is asked: the picture's own pixels, at the whole pixel
             // the card's place rounds to (one either way of where this works it out).
+            // 玻璃丝 has no frame: the card's rounded corners and its clip are over the picture itself.
+            const bool bare = host.window().style() == line::Style::Glass;
+            const int corner = int(std::ceil(7 * scale)) + 1;
+            const int clipHalf = int(std::ceil(4 * scale));
+            const int clipDown = int(std::ceil(7 * scale));
+            const QPoint inCard((card.width() - pixels.width()) / 2, (card.height() - pixels.height()) / 2);
+            const auto covered = [&](int x, int y) {
+                x += inCard.x();
+                y += inCard.y();
+                const bool atSide = x < corner || x >= card.width() - corner;
+                const bool atEnd = y < corner || y >= card.height() - corner;
+                return (atSide && atEnd) || (y < clipDown && std::abs(x - card.width() / 2) <= clipHalf);
+            };
             const auto differing = [&](QPoint from) {
                 qint64 count = 0;
                 for (int y = 0; y < pixels.height(); ++y) {
                     for (int x = 0; x < pixels.width(); ++x) {
+                        if (bare && covered(x, y))
+                            continue;
                         const QRgb a = want.pixel(x, y);
                         const QRgb b = grabbed.pixel(from.x() + x, from.y() + y);
                         if (std::abs(qRed(a) - qRed(b)) > 2 || std::abs(qGreen(a) - qGreen(b)) > 2 || std::abs(qBlue(a) - qBlue(b)) > 2)
@@ -497,6 +514,33 @@ int runLine(const QStringList& args)
             check(!host.revealed(), u"passing along the edge does not bring it down"_s);
             move(QPoint(screen.x() + screen.width() / 2, screen.y() + screen.height() / 2));
             pump(300);
+            // With a key to hold ([Capture] LineKey): the pointer alone at the edge
+            // brings nothing down; the real Ctrl, held, does, and may be let go of.
+            {
+                const auto ctrl = [](bool down) {
+                    INPUT key {};
+                    key.type = INPUT_KEYBOARD;
+                    key.ki.wVk = VK_CONTROL;
+                    key.ki.dwFlags = down ? 0 : KEYEVENTF_KEYUP;
+                    ::SendInput(1, &key, sizeof(INPUT));
+                };
+                host.setKey(line::Key::Ctrl);
+                move(edge);
+                pump(900);
+                check(!host.revealed(), u"with Ctrl to hold, resting at the edge alone does not bring it down"_s);
+                QElapsedTimer held;
+                held.start();
+                ctrl(true);
+                const bool byKey = waitFor([&] { return host.revealed(); }, 1500);
+                ctrl(false);
+                check(byKey, u"Ctrl held with the pointer resting there brings it down (%1 ms)"_s.arg(held.elapsed()));
+                pump(500);
+                check(host.revealed(), u"and it stays down with the key let go of, the pointer still there"_s);
+                move(QPoint(screen.x() + screen.width() / 2, screen.y() + screen.height() / 2));
+                check(waitFor([&] { return !host.revealed(); }, 1500), u"the pointer's leaving takes it back up as ever"_s);
+                host.setKey(line::Key::None);
+                pump(600);
+            }
             move(edge);
             QElapsedTimer rest;
             rest.start();
@@ -547,6 +591,48 @@ int runLine(const QStringList& args)
                 check(waitFor([&] { return pins == 1; }, 2000) && edits == 0, u"a double click pins when that is chosen"_s);
                 check(host.revealed(), u"and the line stays for the next one"_s);
                 host.setDoubleClick(LineHost::DoubleClick::Edit);
+            }
+
+            // A card held and moved along the rope, with the real mouse: it takes
+            // another place and the others make room. There, then back again.
+            {
+                const auto widths = [&] {
+                    QList<int> result;
+                    for (const QRect& card : host.window().cardRects())
+                        result.append(card.width());
+                    return result;
+                };
+                const auto along = [&](int from, int to) {
+                    const std::vector<QRect> cards = host.window().cardRects();
+                    const QPoint start = cards[std::size_t(from)].center();
+                    const int end = cards[std::size_t(to)].center().x();
+                    move(start);
+                    pump(250);
+                    press(MOUSEEVENTF_LEFTDOWN);
+                    pump(120);
+                    for (int i = 1; i <= 20; ++i) {
+                        ::SetCursorPos(start.x() + (end - start.x()) * i / 20, start.y());
+                        press(MOUSEEVENTF_MOVE);
+                        pump(25);
+                    }
+                    const bool held = host.busy() && host.revealed();
+                    pump(200);
+                    if (from < to)
+                        screenPixels(window).save(out.filePath(u"line-sort.png"_s)); // held, the others having made room
+                    press(MOUSEEVENTF_LEFTUP);
+                    pump(400);
+                    return held;
+                };
+                const QList<int> before = widths();
+                const int copied = copies;
+                const bool held = along(0, 2);
+                QList<int> moved = before;
+                moved.move(0, 2);
+                check(held, u"a card moved along the rope holds the line down"_s);
+                check(widths() == moved, u"let go of two places along, it hangs there and the two between have made room"_s);
+                check(copies == copied && !host.busy() && host.revealed(), u"no click of it, and the line still down"_s);
+                along(2, 0);
+                check(widths() == before, u"and moved back, the row is as it was"_s);
             }
 
             // A card dragged, with the real mouse, into another program's window.
@@ -613,12 +699,53 @@ int runLine(const QStringList& args)
                 }
             }
             pump(400);
+            // The last card taken down by its 取下, and the next where the pointer
+            // still is: the line stays, with a card under the pointer or without
+            // (the one that came is narrower), for one after another.
+            move(QPoint(screen.x() + screen.width() / 2, screen.y() + screen.height() / 2));
+            pump(300);
+            move(edge);
+            if (waitFor([&] { return host.revealed(); }, 1500)) {
+                pump(500);
+                const int hanging = host.count();
+                const line::Fit fit = line::fit(host.window().style());
+                const int above = int(std::lround((fit.below + fit.clipAbove) * scale)); // cardRects() has the clip too
+                QPoint onClose;
+                for (int taken = 1; taken <= 2; ++taken) {
+                    // The 取下 of the card at the right end, then of the one that came to its place.
+                    const std::vector<QRect> cards = host.window().cardRects();
+                    const auto under = taken == 1 ? cards.end() - 1
+                                                  : std::ranges::find_if(cards, [&](const QRect& card) { return card.contains(onClose); });
+                    check(under != cards.end(), u"a card is under the pointer for 取下 %1"_s.arg(taken));
+                    if (under == cards.end())
+                        break;
+                    onClose = QPoint(under->right() - int(std::lround(14 * scale)), under->top() + above + int(std::lround(14 * scale)));
+                    move(onClose);
+                    pump(250);
+                    press(MOUSEEVENTF_LEFTDOWN);
+                    press(MOUSEEVENTF_LEFTUP);
+                    check(waitFor([&] { return host.count() == hanging - taken; }, 2000), u"取下 takes card %1 from the right down"_s.arg(taken));
+                    pump(700); // well past the moment a pointer that is away is given
+                    check(host.revealed(), u"and the line stays down, the pointer where it was"_s);
+                    if (taken == 1) {
+                        const std::vector<QRect> others = host.window().cardRects();
+                        check(std::ranges::any_of(others, [&](const QRect& card) { return card.contains(onClose); }),
+                            u"the next card has come under the pointer"_s);
+                    }
+                }
+                move(QPoint(screen.x() + screen.width() / 2, screen.y() + screen.height() * 2 / 3));
+                check(waitFor([&] { return !host.revealed(); }, 2000), u"and goes up once the pointer has left"_s);
+            } else {
+                check(false, u"down by the edge, for taking cards down"_s);
+            }
+            pump(400);
             ::SetCursorPos(start.x, start.y);
         }
 
         // ---- a new picture: down for a moment ----
         host.setOptions(true, byPointer, true, 12);
         const QImage extra = sample(QSize(1200, 800), 6);
+        const int before = host.count(); // --pointer has taken two down by now
         host.hang(extra, {});
         QElapsedTimer hung;
         hung.start();
@@ -634,7 +761,7 @@ int runLine(const QStringList& args)
         }
         // One more, for its picture in mid-swing: the slanted edges.
         host.hang(sample(QSize(900, 700), 7), {});
-        waitFor([&] { return host.count() == sizes.size() + 2; }, 3000);
+        waitFor([&] { return host.count() == before + 2; }, 3000);
         pump(230);
         const QImage swinging = screenPixels(window);
         swinging.save(out.filePath(u"line-arrive.png"_s));
@@ -643,7 +770,9 @@ int runLine(const QStringList& args)
         ::GetCursorPos(&where);
         if (!QRect(window.x(), window.y(), window.width(), window.height() + 40).contains(QPoint(where.x, where.y))) {
             const bool back = waitFor([&] { return !host.revealed(); }, 4500);
-            check(back && hung.elapsed() > 2000, u"and it goes back by itself (%1 ms)"_s.arg(hung.elapsed()));
+            // About two seconds from when it was hung, a quarter of one of them gone already
+            // before the clock here was started, then the moment a pointer that is away is given.
+            check(back && hung.elapsed() > 1500, u"and it goes back by itself (%1 ms)"_s.arg(hung.elapsed()));
         } else
             note(u"the pointer is at the line: it stays, not waited for"_s);
         pump(400);
@@ -666,6 +795,14 @@ int runLine(const QStringList& args)
                     .arg(again, 0, 'f', 1).arg(again - rested, 0, 'f', 1).arg(commitMb(), 0, 'f', 1).arg(commitMb() - rested, 0, 'f', 1));
             check(commitMb() - rested < 8, u"what a use takes is given back"_s);
         }
+        // ---- hung on request (Explorer's 挂到晾衣绳): shown even with LinePeek off ----
+        host.hideNow();
+        host.setOptions(true, false, false, 12);
+        const int hangingBefore = host.count();
+        host.hang(sample(QSize(640, 480), 8), {}, true);
+        check(waitFor([&] { return host.revealed() && host.count() == hangingBefore + 1; }, 3000),
+            u"a picture hung on request brings the line down with LinePeek off"_s);
+        host.hideNow();
     }
     QFile report(out.filePath(u"performance.txt"_s));
     if (report.open(QIODevice::WriteOnly))

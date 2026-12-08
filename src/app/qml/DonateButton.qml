@@ -18,6 +18,7 @@ Item {
 
     signal clicked()
 
+    readonly property bool hovered: area.containsMouse // what a click opens is made ahead from here
     readonly property bool lively: area.containsMouse && SystemTheme.animations
     readonly property color face: area.pressed ? "#B8224F" : area.containsMouse ? "#CC285A" : "#DB2E62"
     readonly property real nudge: Math.max(1, Math.round(2 * dpr)) / dpr // the site's 2 px, in whole device pixels
@@ -199,7 +200,7 @@ Item {
     HoverTip {
         id: tip
         target: area.containsMouse ? button : null
-        text: qsTr("在爱发电支持 Win顺")
+        text: qsTr("微信赞赏或爱发电，支持 Win顺")
         dpr: button.dpr
     }
 }

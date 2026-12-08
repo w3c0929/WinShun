@@ -372,25 +372,19 @@ std::shared_ptr<const TextLayer> makeTextLayer(const QString& text, int pixelSiz
     painter.setRenderHint(QPainter::TextAntialiasing);
     painter.setPen(QColor::fromRgb(color));
     for (const QGlyphRun& run : layout.runs) {
-        if (!outlines) {
-            painter.drawGlyphRun(QPointF(-ink.topLeft()), run);
-            continue;
+        // Qt's FreeType engine shares one FT_Face between all sizes of a font,
+        // and drawing from the glyph cache leaves the last glyph's sub-pixel
+        // offset set on that face (FT_Set_Transform); outlines are loaded with
+        // it, so the same text came out a level apart on some edge pixels,
+        // depending on what small text was drawn before. A new engine for the
+        // face sets the offset back to zero: each run is preceded by a fresh
+        // copy of its font, 1/4096 px larger, which is the same 26.6 size.
+        // Qt 6.12 paints nothing with that copy, so only the reset is kept.
+        if (outlines) {
+            QRawFont reset = run.rawFont();
+            reset.setPixelSize(reset.pixelSize() + 1.0 / 4096);
         }
-        // Larger text is filled from outlines. Qt's FreeType engine shares
-        // one FT_Face between all sizes of a font, and drawing from the glyph
-        // cache leaves the last glyph's sub-pixel offset set on that face
-        // (FT_Set_Transform); outlines are loaded with it, so the same text
-        // came out a level apart on some edge pixels, depending on what small
-        // text was drawn before. A new engine for the face sets the offset
-        // back to zero (QFontEngineFT::init): each run is drawn with a fresh
-        // copy of its font, 1/4096 px larger, which is the same 26.6 size
-        // (an engine that cannot be copied leaves the font as it was).
-        QRawFont font = run.rawFont();
-        font.setPixelSize(font.pixelSize() + 1.0 / 4096);
-        QGlyphRun fresh = run;
-        if (font.isValid())
-            fresh.setRawFont(font);
-        painter.drawGlyphRun(QPointF(-ink.topLeft()), fresh);
+        painter.drawGlyphRun(QPointF(-ink.topLeft()), run);
     }
     painter.end();
     made->offset = ink.topLeft();
@@ -483,8 +477,7 @@ std::shared_ptr<const Recipe> buildRecipe(const Item& item, qreal dpr, int numbe
         if (item.points.size() < 2)
             break;
         const QPoint anchor = pixelAt(item.points[0]);
-        const QPainterPath centre = linePath(translated(item, -anchor));
-        addFill(*recipe, strokeOf(centre, w), anchor, color);
+        addFill(*recipe, lineShape(translated(item, -anchor), dpr), anchor, color);
         break;
     }
     case Kind::Pen:
@@ -533,6 +526,9 @@ std::shared_ptr<const Recipe> buildRecipe(const Item& item, qreal dpr, int numbe
             break;
         const NumberGeometry g = numberGeometry(item, number, dpr, format);
         const QPoint anchor = pixelAt(item.points[0]);
+        // What it points at first, under the disc.
+        if (const std::optional<Item> leader = numberLeader(item, g))
+            addFill(*recipe, arrowPath(translated(*leader, -anchor), dpr), anchor, color);
         const QRectF disc = g.disc.translated(-QPointF(anchor));
         const qreal radius = disc.height() / 2;
         QPainterPath shape;
@@ -580,7 +576,9 @@ std::shared_ptr<const Recipe> buildRecipe(const Item& item, qreal dpr, int numbe
         const QRect box = itemBox(item);
         if (box.isEmpty())
             break;
-        if (item.style.spotlightShape == SpotlightShape::Ellipse) {
+        if (isLasso(item)) {
+            addFill(*recipe, lassoPath(item).translated(-QPointF(box.topLeft())), box.topLeft(), Qt::black);
+        } else if (item.style.spotlightShape == SpotlightShape::Ellipse) {
             QPainterPath path;
             path.addEllipse(QRectF(QPointF(0, 0), QSizeF(box.size())));
             addFill(*recipe, path, box.topLeft(), Qt::black);

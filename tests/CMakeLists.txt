@@ -1939,12 +1939,16 @@ set_tests_properties(tst_gestureclick PROPERTIES
     ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
 
 # The gestures' settings window: its drawing pad takes a press only where the
-# pad is what is pressed (not under the page's tabs, nor under an open panel).
+# pad is what is pressed (not under the page's tabs, nor under an open panel);
+# and every setting it saves is one the plugin passes on to Win顺.
 qt_add_executable(tst_gesturepad tst_gesturepad.cpp
-    ${PROJECT_SOURCE_DIR}/src/gestures-plugin/editor/PadReader.cpp ${PROJECT_SOURCE_DIR}/src/gestures-plugin/Gesture.cpp)
+    ${PROJECT_SOURCE_DIR}/src/gestures-plugin/editor/GestureEditor.cpp
+    ${PROJECT_SOURCE_DIR}/src/gestures-plugin/editor/RuleModels.cpp
+    ${PROJECT_SOURCE_DIR}/src/gestures-plugin/editor/PadReader.cpp ${PROJECT_SOURCE_DIR}/src/gestures-plugin/Gesture.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/platform/ShellDialogs.cpp ${PROJECT_SOURCE_DIR}/src/app/platform/DragOut.cpp) # GestureEditor's file picker
 target_include_directories(tst_gesturepad PRIVATE ${PROJECT_SOURCE_DIR}/src/gestures-plugin
-    ${PROJECT_SOURCE_DIR}/src/gestures-plugin/editor ${PROJECT_SOURCE_DIR}/src/plugins-sdk)
-target_link_libraries(tst_gesturepad PRIVATE winshun_options Qt6::Quick Qt6::Test)
+    ${PROJECT_SOURCE_DIR}/src/gestures-plugin/editor ${PROJECT_SOURCE_DIR}/src/plugins-sdk ${PROJECT_SOURCE_DIR}/src/app)
+target_link_libraries(tst_gesturepad PRIVATE winshun_options wscore Qt6::Quick Qt6::Test dwmapi)
 set_target_properties(tst_gesturepad PROPERTIES WIN32_EXECUTABLE FALSE QT_QML_MODULE_NO_IMPORT_SCAN TRUE)
 add_test(NAME tst_gesturepad COMMAND tst_gesturepad -o -,txt)
 set_tests_properties(tst_gesturepad PROPERTIES
@@ -2099,7 +2103,8 @@ target_compile_definitions(tst_pluginsdk PRIVATE WINSHUN_SDK_SETTINGS_DEMO="$<TA
 add_dependencies(tst_pluginsdk sdk_settings_demo)
 set_target_properties(tst_pluginsdk PROPERTIES WIN32_EXECUTABLE FALSE QT_QML_MODULE_NO_IMPORT_SCAN TRUE)
 qt_add_executable(tst_plugin tst_plugin.cpp ${PROJECT_SOURCE_DIR}/src/app/platform/Power.cpp # Power: the power tool, with the test's performer
-    ${PROJECT_SOURCE_DIR}/src/app/platform/SelectedText.cpp ${PROJECT_SOURCE_DIR}/src/app/platform/ComWorker.cpp) # the selected_text tool
+    ${PROJECT_SOURCE_DIR}/src/app/platform/SelectedText.cpp ${PROJECT_SOURCE_DIR}/src/app/platform/ComWorker.cpp # the selected_text tool
+    ${PROJECT_SOURCE_DIR}/src/app/platform/ScintillaText.cpp) # ... and a Scintilla editor's selection
 qt_add_executable(plugin_qt plugin_qt.cpp)
 target_link_libraries(plugin_qt PRIVATE winshun_options Qt6::Quick)
 set_target_properties(plugin_qt PROPERTIES WIN32_EXECUTABLE FALSE QT_QML_MODULE_NO_IMPORT_SCAN TRUE)
@@ -2206,6 +2211,15 @@ add_test(NAME tst_clipfiles COMMAND tst_clipfiles)
 set_tests_properties(tst_clipfiles PROPERTIES
     ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
 
+# picture_edit: a plugin's picture lent to the annotation editor and written back.
+qt_add_executable(tst_pictureedits tst_pictureedits.cpp ${PROJECT_SOURCE_DIR}/src/app/PictureEdits.cpp)
+target_include_directories(tst_pictureedits PRIVATE ${PROJECT_SOURCE_DIR}/src/app)
+target_link_libraries(tst_pictureedits PRIVATE Qt6::Gui Qt6::Test)
+set_target_properties(tst_pictureedits PROPERTIES WIN32_EXECUTABLE FALSE)
+add_test(NAME tst_pictureedits COMMAND tst_pictureedits)
+set_tests_properties(tst_pictureedits PROPERTIES
+    ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
+
 # Picking the whole clipboard list (Ctrl+A, delete all): ClipModel with a real store.
 qt_add_executable(tst_clipselect tst_clipselect.cpp ${PROJECT_SOURCE_DIR}/src/app/ClipModel.cpp
     ${PROJECT_SOURCE_DIR}/src/app/ClipThumbnailProvider.cpp ${PROJECT_SOURCE_DIR}/src/app/PictureFile.cpp
@@ -2298,11 +2312,21 @@ set_tests_properties(tst_pinclipboard PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=windows;QT_FORCE_STDERR_LOGGING=1"
     ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
 
-# The cross-process clipboard view rejects malformed/unbounded UI frames.
+# GitHub #609: the real display process (its window never shown) and a
+# history of 20,000 entries: only the list's top and the rows around the view
+# are sent, and going to the end brings those rows.
+add_test(NAME tst_clipboarddisplayrows COMMAND $<TARGET_FILE:WinShun>
+    --preview-settings "${CMAKE_CURRENT_BINARY_DIR}/clipboard-display-rows" --clipboard-display-rows --clip-count 20000 --renderer d3d11)
+set_tests_properties(tst_clipboarddisplayrows PROPERTIES RUN_SERIAL TRUE TIMEOUT 180
+    ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
+
+# The cross-process clipboard view rejects malformed/unbounded UI frames. Its list holds some of
+# the rows only (DisplayRows).
 qt_add_executable(tst_clipboarddisplay tst_clipboarddisplay.cpp
-    ${PROJECT_SOURCE_DIR}/src/app/DisplayProfile.cpp)
+    ${PROJECT_SOURCE_DIR}/src/app/DisplayProfile.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/DisplayRows.cpp ${PROJECT_SOURCE_DIR}/src/app/DisplayRows.h)
 target_include_directories(tst_clipboarddisplay PRIVATE ${PROJECT_SOURCE_DIR}/src/app)
-target_link_libraries(tst_clipboarddisplay PRIVATE winshun_options Qt6::Core Qt6::Test)
+target_link_libraries(tst_clipboarddisplay PRIVATE winshun_options Qt6::Core Qt6::Gui Qt6::Test)
 add_test(NAME tst_clipboarddisplay COMMAND tst_clipboarddisplay)
 set_tests_properties(tst_clipboarddisplay PROPERTIES
     ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")

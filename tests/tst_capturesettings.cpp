@@ -543,6 +543,54 @@ private slots:
         QVERIFY(CaptureOptions::load(file).pinCaptureHotkey.isEmpty());
     }
 
+    // 截图并直接复制's hotkey (#612), Capture/CopyCaptureHotkey: none by default,
+    // trimmed, kept; the last of the plugin's hotkeys registered, so a key
+    // another of them has stays that one's, and a key of the capture that is
+    // the same is told so.
+    void copyCaptureHotkey()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString file = dir.filePath(u"capture.ini"_s);
+        QVERIFY(CaptureOptions::load(file).copyCaptureHotkey.isEmpty());
+        QVERIFY(QSettings(settled(file), QSettings::IniFormat).contains(u"Capture/CopyCaptureHotkey"_s));
+
+        ws::captureplugin::CaptureSettings settings(file);
+        QSignalSpy changed(&settings, &ws::captureplugin::CaptureSettings::changed);
+        QVERIFY(settings.copyCaptureHotkeyClash().isEmpty());
+        settings.setCaptureCopyCaptureHotkey(u" F2 "_s);
+        QCOMPARE(changed.count(), 1);
+        QCOMPARE(settings.captureCopyCaptureHotkey(), u"F2"_s);
+        QCOMPARE(CaptureOptions::load(file).copyCaptureHotkey, u"F2"_s);
+        QVERIFY(settings.copyCaptureHotkeyClash().isEmpty());
+
+        // The capture's own key, or 截图并直接贴图's: theirs, and this row says whose.
+        settings.setCaptureHotkey(u"F2"_s);
+        QVERIFY(settings.copyCaptureHotkeyClash().contains(u"开始截图"_s));
+        settings.setCaptureHotkey(u"F1"_s);
+        settings.setCapturePinCaptureHotkey(u"F2"_s);
+        QVERIFY(settings.copyCaptureHotkeyClash().contains(u"截图并直接贴图"_s));
+        QVERIFY(settings.pinCaptureHotkeyClash().isEmpty());
+        settings.setCapturePinCaptureHotkey({});
+        QVERIFY(settings.copyCaptureHotkeyClash().isEmpty());
+
+        QVERIFY(settings.setCaptureKey(u"Pin"_s, Qt::Key_F2, 0).contains(u"截图并直接复制"_s));
+
+        // What went wrong registering it is this row's alone.
+        QSignalSpy problems(&settings, &ws::captureplugin::CaptureSettings::problemsChanged);
+        ws::captureplugin::CaptureSettings::Problems said = settings.problems();
+        said.copyCaptureHotkey = u"taken"_s;
+        settings.setProblems(said);
+        QCOMPARE(problems.count(), 1);
+        QCOMPARE(settings.captureCopyCaptureHotkeyError(), u"taken"_s);
+        QVERIFY(settings.capturePinCaptureHotkeyError().isEmpty());
+        settings.setProblems(said);
+        QCOMPARE(problems.count(), 1);
+
+        settings.setCaptureCopyCaptureHotkey({});
+        QVERIFY(CaptureOptions::load(file).copyCaptureHotkey.isEmpty());
+    }
+
     // 贴图历史记录保留张数与恢复顺序 (#446): defaults (20, "closed"), clamping, validation.
     void pinHistorySettings()
     {
@@ -720,6 +768,18 @@ private slots:
         QCOMPARE(typed.toolbarHidden, u"undo,ocr"_s);
 
         QVERIFY(!typed.cursor && typed.controlsUia && typed.delay == 5);
+        QVERIFY(!typed.keepTool && typed.lastTool.isEmpty()); // 选好区域后直接拿起上次的工具: off, no tool yet
+        QVERIFY(!typed.gridLines);
+        QCOMPARE(typed.windowAction, u"copy"_s); // 截当前窗口 / 截当前屏幕: copied at once
+        QCOMPARE(typed.screenAction, u"copy"_s);
+        QCOMPARE(CaptureOptions::normalizedWholeAction(u" Pin "_s), u"pin"_s);
+        QCOMPARE(CaptureOptions::normalizedWholeAction(u"none"_s), u"none"_s);
+        QCOMPARE(CaptureOptions::normalizedWholeAction(u"something"_s), u"copy"_s);
+        typed.windowAction = u"none"_s;
+        typed.screenAction = u"save"_s;
+        typed.gridLines = true;
+        typed.keepTool = true;
+        typed.lastTool = u"arrow"_s;
         QCOMPARE(typed.colorFormat, u"hex"_s);
         QVERIFY(typed.pinsHotkey.isEmpty() && typed.pinsRestoreHotkey.isEmpty());
         QCOMPARE(typed.pinDoubleClick, u"reset"_s);
@@ -733,6 +793,10 @@ private slots:
         typed.save(file);
         const CaptureOptions seven = CaptureOptions::load(file);
         QVERIFY(seven.cursor && !seven.controlsUia);
+        QVERIFY(seven.keepTool && seven.gridLines);
+        QCOMPARE(seven.windowAction, u"none"_s);
+        QCOMPARE(seven.screenAction, u"save"_s);
+        QCOMPARE(seven.lastTool, u"arrow"_s);
         QCOMPARE(seven.delay, 10);
         QCOMPARE(seven.colorFormat, u"hsl"_s);
         QCOMPARE(seven.pinsHotkey, u"Ctrl+Alt+H"_s);
@@ -865,6 +929,33 @@ private slots:
             ini.setValue(u"Capture/LineDoubleClick"_s, u"whatever"_s);
         }
         QCOMPARE(CaptureOptions::load(file).lineDoubleClick, u"edit"_s);
+
+        // How it looks: 玻璃丝 unless 麻绳木夹 is chosen.
+        // The key held for the top edge ([Capture] LineKey): none unless chosen.
+        QCOMPARE(fresh.lineKey, u"none"_s);
+        settings.setCaptureLineKey(u"ctrl"_s);
+        settings.setCaptureLineKey(u"alt"_s); // not a choice (letting go of it opens a menu): ignored
+        QCOMPARE(CaptureOptions::load(file).lineKey, u"ctrl"_s);
+        {
+            QSettings ini(settled(file), QSettings::IniFormat);
+            ini.setValue(u"Capture/LineKey"_s, u" Shift "_s);
+        }
+        QCOMPARE(CaptureOptions::load(file).lineKey, u"shift"_s);
+        {
+            QSettings ini(settled(file), QSettings::IniFormat);
+            ini.setValue(u"Capture/LineKey"_s, u"whatever"_s);
+        }
+        QCOMPARE(CaptureOptions::load(file).lineKey, u"none"_s);
+
+        QCOMPARE(fresh.lineStyle, u"glass"_s);
+        settings.setCaptureLineStyle(u"twine"_s);
+        settings.setCaptureLineStyle(u"film"_s); // not a choice: ignored
+        QCOMPARE(CaptureOptions::load(file).lineStyle, u"twine"_s);
+        {
+            QSettings ini(settled(file), QSettings::IniFormat);
+            ini.setValue(u"Capture/LineStyle"_s, u"whatever"_s);
+        }
+        QCOMPARE(CaptureOptions::load(file).lineStyle, u"glass"_s);
     }
 
     void ocrBubbleOptions()

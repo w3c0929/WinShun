@@ -88,6 +88,67 @@ private slots:
         QCOMPARE(line::centres(4, 120), (QList<double> {60, 60, 60, 60}));
     }
 
+    // A card taken down while the line is down: the next one comes to where
+    // it hung, under the pointer (the one before it when it was the last),
+    // and the others keep to the places there were instead of all moving
+    // to the middle again.
+    void theNextCardComesUnderThePointer()
+    {
+        const QList<double> four = line::centres(4, 1920);
+        QCOMPARE(line::centresWithout(four, 0), four.first(3));
+        QCOMPARE(line::centresWithout(four, 1), four.first(3)); // the 3rd where the 2nd hung
+        QCOMPARE(line::centresWithout(four, 3), four.last(3)); // the 3rd where the 4th hung
+        QCOMPARE(line::centresWithout({960}, 0), QList<double> {});
+        QCOMPARE(line::centresWithout(four, 7), four); // no such card: as they are
+        QCOMPARE(line::centresWithout(four, -1), four);
+    }
+
+    // The pointer on the last card's 取下: with that card gone the cards
+    // left are somewhere else, and the pointer that has not moved is not
+    // "away". The line stays until the pointer leaves where it was, or
+    // comes to the cards that are left.
+    void staysWhereACardWasTakenDown()
+    {
+        const QRect monitor(0, 0, 1920, 1080);
+        const auto cardsAt = [](const QList<double>& xs, int width) {
+            std::vector<QRect> cards;
+            for (const double x : xs)
+                cards.push_back(QRect(int(x) - width / 2, 20, width, 120));
+            return cards;
+        };
+        const std::vector<QRect> three = cardsAt(line::centres(3, 1920), 160);
+        const QPoint onClose(three[2].right() - 10, three[2].top() + 30);
+        const QRect before = line::reachZone(three, monitor, 1.0);
+        QVERIFY(before.contains(onClose));
+        QCOMPARE(before.top(), 0); // up to the top of the screen
+        QVERIFY(before.contains(three[0].topLeft() - QPoint(line::kReach - 1, 0)));
+        QVERIFY(!before.contains(three[0].topLeft() - QPoint(line::kReach + 1, 0)));
+
+        // The two left, small ones, even where the taken one hung: the pointer is past their reach.
+        const std::vector<QRect> two = cardsAt(line::centresWithout(line::centres(3, 1920), 2), 60);
+        const QRect after = line::reachZone(two, monitor, 1.0);
+        QVERIFY(!after.contains(onClose));
+
+        line::TakenWatch watch;
+        QVERIFY(!watch.at(onClose, after)); // nothing was taken: away
+        watch.taken(before);
+        QVERIFY(watch.at(onClose, after));
+        QVERIFY(watch.at(onClose + QPoint(3, 2), after)); // still there
+        QVERIFY(watch.at(two[1].center(), after)); // came to a card that is left
+        QVERIFY(!watch.at(onClose, after)); // and went back to the empty place: away now
+        watch.taken(before);
+        QVERIFY(!watch.at(QPoint(960, 600), after)); // left the line altogether
+        QVERIFY(!watch.at(onClose, after));
+        watch.taken(before);
+        watch.reset();
+        QVERIFY(!watch.at(onClose, after));
+
+        // Nothing hangs: where the hint is, in the middle under the top edge.
+        const QRect empty = line::reachZone({}, monitor, 1.0);
+        QVERIFY(empty.contains(QPoint(960, 40)));
+        QVERIFY(!empty.contains(QPoint(100, 40)));
+    }
+
     // The window holds the lowest card whatever the screen's width.
     void panelHoldsTheLowestCard()
     {
@@ -201,7 +262,150 @@ private slots:
         }
         const QRectF rect = line::cardRect(960, 1920, QSizeF(160, 112));
         QCOMPARE(rect, QRectF(880, line::ropeY(960, 1920) + line::kCardBelowRope, 160, 112));
+
+        // 玻璃丝: the picture bare, nearer the thread. Neither style's card is
+        // larger or lower than the window and the cards' spacing allow for.
+        QCOMPARE(line::cardSize(QSize(2560, 1440), 1.0, line::Style::Glass), QSizeF(152, 86));
+        QCOMPARE(line::cardSize(QSize(8, 8), 1.5, line::Style::Glass), QSizeF(line::kThumbFloorWidth, line::kThumbFloorHeight));
+        QCOMPARE(line::cardRect(960, 1920, QSizeF(152, 86), line::Style::Glass).top(), line::ropeY(960, 1920) + 3);
+        for (const line::Style style : {line::Style::Glass, line::Style::Twine}) {
+            const line::Fit fit = line::fit(style);
+            QVERIFY(fit.inset <= line::kInset && fit.below <= line::kCardBelowRope);
+            QVERIFY(fit.clipAbove < line::kRopeTop); // the clip of a card at the screen's edge is on the screen
+            QVERIFY(fit.clipHeight > fit.clipAbove + fit.below); // and reaches the card
+        }
         QVERIFY(rect.bottom() + line::kBelowCards <= line::panelHeight(1920));
+    }
+
+    // ---- a card held and moved ----
+
+    // Along the rope it changes places; down off the rope its file goes
+    // with the pointer. A hand's tremble is neither.
+    void aCardPulledAlongOrOut()
+    {
+        const QPoint pressed(1000, 120);
+        using line::Pull;
+        QCOMPARE(line::pull(pressed, pressed + QPoint(3, 2), 1.0, 5, false), Pull::None);
+        QCOMPARE(line::pull(pressed, pressed + QPoint(6, 3), 1.5, 5, false), Pull::None); // 9 px at 150%: not yet
+        QCOMPARE(line::pull(pressed, pressed + QPoint(8, 1), 1.0, 5, false), Pull::Along);
+        QCOMPARE(line::pull(pressed, pressed + QPoint(-8, -3), 1.0, 5, false), Pull::Along);
+        // Down from the first: out at once, as towards a chat below.
+        QCOMPARE(line::pull(pressed, pressed + QPoint(2, 6), 1.0, 5, false), Pull::Out);
+        QCOMPARE(line::pull(pressed, pressed + QPoint(-3, 7), 1.0, 5, false), Pull::Out);
+        QCOMPARE(line::pull(pressed, pressed + QPoint(5, 6), 1.0, 5, false), Pull::Along); // aslant: along, until it is well under
+        // Along already: a drift down is still along, until it is well under where it took hold.
+        QCOMPARE(line::pull(pressed, pressed + QPoint(1, 30), 1.0, 5, true), Pull::Along);
+        QCOMPARE(line::pull(pressed, pressed + QPoint(300, line::kPullOut), 1.0, 5, true), Pull::Along);
+        QCOMPARE(line::pull(pressed, pressed + QPoint(300, line::kPullOut + 1), 1.0, 5, true), Pull::Out);
+        QCOMPARE(line::pull(pressed, pressed + QPoint(300, 100), 2.0, 5, true), Pull::Out);
+        QCOMPARE(line::pull(pressed, pressed + QPoint(300, 96), 2.0, 5, true), Pull::Along);
+        QCOMPARE(line::pull(pressed, pressed + QPoint(300, -400), 1.0, 5, true), Pull::Along); // up: nowhere to drop it
+        QCOMPARE(line::pull(pressed, pressed, 1.0, 5, true), Pull::Along); // back where it took hold: still held
+        // One alone has no other place: its file, whichever way.
+        QCOMPARE(line::pull(pressed, pressed + QPoint(9, 0), 1.0, 1, false), Pull::Out);
+        QCOMPARE(line::pull(pressed, pressed + QPoint(2, 1), 1.0, 1, false), Pull::None);
+    }
+
+    void aHeldCardTakesTheNearestPlace()
+    {
+        const QList<double> centres = line::centres(4, 1920);
+        QCOMPARE(line::slotAt(centres, centres[0] - 500), 0);
+        QCOMPARE(line::slotAt(centres, centres[2] + 10), 2);
+        QCOMPARE(line::slotAt(centres, (centres[1] + centres[2]) / 2 - 1), 1);
+        QCOMPARE(line::slotAt(centres, (centres[1] + centres[2]) / 2 + 1), 2);
+        QCOMPARE(line::slotAt(centres, 5000), 3);
+        QCOMPARE(line::slotAt({}, 100), -1);
+    }
+
+    // Moved by hand, the row is kept as it is: over a restart, with a new
+    // picture at the right, and whatever is kept. What gives way to a new
+    // picture is still the oldest, wherever it was moved to.
+    void movedCardsStayWhereTheyWerePut()
+    {
+        QTemporaryDir temp;
+        QVERIFY(temp.isValid());
+        const QString folder = temp.filePath(u"line"_s);
+        QVERIFY(QDir().mkpath(folder));
+        quint64 a = 0, b = 0, c = 0;
+        {
+            line::Store store(folder);
+            store.load();
+            store.setLimit(3);
+            a = hang(store, QSize(100, 100), kNoon).id;
+            b = hang(store, QSize(100, 100), kNoon + 1000).id;
+            c = hang(store, QSize(100, 100), kNoon + 2000).id;
+            QCOMPARE(ids(store.items()), (QList<quint64> {a, b, c}));
+            QVERIFY(store.move(a, 2));
+            QCOMPARE(ids(store.items()), (QList<quint64> {b, c, a}));
+            QVERIFY(!store.move(a, 2)); // there already
+            QVERIFY(!store.move(a, 9)); // past the end is the end
+            QVERIFY(!store.move(999, 0));
+            QVERIFY(store.move(c, -4)); // before the first is the first
+            QCOMPARE(ids(store.items()), (QList<quint64> {c, b, a}));
+        }
+        line::Store again(folder);
+        again.load();
+        again.setLimit(3);
+        QCOMPARE(ids(again.items()), (QList<quint64> {c, b, a}));
+        // Kept: after the others that are kept, at the left; and movable from there like any.
+        QVERIFY(again.setKept(a, true));
+        QCOMPARE(ids(again.items()), (QList<quint64> {a, c, b}));
+        QVERIFY(again.setKept(b, true));
+        QCOMPARE(ids(again.items()), (QList<quint64> {a, b, c}));
+        QVERIFY(again.move(a, 2));
+        QVERIFY(again.setKept(b, false)); // let go of: it stays where it hangs
+        QCOMPARE(ids(again.items()), (QList<quint64> {b, c, a}));
+        // Two new ones, three loose at most: b is the oldest loose one and goes, though c hangs further left now.
+        QVERIFY(again.move(c, 0));
+        const quint64 d = hang(again, QSize(100, 100), kNoon + 3000).id;
+        QCOMPARE(ids(again.items()), (QList<quint64> {c, b, a, d}));
+        const quint64 e = hang(again, QSize(100, 100), kNoon + 4000).id;
+        QCOMPARE(ids(again.items()), (QList<quint64> {c, a, d, e}));
+        QVERIFY(!QFileInfo::exists(QDir(folder).filePath(u"thumb-%1.png"_s.arg(b))));
+    }
+
+    // An index from before the cards could be moved lists them by age, the
+    // kept ones anywhere: the row is what it showed then, the kept first.
+    void anIndexFromBeforeKeepsItsRow()
+    {
+        QTemporaryDir temp;
+        QVERIFY(temp.isValid());
+        const QString folder = temp.filePath(u"line"_s);
+        QVERIFY(QDir().mkpath(folder));
+        quint64 a = 0, b = 0, c = 0;
+        {
+            line::Store store(folder);
+            store.load();
+            a = hang(store, QSize(100, 100), kNoon).id;
+            b = hang(store, QSize(100, 100), kNoon + 1000).id;
+            c = hang(store, QSize(100, 100), kNoon + 2000).id;
+            QVERIFY(store.move(c, 0)); // not what an old index could say: put back by age below
+        }
+        const QString index = QDir(folder).filePath(u"index.json"_s);
+        QFile file(index);
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        QJsonObject root = QJsonDocument::fromJson(file.readAll()).object();
+        file.close();
+        QCOMPARE(root.value(u"version"_s).toInt(), 2);
+        root.insert(u"version"_s, 1);
+        QJsonArray items = root.value(u"items"_s).toArray();
+        for (qsizetype i = 0; i < items.size(); ++i) {
+            QJsonObject item = items[i].toObject();
+            if (quint64(item.value(u"id"_s).toInteger()) == b)
+                item.insert(u"kept"_s, true);
+            items[i] = item;
+        }
+        root.insert(u"items"_s, items);
+        QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        file.write(QJsonDocument(root).toJson());
+        file.close();
+
+        line::Store store(folder);
+        store.load();
+        QCOMPARE(ids(store.items()), (QList<quint64> {b, a, c}));
+        line::Store again(folder); // written back as the row: the same the next time
+        again.load();
+        QCOMPARE(ids(again.items()), (QList<quint64> {b, a, c}));
     }
 
     // ---- when it comes down ----
@@ -250,6 +454,56 @@ private slots:
         QVERIFY(!watch.feed({QPoint(960, 300), false, 2100, band})); // away
         QVERIFY(!watch.feed({at, false, 2200, band}));
         QVERIFY(watch.feed({at, false, 2200 + line::EdgeWatch::kRestMs, band}));
+    }
+
+    // With a key to hold ([Capture] LineKey): the pointer alone at the edge
+    // brings nothing down however long it rests; the rest is counted while
+    // both are there, whichever came first, and starts again when the key
+    // is let go of.
+    void withAKeyToHoldTheEdgeAloneDoesNot()
+    {
+        const QRect band = line::restBand(QRect(0, 0, 1920, 1080), 1.0, false);
+        const qint64 rest = line::EdgeWatch::kRestMs;
+        const QPoint at(960, 0);
+        const auto sample = [&](QPoint pos, qint64 ms, bool key, bool button = false) {
+            return line::EdgeWatch::Sample {pos, button, ms, band, 6, key};
+        };
+        line::EdgeWatch watch;
+        // The pointer first: nothing while the key is up.
+        QVERIFY(!watch.feed(sample(at, 0, false)));
+        QVERIFY(!watch.feed(sample(at, 5000, false)));
+        QVERIFY(!watch.resting());
+        // The key comes down: from then.
+        QVERIFY(!watch.feed(sample(at, 5100, true)));
+        QVERIFY(watch.resting());
+        QVERIFY(!watch.feed(sample(at, 5100 + rest - 1, true)));
+        QVERIFY(watch.feed(sample(at, 5100 + rest, true)));
+
+        // The key first, then the pointer.
+        watch.reset();
+        QVERIFY(!watch.feed(sample(QPoint(960, 400), 10000, true)));
+        QVERIFY(!watch.feed(sample(at, 10100, true)));
+        QVERIFY(watch.feed(sample(at, 10100 + rest, true)));
+
+        // Let go of before the rest is over (a Ctrl+C with the pointer left there): nothing, and from the start next time.
+        watch.reset();
+        QVERIFY(!watch.feed(sample(at, 20000, true)));
+        QVERIFY(!watch.feed(sample(at, 20000 + rest - 50, false)));
+        QVERIFY(!watch.feed(sample(at, 20000 + rest, true)));
+        QVERIFY(!watch.feed(sample(at, 20000 + rest + 100, true)));
+        QVERIFY(watch.feed(sample(at, 20000 + 2 * rest, true)));
+
+        // A click at the edge with the key held (Ctrl+click on a tab) is no
+        // resting, and letting go of the key and pressing it again there does not make it one.
+        watch.reset();
+        QVERIFY(!watch.feed(sample(at, 30000, true)));
+        QVERIFY(!watch.feed(sample(at, 30100, true, true)));
+        QVERIFY(!watch.feed(sample(at, 30200, false)));
+        QVERIFY(!watch.feed(sample(at, 30300, true)));
+        QVERIFY(!watch.feed(sample(at, 32000, true)));
+        QVERIFY(!watch.feed(sample(QPoint(960, 300), 32100, true))); // away
+        QVERIFY(!watch.feed(sample(at, 32200, true)));
+        QVERIFY(watch.feed(sample(at, 32200 + rest, true)));
     }
 
     void outsideTheMiddleThirdNothingHappens()

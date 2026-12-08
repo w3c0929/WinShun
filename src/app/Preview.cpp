@@ -2003,7 +2003,8 @@ bool previewCommandIcons(QQuickWindow* window, SettingsEditor* editor, Favorites
 // PageSlot): with the window only the page on show; a way in from elsewhere only
 // its own; a word typed all of them (the search needs every row); the search box
 // taking the keyboard the rest one at a time (fillInBackground, fillTimer).
-// Nothing more after the first frame (refreshAfterOpen): pages cost memory.
+// After the first frame the others one at a time too (refreshAfterOpen): a
+// press in the list finds its page made.
 
 // The ids of SettingsWindow.pageSlots' PageSlots, in the order of the pages (the
 // page's index in `pages` is its place here); the last, 运行状况's, is not counted.
@@ -2345,10 +2346,7 @@ bool previewLazyPages(QQuickWindow* window, const std::function<QQuickWindow*()>
         showOffScreen(w);
         settle(w);
         check(madePages(w) == twoMade && g_warnings == warned, u"shown again: nothing more made"_s);
-        QMetaObject::invokeMethod(w, "refreshAfterOpen");
-        pump(400);
-        check(madePages(w) == twoMade && g_warnings == warned, u"after the first frame: nothing more made"_s);
-        QMetaObject::invokeMethod(w, "fillInBackground");
+        QMetaObject::invokeMethod(w, "refreshAfterOpen"); // after the first frame: the rest in the background
         pump(250);
         const QList<int> partly = madePages(w);
         w->hide();
@@ -4663,6 +4661,91 @@ int runSettings(const QStringList& args)
         return finish(window, saved && passed);
     }
 
+    // GitHub #609: a clipboard history of tens of thousands of entries and
+    // the display process (--clipboard-display-rows [--clip-count N]). The
+    // real helper, its window never shown: the list is as long as the
+    // history, only its top and the rows around the view are sent, and
+    // going to the end brings those rows.
+    if (args.contains(u"--clipboard-display-rows"_s)) {
+        bool ok = true;
+        const auto check = [&](bool condition, const QString& message) {
+            say((condition ? u"ok: "_s : u"FAILED: "_s) + message);
+            ok = condition && ok;
+        };
+        const int entries = std::max(1000, valueAfter(args, u"--clip-count").toInt());
+        QTemporaryDir clipProfile;
+        ClipStore store(clipProfile.filePath(u"clipboard"_s));
+        const qint64 now = QDateTime::currentMSecsSinceEpoch();
+        check(store.open(now), u"a history of its own"_s);
+        ClipStore::Limits unlimited;
+        unlimited.maxItems = 0;
+        unlimited.maxDays = 0;
+        store.setLimits(unlimited, now);
+        for (int i = 0; i < entries; ++i) {
+            ClipCapture clip;
+            clip.text = u"display rows entry %1"_s.arg(i);
+            clip.source = u"Display probe"_s;
+            store.add(clip, now - (entries - i) * 1000LL);
+        }
+        store.flush();
+        ClipboardWatcher watcher({}, {});
+        Clipboard clipboard(&store, &watcher);
+        clipboard.setQuery(QString());
+        check(clipboard.items()->count() == entries, u"%1 entries listed"_s.arg(clipboard.items()->count()));
+        Placement placement(clipProfile.filePath(u"placement.ini"_s), u"Clipboard"_s);
+        ClipboardDisplay display(&clipboard, window, &placement, true);
+        display.start();
+        QElapsedTimer deadline;
+        deadline.start();
+        while (!display.ready() && deadline.elapsed() < 6000)
+            pump(25);
+        check(display.ready(), u"the display process is there"_s);
+        QString output = display.probeOutput();
+        QElapsedTimer shown;
+        shown.start();
+        check(display.show(), u"the list sent as the window opens"_s);
+        say(u"sending the list took %1 ms"_s.arg(shown.elapsed()));
+        check(shown.elapsed() < 1000, u"it does not take the time of the whole list"_s);
+        const auto told = [&](const QString& line, int ms) {
+            QElapsedTimer wait;
+            wait.start();
+            while (wait.elapsed() < ms) {
+                pump(25);
+                output += display.probeOutput();
+                if (output.contains(line))
+                    return true;
+            }
+            return false;
+        };
+        using namespace clipdisplay;
+        const Spans top = spans(entries, 0);
+        const int topHeld = (top.head.to - top.head.from) + (top.around.to - top.around.from);
+        check(told(u"clipboard-display-rows: count=%1 held=%2 holds-last=0"_s.arg(entries).arg(topHeld), 3000),
+            u"the display's list is %1 long and holds %2 rows"_s.arg(entries).arg(topHeld));
+        // To the end, as its user scrolls there.
+        display.event(u"probeShowRow"_s, {entries - 1});
+        check(told(u"clipboard-display-rows-wanted: "_s, 3000), u"rows it does not hold are asked for"_s);
+        check(told(u"holds-last=1"_s, 3000), u"the rows at the end came"_s);
+        // A new copy: the list starts over, one longer.
+        ClipCapture more;
+        more.text = u"display rows entry, new"_s;
+        more.source = u"Display probe"_s;
+        store.add(more, now);
+        clipboard.setQuery(u"x"_s);
+        clipboard.setQuery(QString());
+        check(told(u"clipboard-display-rows: count=%1 "_s.arg(entries + 1), 3000), u"a new entry makes it one longer"_s);
+        // A search: as long as what is found.
+        clipboard.setQuery(u"entry 123"_s);
+        const int found = clipboard.items()->count();
+        check(found > 0 && found < entries && told(u"clipboard-display-rows: count=%1 "_s.arg(found), 3000),
+            u"a search lists the %1 found"_s.arg(found));
+        say(output);
+        DWORD cloaked = 0;
+        check(!display.handle() || (::DwmGetWindowAttribute(display.handle(), DWMWA_CLOAKED, &cloaked, sizeof cloaked) == S_OK && cloaked != 0),
+            u"its window stayed out of sight"_s);
+        display.hide();
+        return finish(window, ok);
+    }
     if (args.contains(u"--font-picker"_s)) {
         bool ok = true;
         const auto check = [&](bool condition, const QString& message) {
@@ -6383,6 +6466,56 @@ void checkSearchMenuKeys(Launcher& launcher, SystemCatalog& places, QQuickWindow
         u"settings' menu opens them and copies their link, nothing of a file's"_s);
     settle(window, 3);
     check(saveGrab(window, output.filePath(u"search-settings-entry.png"_s)), u"render the settings entry"_s);
+    // The settings' pages and options (GitHub #601), as App gives them: found by their name with a
+    // word for settings, never without one, and opened by Win顺 itself, at the page or the row.
+    {
+        PlaceList own {settingsPlace(u"Win顺 设置"_s, {})};
+        std::ranges::move(aisettings::settingsPlaces(u"Win顺 设置"_s, {}), std::back_inserter(own));
+        places.setOwnPlaces(std::move(own));
+        QStringList opened;
+        const auto placeConnection = QObject::connect(&launcher, &Launcher::settingsPlaceRequested,
+            [&](const QString& command) { opened.append(command); });
+        const auto rows = [&](const QString& text) {
+            launcher.setQuery(text);
+            settingsWait.restart();
+            while (launcher.searching() && settingsWait.elapsed() < 3000) pump(10);
+            QStringList names; // each as its row reads: the name, and where it is
+            for (int i = 0; i < launcher.results()->count(); ++i) {
+                names.append(launcher.results()->at(i)->name + u" ("_s
+                    + launcher.results()->data(launcher.results()->index(i), ResultModel::FolderRole).toString() + u')');
+            }
+            return names;
+        };
+        const auto enter = [&] {
+            window->property("view").value<QObject*>()->setProperty("currentIndex", 0);
+            key(Qt::Key_Return);
+        };
+        QStringList found = rows(u"剪贴板设置"_s);
+        check(found.value(0) == u"Win顺 设置 › 剪贴板 (设置页)" && found.size() > 1 && found.size() <= 6
+                && found.value(1).endsWith(u"(Win顺 设置 › 剪贴板)") && !found.join(u' ').contains(u"winshun:"),
+            u"a page's name with 设置 lists the page first, then options so named, each saying where it is: "_s + found.join(u" | "));
+        settle(window, 3);
+        check(saveGrab(window, output.filePath(u"search-settings-pages.png"_s)), u"render the settings' pages and options found"_s);
+        enter();
+        found = rows(u"自动检查更新 设置"_s);
+        check(found.value(0) == u"自动检查更新 (Win顺 设置 › 常规)", u"an option's name with 设置 lists the option with its page: "_s + found.join(u" | "));
+        enter();
+        found = rows(u"备份设置"_s);
+        check(found.value(0) == u"Win顺 设置 › 常规 (设置页)", u"a heading of a page leads to the page: "_s + found.join(u" | "));
+        found = rows(u"ai settings"_s);
+        check(found.value(0) == u"Win顺 设置 › AI 助手 (设置页)", u"a page that is no section of the catalog is found too: "_s + found.join(u" | "));
+        enter();
+        check(opened == (QStringList {u"winshun:settings/clipboard"_s, u"winshun:settings/option/Update/Automatic"_s, u"winshun:settings/ai"_s})
+                && settingsOpened == 4,
+            u"Enter asks for that page or option, not the settings as a whole: "_s + opened.join(u" | "));
+        const auto within = [](const QStringList& names) { // a page (so named) or an option (so placed)
+            return std::ranges::count_if(names, [](const QString& name) { return name.contains(u"Win顺 设置 ›"); });
+        };
+        check(within(rows(u"剪贴板"_s)) == 0 && within(rows(u"设置"_s)) == 0 && within(rows(u"更新"_s)) == 0,
+            u"without a word for settings, or with it alone, none of them is listed"_s);
+        QObject::disconnect(placeConnection);
+        places.setOwnPlaces({settingsPlace(u"Win顺 设置"_s, {})});
+    }
     QObject::disconnect(settingsConnection);
     launcher.setSearchKinds(true, true);
     launcher.setScope(previousScope);
@@ -6641,6 +6774,50 @@ void checkFolderSteps(Launcher& launcher, IndexService& index, QQuickWindow* win
     if (!passed)
         throw std::runtime_error("Folder step regression failed; see folder-steps.json");
 }
+
+// The windows filedialog::kind takes for an Open dialog of Windows Vista and
+// later: the view host, the address bar's crumbs and the file name box
+// (cmb13). Their names only, as tests/FakeFileDialog.h; never shown, and
+// they do nothing.
+class OpenDialogStandIn {
+public:
+    OpenDialogStandIn()
+    {
+        for (const wchar_t* name : {L"DUIViewWndClassName", L"WorkerW", L"ReBarWindow32", L"Address Band Root",
+                 L"msctls_progress32", L"Breadcrumb Parent", L"ToolbarWindow32", L"ComboBoxEx32"}) {
+            WNDCLASSW wc {};
+            wc.lpfnWndProc = ::DefWindowProcW;
+            wc.hInstance = ::GetModuleHandleW(nullptr);
+            wc.lpszClassName = name;
+            ::RegisterClassW(&wc); // this module's, before the system's of that name; fails harmlessly once there
+        }
+        m_dialog = make(L"#32770", nullptr);
+        make(L"DUIViewWndClassName", m_dialog);
+        HWND parent = m_dialog;
+        for (const wchar_t* name : {L"WorkerW", L"ReBarWindow32", L"Address Band Root", L"msctls_progress32",
+                 L"Breadcrumb Parent", L"ToolbarWindow32"})
+            parent = make(name, parent);
+        make(L"ComboBoxEx32", m_dialog, 0x47C); // cmb13
+    }
+    ~OpenDialogStandIn()
+    {
+        if (m_dialog)
+            ::DestroyWindow(m_dialog);
+    }
+    OpenDialogStandIn(const OpenDialogStandIn&) = delete;
+    OpenDialogStandIn& operator=(const OpenDialogStandIn&) = delete;
+
+    HWND window() const { return m_dialog; }
+
+private:
+    static HWND make(const wchar_t* className, HWND parent, int id = 0)
+    {
+        return ::CreateWindowExW(0, className, L"", parent ? WS_CHILD : WS_POPUP, 0, 0, 10, 10, parent,
+            reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)), ::GetModuleHandleW(nullptr), nullptr);
+    }
+
+    HWND m_dialog = nullptr;
+};
 
 void checkDialogSearchKeys(IndexService& index, QQmlEngine* engine, const QDir& output)
 {
@@ -7158,6 +7335,92 @@ void checkDialogSearchKeys(IndexService& index, QQmlEngine* engine, const QDir& 
                 check(!quickBar.hasRecent() && !recentBtn->isVisible() && quickBar.quickView() == DialogBar::AllView,
                     u"disabling Recent source hides Recent button and exits Recent view"_s);
             }
+        }
+    }
+    {
+        // A click on a row does what Enter does, Ctrl+click what Ctrl+Enter
+        // does: by an Open dialog a file's row opens the file, with Ctrl the
+        // dialog only goes to it; a folder's row goes there. Real mouse events
+        // into the production rows; where the dialog is taken is what the bar
+        // hands its mover (DialogJump::go in the app).
+        QTemporaryDir clickDir;
+        const QString folder = QDir::toNativeSeparators(clickDir.filePath(u"点击打开"_s));
+        const QString subfolder = folder + u"\\子文件夹"_s;
+        const QString file = folder + u"\\报价单.txt"_s;
+        QDir().mkpath(subfolder);
+        if (QFile made(file); made.open(QIODevice::WriteOnly))
+            made.write("1");
+        History clickHistory(clickDir.filePath(u"history.tsv"_s));
+        Favorites clickFavorites(clickDir.filePath(u"favorites.json"_s));
+        struct Moved {
+            QString path;
+            filedialog::Destination destination;
+        };
+        QList<Moved> moved;
+        DialogBar clickBar(&search, &clickHistory, &clickFavorites, [&](HWND, std::wstring path, filedialog::Destination destination) {
+            moved.append({QString::fromStdWString(path), destination});
+        });
+        QQmlComponent clickComponent(engine, u"WinShun"_s, u"DialogBarWindow"_s);
+        std::unique_ptr<QObject> clickObject(
+            clickComponent.createWithInitialProperties({{u"bar"_s, QVariant::fromValue(&clickBar)}}));
+        auto* clickWindow = qobject_cast<QQuickWindow*>(clickObject.get());
+        const OpenDialogStandIn dialog;
+        check(clickWindow && dialog.window() && filedialog::kind(dialog.window()) == filedialog::Kind::Open,
+            u"row clicks: production DialogBarWindow by a stand-in Open dialog"_s);
+        if (clickWindow && dialog.window()) {
+            clickBar.setWindow(clickWindow);
+            clickWindow->resize(760, clickBar.barHeight() + 9 + 5 * clickBar.rowHeight());
+            clickBar.setDialog(dialog.window());
+            showOffScreen(clickWindow);
+            check(clickBar.canOpen(), u"row clicks: the stand-in is a dialog that opens files"_s);
+            auto* clickList = visualNamed(clickWindow->contentItem(), u"dialogResults"_s);
+            if (clickList) { // as above: the list is the bar's own to show, with the keyboard
+                clickList->setVisible(true);
+                clickList->setHeight(5 * clickBar.rowHeight());
+            }
+            // The row of `path` among what the folder holds, clicked in its middle.
+            const auto clickRow = [&](const QString& path, Qt::KeyboardModifiers modifiers) {
+                moved.clear();
+                clickBar.setQuery(folder + u'\\');
+                int row = -1;
+                timeout.restart();
+                while (row < 0 && timeout.elapsed() < 3000) {
+                    pump(10);
+                    for (int at = 0; at < clickBar.results()->count(); ++at) {
+                        if (QDir::toNativeSeparators(clickBar.results()->pathAt(at)).compare(path, Qt::CaseInsensitive) == 0)
+                            row = at;
+                    }
+                }
+                QQuickItem* item = nullptr;
+                if (row >= 0 && clickList) {
+                    settle(clickWindow);
+                    QMetaObject::invokeMethod(clickList, "itemAtIndex", Q_RETURN_ARG(QQuickItem*, item), Q_ARG(int, row));
+                }
+                if (!item || !item->isVisible())
+                    return false;
+                const QPointF at = item->mapToScene({item->width() / 2, item->height() / 2});
+                const QPointF global = clickWindow->mapToGlobal(at);
+                QMouseEvent move(QEvent::MouseMove, at, global, Qt::NoButton, Qt::NoButton, modifiers);
+                QMouseEvent press(QEvent::MouseButtonPress, at, global, Qt::LeftButton, Qt::LeftButton, modifiers);
+                QMouseEvent release(QEvent::MouseButtonRelease, at, global, Qt::LeftButton, Qt::NoButton, modifiers);
+                QCoreApplication::sendEvent(clickWindow, &move);
+                QCoreApplication::sendEvent(clickWindow, &press);
+                QCoreApplication::sendEvent(clickWindow, &release);
+                pump(20);
+                return true;
+            };
+            const auto went = [&](const QString& path, filedialog::Destination destination) {
+                return moved.size() == 1 && moved.constFirst().path.compare(path, Qt::CaseInsensitive) == 0
+                    && moved.constFirst().destination == destination;
+            };
+            check(clickRow(file, Qt::NoModifier) && went(file, filedialog::Destination::OpenFile),
+                u"a click on a file's row opens the file, as Enter"_s);
+            check(clickBar.query().isEmpty(), u"the click leaves the box as it was before typing"_s);
+            check(clickRow(file, Qt::ControlModifier) && went(file, filedialog::Destination::FileName),
+                u"Ctrl+click on a file's row only goes to it, as Ctrl+Enter"_s);
+            check(clickRow(subfolder, Qt::NoModifier) && went(subfolder, filedialog::Destination::Folder),
+                u"a click on a folder's row goes there"_s);
+            clickBar.setDialog(nullptr);
         }
     }
     QFile report(output.filePath(u"dialog-navigation.json"_s));
@@ -22405,20 +22668,11 @@ bool probeSettingsReopen(App& app, const QStringList& args, const QDir& out, QJs
         const bool allFirst = valueAfter(args, u"--settings-first-open") == u"all";
         if (!allFirst)
             check(madeFirst == js(w, u"String(currentPage)"_s).toString(), u"first_frame_made_one_page"_s);
-        // After the first frame nothing more by itself (refreshAfterOpen): the
-        // pages cost ~20 MB each. The search box taking the keyboard makes the
-        // rest (fillInBackground); a letter typed (--settings-type-at) does too.
-        pump(500);
-        say(u"settings after the first frame: made %1, pointer on %2"_s.arg(
-            js(w, u"[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10].filter(i => pageItem(i) !== null).join(',')"_s).toString(),
-            js(w, u"String(navHovered)"_s).toString()));
-        // (The page of a category the real pointer happens to rest on is made ahead, hoverNav: not "by itself".)
+        // After the first frame the other pages are made in the background
+        // (refreshAfterOpen, fillInBackground), so that a press in the list
+        // finds its page made; a letter typed (--settings-type-at) makes them faster.
         if (!allFirst)
-            check(js(w, u"[0, 1, 2, 3, 4, 5, 6, 7, 8, 9].filter(i => pageItem(i) !== null && i !== navHovered).join(',')"_s).toString()
-                    == js(w, u"'%1'.split(',').filter(i => Number(i) !== navHovered).join(',')"_s.arg(madeFirst)).toString(),
-                u"nothing_made_after_first_frame"_s);
-        if (valueAfter(args, u"--settings-type-at").isEmpty())
-            js(w, u"fillInBackground()"_s);
+            check(js(w, u"fillTimer.running"_s).toBool(), u"filling_starts_after_first_frame"_s);
         // --settings-fill-interval 16: as fast as while the search box has the keyboard.
         if (const int interval = valueAfter(args, u"--settings-fill-interval").toInt(); interval > 0)
             js(w, u"fillTimer.interval = %1"_s.arg(interval));
@@ -22706,6 +22960,63 @@ bool probeSettingsReopen(App& app, const QStringList& args, const QDir& out, QJs
     check(!(window->windowStates() & Qt::WindowMinimized) && window->isVisible(), u"reopened_not_minimized"_s);
     close(window);
 
+    // --settings-page-switch: going to a page from the list on the left, timed:
+    // a page that was put away meanwhile (made again by the press, PageSlot.load)
+    // and one still there. `call_ms` is the press itself, `frame_ms` until the
+    // page is on the screen. Three rounds; the first one also loads what a
+    // page reads once (pictures, the plugins' lists).
+    if (args.contains(u"--settings-page-switch"_s)) {
+        window = open([&] { app.showSettings(); }, u"page switch"_s);
+        const auto timed = [&](int page) {
+            std::atomic<bool> swapped = false;
+            const QMetaObject::Connection drawn = QObject::connect(window, &QQuickWindow::frameSwapped, window,
+                [&swapped] { swapped = true; }, Qt::DirectConnection);
+            QElapsedTimer clock;
+            clock.start();
+            js(window, u"showPage(%1)"_s.arg(page));
+            const double call = clock.nsecsElapsed() / 1e6;
+            swapped = false;
+            window->update();
+            while (!swapped && clock.elapsed() < 3000)
+                pump(1);
+            const double frame = clock.nsecsElapsed() / 1e6;
+            QObject::disconnect(drawn);
+            return std::pair(call, frame);
+        };
+        QJsonArray switches;
+        for (int page = 1; page <= 9; ++page) {
+            QJsonArray cold, warm;
+            for (int round = 0; round < 3; ++round) {
+                js(window, u"showPage(0)"_s);
+                pump(150);
+                js(window, u"pageSlots[%1].unload()"_s.arg(page));
+                guiThreadIdle(300); // destroy() is a deleteLater
+                const auto [coldCall, coldFrame] = timed(page);
+                cold.append(QJsonObject {{u"call_ms"_s, std::round(coldCall)}, {u"frame_ms"_s, std::round(coldFrame)}});
+                pump(300);
+                js(window, u"showPage(0)"_s);
+                pump(150);
+                const auto [warmCall, warmFrame] = timed(page);
+                warm.append(QJsonObject {{u"call_ms"_s, std::round(warmCall)}, {u"frame_ms"_s, std::round(warmFrame)}});
+                pump(150);
+            }
+            // Made in the background instead (PageSlot.prefetch): how long, and the GUI thread's longest block meanwhile.
+            js(window, u"showPage(0)"_s);
+            pump(150);
+            js(window, u"pageSlots[%1].unload()"_s.arg(page));
+            guiThreadIdle(300);
+            js(window, u"pageSlots[%1].prefetch(null)"_s.arg(page));
+            qint64 took = 0;
+            const qint64 block = longestBlock(5000, [&] { return js(window, u"pageItem(%1) !== null"_s.arg(page)).toBool(); }, &took);
+            const QJsonObject row {{u"page"_s, js(window, u"pages[%1].id"_s.arg(page)).toString()}, {u"put_away"_s, cold}, {u"made"_s, warm},
+                {u"background_ms"_s, took}, {u"background_longest_block_ms"_s, block}};
+            switches.append(row);
+            say(u"settings page switch: %1"_s.arg(QString::fromUtf8(QJsonDocument(row).toJson(QJsonDocument::Compact))));
+        }
+        report.insert(u"page_switch"_s, switches);
+        close(window);
+    }
+
     // Closed a while: the pages made for that opening are put away, all but
     // the first (SettingsWindow.unloadPages, GitHub #459), and what they held
     // goes back; the next opening is as any, each page made again when gone to.
@@ -22738,8 +23049,8 @@ bool probeSettingsReopen(App& app, const QStringList& args, const QDir& out, QJs
         check(withPages - after > 60, u"unload_gives_memory_back"_s);
 
         window = open([&] { app.showSettings(); }, u"after pages were put away"_s);
-        check(app.settingsOpening().reused && js(window, u"currentPage === 0 && pageItem(0) !== null"_s).toBool()
-                && js(window, others).toInt() == 0,
+        // (The others are being made again behind it by now: refreshAfterOpen.)
+        check(app.settingsOpening().reused && js(window, u"currentPage === 0 && pageItem(0) !== null"_s).toBool(),
             u"unload_reopened_on_first_page"_s);
         js(window, u"showPage(keysPage, keysListTab)"_s); // 按键一览, its sections made anew
         pump(500);
@@ -23236,6 +23547,7 @@ int runRuntime(const QStringList& args)
     settings.dialogAutoJump = false;
     settings.explorerMenu = false;
     settings.explorerPinPicture = false;
+    settings.explorerHangPicture = false;
     settings.uriProtocol = false;
     settings.explorerTyping = false;
     settings.opusTyping = false;

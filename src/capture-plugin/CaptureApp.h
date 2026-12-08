@@ -75,6 +75,7 @@ protected:
 private:
     void requested(const QJsonValue& id, const QString& method, const QJsonObject& params);
     void notified(const QString& method, const QJsonObject& params);
+    void hostClipboardWrite(const QJsonObject& params);
     void shutdown();
 
     // ---- what App did ----
@@ -121,6 +122,9 @@ private:
     void startOcr(bool translate = false);
     // 截图并直接贴图 (#450): the hotkey, the search box, the tray menu.
     void startPinCapture();
+    // 截图并直接复制 (#612): the same three ways in.
+    void startCopyCapture();
+    void startWholeCapture(bool window); // 截当前窗口 / 截当前屏幕, then what the settings say
     void readScreenText(const QImage& image, double dpr, const QRect& where);
     void showOcrBubble(const QString& phase, const QString& words, const QString& detail);
     void placeOcrBubble();
@@ -131,6 +135,7 @@ private:
     void saveToSource(capture::PinWindow* pin, const QImage& image, const QString& path);
     // `slot`: its place among several pinned at once (pinimage::cascaded).
     void pinPicture(const QString& path, bool screenshot, int slot = 0, bool sourceFile = false);
+    void hangPicture(const QString& path); // a picture file onto the 晾衣绳 (Explorer's 挂到晾衣绳)
     void pinInTurn(quint64 ticket, QImage image, QPoint origin, QPoint anchor, bool screenshot, QString sourcePath);
     void pinCurrentImage(); // clipboard picture first, then copied words, otherwise recall PinHistory (#446)
     // Copied words as a card on the screen (GitHub #388), at the cursor; Ctrl+C on it copies them.
@@ -144,6 +149,9 @@ private:
     void loadNextDiskHistory(bool clipboardEmpty);
     void editPicture(qint64 clipId, const QString& file, const QString& projectFile);
     void editFile(const QString& path);
+    // A picture another plugin lent through Win顺 (picture_edit): edited, and handed back by its `session`.
+    void editFor(const QString& session, const QString& file, const QString& projectFile);
+    void handBack(const QString& session, const QImage& image, const QByteArray& project);
     void editPin(capture::PinWindow* pin);
     void showSettings();
     void persistPinGroups();
@@ -255,6 +263,14 @@ private:
     quint64 m_pinTurn = 0; // the next one to go on the screen
     capture::PinHistory m_pinHistory;
     quint32 m_lastPinnedClipboardSeq = 0;
+    // A copy of Win顺's on its way to the clipboard: its file, its encoding, its
+    // write. A pin that comes meanwhile reads the clipboard once it is there
+    // (pinimage::awaitClipboardWrite), not the picture before it.
+    struct HostClipboardWrite {
+        std::atomic<bool> writing {false};
+        std::atomic<qint64> begunMs {0};
+    };
+    std::shared_ptr<HostClipboardWrite> m_hostClipboardWrite = std::make_shared<HostClipboardWrite>();
     bool m_historyLoading = false;
     QStringList m_diskHistoryTried;
     std::jthread m_historyEncoder;

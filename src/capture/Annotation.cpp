@@ -193,11 +193,13 @@ bool hits(const Item& item, QPointF q, qreal tolerance, qreal dpr, int number, N
             return distanceToPolyline(q, item.points) <= w / 2.0 + tolerance;
         return QRectF(itemBox(item)).contains(q);
     case Kind::Spotlight:
+        if (isLasso(item))
+            return lassoPath(item).contains(q) || distanceToPolyline(q, item.points) <= tolerance;
         if (item.style.spotlightShape == SpotlightShape::Ellipse)
             return nearEllipse(q, QRectF(itemBox(item)), 1, tolerance, true);
         return QRectF(itemBox(item)).adjusted(-tolerance, -tolerance, tolerance, tolerance).contains(q);
     case Kind::Arrow: {
-        if (item.style.hollowArrow || item.style.lineMode == LineMode::Bezier)
+        if (item.style.hollowArrow || item.style.lineMode == LineMode::Bezier || isPolylineArrow(item))
             return nearArrowPath(item, dpr, q, tolerance);
         const ArrowShape shape = arrowShape(item, dpr);
         if (shape.head.isEmpty())
@@ -210,6 +212,10 @@ bool hits(const Item& item, QPointF q, qreal tolerance, qreal dpr, int number, N
     case Kind::Line:
         for (const QPolygonF& points : linePath(item).toSubpathPolygons()) {
             if (distanceToPolyline(q, points) <= w / 2.0 + tolerance)
+                return true;
+        }
+        for (const QLineF& bar : endBars(item, dpr)) {
+            if (distanceToSegment(q, bar.p1(), bar.p2()) <= w / 2.0 + tolerance)
                 return true;
         }
         return false;
@@ -227,7 +233,10 @@ bool hits(const Item& item, QPointF q, qreal tolerance, qreal dpr, int number, N
     }
     case Kind::Number: {
         const NumberGeometry g = numberGeometry(item, number, dpr, format);
-        return g.disc.contains(q) || (!g.wordsBox.isEmpty() && QRectF(g.wordsBox).contains(q));
+        if (g.disc.contains(q) || (!g.wordsBox.isEmpty() && QRectF(g.wordsBox).contains(q)))
+            return true;
+        const std::optional<Item> leader = numberLeader(item, g);
+        return leader && nearArrowPath(*leader, dpr, q, tolerance);
     }
     }
     return false;
@@ -263,8 +272,13 @@ bool isStroke(Kind kind)
 
 bool isBoxItem(const Item& item)
 {
-    return (isBox(item.kind) && !isBrush(item))
+    return (isBox(item.kind) && !isBrush(item) && !isLasso(item))
         || (item.kind == Kind::Marker && item.style.markerMode == MarkerMode::Rectangle);
+}
+
+bool isPolylineArrow(const Item& item)
+{
+    return item.kind == Kind::Arrow && item.style.lineMode == LineMode::Polyline && item.points.size() > 2;
 }
 
 bool isLineItem(const Item& item)
@@ -315,13 +329,14 @@ QString spotlightShapeName(SpotlightShape shape)
     switch (shape) {
     case SpotlightShape::Rect: return QStringLiteral("rect");
     case SpotlightShape::Ellipse: return QStringLiteral("ellipse");
+    case SpotlightShape::Freehand: return QStringLiteral("freehand");
     }
     return {};
 }
 
 std::optional<SpotlightShape> spotlightShapeFromName(QStringView name)
 {
-    for (SpotlightShape shape : {SpotlightShape::Rect, SpotlightShape::Ellipse}) {
+    for (SpotlightShape shape : {SpotlightShape::Rect, SpotlightShape::Ellipse, SpotlightShape::Freehand}) {
         if (name == spotlightShapeName(shape))
             return shape;
     }
@@ -333,9 +348,26 @@ bool isBrush(const Item& item)
     return item.kind == Kind::Redact && item.style.shape == RedactShape::Brush;
 }
 
+bool isLasso(const Item& item)
+{
+    return item.kind == Kind::Spotlight && item.style.spotlightShape == SpotlightShape::Freehand;
+}
+
+QPainterPath lassoPath(const Item& item)
+{
+    QPainterPath path;
+    if (!isLasso(item) || item.points.size() < 3)
+        return path;
+    path.setFillRule(Qt::WindingFill); // an outline that crosses itself lights all it goes round
+    path.addPolygon(QPolygonF(item.points));
+    path.closeSubpath();
+    return path;
+}
+
 bool isStrokeItem(const Item& item)
 {
-    return item.kind == Kind::Pen || (item.kind == Kind::Marker && item.style.markerMode == MarkerMode::Freehand) || isBrush(item);
+    return item.kind == Kind::Pen || (item.kind == Kind::Marker && item.style.markerMode == MarkerMode::Freehand) || isBrush(item)
+        || isLasso(item);
 }
 
 QString kindName(Kind kind)
@@ -569,6 +601,12 @@ QRect itemBox(const Item& item)
         const int m = (std::max(1, item.style.width) + 1) / 2;
         return box.isNull() ? box : box.adjusted(-m, -m, m, m);
     }
+    if (isLasso(item)) {
+        QRect box; // the pixels its outline goes through
+        for (const QPointF& p : item.points)
+            box |= QRect(pixelAt(p), QSize(1, 1));
+        return box;
+    }
     if (item.points.size() < 2)
         return {};
     const QPointF a = item.points[0];
@@ -744,6 +782,11 @@ QList<QPointF> alignedPoints(const Item& item)
     } else if (upright) {
         for (QPointF& p : points)
             p.rx() -= 0.5;
+    } else if (isLine(item.kind) && item.style.lineMode == LineMode::Polyline) {
+        // A polyline turns corners: half a pixel both ways puts each of its
+        // level and upright segments between two pixels, the slanted ones no worse.
+        for (QPointF& p : points)
+            p -= QPointF(0.5, 0.5);
     }
     return points;
 }
@@ -804,13 +847,80 @@ QPainterPath linePath(const Item& item)
     return path;
 }
 
+QList<QLineF> endBars(const Item& item, qreal dpr)
+{
+    if (item.kind != Kind::Line || !item.style.endBars || item.closed)
+        return {};
+    const QList<QPointF> points = alignedPoints(item);
+    if (points.size() < 2)
+        return {};
+    const bool curve = item.style.lineMode == LineMode::Bezier && points.size() == 4;
+    const QPointF start = points[0];
+    const QPointF end = curve ? points[1] : points.last();
+    // The way the line leaves its start and arrives at its end: the first of
+    // these that has a length (a curve's control point may lie on its end).
+    const auto direction = [](std::initializer_list<QPointF> candidates) {
+        for (const QPointF& v : candidates) {
+            if (const qreal length = std::hypot(v.x(), v.y()); !qFuzzyIsNull(length))
+                return v / length;
+        }
+        return QPointF();
+    };
+    QPointF leaving, arriving;
+    if (curve) {
+        leaving = direction({points[2] - start, points[3] - start, end - start});
+        arriving = direction({end - points[3], end - points[2], end - start});
+    } else {
+        for (qsizetype i = 1; i < points.size() && leaving.isNull(); ++i)
+            leaving = direction({points[i] - start});
+        for (qsizetype i = points.size() - 2; i >= 0 && arriving.isNull(); --i)
+            arriving = direction({end - points[i]});
+    }
+    if (leaving.isNull() || arriving.isNull())
+        return {};
+    const int w = std::max(1, item.style.width);
+    const qreal half = arrowHeadLength(w, dpr) / 2;
+    const auto bar = [&](QPointF at, QPointF along) {
+        if (w % 2 == 0) { // its long edges on pixel edges, as alignedPoints() does for the line
+            if (along.y() == 0)
+                at.setX(std::floor(at.x()));
+            else if (along.x() == 0)
+                at.setY(std::floor(at.y()));
+        }
+        const QPointF across(-along.y() * half, along.x() * half);
+        return QLineF(at - across, at + across);
+    };
+    return {bar(start, leaving), bar(end, arriving)};
+}
+
+QPainterPath lineShape(const Item& item, qreal dpr)
+{
+    const QList<QLineF> bars = endBars(item, dpr);
+    QPainterPathStroker stroker;
+    stroker.setWidth(std::max(1, item.style.width));
+    stroker.setJoinStyle(Qt::RoundJoin);
+    // Under a bar the line ends square: a round end would show past the bar
+    // where the bar moved half a pixel to lie between two pixels.
+    stroker.setCapStyle(bars.isEmpty() ? Qt::RoundCap : Qt::FlatCap);
+    QPainterPath shape = stroker.createStroke(linePath(item));
+    stroker.setCapStyle(Qt::RoundCap);
+    for (const QLineF& bar : bars) {
+        QPainterPath centre(bar.p1());
+        centre.lineTo(bar.p2());
+        shape = shape.united(stroker.createStroke(centre));
+    }
+    return shape;
+}
+
 namespace {
 
 QPainterPath buildArrowPath(const Item& item, qreal dpr)
 {
     QPainterPath path;
     path.setFillRule(Qt::WindingFill);
-    if (item.style.lineMode != LineMode::Bezier || item.points.size() != 4) {
+    const bool curve = item.style.lineMode == LineMode::Bezier && item.points.size() == 4;
+    const bool bent = isPolylineArrow(item);
+    if (!curve && !bent) {
         const ArrowShape shape = arrowShape(item, dpr);
         if (!shape.head.isEmpty()) {
             path.addPolygon(shape.head);
@@ -826,13 +936,22 @@ QPainterPath buildArrowPath(const Item& item, qreal dpr)
     const qreal length = centre.length();
     if (length <= 0)
         return path;
-    const QPointF start = item.points[0], end = item.points[1];
-    const QPointF c1 = item.points[2], c2 = item.points[3];
-    QPointF tangent = end - c2;
-    if (qFuzzyIsNull(std::hypot(tangent.x(), tangent.y())))
-        tangent = end - c1;
-    if (qFuzzyIsNull(std::hypot(tangent.x(), tangent.y())))
-        tangent = end - start;
+    // The head points the way the line arrives at its end: along a curve's
+    // last control point, along a bent arrow's last segment that has a length.
+    const QList<QPointF> vertices = curve ? item.points : alignedPoints(item);
+    const QPointF start = vertices[0], end = curve ? vertices[1] : vertices.last();
+    const QPointF c1 = curve ? item.points[2] : QPointF(), c2 = curve ? item.points[3] : QPointF();
+    QPointF tangent;
+    if (curve) {
+        tangent = end - c2;
+        if (qFuzzyIsNull(std::hypot(tangent.x(), tangent.y())))
+            tangent = end - c1;
+        if (qFuzzyIsNull(std::hypot(tangent.x(), tangent.y())))
+            tangent = end - start;
+    } else {
+        for (qsizetype i = vertices.size() - 2; i >= 0 && qFuzzyIsNull(std::hypot(tangent.x(), tangent.y())); --i)
+            tangent = end - vertices[i];
+    }
     const qreal magnitude = std::hypot(tangent.x(), tangent.y());
     if (magnitude <= 0)
         return path;
@@ -848,9 +967,23 @@ QPainterPath buildArrowPath(const Item& item, qreal dpr)
         QPainterPathStroker stroker;
         stroker.setWidth(width);
         stroker.setCapStyle(Qt::RoundCap);
+        stroker.setJoinStyle(Qt::RoundJoin);
         return stroker.createStroke(shaft);
     };
-    if (length > head) {
+    if (bent && length > head) {
+        // The vertices up to where the shaft ends, inside the head.
+        qreal left = length - head * 0.55;
+        shaft.moveTo(start);
+        for (qsizetype i = 1; i < vertices.size() && left > 0; ++i) {
+            const QPointF step = vertices[i] - vertices[i - 1];
+            const qreal span = std::hypot(step.x(), step.y());
+            if (span <= 0)
+                continue;
+            shaft.lineTo(span <= left ? vertices[i] : vertices[i - 1] + step * (left / span));
+            left -= span;
+        }
+        path = path.united(stroked(std::max(1, item.style.width)));
+    } else if (length > head) {
         // Split the cubic with de Casteljau; the shaft ends inside the head.
         const qreal t = centre.percentAtLength(length - head * 0.55);
         const auto mix = [t](QPointF a, QPointF b) { return a + (b - a) * t; };
@@ -1282,6 +1415,32 @@ NumberGeometry numberGeometry(const Item& item, int number, qreal dpr, NumberFor
     return g;
 }
 
+std::optional<Item> numberLeader(const Item& item, const NumberGeometry& g)
+{
+    if (item.kind != Kind::Number || item.points.size() < 2 || g.disc.isEmpty() || g.disc.contains(item.points[1]))
+        return std::nullopt;
+    const QPointF centre = g.disc.center();
+    const QPointF way = item.points[1] - centre;
+    const qreal length = std::hypot(way.x(), way.y());
+    if (length < 1)
+        return std::nullopt;
+    // From the disc's edge on the way there (the disc is a pill: an ellipse
+    // is near enough), a pixel inside it so that no gap shows; a ring is not
+    // crossed by it.
+    const qreal a = g.disc.width() / 2;
+    const qreal b = g.disc.height() / 2;
+    const QPointF unit = way / length;
+    const qreal edge = 1 / std::sqrt(unit.x() * unit.x() / (a * a) + unit.y() * unit.y() / (b * b));
+    Item leader;
+    leader.kind = Kind::Arrow;
+    leader.style.color = item.style.color;
+    leader.style.width = std::clamp(qRound(item.style.fontPx * 0.22), 2, 16);
+    leader.points = {centre + unit * std::max(0.0, edge - 1), item.points[1]};
+    if (QLineF(leader.points[0], leader.points[1]).length() < 1)
+        return std::nullopt;
+    return leader;
+}
+
 QRectF bounds(const Item& item, qreal dpr, int number, NumberFormat format)
 {
     const int w = std::max(1, item.style.width);
@@ -1308,7 +1467,9 @@ QRectF bounds(const Item& item, qreal dpr, int number, NumberFormat format)
         // Round caps and joins reach half the width past the points; the
         // smoothed curve stays inside the polyline's hull.
         const qreal m = w / 2.0 + 1;
-        const QRectF area = item.kind == Kind::Line ? linePath(item).boundingRect() : QPolygonF(points).boundingRect();
+        QRectF area = item.kind == Kind::Line ? linePath(item).boundingRect() : QPolygonF(points).boundingRect();
+        for (const QLineF& bar : endBars(item, dpr))
+            area |= QRectF(bar.p1(), bar.p2()).normalized();
         return area.adjusted(-m, -m, m, m);
     }
     case Kind::Text: {
@@ -1325,6 +1486,8 @@ QRectF bounds(const Item& item, qreal dpr, int number, NumberFormat format)
             return {};
         const NumberGeometry g = numberGeometry(item, number, dpr, format);
         QRectF r = g.disc;
+        if (const std::optional<Item> leader = numberLeader(item, g))
+            r |= arrowPath(*leader, dpr).boundingRect();
         if (!g.ink.isEmpty())
             r |= g.ink.adjusted(-2, -2, 2, 2);
         if (!g.wordsBox.isEmpty()) {
@@ -1376,6 +1539,8 @@ QList<QPointF> handles(const Item& item)
     }
     if (isLineItem(item) && item.points.size() >= 2)
         return item.points;
+    if (item.kind == Kind::Number && item.points.size() >= 2)
+        return {item.points[1]}; // what it points at
     return {};
 }
 
@@ -1428,6 +1593,11 @@ Item reshaped(const Item& item, int handle, QPointF to, bool constrain)
         if (isLine(item.kind) && item.style.lineMode == LineMode::Bezier && item.points.size() == 4 && handle < 2)
             out.points[handle + 2] += p - out.points[handle];
         out.points[handle] = p;
+        return out;
+    }
+    if (item.kind == Kind::Number) {
+        if (handle == 0 && item.points.size() >= 2)
+            out.points[1] = constrain ? snapAngle(item.points[0], pixelCentre(to)) : pixelCentre(to);
         return out;
     }
     if (isStrokeItem(item) && handle == int(LineHandle::End)) {

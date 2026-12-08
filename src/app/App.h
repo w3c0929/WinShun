@@ -1,5 +1,6 @@
 #pragma once
 
+#include "PictureEdits.h"
 #include "AiSettings.h"
 #include "FrameReveal.h"
 #include "PinnedStacking.h"
@@ -135,6 +136,9 @@ struct SettingsAsk;
 namespace ntfs {
 class ServiceVolumeAccess;
 enum class ServiceState;
+}
+namespace winshunuri {
+struct Request;
 }
 namespace plugin {
 class AiBridge;
@@ -303,6 +307,8 @@ private:
     // pictures; empty: none, and the entries are not offered.
     QString picturePlugin(const QString& verb) const;
     void pluginPicturesChanged(); // which of them are on offer: to the launcher and the clipboard
+    // A lent picture's edit is over: its owner hears `pictureEdited` (`saved` false: nothing was written).
+    void pictureEdited(const QString& session, const pictureedit::Session& edit, QJsonObject result);
     // 贴到屏幕 / 编辑: an entry of the clipboard history (`clipId`; its
     // picture's file and project) or a picture file (`clipId` 0); `slot`:
     // its place among several pinned at once.
@@ -582,7 +588,11 @@ private:
     // the launcher or the folder menu: pressed in `target` (KeyPresser).
     void pressFavoriteKeys(const QString& command, const QString& name, HWND target);
     void pinText(const QString& text); // copied words on the screen, by the screenshot plugin (GitHub #388)
+    void hangPicture(const QString& file); // Explorer's 挂到晾衣绳 on a picture file, by the same plugin
     void showPluginSettings(const QString& pluginId); // ... on that plugin's card ("winshun:settings")
+    // ... where a winshun://settings link says, or a place of Win顺's own (GitHub #601): a plugin's
+    // card, an option's row, a page; none of them, the window as it is.
+    void showSettingsAt(const winshunuri::Request& request);
     void applyHotkey();
     void applyDialogs(); // Ctrl+G, the bar and going by themselves in file dialogs
     void applyFolderMenu(); // the menu on a double click in File Explorer (GitHub #22)
@@ -1129,6 +1139,8 @@ private:
     std::unique_ptr<MessageWindow> m_guideMessages;
     // The plugins' tray submenus as they last answered trayMenu (prefetchTrayMenus): plugin id -> entries.
     std::map<QString, QJsonArray> m_trayMenus;
+    // picture_edit: the pictures plugins lent to the annotation editor, until it hands each back.
+    pictureedit::Sessions m_pictureEdits;
     std::map<QString, QStringList> m_pluginHotkeys; // the shortcuts plugins register themselves (winshun/hotkeys)
     std::map<QString, QStringList> m_pluginTapActions; // register_hotkeys: plugins that accept host notifications
     struct ScreenshotAsk { // take_screenshot waiting for the user's answer: one at a time

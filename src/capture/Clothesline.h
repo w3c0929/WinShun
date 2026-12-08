@@ -11,13 +11,15 @@
 #include <QStringList>
 
 #include <algorithm>
+#include <vector>
 
 namespace ws::capture::line {
 
 // 晾衣绳: the screenshots just taken hang on a line that comes down from the
 // top of the screen while the pointer rests at the middle of its edge, and
-// goes back up when it leaves. A click copies one, a drag takes its file
-// into another program, a double click opens it for editing. The parts here
+// goes back up when it leaves. A click copies one, a drag down off the line
+// takes its file into another program, a drag along the line puts it in
+// another place among the others, a double click opens it for editing. The parts here
 // need no window: where the pictures hang (the geometry), when the line
 // comes down and goes back (EdgeWatch, AwayWatch), and what hangs (Store,
 // with its files). The window is the plugin's (LineHost, LineWindow).
@@ -28,16 +30,30 @@ inline constexpr int kThumbWidth = 152; // a picture on the line is no larger
 inline constexpr int kThumbHeight = 104;
 inline constexpr int kThumbFloorWidth = 56; // a tiny picture's card is no smaller: something to take hold of
 inline constexpr int kThumbFloorHeight = 40;
-inline constexpr int kInset = 4; // the card's frame round the picture
+inline constexpr int kInset = 4; // the card's frame round the picture, at its widest (see Fit)
 inline constexpr int kPitch = 184; // from one card's middle to the next, when there is room
 inline constexpr int kSideMargin = 48; // the outermost cards' edges are no nearer the screen's
 inline constexpr int kRopeTop = 10; // the rope at the screen's edges, below the top
-inline constexpr int kClipWidth = 8;
-inline constexpr int kClipHeight = 20; // down to the picture's edge: over the card's frame, not the picture
-inline constexpr int kClipAbove = 8; // how much of the clip is above the rope
-inline constexpr int kCardBelowRope = 8; // the card's top under the rope: the clip grips both
+inline constexpr int kCardBelowRope = 8; // the card's top under the rope, at its lowest (see Fit)
 inline constexpr int kBelowCards = 44; // the shadow, and 已复制 under a card
 inline constexpr int kThumbFile = 3; // the kept thumbnail's pixels per logical px: sharp up to 300%
+
+// How the line looks ([Capture] LineStyle). 玻璃丝: a clear thread, a small
+// flat clip, the pictures bare. 麻绳木夹: twine, a wooden clothes peg, a
+// white border round each picture like a print's. What differs in where
+// things are is here; how they are painted is the window's.
+enum class Style { Glass, Twine };
+struct Fit {
+    int inset; // the card's frame round the picture
+    int below; // the card's top under the rope
+    int clipAbove; // how much of the clip is above the rope
+    int clipWidth;
+    int clipHeight; // 麻绳木夹: over the card's frame, it and its shadow short of the picture; 玻璃丝: a little over the picture
+};
+constexpr Fit fit(Style style)
+{
+    return style == Style::Glass ? Fit {0, 3, 5, 6, 14} : Fit {kInset, kCardBelowRope, 9, 12, 20};
+}
 
 // How far the rope hangs at its middle on a screen this wide.
 double sag(double width);
@@ -54,14 +70,20 @@ QSize windowPixels(QSize monitor, double scale);
 // The cards' middles, left to right. Closer together than kPitch when they
 // would not fit; never past the margins.
 QList<double> centres(int count, double width);
+// The card at `taken` was taken down while the line is down: where the
+// others hang now. They keep to the places there were, and the next one
+// comes to where the taken one hung, under the pointer that took it (the
+// one before it when it was the last): one after another can be taken
+// down without the row moving to the middle each time.
+QList<double> centresWithout(const QList<double>& centres, int taken);
 // A picture's size on the line in device pixels: fitted into the thumbnail
 // box at this scale, never enlarged.
 QSize thumbPixels(QSize picture, double dpr);
 // Its card: the picture at that size (a tiny one's is no smaller than the
 // floor) and the frame round it. Whole device pixels at this scale.
-QSizeF cardSize(QSize picture, double dpr);
+QSizeF cardSize(QSize picture, double dpr, Style style = Style::Twine);
 // Where the card with its middle at `centre` hangs, in the window.
-QRectF cardRect(double centre, double width, QSizeF card);
+QRectF cardRect(double centre, double width, QSizeF card, Style style = Style::Twine);
 // The thumbnail kept beside a picture's file: fitted into the box at kThumbFile.
 QImage thumbnail(const QImage& picture);
 
@@ -82,7 +104,9 @@ QRect zoomRect(QSize picture, const QRect& card, const QRect& monitor, double sc
 // The pointer rests at the middle of the screen's top edge: the line comes
 // down. Not when it only passes (a tab or a title bar is being aimed at),
 // not with a button down (something is being dragged there), and not after
-// a click at the edge until the pointer has left it.
+// a click at the edge until the pointer has left it. With a key to hold
+// ([Capture] LineKey), only while that key is down: the rest is counted
+// from when both the key and the pointer are there, whichever came first.
 class EdgeWatch {
 public:
     struct Sample {
@@ -91,6 +115,7 @@ public:
         qint64 ms = 0;
         QRect band; // where resting counts on the monitor the pointer is on; null: nowhere now
         int still = 6; // how far the pointer may wander while it rests, physical px
+        bool key = true; // the key that has to be held is down, or none has to be
     };
     static constexpr qint64 kRestMs = 250;
 
@@ -104,6 +129,11 @@ private:
     QPoint m_anchor;
     bool m_clicked = false;
 };
+
+// The key held for the edge to bring the line down ([Capture] LineKey).
+// Not Alt or Win: letting go of those opens a menu. Not a mouse button: one
+// held while the pointer moves is a drag.
+enum class Key { None, Ctrl, Shift };
 
 // The band for EdgeWatch on a monitor: the middle third of its top edge.
 // `open`: another monitor lies above, so the pointer does not stop at the
@@ -129,6 +159,43 @@ private:
     qint64 m_holdUntil = 0;
 };
 
+// Where the pointer is "at the line" for AwayWatch: by the cards (physical,
+// on the screen), this near them, and anywhere above them up to the top of
+// the monitor. Nothing hangs: where the hint is.
+inline constexpr int kReach = 28; // logical px
+QRect reachZone(const std::vector<QRect>& cards, const QRect& monitor, double scale);
+
+// A card was taken down with the pointer on it: the cards left hang
+// elsewhere, and the pointer that has not moved must not count as gone.
+// It is still at the line while it stays where the line was, until it comes
+// to the cards that are left or leaves that place.
+class TakenWatch {
+public:
+    void taken(const QRect& zoneBefore) { m_was = zoneBefore; }
+    // Whether the pointer is at the line, `zone` being reachZone() now.
+    bool at(QPoint pointer, const QRect& zone);
+    void reset() { m_was = {}; }
+
+private:
+    QRect m_was;
+};
+
+// ---- a card held and moved --------------------------------------------------------
+
+// A card held with the button down and moved, as a tab of a browser is:
+// along the rope it changes places with the others, pulled down off the rope
+// its file goes with the pointer into another program. Down from the first
+// (the way to a chat or a folder, which are below) is out at once; along,
+// it is out once the pointer is this far under where it took hold.
+enum class Pull { None, Along, Out };
+inline constexpr int kPullStart = 6; // logical px: less is a click with a trembling hand
+inline constexpr int kPullOut = 48;
+// `cards`: how many hang (one alone has no other place). `along`: it is
+// being moved along the rope already.
+Pull pull(QPoint pressed, QPoint now, double scale, int cards, bool along);
+// The place among `centres` that a card held with its middle at x takes: the nearest.
+int slotAt(const QList<double>& centres, double x);
+
 // ---- what hangs -------------------------------------------------------------------
 
 struct Item {
@@ -142,7 +209,10 @@ struct Item {
 };
 
 // The pictures on the line and their files, in one folder of the plugin's
-// data. The list is kept in index.json there; a file the list does not name
+// data, in the order they hang: a new one at the right, one that is kept
+// (固定) put after the others kept, at the left, and any of them where the
+// user moved it to (move()). What gives way to a new picture is the oldest
+// that is not kept, wherever it hangs. The list is kept in index.json there; a file the list does not name
 // is never touched, and only plain files directly in the folder are deleted.
 class Store {
 public:
@@ -153,8 +223,8 @@ public:
     const QString& folder() const { return m_folder; }
     // What index.json names, less what is no longer there.
     void load();
-    // Left to right: the kept ones, then the rest, each oldest first.
-    QList<Item> items() const;
+    // Left to right.
+    const QList<Item>& items() const { return m_items; }
     int count() const { return int(m_items.size()); }
     const Item* find(quint64 id) const;
 
@@ -168,6 +238,8 @@ public:
     bool remove(quint64 id);
     // False: not there, or too many are kept already.
     bool setKept(quint64 id, bool kept);
+    // To the place `index` from the left (0: the first). False: not there, or there already.
+    bool move(quint64 id, int index);
     // How many hang besides the kept ones. Returns what no longer fits.
     QList<Item> setLimit(int limit);
     int limit() const { return m_limit; }
@@ -181,7 +253,7 @@ private:
     void save() const;
 
     QString m_folder;
-    QList<Item> m_items; // oldest first
+    QList<Item> m_items; // left to right
     QStringList m_reserved; // the pictures being written: their names are taken
     quint64 m_next = 1;
     int m_limit = 12;

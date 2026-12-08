@@ -93,6 +93,7 @@ class SettingsEditor : public QObject {
     Q_PROPERTY(QString fileManagerProblem READ fileManagerProblem NOTIFY changed FINAL)
     Q_PROPERTY(bool explorerMenu READ explorerMenu WRITE setExplorerMenu NOTIFY changed FINAL)
     Q_PROPERTY(bool explorerPinPicture READ explorerPinPicture WRITE setExplorerPinPicture NOTIFY changed FINAL)
+    Q_PROPERTY(bool explorerHangPicture READ explorerHangPicture WRITE setExplorerHangPicture NOTIFY changed FINAL)
     Q_PROPERTY(bool uriProtocol READ uriProtocol WRITE setUriProtocol NOTIFY changed FINAL)
     Q_PROPERTY(bool explorerTyping READ explorerTyping WRITE setExplorerTyping NOTIFY changed FINAL)
     Q_PROPERTY(bool explorerTypingFrame READ explorerTypingFrame WRITE setExplorerTypingFrame NOTIFY changed FINAL)
@@ -225,7 +226,8 @@ class SettingsEditor : public QObject {
     // The 运行状况 page's readings and charts (App's HealthMonitor).
     Q_PROPERTY(ws::HealthMonitor* monitor READ monitor NOTIFY monitorChanged FINAL)
     // 结果列表
-    Q_PROPERTY(bool foldersFirst READ foldersFirst WRITE setFoldersFirst NOTIFY changed FINAL)
+    // 文件和文件夹的顺序 as its tabs are: 0 files first, 1 folders first, 2 mixed.
+    Q_PROPERTY(int kindOrder READ kindOrder WRITE setKindOrder NOTIFY changed FINAL)
     // 优先显示的文件类型 as shown and typed: "exe; bat; cmd"; written, read as
     // Settings::fileExtensions does (dots, spaces, commas, any case).
     Q_PROPERTY(QString preferredTypes READ preferredTypes WRITE setPreferredTypes NOTIFY changed FINAL)
@@ -234,6 +236,7 @@ class SettingsEditor : public QObject {
     Q_PROPERTY(bool showModifiedTime READ showModifiedTime WRITE setShowModifiedTime NOTIFY changed FINAL)
     Q_PROPERTY(bool showFileSize READ showFileSize WRITE setShowFileSize NOTIFY changed FINAL)
     Q_PROPERTY(bool typeCounts READ typeCounts WRITE setTypeCounts NOTIFY changed FINAL)
+    Q_PROPERTY(bool typeKeywordSpace READ typeKeywordSpace WRITE setTypeKeywordSpace NOTIFY changed FINAL)
     Q_PROPERTY(bool doubleClickToOpen READ doubleClickToOpen WRITE setDoubleClickToOpen NOTIFY changed FINAL)
     Q_PROPERTY(bool defaultSystemMenu READ defaultSystemMenu WRITE setDefaultSystemMenu NOTIFY changed FINAL)
     Q_PROPERTY(bool clickPreviews READ clickPreviews WRITE setClickPreviews NOTIFY changed FINAL)
@@ -571,6 +574,8 @@ public:
     void setExplorerMenu(bool on);
     bool explorerPinPicture() const { return m_settings.explorerPinPicture; }
     void setExplorerPinPicture(bool on);
+    bool explorerHangPicture() const { return m_settings.explorerHangPicture; }
+    void setExplorerHangPicture(bool on);
     bool uriProtocol() const { return m_settings.uriProtocol; }
     void setUriProtocol(bool on);
     bool explorerTyping() const { return m_settings.explorerTyping; }
@@ -967,8 +972,8 @@ public:
     void setHotkeyProbe(std::function<bool(unsigned modifiers, unsigned vk)> probe) { m_hotkeyProbe = std::move(probe); }
     QString clipboardKeyConflict(QKeyCombination key, bool askSystem) const;
 
-    bool foldersFirst() const { return m_settings.foldersFirst; }
-    void setFoldersFirst(bool on);
+    int kindOrder() const { return static_cast<int>(m_settings.resultKindOrder()); }
+    void setKindOrder(int order);
     QString preferredTypes() const { return m_settings.preferredTypes.join(u"; "); }
     void setPreferredTypes(const QString& text);
     bool preferredTypesDefault() const { return m_settings.preferredTypes == Settings::defaultPreferredTypes(); }
@@ -981,6 +986,8 @@ public:
     void setShowFileSize(bool on);
     bool typeCounts() const { return m_settings.typeCounts; }
     void setTypeCounts(bool on);
+    bool typeKeywordSpace() const { return m_settings.typeKeywordSpace; }
+    void setTypeKeywordSpace(bool on);
     bool doubleClickToOpen() const { return m_settings.doubleClickToOpen; }
     void setDoubleClickToOpen(bool on);
     bool defaultSystemMenu() const { return m_settings.defaultSystemMenu; }
@@ -1482,6 +1489,9 @@ signals:
     void indexAccessStateChanged();
     void elevatedRestartRequested();
     void indexServiceInstallRequested(bool install); // false: uninstall
+    // A favorite that is a page or an option of these settings, tried here
+    // (FavoritesSettings; GitHub #601): its command, "winshun:settings/…".
+    void settingsPlaceRequested(const QString& command);
 
 private:
     friend class PluginSettings; // edits m_settings' plugin sections and commits

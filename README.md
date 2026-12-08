@@ -209,34 +209,36 @@ winget install LingCore.WinShun
 
 详见 [0.73.1 发布说明](docs/release-notes/v0.73.1.md)。以往版本见 [Releases](https://github.com/w3c0929/WinShun/releases)。
 
+**0.76.0**
+
+- 🧺 截图与录屏 1.1.66：晾衣绳上的图可以**拖着排顺序**，也可以设成**按住 `Ctrl` 或 `Shift` 才放下**；新增**“截图并直接复制”快捷键**，一个键进工具条、另一个键直接进剪贴板（#612）。
+- 🖱️ 鼠标手势 2.5.0：可以**斜着画** ↗ ↘ ↙ ↖（#616）；🌐 翻译 2.7.0：**会思考的模型不再让你干等**（#611）。
+- 📋 剪贴板历史有**几万条时照样打开**（#609）；“按读音找到”不再把字拆开来凑（#615）；点“捐赠”不再卡一下。
+
+详见 [0.76.0 发布说明](docs/release-notes/v0.76.0.md)。
+
+**0.75.0**
+
+- 🖥️ **桌面上的快捷方式也算应用**，不再排在同名文件夹后面（#608）；文件和文件夹可以**混在一起排**（#600）；“打开”对话框旁的结果**点一下就打开**，`Ctrl` 单击只跳过去。
+- 📸 截图与录屏 1.1.65：资源管理器里右键图片可以**挂到晾衣绳**；标注多了**折线箭头、尺寸线、手画的聚光灯**；**一步截当前窗口或当前屏幕**；选区外单击扩大选区；录屏时工具条上有一支笔，边录边画。
+- ⚙️ 进入设置窗口的“插件”等页面**不再卡一下**；鼠标手势 2.4.6：选动作的面板不再被遮住（#610）。
+
+详见 [0.75.0 发布说明](docs/release-notes/v0.75.0.md)。
+
+**0.74.0**
+
+- 📋 剪贴板里**打 `@` 列出复制来源的程序**，点一个就只看从它复制的（#598）；🔎 搜索框里带上“设置”两个字，**能直接找到设置窗口的某一页、某个选项**（#601）；类型关键字后面的冒号**全角的也认**，还可以改成按空格（#599）。
+- 🖱️ 鼠标手势 2.4.5：**松手带出的小钩不再算一笔**，认得更准；勾选的中键、侧键不生效（#604）、“搜索框”动作贴着任务栏出现（#605）、选中文字手势在 Notepad++ 这类编辑器里没反应（#604）都修好了。
+- 🧺 截图与录屏 1.1.64：晾衣绳有**玻璃丝、麻绳木夹两种样式**，连着取下几张时绳子不再收起；任务栏搜索框偶尔盖住托盘图标、快速 `Alt+Tab` 被当成双击 `Alt`（#606）也改了。
+
+详见 [0.74.0 发布说明](docs/release-notes/v0.74.0.md)。
+
 **0.73.0**
 
 - 📸 截图与录屏 1.1.63：**工具条第二排靠到鼠标手边**，往右拖出选区就靠右、往左拖就靠左（#586）；💾 **设置备份带上截图的设置**（快捷键、工具条排法等），换电脑不用重设。
 - 🖼️ 图标文件丢了的快捷方式**不再显示成一张白纸**，改为它指向的程序的图标（#597）；开机后第一次双击 `Ctrl` 没反应的情况改了。
 
-详见 [0.73.0 发布说明](docs/release-notes/v0.73.0.md)。
-
-**0.72.0**
-
-- 🪟 输入程序名时，**只是标题里碰巧有这几个字的窗口不再排在程序前面**，也可以完全不列出窗口（#591）；📋 剪贴板可以**自动遮住密钥和令牌**，直播、共享屏幕时只显示头尾 4 位（默认关，#590）。
-- 📸 截图与录屏 1.1.62：**“识别文字”窗口左边显示原图**，两边选中的内容互相对应；晾衣绳上的图**鼠标停一下就按原始大小显示**（#596）；贴图可以不要边框和阴影，标注时放大镜不再挡住画的东西。
-- ⬇️ 识别模型**下载断了接着下**，没网的电脑可以**复制下载地址**到别处下（#594、#595）；音量每次调多少可以自己定（系统开关 1.3.0，#593）。
-
-详见 [0.72.0 发布说明](docs/release-notes/v0.72.0.md)。
-
-**0.71.0**
-
-- ⌨️ 搜索框里**打 `>` 再跟命令，回车就运行**，代替 `Win+R` 和命令提示符：`>ipconfig /all` 在命令提示符里运行并留着窗口，`>regedit`、`>services.msc`、`>%appdata%` 直接打开，`shell:startup` 不用加 `>`；只打 `>` 列出运行过的命令，PATH 里的快捷方式打名字也能启动（#582）。
-- 🧺 **截图晾衣绳**：截过的图挂在屏幕顶上，鼠标在顶边中间停一下就放下来，点一下复制、拖出去是 PNG 文件、双击接着编辑；选区里的二维码旁边有个按钮，点一下就读；贴图右键多了“复制为文件”（截图与录屏 1.1.61，#589）。
-- 🖱️ 关了 UAC 或用内置 Administrator 账户时，**鼠标手势画线、选中文字手势不触发**的问题修好了（#584）；Windows 11 26H2 上开着手势时桌面右键不出菜单的问题也改了（鼠标手势 2.4.4，#588）。
-
-详见 [0.71.0 发布说明](docs/release-notes/v0.71.0.md)。
-
-**0.70.1**
-
-- 🖼️ 修复搜索结果里**个别程序那一行没有图标**、重启后搜同一个词还是没有的问题；图标一时取不到的行先显示一个代表“程序 / 文件夹 / 文件”的小图标，取到后换回，不再留空。
-
-详见 [0.70.1 发布说明](docs/release-notes/v0.70.1.md)。以往版本见 [Releases](https://github.com/w3c0929/WinShun/releases)。
+详见 [0.73.0 发布说明](docs/release-notes/v0.73.0.md)。以往版本见 [Releases](https://github.com/w3c0929/WinShun/releases)。
 
 
 
@@ -502,34 +504,36 @@ Standard and portable packages install enhanced text recognition on demand. Open
 
 See the [0.73.1 release notes](docs/release-notes/v0.73.1.md). Earlier versions are on [Releases](https://github.com/w3c0929/WinShun/releases).
 
+**0.76.0**
+
+- 🧺 Screenshot and recording 1.1.66: pictures on the clothesline can be **dragged into order**, and the line can **wait for `Ctrl` or `Shift`**; a **Capture and copy shortcut** beside the one that goes on to the toolbar (#612).
+- 🖱️ Mouse gestures 2.5.0: **slanted gestures** ↗ ↘ ↙ ↖ (#616); 🌐 Translate 2.7.0: **a model that reasons no longer keeps you waiting** (#611).
+- 📋 A clipboard history of **tens of thousands of entries opens as usual** (#609); names that sound alike are matched character by character (#615); Donate no longer hitches.
+
+See the [0.76.0 release notes](docs/release-notes/v0.76.0.md).
+
+**0.75.0**
+
+- 🖥️ **The shortcuts on the desktop are apps**, no longer after folders of the same name (#608); files and folders can be **one mixed list** (#600); a result beside an Open dialog **opens at a click**, `Ctrl`+click only goes there.
+- 📸 Screenshot and recording 1.1.65: a picture in File Explorer can be **hung on the clothesline** from its menu; annotating has **polyline arrows, dimension lines and a spotlight drawn by hand**; **this window or this screen in one go**; a click beside the selection grows it; a pen on the recording bar draws while it records.
+- ⚙️ Going to Plugins or another page of the settings window **no longer hitches**; Mouse gestures 2.4.6: the action picker is no longer cut off (#610).
+
+See the [0.75.0 release notes](docs/release-notes/v0.75.0.md).
+
+**0.74.0**
+
+- 📋 In the clipboard, **`@` lists the programs entries were copied from**; click one to see only what came from it (#598); 🔎 with a word for settings in the search box, **a page or an option of the settings window is found directly** (#601); the colon after a type keyword **may be the full-width one**, or a space if you choose (#599).
+- 🖱️ Mouse gestures 2.4.5: **the hook a hand makes on letting go is no stroke any more**, so gestures are read more surely; fixed: middle and side buttons ticked but not working (#604), the Search box action coming up over the taskbar (#605), selected-text gestures doing nothing in editors such as Notepad++ (#604).
+- 🧺 Screenshot and recording 1.1.64: the clothesline has **two styles, Glass thread and Twine and pegs**, and stays down while pictures are taken off one after another; the taskbar search box no longer lands over the tray icons now and then, and a quick `Alt+Tab` is no double `Alt` (#606).
+
+See the [0.74.0 release notes](docs/release-notes/v0.74.0.md).
+
 **0.73.0**
 
 - 📸 Screenshot and recording 1.1.63: **the toolbar's second row comes to the pointer**, the right end after dragging a selection to the right, the left end after dragging to the left (#586); 💾 **the settings backup holds the screenshot's settings** (hotkeys, toolbar layout and the rest), nothing to set again on a new computer.
 - 🖼️ A shortcut whose icon file is gone **is no longer a blank page** but shows the program it starts (#597); the first double tap of `Ctrl` after a start no longer goes unanswered.
 
-See the [0.73.0 release notes](docs/release-notes/v0.73.0.md).
-
-**0.72.0**
-
-- 🪟 Typing a program's name: **a window that only happens to hold the word no longer comes before the program**, and windows can be left out altogether (#591); 📋 the clipboard can **keep keys and tokens from view**, showing the first and last 4 characters while you stream or share the screen (off by default, #590).
-- 📸 Screenshot and recording 1.1.62: **the Recognize text window shows the picture beside its words**, a selection in one marked in the other; a picture on the clothesline **is shown at its own size while the pointer rests on it** (#596); pins can go without border and shadow, and the magnifier stays out of the way while annotating.
-- ⬇️ A recognition model's **download goes on from where it broke**, and its **address can be copied** for a PC without network (#594, #595); the volume's step is yours to choose (System switches 1.3.0, #593).
-
-See the [0.72.0 release notes](docs/release-notes/v0.72.0.md).
-
-**0.71.0**
-
-- ⌨️ **Type `>` and a command in the search box, and Enter runs it**, in place of `Win+R` and a command prompt: `>ipconfig /all` runs in a command prompt that stays open, `>regedit`, `>services.msc` and `>%appdata%` open as the Run box opens them, `shell:startup` needs no `>`; `>` alone lists the commands run before, and a shortcut in a folder of PATH starts by its name (#582).
-- 🧺 **A clothesline for screenshots**: pictures taken hang along the top of the screen and come down when the pointer rests at the middle of the top edge; a click copies, a drag takes the PNG file, a double click edits on. A QR code in the selection gets a button that reads it, and a pin's menu has Copy as file (Screenshot and recording 1.1.61, #589).
-- 🖱️ With UAC off or on the built-in Administrator account, **drawn and selected-text mouse gestures never started**; fixed (#584). No menu on a right click on the desktop with gestures on, Windows 11 26H2: changed (Mouse gestures 2.4.4, #588).
-
-See the [0.71.0 release notes](docs/release-notes/v0.71.0.md).
-
-**0.70.1**
-
-- 🖼️ Fixes **a program's row showing no icon** in the results, the same after every restart; a row whose icon is late shows a small glyph for what it is (program, folder, file) until the icon is there, never a gap.
-
-See the [0.70.1 release notes](docs/release-notes/v0.70.1.md). Earlier versions are on [Releases](https://github.com/w3c0929/WinShun/releases).
+See the [0.73.0 release notes](docs/release-notes/v0.73.0.md). Earlier versions are on [Releases](https://github.com/w3c0929/WinShun/releases).
 
 
 

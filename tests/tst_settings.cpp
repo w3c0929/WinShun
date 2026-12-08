@@ -202,6 +202,48 @@ private slots:
         QCOMPARE(settings.rowActions, (QStringList {u"delete"_s, u"preview"_s}));
     }
 
+    // #600: 文件和文件夹的顺序 has a third choice, kept as a word. A file an
+    // older version wrote has FoldersFirst alone; it is still written, for one
+    // going back.
+    void kindOrderPreference()
+    {
+        QTemporaryDir profile;
+        QVERIFY(profile.isValid());
+        ws::Settings::useProfile(profile.path());
+        const auto ini = [] { return QSettings(settled(ws::Settings::filePath()), QSettings::IniFormat); };
+        ws::Settings settings;
+        QCOMPARE(settings.kindOrder, u"files"_s);
+        QCOMPARE(settings.resultKindOrder(), ws::KindOrder::FilesFirst);
+        settings.kindOrder = u"mixed"_s;
+        settings.save();
+        QCOMPARE(ini().value(u"Results/KindOrder"_s).toString(), u"mixed"_s);
+        QCOMPARE(ini().value(u"Results/FoldersFirst"_s).toBool(), false);
+        ws::Settings loaded;
+        loaded.load();
+        QCOMPARE(loaded.resultKindOrder(), ws::KindOrder::Mixed);
+
+        // Written by a version before it.
+        {
+            QSettings old = ini();
+            old.remove(u"Results/KindOrder"_s);
+            old.setValue(u"Results/FoldersFirst"_s, true);
+        }
+        loaded.load();
+        QCOMPARE(loaded.kindOrder, u"folders"_s);
+        QCOMPARE(loaded.resultKindOrder(), ws::KindOrder::FoldersFirst);
+        loaded.save();
+        QCOMPARE(ini().value(u"Results/KindOrder"_s).toString(), u"folders"_s);
+        QCOMPARE(ini().value(u"Results/FoldersFirst"_s).toBool(), true);
+
+        // A word not known, any case.
+        ini().setValue(u"Results/KindOrder"_s, u"sideways"_s);
+        loaded.load();
+        QCOMPARE(loaded.kindOrder, u"files"_s);
+        ini().setValue(u"Results/KindOrder"_s, u" Mixed "_s);
+        loaded.load();
+        QCOMPARE(loaded.kindOrder, u"mixed"_s);
+    }
+
     void logoRightClickPreference()
     {
         QTemporaryDir profile;
@@ -1008,6 +1050,15 @@ private slots:
         restored.load();
         QVERIFY(restored.explorerPinPicture);
 
+        // 挂到晾衣绳 under it: a switch of its own, on by default.
+        QVERIFY(settings.explorerHangPicture);
+        settings.explorerHangPicture = false;
+        settings.save();
+        QCOMPARE(QSettings(settled(ws::Settings::filePath()), QSettings::IniFormat).value(u"Launcher/ExplorerHangPicture"_s).toBool(), false);
+        restored.load();
+        QVERIFY(!restored.explorerHangPicture);
+        QVERIFY(restored.explorerPinPicture);
+
         // The pictures 贴到屏幕 is on: in the launcher, the clipboard history and Explorer alike.
         for (const QString& ok : {
                  u"C:\\img\\a.png"_s,
@@ -1047,6 +1098,7 @@ private slots:
         for (const QStringView extension : ws::kPinnablePictureExtensions)
             pinned.append(extension.toString());
         QCOMPARE(uninstalled, pinned);
+        QVERIFY2(text.contains(u"'\\shell\\WinShun.PinPictureLine'"), "the uninstaller leaves 挂到晾衣绳 behind");
     }
 
     void letterJumpOnOpenDelay()

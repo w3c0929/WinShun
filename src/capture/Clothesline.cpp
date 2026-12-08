@@ -21,6 +21,7 @@ namespace ws::capture::line {
 namespace {
 
 constexpr auto kIndex = "index.json";
+constexpr int kIndexVersion = 2; // 2: the list is the row as it hangs (cards moved by hand)
 
 // A name of ours in the index: a bare file name, nothing that leads elsewhere.
 bool bareName(const QString& name)
@@ -81,6 +82,37 @@ QList<double> centres(int count, double width)
     return result;
 }
 
+QList<double> centresWithout(const QList<double>& centres, int taken)
+{
+    if (taken < 0 || taken >= centres.size())
+        return centres;
+    // Those after it each move one place over, into the places up to the
+    // last but one; the last one taken, those before it move the other way.
+    return taken < centres.size() - 1 ? centres.first(centres.size() - 1) : centres.last(centres.size() - 1);
+}
+
+Pull pull(QPoint pressed, QPoint now, double scale, int cards, bool along)
+{
+    const QPoint moved = now - pressed;
+    if (!along && moved.manhattanLength() <= std::lround(kPullStart * scale))
+        return Pull::None;
+    if (cards < 2 || moved.y() > std::lround(kPullOut * scale))
+        return Pull::Out;
+    if (!along && moved.y() > 0 && moved.y() >= 2 * std::abs(moved.x()))
+        return Pull::Out;
+    return Pull::Along;
+}
+
+int slotAt(const QList<double>& centres, double x)
+{
+    int nearest = -1;
+    for (int i = 0; i < int(centres.size()); ++i) {
+        if (nearest < 0 || std::abs(centres[i] - x) < std::abs(centres[nearest] - x))
+            nearest = i;
+    }
+    return nearest;
+}
+
 QSize thumbPixels(QSize picture, double dpr)
 {
     if (picture.width() <= 0 || picture.height() <= 0 || dpr <= 0)
@@ -94,19 +126,19 @@ QSize thumbPixels(QSize picture, double dpr)
         std::clamp(int(std::lround(picture.height() * scale)), 1, boxHeight)};
 }
 
-QSizeF cardSize(QSize picture, double dpr)
+QSizeF cardSize(QSize picture, double dpr, Style style)
 {
     const QSize pixels = thumbPixels(picture, dpr);
     if (pixels.isEmpty())
         return {};
-    const double frame = 2 * std::round(kInset * dpr) / dpr;
+    const double frame = 2 * std::round(fit(style).inset * dpr) / dpr;
     return {std::max(pixels.width() / dpr, double(kThumbFloorWidth)) + frame,
         std::max(pixels.height() / dpr, double(kThumbFloorHeight)) + frame};
 }
 
-QRectF cardRect(double centre, double width, QSizeF card)
+QRectF cardRect(double centre, double width, QSizeF card, Style style)
 {
-    return {centre - card.width() / 2, ropeY(centre, width) + kCardBelowRope, card.width(), card.height()};
+    return {centre - card.width() / 2, ropeY(centre, width) + fit(style).below, card.width(), card.height()};
 }
 
 QRect zoomRect(QSize picture, const QRect& card, const QRect& monitor, double scale)
@@ -153,6 +185,10 @@ bool EdgeWatch::feed(const Sample& sample)
     }
     if (m_clicked)
         return false;
+    if (!sample.key) {
+        m_since = -1;
+        return false;
+    }
     if (m_since < 0 || (sample.pos - m_anchor).manhattanLength() > sample.still) {
         m_since = sample.ms;
         m_anchor = sample.pos;
@@ -199,6 +235,31 @@ void AwayWatch::reset()
 {
     m_since = -1;
     m_holdUntil = 0;
+}
+
+QRect reachZone(const std::vector<QRect>& cards, const QRect& monitor, double scale)
+{
+    QRect zone;
+    for (const QRect& card : cards)
+        zone = zone.united(card);
+    if (zone.isNull())
+        zone = QRect(monitor.x() + monitor.width() / 3, monitor.y(), monitor.width() / 3, int(std::lround(96 * scale)));
+    const int reach = int(std::lround(kReach * scale));
+    zone.adjust(-reach, 0, reach, reach);
+    zone.setTop(monitor.top());
+    return zone;
+}
+
+bool TakenWatch::at(QPoint pointer, const QRect& zone)
+{
+    if (zone.contains(pointer)) {
+        m_was = {}; // at the cards that are left: as ever from here
+        return true;
+    }
+    if (m_was.contains(pointer))
+        return true;
+    m_was = {};
+    return false;
 }
 
 // ---- Store ------------------------------------------------------------------------
@@ -252,24 +313,15 @@ void Store::load()
         m_items.append(std::move(item));
     }
     m_next = std::max(m_next, quint64(root.value(u"next"_s).toInteger()));
-    std::ranges::stable_sort(m_items, {}, &Item::createdMs);
+    // Before the cards could be moved (version 1) the list was by age, and
+    // the kept ones hung first: the same row, now as the list has it.
+    if (root.value(u"version"_s).toInt() < kIndexVersion) {
+        std::ranges::stable_sort(m_items, {}, &Item::createdMs);
+        std::ranges::stable_partition(m_items, &Item::kept);
+        changed = true;
+    }
     if (changed)
         save();
-}
-
-QList<Item> Store::items() const
-{
-    QList<Item> result;
-    result.reserve(m_items.size());
-    for (const Item& item : m_items) {
-        if (item.kept)
-            result.append(item);
-    }
-    for (const Item& item : m_items) {
-        if (!item.kept)
-            result.append(item);
-    }
-    return result;
 }
 
 const Item* Store::find(quint64 id) const
@@ -338,6 +390,23 @@ bool Store::setKept(quint64 id, bool kept)
         return false;
     // Let go of, it stays until a new picture needs its place: not gone at the click.
     it->kept = kept;
+    if (kept) { // after the others that are kept, at the left
+        Item item = std::move(*it);
+        m_items.erase(it);
+        const auto afterKept = std::find_if(m_items.rbegin(), m_items.rend(), [](const Item& other) { return other.kept; }).base();
+        m_items.insert(afterKept, std::move(item));
+    }
+    save();
+    return true;
+}
+
+bool Store::move(quint64 id, int index)
+{
+    const auto it = std::ranges::find(m_items, id, &Item::id);
+    const qsizetype to = std::clamp<qsizetype>(index, 0, m_items.size() - 1);
+    if (it == m_items.end() || it - m_items.begin() == to)
+        return false;
+    m_items.move(it - m_items.begin(), to);
     save();
     return true;
 }
@@ -366,20 +435,19 @@ void Store::clear(bool keptToo)
         save();
 }
 
-// The oldest that are not kept go while more than the limit hang.
+// The oldest that are not kept go while more than the limit hang, wherever they hang.
 QList<Item> Store::prune()
 {
     QList<Item> gone;
-    qsizetype loose = std::ranges::count(m_items, false, &Item::kept);
-    for (auto it = m_items.begin(); it != m_items.end() && loose > m_limit;) {
-        if (it->kept) {
-            ++it;
-            continue;
+    for (qsizetype loose = std::ranges::count(m_items, false, &Item::kept); loose > m_limit; --loose) {
+        auto oldest = m_items.end();
+        for (auto it = m_items.begin(); it != m_items.end(); ++it) {
+            if (!it->kept && (oldest == m_items.end() || it->createdMs < oldest->createdMs))
+                oldest = it;
         }
-        removeFiles(*it);
-        gone.append(*it);
-        it = m_items.erase(it);
-        --loose;
+        removeFiles(*oldest);
+        gone.append(*oldest);
+        m_items.erase(oldest);
     }
     return gone;
 }
@@ -425,7 +493,7 @@ void Store::save() const
     QSaveFile file(QDir(m_folder).filePath(QLatin1StringView(kIndex)));
     if (!file.open(QIODevice::WriteOnly))
         return;
-    file.write(QJsonDocument(QJsonObject {{u"version"_s, 1}, {u"next"_s, qint64(m_next)}, {u"items"_s, items}}).toJson(QJsonDocument::Compact));
+    file.write(QJsonDocument(QJsonObject {{u"version"_s, kIndexVersion}, {u"next"_s, qint64(m_next)}, {u"items"_s, items}}).toJson(QJsonDocument::Compact));
     file.commit();
 }
 

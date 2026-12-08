@@ -241,6 +241,7 @@ Clipboard::Clipboard(ClipStore* store, ClipboardWatcher* watcher, QObject* paren
             return;
         m_keysTimer.stop();
         // On the clipboard first (the watcher's thread), then into the window.
+        emit clipboardWriteStarted();
         m_watcher->write(m_write, [this](std::optional<DWORD> sequence) {
             QMetaObject::invokeMethod(this, [this, sequence] { onWritten(sequence); }, Qt::QueuedConnection);
         });
@@ -1054,6 +1055,7 @@ void Clipboard::refresh()
             : m_pinnedFirst ? ClipModel::Movable::Pinned
                             : ClipModel::Movable::None);
     m_model.setRows(m_store->find({category.kind, category.group, query, m_pinnedFirst}), query);
+    refreshSourceChoices(query);
     refreshStatus();
     // The entries' own shortcuts, for App to register: given, taken away,
     // or gone with their entry (deleted, expired, put back by undo).
@@ -1066,6 +1068,67 @@ void Clipboard::refresh()
         m_entryHotkeys = std::move(hotkeys);
         emit entryHotkeysChanged();
     }
+}
+
+void Clipboard::refreshSourceChoices(const QString& query)
+{
+    const ClipMatcher matcher(query);
+    QVariantList choices;
+    if (matcher.namesSource()) {
+        // The one the search names in full ("@微信"), which a click takes away again.
+        QStringList named;
+        for (const QString& word : QString(query).replace(QChar(0x3000), u' ').split(u' ', Qt::SkipEmptyParts)) {
+            if (word.startsWith(u'@'))
+                named.append(word);
+        }
+        const std::vector<ClipSource> sources = clipSources(m_store->clips());
+        // One named in full: all of them stay, to go to another by a click or Tab.
+        const bool chosen = std::ranges::any_of(sources, [&](const ClipSource& source) {
+            return named.contains(clipSourceWord(source.name), Qt::CaseInsensitive);
+        });
+        for (const ClipSource& source : sources) {
+            if (!chosen && !matcher.matchesSource(source.name))
+                continue;
+            const QString word = clipSourceWord(source.name);
+            choices.append(QVariantMap {
+                {u"name"_s, source.name},
+                {u"icon"_s, source.path.isEmpty() ? QString() : FileIconProvider::iconUrl(source.path, false)},
+                {u"count"_s, source.count},
+                {u"word"_s, word},
+                {u"chosen"_s, named.contains(word, Qt::CaseInsensitive)},
+            });
+        }
+    }
+    if (matcher.namesSource() == m_namingSource && choices == m_sourceChoices)
+        return;
+    m_namingSource = matcher.namesSource();
+    m_sourceChoices = std::move(choices);
+    emit sourceChoicesChanged();
+}
+
+bool Clipboard::sourceNamed(const QString& word) const
+{
+    return std::ranges::any_of(m_sourceChoices, [&](const QVariant& choice) {
+        const QVariantMap map = choice.toMap();
+        return map.value(u"chosen"_s).toBool() && map.value(u"word"_s).toString().compare(word, Qt::CaseInsensitive) == 0;
+    });
+}
+
+void Clipboard::chooseSource(const QString& word)
+{
+    // The words as they are, the program named before them: that one alone,
+    // or none when it is the one named already.
+    QStringList words;
+    bool had = false;
+    for (const QString& typed : QString(m_query).replace(QChar(0x3000), u' ').split(u' ', Qt::SkipEmptyParts)) {
+        if (!typed.startsWith(u'@'))
+            words.append(typed);
+        else if (typed.compare(word, Qt::CaseInsensitive) == 0)
+            had = true;
+    }
+    if (!had && word.size() > 1)
+        words.prepend(word);
+    setQuery(words.isEmpty() ? QString() : words.join(u' ') + u' '); // the next word typed is its own
 }
 
 void Clipboard::refreshRecognition()
@@ -1563,6 +1626,7 @@ void Clipboard::startPaste(ClipWrite write, Into into, std::vector<qint64> touch
 
 void Clipboard::onWritten(std::optional<DWORD> sequence)
 {
+    emit clipboardWritten(sequence ? qint64(*sequence) : 0);
     // A field of Win顺's own gets its text from here, not through the
     // clipboard (which is written only to hold it after, as any paste
     // leaves it): no reason to stop.
@@ -2044,6 +2108,11 @@ void Clipboard::copyFormula(const QString& text, ClipFormula formula, const QByt
 void Clipboard::copyImage(const QImage& image, bool remember, bool screenshot, QByteArray project, QString imageOrigin,
     std::optional<QString> words)
 {
+    if (image.isNull())
+        return;
+    // Its encoding comes before the write, a whole screen taking a moment:
+    // announced from here, that wait is part of the write for a pin meanwhile.
+    emit clipboardWriteStarted();
     encodeImage(image, remember, screenshot, std::move(project), true, std::move(imageOrigin), std::move(words));
 }
 
@@ -2679,6 +2748,13 @@ QVariantList Clipboard::menuItemsFor(int row, bool flipped) const
             return c->kind == ClipKind::Text || c->kind == ClipKind::Link || c->kind == ClipKind::Path;
         }))
         items.append(entry(SaveMerged, tr("合并保存为一个文件…"), QString(), QString()));
+    // The entries copied from the same program alone (GitHub #598): the search names it ("@微信"),
+    // so only where there is a box to search in; again, it is taken out.
+    if (!many && !clips.front()->source.isEmpty() && m_searchBox) {
+        const QString& program = clips.front()->source;
+        items.append(entry(OnlySource, sourceNamed(clipSourceWord(program)) ? tr("不再只看“%1”").arg(program)
+            : tr("只看从“%1”复制的").arg(program), QString(), u"ph:funnel"_s));
+    }
     items.append(separator);
     const bool pinned = std::all_of(clips.begin(), clips.end(), [](const Clip* c) { return c->group == ClipStore::kPinned; });
     items.append(entry(Pin, pinned ? tr("取消固定") : tr("固定"), m_keys.text(ClipKeyAction::Pin), pinned ? u""_s : u""_s));
@@ -2808,6 +2884,10 @@ void Clipboard::trigger(int row, int action)
         break;
     case LeaveGroup:
         moveToGroup(row, 0);
+        break;
+    case OnlySource:
+        if (const Clip* c = one(); c && !c->source.isEmpty())
+            chooseSource(clipSourceWord(c->source));
         break;
     case MoveUp:
         moveRow(row, m_menuFlipped ? row + 1 : row - 1);

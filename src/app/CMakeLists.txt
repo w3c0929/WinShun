@@ -66,7 +66,7 @@ qt_add_executable(WinShun WIN32
     platform/PluginHotkeys.cpp platform/PluginHotkeys.h
     platform/PlainHotkeys.cpp platform/PlainHotkeys.h
     ClipboardDisplay.cpp ClipboardDisplay.h ClipboardDisplayProtocol.h
-    ClipboardDisplayReplica.cpp ClipboardDisplayReplica.h
+    ClipboardDisplayReplica.cpp ClipboardDisplayReplica.h DisplayRows.cpp DisplayRows.h
     ClipboardKeys.h
     DisplayProfile.cpp DisplayProfile.h
     CommandLine.cpp CommandLine.h
@@ -160,6 +160,7 @@ qt_add_executable(WinShun WIN32
     platform/Paster.cpp platform/Paster.h
     platform/PointerWatch.cpp platform/PointerWatch.h
     platform/Power.cpp platform/Power.h
+    platform/ScintillaText.cpp platform/ScintillaText.h
     platform/SelectedText.cpp platform/SelectedText.h
     platform/SelectionMark.cpp platform/SelectionMark.h platform/SelectionMarkPicture.h
     platform/PreviewHost.cpp platform/PreviewHost.h
@@ -223,6 +224,7 @@ set(qml_files
     qml/ClipboardPage.qml
     qml/ClipTabs.qml
     qml/ClipTabChip.qml
+    qml/ClipSources.qml
     qml/ClipRow.qml
     qml/ClipPreview.qml
     qml/ClipFilePreview.qml
@@ -282,6 +284,11 @@ set(qml_files
     qml/TitleNavButton.qml
     qml/EdgeScrollHint.qml
     qml/DonateButton.qml
+    qml/DonateCard.qml
+    qml/DonateDialog.qml
+    qml/DonateKey.qml
+    qml/DonateVines.qml
+    qml/PixelFrame.qml
     qml/DonateMoveDialog.qml
     qml/DonateSideKey.qml
     qml/SettingsSection.qml
@@ -390,6 +397,8 @@ set(gleaning_images
     ${PROJECT_SOURCE_DIR}/resources/gleaning/macshun.png
     ${PROJECT_SOURCE_DIR}/resources/gleaning/ghxi.png
     ${PROJECT_SOURCE_DIR}/resources/gleaning/qq-group.svg
+    ${PROJECT_SOURCE_DIR}/resources/gleaning/wechat-reward.png
+    ${PROJECT_SOURCE_DIR}/resources/gleaning/greeting.ttf
     ${PROJECT_SOURCE_DIR}/resources/gleaning/ikun.mp3
 )
 foreach(file IN LISTS gleaning_images)
@@ -421,6 +430,7 @@ qt_add_qml_module(WinShun
         CliSetup.cpp CliSetup.h
         ClipImage.cpp ClipImage.h
         ClipFiles.cpp ClipFiles.h
+        PictureEdits.cpp PictureEdits.h
         ClipImport.cpp ClipImport.h
         ClipImportJob.cpp ClipImportJob.h
         ClipModel.cpp ClipModel.h

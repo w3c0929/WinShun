@@ -294,14 +294,15 @@ bool putsBack(CaptureSession::Action action)
 }
 
 // Actions that open a Band-1 window (pin, OCR/QR panel, long capture,
-// recording, or quick-pick bubbles) which would be buried behind a Band-8
-// full-screen Store app if it stayed in full screen. Copy, direct Save,
-// Cancel, OcrCopy and Delay leave the full-screen player completely untouched.
-bool needsDesktopBand(CaptureSession::Action action, bool hasQuickPurpose)
+// recording, or the bubbles of a picking that reads words: `readsWords`)
+// which would be buried behind a Band-8 full-screen Store app if it stayed
+// in full screen. Copy (截图并直接复制 too), direct Save, Cancel, OcrCopy and
+// Delay leave the full-screen player completely untouched.
+bool needsDesktopBand(CaptureSession::Action action, bool readsWords)
 {
     if (action == CaptureSession::Action::Cancel)
         return false;
-    if (hasQuickPurpose)
+    if (readsWords)
         return true;
     using Action = CaptureSession::Action;
     switch (action) {
@@ -763,6 +764,58 @@ void Capture::triggerPin()
     triggerQuick(QuickPurpose::Pin);
 }
 
+void Capture::triggerCopy()
+{
+    triggerQuick(QuickPurpose::Copy);
+}
+
+CaptureSession::QuickMode Capture::quickMode(QuickPurpose purpose)
+{
+    switch (purpose) {
+    case QuickPurpose::ReadText:
+    case QuickPurpose::Translate:
+        return CaptureSession::QuickMode::Ocr;
+    case QuickPurpose::Pin:
+        return CaptureSession::QuickMode::Pin;
+    case QuickPurpose::Copy:
+        return CaptureSession::QuickMode::Copy;
+    case QuickPurpose::None:
+        break;
+    }
+    return CaptureSession::QuickMode::None;
+}
+
+std::optional<CaptureSession::Action> Capture::pictureAction(QuickPurpose purpose)
+{
+    switch (purpose) {
+    case QuickPurpose::Pin:
+        return CaptureSession::Action::Pin;
+    case QuickPurpose::Copy:
+        return CaptureSession::Action::Copy;
+    case QuickPurpose::None:
+    case QuickPurpose::ReadText:
+    case QuickPurpose::Translate:
+        break;
+    }
+    return std::nullopt;
+}
+
+void Capture::triggerWhole(Whole what, const QString& after)
+{
+    if (what == Whole::None || m_state != State::Idle || (m_recorder && m_recorder->active()) || m_countdown
+        || (m_long && m_long->running()))
+        return;
+    m_whole = what;
+    m_wholeAfter = after == u"copy" ? std::optional(CaptureSession::Action::Copy)
+        : after == u"save"          ? std::optional(CaptureSession::Action::Save)
+        : after == u"pin"           ? std::optional(CaptureSession::Action::Pin)
+                                    : std::nullopt;
+    start();
+    m_whole = Whole::None; // a start that gave up before choosing does not leave it to the next capture
+    if (m_state == State::Idle)
+        m_wholeAfter.reset();
+}
+
 bool Capture::pinByHotkey()
 {
     if (m_state == State::Idle)
@@ -792,14 +845,16 @@ void Capture::triggerQuick(QuickPurpose purpose)
         m_session.act(static_cast<int>(CaptureSession::Action::Cancel)); // what the key opened, it closes
         return;
     }
-    // Pressing the capture-and-pin hotkey while a regular capture already has a selection pins it directly.
-    if (purpose == QuickPurpose::Pin && m_quickPurpose == QuickPurpose::None && m_session.hasSelection()) {
-        m_session.act(static_cast<int>(CaptureSession::Action::Pin));
+    // The capture-and-pin or capture-and-copy hotkey while a regular capture
+    // already has a selection: that selection pinned or copied directly.
+    const auto direct = pictureAction(purpose);
+    if (direct && m_quickPurpose == QuickPurpose::None && m_session.hasSelection()) {
+        m_session.act(static_cast<int>(*direct));
         return;
     }
-    if (m_quickPurpose != QuickPurpose::None || (purpose == QuickPurpose::Pin && !m_session.hasSelection())) {
+    if (m_quickPurpose != QuickPurpose::None || (direct && !m_session.hasSelection())) {
         m_quickPurpose = purpose; // switch the active picking purpose seamlessly
-        m_session.setQuickMode(purpose == QuickPurpose::Pin ? CaptureSession::QuickMode::Pin : CaptureSession::QuickMode::Ocr);
+        m_session.setQuickMode(quickMode(purpose));
         if (m_state == State::Showing)
             m_session.notify(quickNotice());
     }
@@ -814,6 +869,8 @@ QString Capture::quickNotice() const
         return tr("识别文字：拖选区域，或单击窗口 · Esc 取消");
     case QuickPurpose::Pin:
         return tr("截图并贴图：拖选区域，或单击窗口 · Esc 取消");
+    case QuickPurpose::Copy:
+        return tr("截图并复制：拖选区域，或单击窗口 · Esc 取消");
     case QuickPurpose::None:
         break;
     }
@@ -838,6 +895,7 @@ void Capture::start(QuickPurpose purpose)
         m_draftTimer.stop();
     }
     m_session.setStyles(annot::StyleMemory::fromJson(m_callbacks.annotateStyles ? m_callbacks.annotateStyles() : QString()));
+    m_session.setLastTool(m_callbacks.lastTool ? m_callbacks.lastTool() : QString());
     // Read before anything of ours shows: the Start menu, search or a shell
     // flyout in front stays in the picture (wanted), and is closed after.
     const HWND foreground = ::GetForegroundWindow();
@@ -953,11 +1011,42 @@ void Capture::start(QuickPurpose purpose)
     }
     forgetHistory();
     m_liveWindows = windows;
-    m_session.setQuickMode(purpose == QuickPurpose::Pin ? CaptureSession::QuickMode::Pin
-        : ocrOnly                                       ? CaptureSession::QuickMode::Ocr
-                                                        : CaptureSession::QuickMode::None);
+    m_session.setQuickMode(quickMode(purpose));
     m_session.begin(byIndex, std::move(windows));
     m_beginMs = m_clock.elapsed();
+    if (const Whole whole = std::exchange(m_whole, Whole::None); whole != Whole::None) {
+        QRect target;
+        if (whole == Whole::Window) {
+            // The window in front as the picture has it; the desktop and the
+            // taskbar are nobody's "current window": the topmost one that is.
+            const auto shell = [this](int i) {
+                const QString name = m_snapshot.windowClass(static_cast<std::size_t>(i));
+                return name == u"Progman" || name == u"WorkerW" || name == u"Shell_TrayWnd" || name == u"Shell_SecondaryTrayWnd";
+            };
+            int at = m_snapshot.indexOf(foreground);
+            if (at < 0 || shell(at)) {
+                at = -1;
+                for (int i = 0; i < int(m_snapshot.windows().size()) && at < 0; ++i) {
+                    if (!shell(i))
+                        at = i;
+                }
+            }
+            if (at >= 0)
+                target = m_snapshot.windows()[static_cast<std::size_t>(at)];
+        }
+        if (target.isEmpty()) { // the monitor the pointer is on
+            POINT cursor {};
+            ::GetCursorPos(&cursor);
+            for (const CaptureScreen* s : byIndex) {
+                if (target.isEmpty() || s->rect().contains(cursor.x, cursor.y))
+                    target = s->rect();
+            }
+        }
+        if (!m_session.selectGlobal(target))
+            m_wholeAfter.reset(); // nothing chosen: an ordinary capture
+    } else {
+        m_wholeAfter.reset();
+    }
     if (quiet)
         m_session.quietKeyHints(); // a delayed capture is for a passing moment (KeyHintPolicy rule 7)
 
@@ -1262,6 +1351,14 @@ void Capture::show()
         m_session.notify(quickNotice());
     if (!m_usingSurface)
         startWatch();
+    // 截当前窗口, 截当前屏幕: what they do with the selection made for them,
+    // once this capture is on the screen as any other (the same way out).
+    if (const auto after = std::exchange(m_wholeAfter, std::nullopt)) {
+        QTimer::singleShot(0, this, [this, action = *after] {
+            if (m_state == State::Showing && m_session.hasSelection())
+                m_session.act(static_cast<int>(action));
+        });
+    }
     // Nothing more here: the first frame is drawn when this returns to the
     // event loop, and what is done before that is time with no overlay.
 }
@@ -1481,6 +1578,7 @@ void Capture::recordCapture(CaptureSession::Action action, const QRect& rect)
         {u"graphics_made"_s, m_graphicsMade}, // their devices made again (unused for long, or just made)
         {u"wgc"_s, m_wgcShots}, {u"hdr"_s, m_hdrShots}, {u"magnifier"_s, m_magnifierOn},
         {u"windows_only"_s, m_session.windowsOnly()}, // 只检测窗口 (#360): why no control is picked
+        {u"copy_on_select"_s, m_session.copyOnSelect()}, // 选好就复制: why no toolbar came (#589)
         {u"smart_prescan"_s, m_callbacks.smart.prescan && m_callbacks.smart.prescan()},
         {u"first_since_start"_s, g_firstCapture}, {u"seconds_since_start"_s, diag::secondsSinceProcessStart()},
         {u"seconds_since_last_capture"_s, g_lastCapture.isValid() ? g_lastCapture.elapsed() / 1000 : -1},
@@ -1692,7 +1790,7 @@ void Capture::finish(CaptureSession::Action action, int screen, const QRect& rec
     m_exitFullScreenWait.stop();
     m_putBack = m_fullScreen && m_fullScreenSent && putsBack(action);
     m_exitFullScreenOnHide = wasSurface && m_fullScreen && !m_fullScreenSent
-        && needsDesktopBand(action, quickPurpose != QuickPurpose::None);
+        && needsDesktopBand(action, ocrOnly);
     if (!m_putBack && !m_exitFullScreenOnHide)
         m_fullScreen = nullptr;
     QImage picture;
@@ -1813,6 +1911,8 @@ void Capture::finish(CaptureSession::Action action, int screen, const QRect& rec
     m_uiaChromiumSkipped.clear();
     if (m_session.stylesChanged() && m_callbacks.annotateStylesChanged)
         m_callbacks.annotateStylesChanged(m_session.styles().toJson());
+    if (m_callbacks.lastToolChanged && m_callbacks.lastTool && m_session.lastTool() != m_callbacks.lastTool())
+        m_callbacks.lastToolChanged(m_session.lastTool());
     m_state = State::Closing;
     m_session.end();
     // Cloaked at once (gone from the screen), drawn once more without the

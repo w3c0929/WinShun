@@ -968,6 +968,13 @@ FileTypes Settings::namedFileTypes() const
     return types;
 }
 
+KindOrder Settings::resultKindOrder() const
+{
+    return kindOrder == u"folders" ? KindOrder::FoldersFirst
+        : kindOrder == u"mixed"    ? KindOrder::Mixed
+                                   : KindOrder::FilesFirst;
+}
+
 QStringList Settings::defaultPreferredTypes()
 {
     return kDefaultPreferredTypes;
@@ -1095,6 +1102,7 @@ void Settings::load()
     fileManagerRevealCommand = readOrDefault(s, u"Launcher/FileManagerRevealCommand"_s, d.fileManagerRevealCommand).trimmed();
     explorerMenu = readOrDefault(s, u"Launcher/ExplorerMenu"_s, d.explorerMenu);
     explorerPinPicture = readOrDefault(s, u"Launcher/ExplorerPinPicture"_s, d.explorerPinPicture);
+    explorerHangPicture = readOrDefault(s, u"Launcher/ExplorerHangPicture"_s, d.explorerHangPicture);
     uriProtocol = readOrDefault(s, u"Launcher/UriProtocol"_s, d.uriProtocol);
     // On for new installs; an ini from before without the key had it off.
     explorerTyping = readOrDefault(s, u"Launcher/ExplorerTyping"_s, firstRun ? d.explorerTyping : false);
@@ -1158,7 +1166,11 @@ void Settings::load()
     dropPie = readOrDefault(s, u"Favorites/DropPie"_s, d.dropPie);
     dropPieKeyTakenTold = readOrDefault(s, u"Favorites/DropPieKeyTakenTold"_s, d.dropPieKeyTakenTold);
 
-    foldersFirst = readOrDefault(s, u"Results/FoldersFirst"_s, d.foldersFirst);
+    kindOrder = s.contains(u"Results/KindOrder"_s) ? s.value(u"Results/KindOrder"_s).toString().trimmed().toLower()
+        : s.value(u"Results/FoldersFirst"_s, false).toBool() ? u"folders"_s
+                                                               : d.kindOrder;
+    if (kindOrder != u"folders" && kindOrder != u"mixed")
+        kindOrder = d.kindOrder;
     // In the file only when changed (save): one never changed follows the
     // default as later versions set it. As written by hand too: ".EXE; bat"
     // is exe and bat; empty, none.
@@ -1171,6 +1183,7 @@ void Settings::load()
     showModifiedTime = readOrDefault(s, u"Results/ShowModifiedTime"_s, d.showModifiedTime);
     showFileSize = readOrDefault(s, u"Results/ShowFileSize"_s, d.showFileSize);
     typeCounts = readOrDefault(s, u"Results/TypeCounts"_s, d.typeCounts);
+    typeKeywordSpace = readOrDefault(s, u"Results/TypeKeywordSpace"_s, d.typeKeywordSpace);
     folderKeyword = normalizedTypeKeyword(readOrDefault(s, u"Results/FolderKeyword"_s, d.folderKeyword)).value_or(d.folderKeyword);
     doubleClickToOpen = readOrDefault(s, u"Results/DoubleClickToOpen"_s, d.doubleClickToOpen);
     clickPreviews = readOrDefault(s, u"Results/ClickPreviews"_s, d.clickPreviews);
@@ -1680,6 +1693,7 @@ void Settings::writeTo(QSettings& s) const
     s.setValue(u"Launcher/FileManagerRevealCommand"_s, fileManagerRevealCommand);
     s.setValue(u"Launcher/ExplorerMenu"_s, explorerMenu);
     s.setValue(u"Launcher/ExplorerPinPicture"_s, explorerPinPicture);
+    s.setValue(u"Launcher/ExplorerHangPicture"_s, explorerHangPicture);
     s.setValue(u"Launcher/UriProtocol"_s, uriProtocol);
     s.setValue(u"Launcher/ExplorerTyping"_s, explorerTyping);
     s.setValue(u"Launcher/ExplorerTypingFrame"_s, explorerTypingFrame);
@@ -1718,7 +1732,8 @@ void Settings::writeTo(QSettings& s) const
     s.setValue(u"Launcher/FolderMenuOpusSingleMiddleBefore"_s, folderMenuOpusSingleMiddleBefore);
     s.setValue(u"Favorites/DropPie"_s, dropPie);
     s.setValue(u"Favorites/DropPieKeyTakenTold"_s, dropPieKeyTakenTold);
-    s.setValue(u"Results/FoldersFirst"_s, foldersFirst);
+    s.setValue(u"Results/KindOrder"_s, kindOrder);
+    s.setValue(u"Results/FoldersFirst"_s, kindOrder == u"folders");
     if (preferredTypes == defaultPreferredTypes())
         s.remove(kPreferredTypesKey);
     else
@@ -1727,6 +1742,7 @@ void Settings::writeTo(QSettings& s) const
     s.setValue(u"Results/ShowModifiedTime"_s, showModifiedTime);
     s.setValue(u"Results/ShowFileSize"_s, showFileSize);
     s.setValue(u"Results/TypeCounts"_s, typeCounts);
+    s.setValue(u"Results/TypeKeywordSpace"_s, typeKeywordSpace);
     s.setValue(u"Results/FolderKeyword"_s, folderKeyword);
     s.setValue(u"Results/FolderChipAt"_s, folderChipAt);
     s.setValue(u"Results/DoubleClickToOpen"_s, doubleClickToOpen);

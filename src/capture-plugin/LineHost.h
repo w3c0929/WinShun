@@ -25,7 +25,8 @@ namespace ws::captureplugin {
 // only while the line is down) and when it comes and goes. While it is up
 // nothing of it is on the screen: the pointer is looked at a few times a
 // second (less often while nobody is at the computer), and its resting at
-// the middle of the top edge brings the line down (line::EdgeWatch). Down,
+// the middle of the top edge brings the line down (line::EdgeWatch; with a
+// key to hold, only while it is down). Down,
 // the mouse goes through the window everywhere but on a card, and the
 // pointer's leaving takes it back up (line::AwayWatch). What a card does
 // goes back to the app through Callbacks.
@@ -54,17 +55,23 @@ public:
 
     // [Capture] Line, LineEdge, LinePeek, LineCount.
     void setOptions(bool on, bool edge, bool peek, int count);
+    // The edge brings it down only while this key is held ([Capture] LineKey).
+    void setKey(capture::line::Key key);
     // What a double click on a picture does ([Capture] LineDoubleClick): into the
     // editing window (the default), onto the screen as a pin, or its words read.
     enum class DoubleClick { Edit, Pin, Ocr };
     void setDoubleClick(DoubleClick action) { m_doubleClick = action; }
     // The pointer resting on a picture shows it at its own size ([Capture] LineZoom, GitHub #596).
     void setZoom(bool on) { m_window.setZoom(on); }
+    // 玻璃丝 or 麻绳木夹 ([Capture] LineStyle).
+    void setStyle(capture::line::Style style) { m_window.setStyle(style); }
     const LineWindow& window() const { return m_window; } // for the preview's checks
     bool on() const { return m_on; }
     int count() const { return m_store.count(); }
-    // A screenshot copied, saved or pinned: onto the line.
-    void hang(const QImage& image, const QByteArray& project);
+    // A screenshot copied, saved or pinned: onto the line. `show`: asked for
+    // by the user (Explorer's 挂到晾衣绳), so the line comes down to show it
+    // even with [Capture] LinePeek off.
+    void hang(const QImage& image, const QByteArray& project, bool show = false);
     // The tray menu's: down until the pointer has been on it and left, or up again.
     void toggle();
     // A capture starts: off the screen at once, not in the picture.
@@ -110,12 +117,14 @@ private:
     QTimer m_timer;
     capture::line::EdgeWatch m_edgeWatch;
     capture::line::AwayWatch m_awayWatch;
+    capture::line::TakenWatch m_takenWatch;
     HMONITOR m_monitor = nullptr; // where the line is down
     QRect m_monitorRect; // physical
     double m_scale = 1.0;
     bool m_on = true;
     bool m_edge = true;
     bool m_peek = true;
+    capture::line::Key m_key = capture::line::Key::None;
     bool m_revealed = false;
     bool m_asked = false; // brought down on purpose: it waits for the pointer
     bool m_visited = false; // the pointer has been on it since

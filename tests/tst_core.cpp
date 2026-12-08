@@ -88,6 +88,11 @@
 #include <sddl.h>
 #include <tlhelp32.h>
 #include <winioctl.h>
+// After windows.h; ole2.h first, as WIN32_LEAN_AND_MEAN keeps it out of windows.h.
+#include <ole2.h>
+
+#include <shlobj.h>
+#include <wrl/client.h>
 
 #include <algorithm>
 #include <atomic>
@@ -3207,22 +3212,23 @@ private slots:
         // duo), the rest of the query as it was.
         const std::vector<ParsedQuery> spoken = ws::homophoneQueries(ws::parseQuery(u"年度报高 2025 !草稿 ext:docx"_s));
         QCOMPARE(spoken.size(), std::size_t {2});
-        QCOMPARE(spoken[1].terms[0].text, std::string("nianduobaogao"));
+        QCOMPARE(spoken[1].terms[0].text, std::string("nian'duo'bao'gao"));
         QCOMPARE(spoken[0].terms.size(), std::size_t {3});
-        QCOMPARE(spoken[0].terms[0].text, std::string("niandubaogao"));
+        QCOMPARE(spoken[0].terms[0].text, std::string("nian'du'bao'gao"));
         QCOMPARE(spoken[0].terms[1].text, std::string("2025"));
         QVERIFY(spoken[0].terms[2].negated);
         QCOMPARE(spoken[0].terms[2].text, std::string("草稿")); // exclusions stay as typed
         QCOMPARE(spoken[0].extensions, std::vector<std::string> {"docx"});
-        QCOMPARE(spoken[0].highlights, (QStringList {u"niandubaogao"_s, u"2025"_s}));
-        // Other characters in the term stay: "报高v2" reads "baogaov2".
-        QCOMPARE(ws::homophoneQueries(ws::parseQuery(u"报高v2"_s))[0].terms[0].text, std::string("baogaov2"));
+        QCOMPARE(spoken[0].highlights, (QStringList {u"nian'du'bao'gao"_s, u"2025"_s}));
+        // Other characters in the term stay: "报高v2" reads "bao'gao'v2".
+        QCOMPARE(ws::homophoneQueries(ws::parseQuery(u"报高v2"_s))[0].terms[0].text, std::string("bao'gao'v2"));
+        QCOMPARE(ws::homophoneQueries(ws::parseQuery(u"v2报高"_s))[0].terms[0].text, std::string("v2'bao'gao"));
         // A character with several readings: a query per reading, the most
         // common first (行: xing, then hang).
         const std::vector<ParsedQuery> bank = ws::homophoneQueries(ws::parseQuery(u"银行"_s));
         QVERIFY(bank.size() >= 2);
-        QCOMPARE(bank[0].terms[0].text, std::string("yinxing"));
-        QVERIFY(std::ranges::any_of(bank, [](const ParsedQuery& q) { return q.terms[0].text == "yinhang"; }));
+        QCOMPARE(bank[0].terms[0].text, std::string("yin'xing"));
+        QVERIFY(std::ranges::any_of(bank, [](const ParsedQuery& q) { return q.terms[0].text == "yin'hang"; }));
         // Two such characters: every combination, up to the few allowed.
         QVERIFY(ws::homophoneQueries(ws::parseQuery(u"银行长"_s)).size() >= 4);
         QVERIFY(ws::homophoneQueries(ws::parseQuery(u"行行行行行行"_s)).size() <= 8);
@@ -3244,7 +3250,23 @@ private slots:
         const auto found = searchNames(index, NameMatcher(ws::homophoneQueries(typed)[0]), {.limit = 10}, pool, {});
         QCOMPARE(found.hits.size(), std::size_t {1});
         QCOMPARE(found.hits[0].id, annual);
-        QVERIFY(pinyin::Matcher("niandubaogao").findUtf16(u"年度报告.docx").has_value());
+        QVERIFY(pinyin::Matcher("nian'du'bao'gao").findUtf16(u"年度报告.docx").has_value());
+
+        // GitHub #615: a character typed is a character of the name, read
+        // whole. 中行仪 is not 中心供应 (zhong xin g-ong yi-ng, which the same
+        // letters typed as pinyin do find); 中型仪 it is, by either reading
+        // of 行 or none.
+        const EntryId supplier = index.add(root, "data-利润中心供应商.csv", 0);
+        const EntryId gauge = index.add(root, "中型仪.txt", 0);
+        const auto pinyinTyped = searchNames(index, NameMatcher(ws::parseQuery(u"zhongxingyi"_s)), {.limit = 10}, pool, {});
+        QCOMPARE(pinyinTyped.hits.size(), std::size_t {2});
+        std::vector<EntryId> alike;
+        for (const ParsedQuery& reading : ws::homophoneQueries(ws::parseQuery(u"中行仪"_s))) {
+            for (const NameHit& hit : searchNames(index, NameMatcher(reading), {.limit = 10}, pool, {}).hits)
+                alike.push_back(hit.id);
+        }
+        QVERIFY(std::ranges::find(alike, supplier) == alike.end());
+        QCOMPARE(alike, std::vector<EntryId> {gauge});
     }
 
     void matcherRanking()
@@ -3271,6 +3293,22 @@ private slots:
         const NameMatcher path(ws::parseQuery(u"users\\notes"_s));
         QVERIFY(path.matchPath(u"C:\\Users\\me\\notes.txt"_s, false) >= 0);
         QCOMPARE(path.matchPath(u"D:\\Other\\notes.txt"_s, false), -1);
+
+        // A name with a space in it, by the start of each of its words (GitHub
+        // #600: "12 56" for "1234 5678"): found, a full-width space typed too,
+        // and ahead of the names that have those letters elsewhere.
+        for (const QString& typed : {u"12 56"_s, u"12\u300056"_s, u"56 12"_s}) {
+            const NameMatcher words(ws::parseQuery(typed));
+            const int spaced = words.matchPath(u"C:\\1234 5678.txt"_s, false);
+            QVERIFY2(spaced >= 0, qPrintable(typed));
+            QVERIFY2(spaced > words.matchPath(u"C:\\125634.txt"_s, false), qPrintable(typed));
+            QVERIFY2(spaced > words.matchPath(u"C:\\a12 b56.txt"_s, false), qPrintable(typed));
+            QVERIFY2(spaced > words.matchPath(u"C:\\56\\12.txt"_s, false), qPrintable(typed));
+            QCOMPARE(words.matchPath(u"C:\\1234 9999.txt"_s, false), -1);
+        }
+        const NameMatcher phrase(ws::parseQuery(u"\"34 56\""_s)); // quoted: the space itself
+        QVERIFY(phrase.matchPath(u"C:\\1234 5678.txt"_s, false) >= 0);
+        QCOMPARE(phrase.matchPath(u"C:\\3456.txt"_s, false), -1);
     }
 
     // Folders named among the words of a content search (ContentFolderSpec).
@@ -6681,6 +6719,28 @@ private slots:
         QCOMPARE(find("bgd", u"报告.docx"), P(-1, 0));
         QCOMPARE(find("ab", u"报告"), P(-1, 0));
         QCOMPARE(find("bg", u"报 告"), P(-1, 0));
+        // Syllables written apart, as pinyin writes them (xi'an): each Chinese
+        // character is one of them whole, so 先 (xian) is not 西安.
+        QCOMPARE(find("xian", u"先"), P(0, 1));
+        QCOMPARE(find("xi'an", u"先"), P(-1, 0));
+        QCOMPARE(find("xi'an", u"西安"), P(0, 2));
+        QCOMPARE(find("xi'an'shi", u"先是西安市"), P(2, 3));
+        QCOMPARE(find("zhong'xin", u"利润中心"), P(2, 2));
+        QCOMPARE(find("yin'hang", u"银行卡"), P(0, 2)); // any reading of a character
+        QCOMPARE(find("lv'se", u"绿色"), P(0, 2));
+        QCOMPARE(find("lu'se", u"绿色"), P(0, 2));
+        QCOMPARE(find("bao'gao'v2", u"报告V2"), P(0, 4)); // other characters as they are
+        QCOMPARE(find("v2'bao'gao", u"V2报告"), P(0, 4));
+        QCOMPARE(find("bao'g", u"报告"), P(-1, 0)); // no part of a syllable
+        QCOMPARE(find("b'g", u"报告"), P(-1, 0));
+        // GitHub #615: zhong xin g(ong) yi(ng) is 中心供应 for "zhongxingyi"
+        // typed, and is not what 中行仪 (zhong'xing'yi) reads as.
+        QCOMPARE(find("zhongxingyi", u"data-利润中心供应商.csv"), P(7, 4));
+        QCOMPARE(find("zhong'xing'yi", u"data-利润中心供应商.csv"), P(-1, 0));
+        QCOMPARE(find("zhong'xing'yi", u"中型仪.txt"), P(0, 3));
+        // Nothing between two marks, or a mark at either end: no pinyin.
+        for (const char* term : {"'xian", "xian'", "xi''an", "'"})
+            QVERIFY(!pinyin::Matcher(term).valid());
         // Spans in UTF-8 bytes for index names.
         const auto span = pinyin::Matcher("bg").findUtf8("年度报告.docx");
         QVERIFY(span);
@@ -11125,6 +11185,68 @@ private slots:
             search(u"curl"_s, Scope::Files, {}, KindOrder::FilesFirst, RankBy::Newest));
     }
 
+    // #600: files and folders as one list (KindOrder::Mixed), each where its
+    // match puts it. A folder looked for by parts of its name ("12 56" for
+    // "1234 5678") came after every file that held the two anywhere; and with
+    // the kinds apart each keeps the limit to itself, while one list shares it.
+    void kindsMixed()
+    {
+        QTemporaryDir dir;
+        IndexService::Options options;
+        options.content.enabled = false;
+        IndexService service(dir.path() + u"/index"_s, options);
+        {
+            const auto index = service.index();
+            const auto lock = index->writeLock();
+            const EntryId f = index->addRoot("F:");
+            const EntryId test = index->add(f, "wsmixtest", EntryFlag::Directory);
+            index->add(test, "1234 5678", EntryFlag::Directory);
+            for (int i = 0; i < 30; ++i) // the two numbers inside other words
+                index->add(test, "x12y56 log " + std::to_string(i) + ".txt", 0);
+            index->add(test, "curl", EntryFlag::Directory);
+            for (const char* name : {"curl.h", "curl.exe", "libcurl.dll"})
+                index->add(test, name, 0);
+            index->add(test, "libcurl", EntryFlag::Directory);
+        }
+        SearchEngine engine(&service);
+        QSignalSpy spy(&engine, &SearchEngine::resultsReady);
+        const auto search = [&](const QString& text, KindOrder kindOrder, int limit = 100, Scope scope = Scope::All) {
+            spy.clear();
+            SearchEngine::Request request;
+            request.text = text;
+            request.scope = scope;
+            request.kindOrder = kindOrder;
+            request.preferredTypes = {u"exe"_s};
+            request.limit = limit;
+            engine.submit(std::move(request));
+            QStringList names;
+            if (!spy.wait(5000))
+                return QStringList {u"(no results)"_s};
+            for (const SearchResult& r : spy.at(0).at(1).value<SearchResults>())
+                names.append(r.name);
+            return names;
+        };
+        const QString folder = u"1234 5678"_s;
+        QCOMPARE(search(u"12 56"_s, KindOrder::FilesFirst).size(), 31);
+        QCOMPARE(search(u"12 56"_s, KindOrder::FilesFirst).last(), folder); // as the reporter saw it
+        QCOMPARE(search(u"12 56"_s, KindOrder::FoldersFirst).first(), folder);
+        for (const Scope scope : {Scope::All, Scope::Files}) {
+            QCOMPARE(search(u"12 56"_s, KindOrder::Mixed, 100, scope).first(), folder);
+            QCOMPARE(search(u"12 56"_s, KindOrder::Mixed, 100, scope).size(), 31);
+            // One list of the limit, the best of both kinds in it.
+            QCOMPARE(search(u"12 56"_s, KindOrder::Mixed, 10, scope).size(), 10);
+            QCOMPARE(search(u"12 56"_s, KindOrder::Mixed, 10, scope).first(), folder);
+        }
+        // The names typed just so still come first, the types listed first
+        // among them; then the rest by match, whichever kind.
+        QCOMPARE(search(u"curl"_s, KindOrder::Mixed),
+            (QStringList {u"curl.exe"_s, u"curl"_s, u"curl.h"_s, u"libcurl"_s, u"libcurl.dll"_s}));
+        QCOMPARE(search(u"curl"_s, KindOrder::FilesFirst),
+            (QStringList {u"curl.exe"_s, u"curl"_s, u"curl.h"_s, u"libcurl.dll"_s, u"libcurl"_s}));
+        // 文件夹 lists folders alone, whatever the order.
+        QCOMPARE(search(u"curl"_s, KindOrder::Mixed, 100, Scope::Folders), (QStringList {u"curl"_s, u"libcurl"_s}));
+    }
+
     // Settings' skipped file types: files of them are left out of names (and
     // the start list), whatever the case; a folder that is named so is not a
     // file; asked for by extension (ext: typed, a type chosen), they show.
@@ -11779,6 +11901,15 @@ private slots:
             (L {u"zqfile-top.bin"_s, u"zqfile-low.md"_s, u"zqfile-mid.txt"_s}));
         QCOMPARE(search(RankBy::Match, {SortKey::Size, true}, KindOrder::FilesFirst).mid(0, 3),
             (L {u"zqfile-mid.txt"_s, u"zqfile-low.md"_s, u"zqfile-top.bin"_s}));
+        // The two kinds as one list (#600): by time, by name.
+        QCOMPARE(search(RankBy::Newest, {}, KindOrder::Mixed),
+            (L {u"zqfile-top.bin"_s, u"zqdir-new"_s, u"zqfile-mid.txt"_s, u"zqdir-old"_s, u"zqfile-low.md"_s}));
+        QCOMPARE(search(RankBy::Oldest, {}, KindOrder::Mixed),
+            (L {u"zqfile-low.md"_s, u"zqdir-old"_s, u"zqfile-mid.txt"_s, u"zqdir-new"_s, u"zqfile-top.bin"_s}));
+        QCOMPARE(search(RankBy::Match, {SortKey::Name, false}, KindOrder::Mixed),
+            (L {u"zqdir-new"_s, u"zqdir-old"_s, u"zqfile-low.md"_s, u"zqfile-mid.txt"_s, u"zqfile-top.bin"_s}));
+        QCOMPARE(search(RankBy::Match, {SortKey::Name, false}, KindOrder::FilesFirst),
+            (L {u"zqfile-low.md"_s, u"zqfile-mid.txt"_s, u"zqfile-top.bin"_s, u"zqdir-new"_s, u"zqdir-old"_s}));
         // A longer list only adds to the end of a shorter one (the next page).
         QCOMPARE(search(RankBy::Newest, {}, KindOrder::FilesFirst, 3),
             (L {u"zqfile-top.bin"_s, u"zqfile-mid.txt"_s, u"zqfile-low.md"_s}));
@@ -14719,6 +14850,20 @@ private slots:
             place.ownKeywords = {id.section(u'.', -1), zh, en, u"设置"_s, u"配置"_s, u"settings"_s, u"config"_s};
             own.push_back(std::move(place));
         }
+        // A page and an option of the settings (GitHub #601), as AiSettings' settingsPlaces gives them.
+        const QString general = u"winshun:settings/general"_s;
+        const QString updates = u"winshun:settings/option/Update/Automatic"_s;
+        for (const auto& [key, name, words] : {std::tuple {u"general"_s, u"Win顺 设置 › 常规"_s, QStringList {u"general"_s, u"常规"_s, u"更新"_s, u"备份"_s}},
+                 std::tuple {u"option/Update/Automatic"_s, u"自动检查更新"_s, QStringList {u"自动检查更新"_s}}}) {
+            PlaceInfo place;
+            place.name = name;
+            place.key = u"winshun/settings/"_s + key;
+            place.command = u"winshun:settings/"_s + key;
+            place.kind = AppKind::Tool;
+            place.origin = key == u"general" ? u"设置页"_s : u"Win顺 设置 › 常规"_s;
+            place.ownKeywords = words + QStringList {u"设置"_s, u"配置"_s, u"settings"_s, u"config"_s};
+            own.push_back(std::move(place));
+        }
         const PlaceList ownAgain = own;
         places.setOwnPlaces(std::move(own));
         QVERIFY(ws::isOwnPlace(places.places()->front()));
@@ -14772,9 +14917,35 @@ private slots:
         // The name alone, or a name of no plugin: none.
         for (const QString& text : {u"截图"_s, u"capture"_s, u"天气设置"_s})
             QVERIFY2(plugins(search(text)).isEmpty(), qPrintable(text));
+        // The settings' pages and options (GitHub #601) the same way: with a word for settings, a page
+        // by its name or a heading on it (备份), an option by its own name, the page first; never by
+        // the name alone.
+        const auto within = [](const SearchResults& rows) {
+            QStringList out;
+            for (const SearchResult& r : rows) {
+                if (r.isPlace() && ws::isOwnCommand(r.target) && !r.isSettings() && !r.isPluginSettings())
+                    out.append(r.target);
+            }
+            return out;
+        };
+        QVERIFY(ws::isOwnCommand(general) && ws::isOwnCommand(updates));
+        for (const QString& text : {u"常规设置"_s, u"设置 常规"_s, u"sz 常规"_s, u"备份设置"_s, u"备份 配置"_s, u"general settings"_s})
+            QVERIFY2(within(search(text)) == QStringList {general}, qPrintable(text + u": "_s + within(search(text)).join(u", ")));
+        for (const QString& text : {u"自动检查更新 设置"_s, u"设置 检查更新"_s, u"自动检查 config"_s})
+            QVERIFY2(within(search(text)) == QStringList {updates}, qPrintable(text + u": "_s + within(search(text)).join(u", ")));
+        QCOMPARE(within(search(u"更新设置"_s)), (QStringList {general, updates})); // a heading of the page, and in the option's name
+        {
+            const SearchResults rows = search(u"自动检查更新 设置"_s);
+            const auto row = std::ranges::find(rows, updates, &SearchResult::target);
+            QVERIFY(row != rows.end());
+            QCOMPARE(row->origin, u"Win顺 设置 › 常规"_s); // said on its row
+        }
+        for (const QString& text : {u"设置"_s, u"settings"_s, u"常规"_s, u"备份"_s, u"更新"_s, u"自动检查更新"_s})
+            QVERIFY2(within(search(text)).isEmpty(), qPrintable(text));
         // Not for a caller that cannot carry them out (AI, the command line).
         QVERIFY(search(u"设置"_s, false).isEmpty());
         QVERIFY(search(u"截图设置"_s, false).isEmpty());
+        QVERIFY(search(u"常规设置"_s, false).isEmpty());
         for (const auto scope : {Scope::Files, Scope::Folders, Scope::Content})
             QVERIFY(search(u"settings"_s, true, scope).isEmpty());
         // Windows' places come in later, and Win顺's stay.
@@ -14785,7 +14956,7 @@ private slots:
         display.kind = AppKind::Setting;
         display.prepare();
         places.setPlaces(std::make_shared<const PlaceList>(PlaceList {display}));
-        QCOMPARE(places.places()->size(), std::size_t(4));
+        QCOMPARE(places.places()->size(), ownAgain.size() + 1);
         QCOMPARE(places.places()->front().command, u"ms-settings:display"_s);
         QVERIFY(ws::windowsPlacesRead(*places.places()));
         QVERIFY(search(u"WinShun"_s).value(0).isSettings());
@@ -14930,6 +15101,127 @@ private slots:
         QVERIFY(search(QString(), Scope::Files, {}, {switchPath}).isEmpty());
         QVERIFY(switches(search(u"蓝牙"_s, Scope::All, {}, {switchPath})).size() == 1); // typing: no pinned row
         QVERIFY(!search(u"蓝牙"_s, Scope::All, {}, {switchPath}).first().statusRow);
+    }
+
+    // #608: the shortcuts on the desktop are apps, as the Start menu's are:
+    // a portable program is often started from one, and as a file its
+    // shortcut came after every folder named what was typed. Those to a
+    // program only, and not the ones the Start menu has already.
+    void desktopShortcutsAreApps()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString root = QDir::toNativeSeparators(dir.path());
+        const HRESULT com = ::CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+        const auto leave = qScopeGuard([com] {
+            if (SUCCEEDED(com))
+                ::CoUninitialize();
+        });
+        const auto file = [&](const QString& relative) {
+            const QString path = root + u'\\' + relative;
+            QDir().mkpath(QFileInfo(path).path());
+            QFile made(path);
+            return made.open(QIODevice::WriteOnly) ? path : QString();
+        };
+        const auto shortcut = [&](const QString& relative, const QString& target, const QString& arguments = {}) {
+            const QString path = root + u'\\' + relative;
+            QDir().mkpath(QFileInfo(path).path());
+            Microsoft::WRL::ComPtr<IShellLinkW> link;
+            Microsoft::WRL::ComPtr<IPersistFile> saved;
+            return SUCCEEDED(::CoCreateInstance(CLSID_ShellLink, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&link)))
+                && SUCCEEDED(link->SetPath(reinterpret_cast<LPCWSTR>(target.utf16())))
+                && SUCCEEDED(link->SetArguments(reinterpret_cast<LPCWSTR>(arguments.utf16()))) && SUCCEEDED(link.As(&saved))
+                && SUCCEEDED(saved->Save(reinterpret_cast<LPCWSTR>(path.utf16()), TRUE));
+        };
+        const QString everything = file(uR"(apps\Everything\Everything.exe)"_s);
+        const QString chrome = file(uR"(apps\Chrome\chrome.exe)"_s);
+        const QString shared = file(uR"(apps\Shared.exe)"_s);
+        const QString notes = file(uR"(docs\notes.txt)"_s);
+        QVERIFY(!everything.isEmpty() && !chrome.isEmpty() && !shared.isEmpty() && !notes.isEmpty());
+        QVERIFY(shortcut(uR"(desk\Everything.lnk)"_s, everything));
+        QVERIFY(shortcut(uR"(desk\Chrome.lnk)"_s, chrome));
+        QVERIFY(shortcut(uR"(desk\Chrome Work.lnk)"_s, chrome, u"--profile-directory=Work"_s));
+        QVERIFY(shortcut(uR"(desk\Notes.lnk)"_s, notes)); // to a document
+        QVERIFY(shortcut(uR"(desk\Apps.lnk)"_s, root + uR"(\apps)"_s)); // to a folder
+        QVERIFY(shortcut(uR"(desk\Gone.lnk)"_s, root + uR"(\apps\Gone.exe)"_s)); // its program was deleted
+        QVERIFY(shortcut(uR"(desk\Uninstall.lnk)"_s, shared)); // a helper
+        QVERIFY(shortcut(uR"(desk\Games\Game.lnk)"_s, shared)); // in a folder on the desktop: the user's files
+        QVERIFY(!file(uR"(desk\Broken.lnk)"_s).isEmpty()); // no shortcut at all
+        QVERIFY(!file(uR"(desk\Setup.exe)"_s).isEmpty()); // a program put there, not a shortcut
+        QVERIFY(shortcut(uR"(public\Shared.lnk)"_s, shared));
+        QVERIFY(shortcut(uR"(public\Everything.lnk)"_s, everything)); // the same on everyone's desktop
+
+        const QString desk = root + uR"(\desk)"_s;
+        const QString everyone = root + uR"(\public)"_s;
+        const auto namesOf = [](const AppList& apps) {
+            QStringList names;
+            for (const AppInfo& a : apps)
+                names.append(a.name);
+            return names;
+        };
+        const AppList found = desktopShortcuts({desk, everyone});
+        QCOMPARE(namesOf(found), (QStringList {u"Chrome Work"_s, u"Chrome"_s, u"Everything"_s, u"Everything"_s, u"Shared"_s}));
+        QVERIFY(desktopShortcuts({u"Z:\\no such folder"_s}).empty());
+        const AppInfo& work = found[0];
+        QCOMPARE(work.id, desk + uR"(\Chrome Work.lnk)"_s);
+        QCOMPARE(work.launchPath(), work.id); // opened as the shortcut is: its arguments, its folder to start in
+        QCOMPARE(work.target, work.id); // as a shortcut among the portable programs
+        QVERIFY(work.portable && !work.auxiliary);
+        QCOMPARE(work.linkTarget.toLower(), chrome.toLower());
+        QCOMPARE(work.linkArguments, u"--profile-directory=Work"_s);
+
+        // The list: not the shortcut to what the Start menu starts the same
+        // way, nor a second one to the same program; one with other
+        // arguments is another app.
+        AppInfo startMenu;
+        startMenu.name = u"Google Chrome"_s;
+        startMenu.id = u"Chrome"_s;
+        startMenu.target = chrome;
+        startMenu.prepare();
+        const AppList shell {startMenu};
+        QCOMPARE(namesOf(withUserApps(shell, found, {})),
+            (QStringList {u"Chrome Work"_s, u"Everything"_s, u"Google Chrome"_s, u"Shared"_s}));
+        // A program listed as a portable one, and its shortcut: once, either way round.
+        AppList both {programApp(everything)};
+        both.insert(both.end(), found.begin(), found.end());
+        QCOMPARE(namesOf(withUserApps(shell, both, {})),
+            (QStringList {u"Chrome Work"_s, u"Everything"_s, u"Google Chrome"_s, u"Shared"_s}));
+        both = found;
+        both.push_back(programApp(everything));
+        QCOMPARE(namesOf(withUserApps(shell, both, {})),
+            (QStringList {u"Chrome Work"_s, u"Everything"_s, u"Google Chrome"_s, u"Shared"_s}));
+        // Hidden in the settings as any app is: by its path.
+        UserApps user;
+        user.hidden = {desk + uR"(\everything.lnk)"_s, everyone + uR"(\Everything.lnk)"_s};
+        QCOMPARE(namesOf(withUserApps(shell, found, user)), (QStringList {u"Chrome Work"_s, u"Google Chrome"_s, u"Shared"_s}));
+
+        // With the user's own programs; one of them named is still listed once.
+        user = {};
+        user.names = {{desk + uR"(\Everything.lnk)"_s, u"搜文件"_s}};
+        const AppList own = userPrograms(user, {desk, everyone});
+        QCOMPARE(namesOf(own), namesOf(found));
+        QCOMPARE(namesOf(userPrograms(user)), QStringList {u"Everything"_s}); // without the desktop: the named file alone
+        const AppList apps = withUserApps(shell, own, user);
+        const ParsedQuery query = ws::parseQuery(u"搜文件"_s);
+        const std::vector<AppHit> hits = searchApps(apps, query, NameMatcher(query), {});
+        QCOMPARE(hits.size(), std::size_t {1});
+        QCOMPARE(apps[hits.front().index].launchPath(), desk + uR"(\Everything.lnk)"_s);
+
+        // A shortcut added, or one made to start something else, changes the
+        // fingerprint; the user's own files on the desktop do not.
+        const quint64 before = desktopFingerprint({desk, everyone});
+        QCOMPARE(desktopFingerprint({desk, everyone}), before);
+        QVERIFY(!file(uR"(desk\report.docx)"_s).isEmpty());
+        QCOMPARE(desktopFingerprint({desk, everyone}), before);
+        QVERIFY(shortcut(uR"(public\New.lnk)"_s, shared));
+        QVERIFY(desktopFingerprint({desk, everyone}) != before);
+        QVERIFY(desktopFingerprint({desk}) != desktopFingerprint({everyone}));
+
+        // The desktops of this computer: the user's, then everyone's.
+        const QStringList real = desktopFolders();
+        QVERIFY(real.size() <= 2);
+        for (const QString& folder : real)
+            QVERIFY2(QDir::isAbsolutePath(folder) && !folder.endsWith(u'\\'), qPrintable(folder));
     }
 
     // #505: portable programs listed as apps, names of the user's for apps.
@@ -18585,6 +18877,78 @@ private slots:
                 }
                 QVERIFY(tapTwice(d, alt, 1'000)); // and Alt alone after it still does
             }
+        }
+        // GitHub #606: Alt let go first, and the Tab only after the next Alt
+        // (Alt+Tab, then Alt again with a finger still on Tab). Nothing of
+        // the Tab has come by then, but it reads as down: a chord.
+        {
+            static bool tabDown = false;
+            DoubleTapDetector d({.key = Key::Alt, .isDown = [](std::uint32_t vk) { return vk == 0x09 && tabDown; }});
+            d.keyDown(alt, 0, 0, 0);
+            tabDown = true; // its press is Windows' own
+            QVERIFY(!d.keyUp(alt, 40, 0, 0));
+            QVERIFY(!d.armed());
+            QVERIFY(!tap(d, alt, 100)); // no double Alt
+            QCOMPARE(d.takeMiss().reason, DoubleTapDetector::MissReason::None); // a chord, not a tap missed
+            tabDown = false;
+            d.keyUp(0x09, 200, 0, 0);
+            QVERIFY(!tap(d, alt, 250)); // the one tap made with the Tab down is no first of two
+            QVERIFY(tap(d, alt, 400)); // and from here on as ever
+            QVERIFY(tapTwice(d, alt, 1'000));
+        }
+        { // a key seen going down and still held is typing that rolled on, not a hotkey's: the taps count
+            DoubleTapDetector d({.key = Key::Alt, .isDown = [](std::uint32_t vk) { return vk == 0x41; }});
+            d.keyDown(0x41, 0, 0, 0);
+            QVERIFY(tapTwice(d, alt, 20));
+        }
+        { // keys that read as down for good (an input method's, a Japanese keyboard's modes) do not stop it
+            for (const std::uint32_t stuck : {0x15u /*VK_KANA*/, 0x19u /*VK_KANJI*/, 0xE5u /*VK_PROCESSKEY*/, 0xF2u /*hiragana*/}) {
+                static std::uint32_t down = 0;
+                down = stuck;
+                DoubleTapDetector d({.key = Key::Alt, .isDown = [](std::uint32_t vk) { return vk == down; }});
+                QVERIFY2(tapTwice(d, alt, 0), qPrintable(QString::number(stuck, 16)));
+            }
+        }
+        // A key that reads as down for good, its press never seen (a
+        // reporter's F22, 0x85, at every Ctrl release from some moment on;
+        // 0.74.0 took every tap after it for a chord and no double tap
+        // opened the window again): a hotkey's key held on is let go within
+        // moments, so one down for longer is nobody's finger. The taps
+        // count again, for every key tapped.
+        {
+            for (const Key key : {Key::Ctrl, Key::Alt, Key::Shift}) {
+                const std::uint32_t vk = key == Key::Ctrl ? ctrl : key == Key::Alt ? alt : 0xA0u;
+                DoubleTapDetector d({.key = key, .isDown = [](std::uint32_t down) { return down == 0x85; }});
+                QVERIFY(!tapTwice(d, vk, 0)); // just down, as a hotkey's key would be: still a chord
+                QVERIFY(tapTwice(d, vk, 5'000)); // down ever since: stuck
+                QVERIFY(tapTwice(d, vk, 60'000));
+            }
+            // Let go and held again, it is a chord's key again.
+            static bool down = true;
+            down = true;
+            DoubleTapDetector d({.key = Key::Alt, .isDown = [](std::uint32_t vk) { return vk == 0x09 && down; }});
+            QVERIFY(!tapTwice(d, alt, 0));
+            QVERIFY(tapTwice(d, alt, 5'000));
+            down = false;
+            QVERIFY(tapTwice(d, alt, 10'000));
+            down = true;
+            QVERIFY(!tapTwice(d, alt, 20'000));
+        }
+        // GitHub #606: keys may have gone unseen (a window run as
+        // administrator came to the front, KeyListener): what was seen
+        // before does not make a double tap with what is seen after.
+        {
+            DoubleTapDetector d = altDetector();
+            tap(d, alt, 0); // Alt+Tab to that window: the Tab's release went there
+            d.unseen();
+            QVERIFY(!tap(d, alt, 150)); // Alt+Tab from the window it led back to
+            QCOMPARE(d.takeMiss().reason, DoubleTapDetector::MissReason::None);
+            QVERIFY(tap(d, alt, 300)); // that one was a tap of its own
+            d.keyDown(alt, 1'000, 0, 0);
+            d.unseen(); // while it is down
+            QVERIFY(!d.keyUp(alt, 1'040, 0, 0));
+            QVERIFY(!tap(d, alt, 1'150));
+            QVERIFY(tapTwice(d, alt, 2'000));
         }
         { // a key pressed before the Alt and let go under it was typing that rolled on: the taps count
             DoubleTapDetector d = altDetector();

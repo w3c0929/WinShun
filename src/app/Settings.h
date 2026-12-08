@@ -176,6 +176,7 @@ struct Settings {
     QString fileManagerRevealCommand;
     bool explorerMenu = true; // "用 Win顺 搜索此处" in Explorer's right-click menu (shellmenu::)
     bool explorerPinPicture = true; // "贴到屏幕（Win顺）" on pictures in Explorer's right-click menu (shellmenu::applyPinPicture)
+    bool explorerHangPicture = true; // "挂到晾衣绳（Win顺）" under it (shellmenu::applyHangPicture)
     // winshun:// links (GitHub #358) open Win顺 with a search typed, or its settings (shellmenu::applyUriProtocol).
     bool uriProtocol = true;
     // Typing in a File Explorer folder window searches there with Win顺
@@ -271,7 +272,12 @@ struct Settings {
     bool dropPieKeyTakenTold = false;
 
     // [Results]
-    bool foldersFirst = false; // 全部 and 文件 list the folders found before the files (else after)
+    // 文件和文件夹的顺序 in 全部 and 文件 (Results/KindOrder): "files" before
+    // the folders found, "folders" before the files, or "mixed" (#600): one
+    // list, each where the order puts it. Read from Results/FoldersFirst
+    // while there is none, which is still written for an older version.
+    QString kindOrder = QStringLiteral("files");
+    KindOrder resultKindOrder() const;
     // 优先显示的文件类型 (forum #104, #116): ranked by match, files of these
     // types (lower case, no dot) go before others that match about as well,
     // and first among those named just what was typed: "curl" lists
@@ -282,6 +288,10 @@ struct Settings {
     bool showModifiedTime = false; // include the time on older dates too
     bool showFileSize = false; // compact results too; size sorting always shows it (GitHub #80)
     bool typeCounts = true; // 文件's type chips say how many of what is typed each kind has
+    // A space typed right after a kind's or a quick filter's keyword puts its
+    // colon in ("doc" + space: "doc: "; a second space takes it back). Off:
+    // a word that happens to be a keyword stays a word (GitHub #599).
+    bool typeKeywordSpace = false;
     QString folderKeyword = QStringLiteral("folder"); // :folder in the search box
     // Where 文件夹 stands among the kinds in 文件's strip, after 不限: 0
     // before the first kind … fileTypes.size() after the last (Results/FolderChipAt).

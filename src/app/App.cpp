@@ -1038,6 +1038,8 @@ bool App::startRuntime(const StartOptions& options, bool firstRun, bool clipboar
     connect(m_launcher.get(), &Launcher::quickFilterSettingsRequested, this, &App::showQuickFilterSettings);
     connect(m_launcher.get(), &Launcher::favoriteSettingsRequested, this, &App::showFavoriteSettings);
     connect(m_launcher.get(), &Launcher::pluginSettingsRequested, this, &App::showPluginSettings);
+    connect(m_launcher.get(), &Launcher::settingsPlaceRequested, this,
+        [this](const QString& command) { showSettingsAt(winshunuri::parse(command)); });
     connect(m_launcher.get(), &Launcher::elevatedRestartRequested, this, [this] { restart({}, Elevation::Elevated); });
     // The 内容 strip's switch: as the settings' 建立内容索引 (built or cleared a second later).
     connect(m_launcher.get(), &Launcher::contentIndexRequested, this, [this](bool on) {
@@ -1143,6 +1145,18 @@ bool App::startRuntime(const StartOptions& options, bool firstRun, bool clipboar
     };
     m_clipWatcher = std::make_unique<ClipboardWatcher>(clipboardOptions(), std::move(clipCallbacks));
     m_clipboard = std::make_unique<Clipboard>(m_clipStore.get(), m_clipWatcher.get());
+    // The screenshot plugin's 贴图 reads the clipboard: told when a copy of ours
+    // is on its way there, it reads once it has landed — not the picture before
+    // it, or its own capture, as a pin pressed meanwhile used to.
+    connect(m_clipboard.get(), &Clipboard::clipboardWriteStarted, this, [this] {
+        if (m_pluginHost)
+            m_pluginHost->notify(u"winshun.capture"_s, u"clipboard-write"_s, {{u"state"_s, u"started"_s}});
+    });
+    connect(m_clipboard.get(), &Clipboard::clipboardWritten, this, [this](qint64 sequence) {
+        if (m_pluginHost)
+            m_pluginHost->notify(u"winshun.capture"_s, u"clipboard-write"_s,
+                {{u"state"_s, u"done"_s}, {u"sequence"_s, sequence}});
+    });
     connect(m_ocrPackage.get(), &OcrPackage::changed, m_clipboard.get(), [this] {
         if (m_ocrPackage->available())
             m_clipboard->refreshRecognition();
@@ -1431,6 +1445,7 @@ bool App::startRuntime(const StartOptions& options, bool firstRun, bool clipboar
     // Explorer's "search here" (WinShunSearch.exe): the folder typed, words to come.
     callbacks.lanSend = [this](const QStringList& files) { lanSend({}, files, false); };
     callbacks.pinPicture = [this](const QString& file) { pictureAction(u"pin"_s, 0, file, false); };
+    callbacks.hangPicture = [this](const QString& file) { hangPicture(file); };
     callbacks.runCommand = [this](const QString& id, const QString& path) { runMenuCommand(id, path); };
     callbacks.uri = [this](const QString& link) { openLink(link); };
     callbacks.searchHere = [this](const QString& folder) {
@@ -2333,6 +2348,8 @@ void App::applyKeyListener(bool force)
                     // seen before it (GitHub #111).
                     QMetaObject::invokeMethod(this, [this, tap] { onDoubleCtrl(tap); }, Qt::QueuedConnection);
                 };
+            if (m_settings.doubleCtrl) // an administrator's window keeps its keys from this listener (GitHub #606)
+                callbacks.keysUnseenIn = &integrity::higherThanOurs;
             if (m_settings.doubleCtrl) // a double tap that came to nothing, for the journal
                 callbacks.note = [this](const KeyListener::Note& note) {
                     QMetaObject::invokeMethod(this, [this, note] { journalTapNote(note); }, Qt::QueuedConnection);
@@ -2453,6 +2470,8 @@ void App::applySettings(bool initial)
     shellmenu::apply(m_settings.explorerMenu); // in Windows' language, not Win顺's (GitHub #190)
     if (m_pluginHost || !m_settings.explorerPinPicture)
         shellmenu::applyPinPicture(m_settings.explorerPinPicture && !picturePlugin(u"pin"_s).isEmpty());
+    if (m_pluginHost || !m_settings.explorerHangPicture)
+        shellmenu::applyHangPicture(m_settings.explorerHangPicture && !picturePlugin(u"pin"_s).isEmpty());
     shellmenu::applyUriProtocol(m_settings.uriProtocol);
     shellmenu::applyPasteFile(m_settings.pasteFileEnabled && m_settings.pasteFileMenu);
     m_updater->setAutomatic(m_settings.autoUpdate);
@@ -2471,9 +2490,9 @@ void App::applySettings(bool initial)
     m_launcher->setHistoryKeys(m_settings.queryHistoryKeys);
     m_launcher->setLogoRightClick(m_settings.logoRightClick);
     m_launcher->setSearchLogo(m_settings.searchLogo);
-    m_launcher->setResultOptions(m_settings.foldersFirst ? KindOrder::FoldersFirst : KindOrder::FilesFirst,
-        m_settings.showModified, m_settings.showFileSize, m_settings.thumbnails, m_settings.numberKeys);
+    m_launcher->setResultOptions(m_settings.resultKindOrder(), m_settings.showModified, m_settings.showFileSize, m_settings.thumbnails, m_settings.numberKeys);
     m_launcher->setTypeCounts(m_settings.typeCounts);
+    m_launcher->setTypeKeywordSpace(m_settings.typeKeywordSpace);
     m_launcher->setDoubleClickToOpen(m_settings.doubleClickToOpen);
     m_launcher->setClickPreviews(m_settings.clickPreviews);
     m_launcher->setDefaultSystemMenu(m_settings.defaultSystemMenu);
@@ -2896,6 +2915,7 @@ void App::pluginPicturesChanged()
     if (m_clipboard)
         m_clipboard->setPictureVerbs(pin, edit);
     shellmenu::applyPinPicture(pin && m_settings.explorerPinPicture); // Explorer's 贴到屏幕 on a picture, while enabled and something pins
+    shellmenu::applyHangPicture(pin && m_settings.explorerHangPicture); // 挂到晾衣绳 under it: the same plugin's
     updateScreenshotPlugin();
 }
 
@@ -2948,6 +2968,13 @@ void App::pictureAction(const QString& verb, qint64 clipId, const QString& path,
         m_messages->showNotification(tr("截图插件还没准备好"), tr("请稍后再试。"));
 }
 
+void App::pictureEdited(const QString& session, const pictureedit::Session& edit, QJsonObject result)
+{
+    result.insert(u"session"_s, session);
+    if (m_pluginHost)
+        m_pluginHost->notify(edit.owner, u"pictureEdited"_s, result);
+}
+
 // Copied words as a card on the screen (GitHub #388), by the plugin that
 // pins pictures. One from before 0.38.0 does not know words: it answers
 // without "pinned", and is to be updated.
@@ -2960,6 +2987,24 @@ void App::pinText(const QString& text)
     const auto answered = [this](bool ok, const QJsonValue& result) {
         if (ok && !result.toObject().value(u"pinned"_s).toBool())
             m_messages->showNotification(tr("贴到屏幕"), tr("请把截图插件更新到最新版本，就能把文字贴到屏幕。"));
+    };
+    if (!m_pluginHost->request(plugin, u"picture"_s, params, answered, true))
+        m_messages->showNotification(tr("截图插件还没准备好"), tr("请稍后再试。"));
+}
+
+// Explorer's 挂到晾衣绳（Win顺）on a picture file: onto the 晾衣绳 of the
+// plugin that pins pictures. One from before 1.1.65 does not know it: it
+// answers without "hung", and is to be updated (no new word in its
+// plugin.json's `pictures`: an older Win顺 would refuse the plugin for it).
+void App::hangPicture(const QString& file)
+{
+    const QString plugin = picturePlugin(u"pin"_s);
+    if (plugin.isEmpty())
+        return;
+    const QJsonObject params {{u"action"_s, u"hang"_s}, {u"file"_s, QDir::toNativeSeparators(file)}};
+    const auto answered = [this](bool ok, const QJsonValue& result) {
+        if (ok && !result.toObject().value(u"hung"_s).toBool())
+            m_messages->showNotification(tr("挂到晾衣绳"), tr("请把截图插件更新到最新版本，就能把图片挂到晾衣绳。"));
     };
     if (!m_pluginHost->request(plugin, u"picture"_s, params, answered, true))
         m_messages->showNotification(tr("截图插件还没准备好"), tr("请稍后再试。"));
@@ -3109,6 +3154,104 @@ void App::setUpAppTools()
                 }, Qt::QueuedConnection);
             }).detach();
         }});
+    // A picture of the plugin's own data folder (and its annotations) into
+    // the annotation editor, with no clipboard and no history between: the
+    // plugin that edits pictures gets `picture` with action "editFor" and
+    // answers {"editing": true} (one from before 1.1.66 answers without it);
+    // what the user finishes comes back through picture_edit_done below.
+    tools.push_back({u"picture_edit"_s, plugin::Permission::Ui,
+        [this](const QString& owner, const QString& dataDir, const QJsonObject& arguments, std::function<void(mcp::ToolResult)> done) {
+            QString error;
+            const std::optional<pictureedit::Request> asked = pictureedit::plan(arguments, dataDir, &error);
+            if (!asked) {
+                done(toolError(error));
+                return;
+            }
+            const QString editor = picturePlugin(u"edit"_s);
+            if (editor.isEmpty() || editor == owner) {
+                done(toolError(u"No plugin that edits pictures is on (the screenshot plugin, winshun.capture)"_s));
+                return;
+            }
+            const QString session = m_pictureEdits.begin({owner, editor, asked->result, asked->resultProject});
+            QJsonObject params {{u"action"_s, u"editFor"_s}, {u"file"_s, QDir::toNativeSeparators(asked->file)}, {u"session"_s, session}};
+            if (!asked->project.isEmpty())
+                params.insert(u"project"_s, QDir::toNativeSeparators(asked->project));
+            const auto answer = std::make_shared<std::function<void(mcp::ToolResult)>>(std::move(done));
+            // Answered at once, failed, when the plugin is not running.
+            m_pluginHost->request(editor, u"picture"_s, params, [this, session, editor, answer](bool ok, const QJsonValue& result) {
+                if (ok && result.toObject().value(u"editing"_s).toBool()) {
+                    (*answer)({{{u"session"_s, session}}});
+                    return;
+                }
+                m_pictureEdits.take(session, editor);
+                (*answer)(toolError(ok ? u"The screenshot plugin is too old to edit a plugin's picture: it needs updating"_s
+                                       : u"The screenshot plugin is not ready; try again in a moment"_s));
+            }, true);
+        }});
+    // The editing plugin's half: the edit `session` is over. With `file`
+    // (the finished picture as clipboard_add_image takes one, and `project`,
+    // both in its own data folder, read and deleted) the result is written
+    // where the lender asked; without, the editor was closed and nothing is.
+    tools.push_back({u"picture_edit_done"_s, plugin::Permission::Ui,
+        [this](const QString& editor, const QString& dataDir, const QJsonObject& arguments, std::function<void(mcp::ToolResult)> done) {
+            const QString file = arguments.value(u"file"_s).toString();
+            const QString project = arguments.value(u"project"_s).toString();
+            if ((!file.isEmpty() && !insideFolder(file, dataDir)) || (!project.isEmpty() && !insideFolder(project, dataDir))) {
+                done(toolError(u"file and project must be files in the plugin's data folder"_s));
+                return;
+            }
+            const std::optional<pictureedit::Session> edit = m_pictureEdits.take(arguments.value(u"session"_s).toString(), editor);
+            const QString session = arguments.value(u"session"_s).toString();
+            if (!edit || file.isEmpty()) {
+                if (!file.isEmpty())
+                    QFile::remove(file);
+                if (!project.isEmpty())
+                    QFile::remove(project);
+                if (!edit) {
+                    done(toolError(u"No such edit (it is over, or was given to another plugin)"_s));
+                    return;
+                }
+                pictureEdited(session, *edit, {{u"saved"_s, false}});
+                done({{{u"saved"_s, false}}});
+                return;
+            }
+            QPointer<App> self(this);
+            std::thread([self, session, edit = *edit, file, project, done = std::move(done)]() mutable {
+                const QImage image = readHandedPicture(file);
+                QByteArray bytes;
+                if (!project.isEmpty()) {
+                    QFile in(project);
+                    if (in.open(QIODevice::ReadOnly))
+                        bytes = in.readAll();
+                }
+                QFile::remove(file);
+                if (!project.isEmpty())
+                    QFile::remove(project);
+                QJsonObject result;
+                QString error;
+                bool saved = false;
+                if (image.isNull())
+                    error = u"the editor handed over no picture"_s;
+                else
+                    saved = pictureedit::savePicture(image, edit.result, &error);
+                result.insert(u"saved"_s, saved);
+                if (saved) {
+                    result.insert(u"file"_s, QDir::toNativeSeparators(edit.result));
+                    result.insert(u"width"_s, image.width());
+                    result.insert(u"height"_s, image.height());
+                    if (!edit.resultProject.isEmpty() && !bytes.isEmpty() && pictureedit::saveBytes(bytes, edit.resultProject, &error))
+                        result.insert(u"project"_s, QDir::toNativeSeparators(edit.resultProject));
+                }
+                if (!error.isEmpty())
+                    result.insert(u"error"_s, error);
+                QMetaObject::invokeMethod(qApp, [self, session, edit = std::move(edit), result = std::move(result), saved, done = std::move(done)]() mutable {
+                    if (!self)
+                        return;
+                    self->pictureEdited(session, edit, std::move(result));
+                    done({{{u"saved"_s, saved}}});
+                }, Qt::QueuedConnection);
+            }).detach();
+        }});
     // Text onto the clipboard (a colour, the words read in a picture), into
     // the history as the clipboard's own copies.
     tools.push_back({u"clipboard_copy"_s, plugin::Permission::ClipboardWrite,
@@ -3158,10 +3301,19 @@ void App::setUpAppTools()
             else
                 done({});
         }});
-    // 识别文字并搜索: the launcher with the words.
+    // 识别文字并搜索: the launcher with the words. `toggle` (0.74.0, the
+    // gestures' 搜索框, GitHub #605): shown or hidden as the tray icon does
+    // it, where the shortcut shows it; the text is not used then. It went by
+    // the taskbar button's event before, which puts the launcher over the
+    // taskbar with the row of apps opened most, not where its user has it.
     tools.push_back({u"show_launcher"_s, plugin::Permission::Ui,
         [this](const QString&, const QString&, const QJsonObject& arguments, std::function<void(mcp::ToolResult)> done) {
-            showLauncher(arguments.value(u"text"_s).toString().left(1000));
+            if (arguments.value(u"toggle"_s).toBool()) {
+                beginTrigger(TriggerSource::Command, ::GetTickCount64());
+                toggleLauncher();
+            } else {
+                showLauncher(arguments.value(u"text"_s).toString().left(1000));
+            }
             done({});
         }});
     // 识别文字并翻译 (GitHub #191): a translate plugin's answer to the
@@ -5180,6 +5332,8 @@ void App::showSettingsNow(const std::function<void(QQuickWindow*)>& at)
             return true;
         });
         connect(editor, &SettingsEditor::explorerRestartRequested, this, &App::restartExplorer);
+        connect(editor, &SettingsEditor::settingsPlaceRequested, this,
+            [this](const QString& command) { showSettingsAt(winshunuri::parse(command)); }, Qt::QueuedConnection);
         connect(editor, &SettingsEditor::giveBackRequested, this, &App::giveBackWinKey);
         connect(editor, &SettingsEditor::autostartRequested, this, &App::setAutostart);
         // 打开时显示's list: the tabs as the window has them, groups renamed, added or removed too.
@@ -6117,18 +6271,30 @@ void App::openLink(const QString& link)
         showLauncher(request.text);
         break;
     case winshunuri::Kind::Settings:
-        // A plugin's card (GitHub #390); a page by the id open_settings knows (AiSettings' sections);
-        // another, or none: the window as it is.
-        if (!request.plugin.isEmpty())
-            showPluginSettings(request.plugin);
-        else if (!request.page.isEmpty() && aisettings::sectionOf(request.page))
-            openAiSettings({}, request.page);
-        else
-            showSettings();
+        showSettingsAt(request);
         break;
     case winshunuri::Kind::Open:
         showLauncher();
         break;
+    }
+}
+
+void App::showSettingsAt(const winshunuri::Request& request)
+{
+    // A plugin's card (GitHub #390); one option's row (GitHub #601); a page by the id open_settings
+    // knows (AiSettings' sections) or the window's own; another, or none: the window as it is.
+    if (!request.plugin.isEmpty()) {
+        showPluginSettings(request.plugin);
+    } else if (!request.option.isEmpty() && !openAiSettings(request.option, {}).isError) {
+        // there
+    } else if (!request.page.isEmpty() && aisettings::sectionOf(request.page)) {
+        openAiSettings({}, request.page);
+    } else if (std::ranges::find(aisettings::otherPages(), request.page, &aisettings::Section::id) != aisettings::otherPages().end()) {
+        showSettings([page = request.page](QQuickWindow* window) {
+            QMetaObject::invokeMethod(window, "showSetting", Q_ARG(QVariant, page), Q_ARG(QVariant, -1), Q_ARG(QVariant, QString()));
+        });
+    } else {
+        showSettings();
     }
 }
 
@@ -6275,6 +6441,8 @@ void App::applyFolderMenu()
         // Its own 菜单设置…: what it lists and how (favorites directly or in a submenu) is right there.
         connect(menu.get(), &FolderMenu::menuSettingsRequested, this, [this] { showSettingsFor(u"Launcher/FolderMenu"_s); });
         connect(menu.get(), &FolderMenu::pluginSettingsRequested, this, &App::showPluginSettings);
+        connect(menu.get(), &FolderMenu::settingsPlaceRequested, this,
+            [this](const QString& command) { showSettingsAt(winshunuri::parse(command)); });
         connect(menu.get(), &FolderMenu::notice, this, [this](const QString& text) {
             m_messages->showNotification(tr("文件夹菜单"), text);
         });
@@ -6846,7 +7014,7 @@ void App::onDoubleCtrl(const KeyListener::Tap& tap)
         TriggerJournal::Told {tap.from == KeyListener::Tap::From::Helper  ? "helper"
                 : tap.from == KeyListener::Tap::From::OwnBackup ? "own-backup"
                                                                 : "own",
-            static_cast<std::int64_t>(static_cast<std::int32_t>(tap.toldAt - tap.time)), tap.queuedMs});
+            static_cast<std::int64_t>(static_cast<std::int32_t>(tap.toldAt - tap.time)), tap.queuedMs, tap.keys});
     ForegroundFacts facts = foreground::facts();
     // Hidden by Windows as the user typed ("hide pointer while typing"),
     // not by a game: the mouse is not taken (GitHub #111).
@@ -7132,7 +7300,9 @@ void App::journalTapNote(const KeyListener::Note& note)
         if (note.by != DoubleTapDetector::Cause::None) // what spoiled it, never which key
             details.insert(u"by"_s, QString::fromLatin1(DoubleTapDetector::name(note.by)));
     } else
-        details.insert(u"reason"_s, note.kind == KeyListener::Note::Kind::Late ? u"late"_s : u"set-aside"_s);
+        details.insert(u"reason"_s, note.kind == KeyListener::Note::Kind::Late ? u"late"_s
+                : note.kind == KeyListener::Note::Kind::Switched               ? u"window-switched"_s
+                                                                               : u"set-aside"_s);
     if (m_tapNotes.skipped() > 0)
         details.insert(u"skipped"_s, m_tapNotes.skipped());
     diagnostics::record(note.kind == KeyListener::Note::Kind::NearMiss ? u"double-tap-near-miss"_s
@@ -10447,7 +10617,7 @@ mcp::Policy App::mcpPolicy() const
     policy.contentInLowPriority = m_settings.contentInLowPriority;
     policy.excludedTypes = m_settings.excludedTypes;
     policy.excludedFileNames = m_settings.excludedFileNames;
-    policy.kindOrder = m_settings.foldersFirst ? KindOrder::FoldersFirst : KindOrder::FilesFirst;
+    policy.kindOrder = m_settings.resultKindOrder();
     return policy;
 }
 
@@ -10931,6 +11101,11 @@ void App::createPluginHost()
             m_captureSurface->close();
         updateDoubleTapActions();
         m_trayMenus.erase(id);
+        // The editor went with a lent picture open: its owner stops waiting.
+        for (const auto& [session, edit] : m_pictureEdits.takeOf(id)) {
+            if (edit.owner != id)
+                pictureEdited(session, edit, {{u"saved"_s, false}});
+        }
     });
     connect(m_pluginHost.get(), &plugin::Host::disabledAfterCrashes, this, [this](const QString& id) {
         const plugin::Entry* e = m_pluginHost->catalog().find(id);
@@ -11144,8 +11319,8 @@ void App::applySwitches()
         m_messages->setTrayTooltip(trayTooltip());
 }
 
-// Win顺's own places (SystemCatalog::setOwnPlaces, GitHub #389, #390): its
-// settings, and each plugin's, found in the search box, remembered and kept
+// Win顺's own places (SystemCatalog::setOwnPlaces, GitHub #389, #390, #601): its
+// settings, their pages and options, and each plugin's, found in the search box, remembered and kept
 // among the favorites (with a keyword: a word of one's own for them) as any
 // place is; in Win顺's language, so again when that changes or plugins come
 // and go.
@@ -11155,6 +11330,8 @@ void App::applyOwnPlaces()
         return;
     const QString logo = QCoreApplication::applicationFilePath();
     PlaceList own {settingsPlace(tr("Win顺 设置"), logo)};
+    // Its pages and options (GitHub #601), found as a plugin's settings are: with a word for settings.
+    std::ranges::move(aisettings::settingsPlaces(tr("Win顺 设置"), logo), std::back_inserter(own));
     static const std::vector<plugin::Entry> kNone;
     for (const plugin::Entry& e : m_pluginHost ? m_pluginHost->catalog().entries() : kNone) {
         if (!e.usable())

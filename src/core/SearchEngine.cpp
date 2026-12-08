@@ -499,6 +499,7 @@ SearchResult fromPlace(const PlaceInfo& place, bool recent)
     r.app = place.kind;
     r.target = place.command;
     r.icon = place.icon;
+    r.origin = place.origin;
     r.recent = recent;
     r.switchId = place.switchId;
     return r;
@@ -906,11 +907,20 @@ SearchResults::iterator exactFirst(SearchResults::iterator begin, SearchResults:
     return exactEnd;
 }
 
+// Whether a name search keeps the best files and the best folders apart,
+// each up to the limit: when one kind is listed before the other. Not for the
+// panel in a column's order, nor for KindOrder::Mixed: those are one list.
+bool kindsApart(const SearchEngine::Request& request)
+{
+    return request.kindOrder != KindOrder::Mixed && (!request.browse || request.order.key == SortKey::Rank);
+}
+
 // The files and folders found, in their order: by match, a few opened
 // lately first (promoteHistory), then those named just what was typed
 // ("readme" finds README.md and the folder readme; programs and scripts
 // first: exactFirst), then the files and the folders apart, as asked, each
-// best first. By time, the two kinds apart, newest first. The recent items
+// best first. By time, the two kinds apart, newest first. KindOrder::Mixed
+// keeps them one list, as the search ordered it. The recent items
 // put first are those of `part` (of `folder`: promoteHistory).
 void arrangePart(SearchResults& results, const SearchEngine::Request& request, const NameMatcher& matcher, RankBy rankBy,
     RecentOnDisk& onDisk, const QString& folder, RecentPart part)
@@ -943,14 +953,18 @@ void arrangePart(SearchResults& results, const SearchEngine::Request& request, c
         markRecent(results, request.history);
     }
     const bool foldersFirst = request.kindOrder == KindOrder::FoldersFirst;
+    const auto apart = [&](SearchResults::iterator begin, SearchResults::iterator end) {
+        if (request.kindOrder != KindOrder::Mixed)
+            std::stable_partition(begin, end, [&](const SearchResult& r) { return r.isDir == foldersFirst; });
+    };
     if (rankBy == RankBy::Match && !ordered) {
         // Keep all normal hits (both files and folders) ahead of fuzzy-only hits,
         // applying kindOrder independently inside each tier.
         const auto fuzzyBegin = std::stable_partition(rest, results.end(), [](const SearchResult& r) { return !r.fuzzy; });
-        std::stable_partition(rest, fuzzyBegin, [&](const SearchResult& r) { return r.isDir == foldersFirst; });
-        std::stable_partition(fuzzyBegin, results.end(), [&](const SearchResult& r) { return r.isDir == foldersFirst; });
+        apart(rest, fuzzyBegin);
+        apart(fuzzyBegin, results.end());
     } else {
-        std::stable_partition(rest, results.end(), [&](const SearchResult& r) { return r.isDir == foldersFirst; });
+        apart(rest, results.end());
     }
     if (results.size() > request.limit)
         results.resize(request.limit);
@@ -1046,7 +1060,7 @@ public:
     explicit ResultOrder(const SearchEngine::Request& request)
         : m_key(request.order.key == SortKey::Rank ? SortKey::Modified : request.order.key)
         , m_descending(request.order.key == SortKey::Rank ? request.rankBy == RankBy::Newest : request.order.descending)
-        , m_apart(!request.browse)
+        , m_apart(!request.browse && request.kindOrder != KindOrder::Mixed)
         , m_foldersFirst(request.kindOrder == KindOrder::FoldersFirst)
     {
     }
@@ -1885,7 +1899,7 @@ void SearchEngine::runNameSearch(const Job& job)
             NameSearchOptions options {.limit = static_cast<std::size_t>(request.limit),
                 .foldersOnly = foldersOnly,
                 .rankBy = rankBy,
-                .kindsApart = !request.browse || request.order.key == SortKey::Rank,
+                .kindsApart = kindsApart(request),
                 .filter = filter,
                 .typeFolders = typeFolders,
                 .insideFirst = insideFirst ? folder : kNoEntry, // one not in the index: everything is elsewhere
@@ -2103,28 +2117,34 @@ void SearchEngine::runNameSearch(const Job& job)
                 bool askedInPinyin = false; // a power command asked for by its whole name, in pinyin ("gj")
             };
             std::vector<Ranked> ranked;
-            // Win顺's own places (GitHub #389, #390), whether or not places
-            // are searched, remembered as any place: its settings as a place
-            // is found; a plugin's only for its name with a word for settings
-            // ("截图设置", "translate settings"), so that 设置 alone does not
-            // list every plugin.
+            // Win顺's own places (GitHub #389, #390, #601), whether or not
+            // places are searched, remembered as any place: its settings as a
+            // place is found; a plugin's, a page's and an option's only for
+            // their name with a word for settings ("截图设置", "translate
+            // settings", "备份设置"), so that 设置 alone does not list them
+            // all. The few hundred of them are copied only when asked for.
             if (request.ownPlaces) {
+                const QString asked = pluginSettingsQuery(request.text);
                 PlaceList settings;
-                PlaceList plugins;
+                PlaceList within; // a plugin's, a page, an option
                 for (const PlaceInfo& place : *places) {
-                    if (isOwnPlace(place))
-                        (place.command == kSettingsCommand ? settings : plugins).push_back(place);
+                    if (!isOwnPlace(place))
+                        continue;
+                    if (place.command == kSettingsCommand)
+                        settings.push_back(place);
+                    else if (!asked.isEmpty())
+                        within.push_back(place);
                 }
                 for (const PlaceHit& hit : searchPlaces(settings, query, matcher, request.history, request.historyAffinity))
                     ranked.push_back({hit.score + 50, fromPlace(settings[hit.index], false)});
-                if (const QString asked = pluginSettingsQuery(request.text); !asked.isEmpty() && !plugins.empty()) {
-                    const ParsedQuery pluginQuery = parseQuery(asked);
-                    const NameMatcher pluginMatcher(pluginQuery);
-                    std::size_t shownPlugins = 0;
-                    for (const PlaceHit& hit : searchPlaces(plugins, pluginQuery, pluginMatcher, request.history, request.historyAffinity)) {
-                        if (shownPlugins++ >= kPlacesShown)
+                if (!within.empty()) {
+                    const ParsedQuery withinQuery = parseQuery(asked);
+                    const NameMatcher withinMatcher(withinQuery);
+                    std::size_t shownWithin = 0;
+                    for (const PlaceHit& hit : searchPlaces(within, withinQuery, withinMatcher, request.history, request.historyAffinity)) {
+                        if (shownWithin++ >= kPlacesShown)
                             break;
-                        ranked.push_back({hit.score + 50, fromPlace(plugins[hit.index], false)});
+                        ranked.push_back({hit.score + 50, fromPlace(within[hit.index], false)});
                     }
                 }
             }
@@ -2398,7 +2418,7 @@ void SearchEngine::runNameSearch(const Job& job)
                 const NameSearchOptions options {.limit = static_cast<std::size_t>(request.limit),
                     .foldersOnly = foldersOnly,
                     .rankBy = rankBy,
-                    .kindsApart = !request.browse || request.order.key == SortKey::Rank,
+                    .kindsApart = kindsApart(request),
                     .filter = filter,
                     .typeFolders = typeFolders,
                     .insideFirst = insideFirst ? insideFolder : kNoEntry,
@@ -2471,7 +2491,7 @@ void SearchEngine::runNameSearch(const Job& job)
                 const NameSearchOptions options {.limit = static_cast<std::size_t>(request.limit),
                     .foldersOnly = foldersOnly,
                     .rankBy = rankBy,
-                    .kindsApart = !request.browse || request.order.key == SortKey::Rank,
+                    .kindsApart = kindsApart(request),
                     .filter = filter,
                     .typeFolders = typeFolders,
                     .insideFirst = insideFirst ? insideFolder : kNoEntry,
