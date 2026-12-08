@@ -202,12 +202,13 @@ winget install LingCore.WinShun
 
 ### 最近更新
 
-**0.73.1**（自用构建）
+**0.76.1**（自用构建）
 
-- ⌨️ 搜索框里**打 `>` 再跟命令，回车就运行**，代替 `Win+R` 和命令提示符；PATH 里的快捷方式打名字也能启动（#582）。🧺 **截图晾衣绳**；🪟 输入程序名时只是标题碰巧同名的窗口不再排在程序前面（#591）；🔑 剪贴板可自动遮住密钥和令牌（#590）；⬇️ 模型下载断了接着下（#594、#595）。
-- ⚙️ 文件夹快捷菜单的齿轮改为打开菜单自己的设置（“菜单设置…”）；**自建功能全部保留**：运行托盘、对话框栏「应用」视图、文件夹菜单图标行与「应用」列、置顶三项、应用视图去重、开始菜单监听、自建更新源（CNB 镜像）等。
+- 🖥️ 桌面上的**快捷方式也算应用**（#608）；**文件和文件夹可以混在一起排**（#600）；“打开”对话框旁的结果**点一下就打开**。📋 剪贴板里打 `@` **按来源程序筛选**（#598），**几万条历史照样打开**（#609）；🔎 搜索框**能直接找到设置窗口的某一页、某个选项**（#601）。
+- 🧺 截图与录屏 1.1.66：晾衣绳上的图**拖着排顺序**、可设成**按住 `Ctrl`/`Shift` 才放下**、新增**“截图并直接复制”快捷键**（#612）；🖱️ 鼠标手势 2.5.0 **可以斜着画**（#616）；🌐 翻译 2.7.0 **会思考的模型不再让你干等**（#611）。
+- 🧩 **自建功能全部保留**：运行托盘、对话框栏「应用」视图、文件夹菜单图标行与「应用」列、置顶三项、应用视图去重、开始菜单监听、自建更新源（CNB 镜像）等。
 
-详见 [0.73.1 发布说明](docs/release-notes/v0.73.1.md)。以往版本见 [Releases](https://github.com/w3c0929/WinShun/releases)。
+详见 [0.76.1 发布说明](docs/release-notes/v0.76.1.md)。
 
 **0.76.0**
 
@@ -232,6 +233,13 @@ winget install LingCore.WinShun
 - 🧺 截图与录屏 1.1.64：晾衣绳有**玻璃丝、麻绳木夹两种样式**，连着取下几张时绳子不再收起；任务栏搜索框偶尔盖住托盘图标、快速 `Alt+Tab` 被当成双击 `Alt`（#606）也改了。
 
 详见 [0.74.0 发布说明](docs/release-notes/v0.74.0.md)。
+
+**0.73.1**（自用构建）
+
+- ⌨️ 搜索框里**打 `>` 再跟命令，回车就运行**，代替 `Win+R` 和命令提示符；PATH 里的快捷方式打名字也能启动（#582）。🧺 **截图晾衣绳**；🪟 输入程序名时只是标题碰巧同名的窗口不再排在程序前面（#591）；🔑 剪贴板可自动遮住密钥和令牌（#590）；⬇️ 模型下载断了接着下（#594、#595）。
+- ⚙️ 文件夹快捷菜单的齿轮改为打开菜单自己的设置（“菜单设置…”）；**自建功能全部保留**：运行托盘、对话框栏「应用」视图、文件夹菜单图标行与「应用」列、置顶三项、应用视图去重、开始菜单监听、自建更新源（CNB 镜像）等。
+
+详见 [0.73.1 发布说明](docs/release-notes/v0.73.1.md)。
 
 **0.73.0**
 
@@ -497,12 +505,13 @@ Standard and portable packages install enhanced text recognition on demand. Open
 
 ### What's new
 
-**0.73.1** (a personal build)
+**0.76.1** (a personal build)
 
-- ⌨️ **Type `>` and a command in the search box, and Enter runs it**, in place of `Win+R` and a command prompt; a shortcut in a folder of PATH starts by its name (#582). 🧺 **A clothesline for screenshots**; 🪟 a window that only happens to hold a program's name no longer comes before the program (#591); 🔑 the clipboard can hide keys and tokens (#590); ⬇️ a broken model download goes on (#594, #595).
-- ⚙️ The folder menu's gear opens the menu's own settings (菜单设置…), and **every self-build feature is kept**: the 运行 tray icons, the dialog bar's 应用 view, the folder menu's icon row and 应用 column, the three pinned start places, the app view dedup, the Start-menu watcher, the fork's own update source with the CNB mirror.
+- 🖥️ **The shortcuts on the desktop are apps** (#608); **files and folders can be one mixed list** (#600); a result beside an Open dialog **opens at a click**. 📋 In the clipboard, **`@` filters by program** (#598) and **tens of thousands of entries open as usual** (#609); 🔎 the search box **finds a settings page or option** (#601).
+- 🧺 Screenshot and recording 1.1.66: the clothesline's pictures are **dragged into order**, the line can **wait for `Ctrl`/`Shift`**, and a **Capture-and-copy shortcut** is new (#612); 🖱️ Mouse gestures 2.5.0 **draws slants** (#616); 🌐 Translate 2.7.0 **no longer waits on a reasoning model** (#611).
+- 🧩 **Every self-build feature is kept**: the 运行 tray icons, the dialog bar's 应用 view, the folder menu's icon row and 应用 column, the three pinned start places, the app view dedup, the Start-menu watcher, the fork's own update source with the CNB mirror.
 
-See the [0.73.1 release notes](docs/release-notes/v0.73.1.md). Earlier versions are on [Releases](https://github.com/w3c0929/WinShun/releases).
+See the [0.76.1 release notes](docs/release-notes/v0.76.1.md).
 
 **0.76.0**
 
@@ -527,6 +536,13 @@ See the [0.75.0 release notes](docs/release-notes/v0.75.0.md).
 - 🧺 Screenshot and recording 1.1.64: the clothesline has **two styles, Glass thread and Twine and pegs**, and stays down while pictures are taken off one after another; the taskbar search box no longer lands over the tray icons now and then, and a quick `Alt+Tab` is no double `Alt` (#606).
 
 See the [0.74.0 release notes](docs/release-notes/v0.74.0.md).
+
+**0.73.1** (a personal build)
+
+- ⌨️ **Type `>` and a command in the search box, and Enter runs it**, in place of `Win+R` and a command prompt; a shortcut in a folder of PATH starts by its name (#582). 🧺 **A clothesline for screenshots**; 🪟 a window that only happens to hold a program's name no longer comes before the program (#591); 🔑 the clipboard can hide keys and tokens (#590); ⬇️ a broken model download goes on (#594, #595).
+- ⚙️ The folder menu's gear opens the menu's own settings (菜单设置…), and **every self-build feature is kept**: the 运行 tray icons, the dialog bar's 应用 view, the folder menu's icon row and 应用 column, the three pinned start places, the app view dedup, the Start-menu watcher, the fork's own update source with the CNB mirror.
+
+See the [0.73.1 release notes](docs/release-notes/v0.73.1.md).
 
 **0.73.0**
 
