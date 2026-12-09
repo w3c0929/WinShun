@@ -74,12 +74,13 @@ QVariantList CaptureOcr::selectionBoxes(int from, int to) const
     return boxes;
 }
 
-void CaptureOcr::read(const QImage& image, double dpr, bool thenTranslate)
+void CaptureOcr::read(const QImage& image, double dpr, bool thenTranslate, const QString& translation)
 {
     clearTranslation();
     m_map = {};
     setPicture(image);
-    m_thenTranslate = thenTranslate;
+    m_knownTranslation = translation.trimmed();
+    m_thenTranslate = thenTranslate && m_knownTranslation.isEmpty();
     m_pendingImage = {};
     ++m_round;
     m_text.clear();
@@ -115,6 +116,7 @@ void CaptureOcr::readText(const QImage& image, double dpr, std::function<void(QS
 {
     const int ticket = ++m_textTicket;
     m_textDone = std::move(done);
+    m_tableDone = nullptr;
     if (image.isNull()) {
         QMetaObject::invokeMethod(this, [this, ticket] { textDone(ticket, {}, tr("没有图片可以识别。")); }, Qt::QueuedConnection);
         return;
@@ -125,7 +127,31 @@ void CaptureOcr::readText(const QImage& image, double dpr, std::function<void(QS
     }
     {
         std::lock_guard lock(m_mutex);
-        m_textJob = TextJob {ticket, image, ocrUpscale(image.size(), dpr)}; // a newer request replaces any pending one
+        m_textJob = TextJob {ticket, image, ocrUpscale(image.size(), dpr), false}; // a newer request replaces any pending one
+    }
+    m_wake.notify_all();
+}
+
+void CaptureOcr::readTable(const QImage& image, double dpr, std::function<void(TableResult)> done)
+{
+    const int ticket = ++m_textTicket;
+    m_textDone = nullptr;
+    m_tableDone = std::move(done);
+    if (image.isNull()) {
+        QMetaObject::invokeMethod(this, [this, ticket] {
+            tableDone(ticket, TableResult {.error = tr("没有图片可以识别。")});
+        }, Qt::QueuedConnection);
+        return;
+    }
+    if (!available()) {
+        QMetaObject::invokeMethod(this, [this, ticket] {
+            tableDone(ticket, TableResult {.error = tr("增强文字识别尚未安装。")});
+        }, Qt::QueuedConnection);
+        return;
+    }
+    {
+        std::lock_guard lock(m_mutex);
+        m_textJob = TextJob {ticket, image, ocrUpscale(image.size(), dpr), true};
     }
     m_wake.notify_all();
 }
@@ -139,16 +165,26 @@ void CaptureOcr::textDone(int ticket, const QString& text, const QString& error)
     cb(text, error);
 }
 
+void CaptureOcr::tableDone(int ticket, TableResult result)
+{
+    if (ticket != m_textTicket || !m_tableDone)
+        return;
+    std::function<void(TableResult)> cb = std::move(m_tableDone);
+    m_tableDone = nullptr;
+    cb(std::move(result));
+}
+
 void CaptureOcr::retry()
 {
     if (!m_pendingImage.isNull() && available())
-        read(std::exchange(m_pendingImage, {}), m_pendingDpr, m_thenTranslate);
+        read(std::exchange(m_pendingImage, {}), m_pendingDpr, m_thenTranslate, QString(m_knownTranslation));
 }
 
 void CaptureOcr::showTexts(const QStringList& texts, const QString& title, const QString& none)
 {
     clearTranslation();
     m_thenTranslate = false;
+    m_knownTranslation.clear();
     m_pendingImage = {};
     ++m_round; // a reading still under way is for a picture no longer shown
     m_map = {};
@@ -352,6 +388,15 @@ void CaptureOcr::done(int round, const QString& text, const OcrTable& table, con
     else
         m_message.clear();
     emit changed();
+    // The translation the pin shows already: under the words, with no second request.
+    if (const QString known = std::exchange(m_knownTranslation, {}); !known.isEmpty() && m_message.isEmpty()) {
+        m_translating = false;
+        m_translation = known;
+        m_translationNote.clear();
+        m_translationNeeds.clear();
+        emit translationChanged();
+        return;
+    }
     if (std::exchange(m_thenTranslate, false) && m_message.isEmpty())
         translate(m_text);
 }
@@ -408,6 +453,36 @@ void CaptureOcr::work(const std::stop_token& stop)
             loadMs = clock.elapsed();
         }
         if (textJob) {
+            if (textJob->table) {
+                QStringList lines;
+                OcrTable table;
+                if (reader && !reader->readTable(textJob->image, textJob->scale, &lines, &table, &error, nullptr)) {
+                    lines.clear();
+                    table = {};
+                }
+                TableResult result;
+                result.text = lines.join(u'\n');
+                if (error.isEmpty() && !table.isEmpty()) {
+                    result.tableText = table.tabbed();
+                    result.tableHtml = table.html();
+                    result.rows = static_cast<int>(table.rows.size());
+                    result.cols = static_cast<int>(table.rows.first().size());
+                }
+                result.error = error;
+                qInfo().noquote() << u"Screen capture: quick table read in %1 ms (loading %2 ms), %3x%4 at %5x, %6 lines"_s.arg(clock.elapsed())
+                                         .arg(loadMs)
+                                         .arg(textJob->image.width())
+                                         .arg(textJob->image.height())
+                                         .arg(textJob->scale, 0, 'f', 2)
+                                         .arg(lines.size())
+                                  + (result.rows > 0 ? u", a table of %1 rows, %2 columns"_s.arg(result.rows).arg(result.cols) : QString());
+                if (!error.isEmpty())
+                    qWarning().noquote() << "Screen capture: quick table recognition failed:" << error;
+                QMetaObject::invokeMethod(this,
+                    [this, ticket = textJob->ticket, result = std::move(result)]() mutable { tableDone(ticket, std::move(result)); },
+                    Qt::QueuedConnection);
+                continue;
+            }
             QStringList lines;
             if (reader) {
                 QImage picture = textJob->image;

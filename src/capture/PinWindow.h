@@ -73,6 +73,7 @@ public:
         std::function<void(PinWindow*)> ocr; // O: the words in this picture
         std::function<void(PinWindow*)> ocrCopy; // Shift+C: read and copy all words in this picture (#423)
         std::function<void(PinWindow*)> formula; // Shift+F: the formula in this picture
+        std::function<void(PinWindow*)> hang; // F4: this picture onto the 晾衣绳
         std::function<bool()> dark; // the border's grey
         std::function<QColor()> accent; // a fill that carries white words
         // The 界面风格's (Theme.windowEdge, Theme.controlRadius in logical px);
@@ -165,6 +166,8 @@ public:
     int revision() const { return m_revision; }
     bool hasOtherSide() const { return !m_other.isNull(); }
     bool translationShown() const { return m_translationShown; }
+    // The picture as it was taken, whichever side shows: what its words are read from.
+    QImage originalImage() const { return m_translationShown && !m_other.isNull() ? m_other : image(); }
     const QString& translatedWords() const { return m_translatedWords; }
     void showOtherSide();
     // A word in the floating status pill beside the picture; `stay`: until the next one (正在翻译…), else for a moment.

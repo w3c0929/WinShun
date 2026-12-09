@@ -800,6 +800,32 @@ private slots:
         QCOMPARE(file.readAll().trimmed(), QByteArray("ws-582-shortcut"));
     }
 
+    // GitHub #626: a run line given a working directory executes inside it,
+    // not in %USERPROFILE%, and refuses to fall back silently when an explicit
+    // directory does not exist.
+    void runLineUsesWorkingDirectory()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString folder = QDir::toNativeSeparators(dir.path());
+        std::atomic<int> started {-1};
+        ws::shell::runLine(u"mkdir ws626dir & echo ws-626-ok> ws626dir\\mark.txt & exit"_s, false,
+            [&](bool ok) { started = ok ? 1 : 0; }, folder);
+        QTRY_VERIFY_WITH_TIMEOUT(started.load() >= 0, 15'000);
+        QCOMPARE(started.load(), 1);
+        const QString mark = dir.filePath(u"ws626dir/mark.txt"_s);
+        QTRY_VERIFY_WITH_TIMEOUT(QFileInfo(mark).size() > 0, 15'000);
+        QFile file(mark);
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        QCOMPARE(file.readAll().trimmed(), QByteArray("ws-626-ok"));
+
+        std::atomic<int> missingStarted {-1};
+        ws::shell::runLine(u"echo nope & exit"_s, false, [&](bool ok) { missingStarted = ok ? 1 : 0; },
+            QDir::toNativeSeparators(dir.filePath(u"does-not-exist-626"_s)));
+        QTRY_VERIFY_WITH_TIMEOUT(missingStarted.load() >= 0, 15'000);
+        QCOMPARE(missingStarted.load(), 0);
+    }
+
     // GitHub #568: a file manager that takes folders over without
     // administrator rights registers its COM class under HKCU alone, which
     // Windows keeps from elevated processes. Told by the registry, on a class
@@ -2591,6 +2617,87 @@ private slots:
 
         // The other tab keeps its own.
         QCOMPARE(opusSelected(rt, startTab), QStringList {u"起点 1.txt"_s});
+    }
+
+    // Opt-in live check (WINSHUN_OPUS_TEST=1, as above: a window of Opus's
+    // own, closed after). In every one of Opus's views the window with the
+    // keyboard is one of its files' (typing there searches), its folder is
+    // known and its bounds are the lister's file lists: 列表, 图标, 平铺 and
+    // 缩略图 show the files in another window than 详细信息 does, and typing
+    // in those brought no search (GitHub #621).
+    void opusFilesInEveryView()
+    {
+        if (qEnvironmentVariable("WINSHUN_OPUS_TEST") != u"1"_s)
+            QSKIP("Set WINSHUN_OPUS_TEST=1 to let the test open a window of Directory Opus");
+        if (ws::integrity::processElevated())
+            QSKIP("Opus does not answer dopusrt run as administrator");
+        const QString rt = QString::fromStdWString(ws::filemanager::program(ws::filemanager::Kind::DirectoryOpus));
+        if (rt.isEmpty())
+            QSKIP("Directory Opus is not installed");
+        const bool ran = ws::filemanager::opusRunning();
+        QTemporaryDir temporary;
+        QVERIFY(temporary.isValid());
+        const QString folder = QDir::toNativeSeparators(temporary.filePath(u"各种视图"_s));
+        QVERIFY(QDir().mkpath(folder));
+        for (const QString& name : {u"一.txt"_s, u"二.txt"_s, u"三.txt"_s}) {
+            QFile file(folder + u'\\' + name);
+            QVERIFY(file.open(QIODevice::WriteOnly));
+        }
+
+        const std::vector<HWND> before = opusListers();
+        runDopusrt(rt, u"/acmd Go \"%1\" NEW"_s.arg(folder));
+        HWND lister = nullptr;
+        QTRY_VERIFY_WITH_TIMEOUT((lister = [&]() -> HWND {
+            for (const HWND window : opusListers()) {
+                if (std::ranges::find(before, window) == before.end())
+                    return window;
+            }
+            return nullptr;
+        }()) != nullptr, 15000);
+        const auto focused = [&]() -> HWND {
+            GUITHREADINFO info {sizeof info};
+            return ::GetGUIThreadInfo(::GetWindowThreadProcessId(lister, nullptr), &info) ? info.hwndFocus : nullptr;
+        };
+        const auto className = [](HWND window) {
+            wchar_t name[64] {};
+            ::GetClassNameW(window, name, int(std::size(name)));
+            return QString::fromWCharArray(name);
+        };
+        QTRY_VERIFY_WITH_TIMEOUT(opusTabShowing(rt, lister, folder) != 0, 10000);
+        QTRY_VERIFY_WITH_TIMEOUT(ws::folderview::isOpusFileDisplay(lister, focused()), 10000);
+        // The view it opened in comes back before it closes: Opus may keep the window's state for the next.
+        const bool openedInIcons = className(focused()) == u"dopus.iconfiledisplay";
+        const auto close = qScopeGuard([&] {
+            runDopusrt(rt, openedInIcons ? u"/acmd Set VIEW=LargeIcons"_s : u"/acmd Set VIEW=Details"_s);
+            ::PostMessageW(lister, WM_CLOSE, 0, 0); // that window only: no prompt for its tabs
+            if (!ran) {
+                for (int i = 0; i < 50 && ::IsWindow(lister); ++i)
+                    QTest::qWait(100);
+                runDopusrt(rt, u"/acmd Close PROGRAM"_s);
+            }
+        });
+
+        QStringList classes;
+        for (const QString& mode : {u"Details"_s, u"Power"_s, u"List"_s, u"SmallIcons"_s, u"LargeIcons"_s, u"Tiles"_s, u"Thumbnails"_s}) {
+            runDopusrt(rt, u"/acmd Set VIEW=%1"_s.arg(mode));
+            QTest::qWait(600); // the other window takes the keyboard a moment after the command
+            HWND view = nullptr;
+            QTRY_VERIFY2_WITH_TIMEOUT(ws::folderview::isOpusFileDisplay(lister, view = focused()),
+                qPrintable(mode + u": the keyboard is in "_s + className(focused())), 5000);
+            classes.append(className(view));
+            if (::GetForegroundWindow() == lister) // a window in front only is typed in
+                QVERIFY2(ws::folderview::opusTypingView(lister) == view, qPrintable(mode));
+            QVERIFY2(QDir::toNativeSeparators(QString::fromStdWString(ws::filemanager::opusFolder(view))) == folder, qPrintable(mode));
+            RECT bounds {};
+            QVERIFY(::GetWindowRect(view, &bounds));
+            const RECT lists = ws::folderview::opusFileLists(lister);
+            QVERIFY2(lists.left <= bounds.left && lists.top <= bounds.top && lists.right >= bounds.right && lists.bottom >= bounds.bottom
+                    && bounds.right > bounds.left,
+                qPrintable(mode));
+        }
+        qInfo().noquote() << "the keyboard's window, view by view:" << classes.join(u", "_s);
+        QVERIFY(classes.contains(u"dopus.filedisplay"_s));
+        QVERIFY(classes.contains(u"dopus.iconfiledisplay"_s)); // else this Opus has changed, and the check proves nothing
     }
 
     // A program starts through Explorer, a console program not: one whose

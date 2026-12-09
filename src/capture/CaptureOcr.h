@@ -96,11 +96,25 @@ public:
 
     // Reads `image`, taken on a monitor at `dpr` (its text's size);
     // `thenTranslate`: and asks for the words' translation once they are read.
-    void read(const QImage& image, double dpr, bool thenTranslate = false);
+    // `translation`: the words' translation is this already (a pin of 截图翻译
+    // asked for its words): shown under them once they are read, nothing asked for.
+    void read(const QImage& image, double dpr, bool thenTranslate = false, const QString& translation = {});
     // Plain text read without touching the OCR window or running table
     // structure detection (slanet-plus.onnx): used by quick OCR copy/search.
     // Single-slot: a newer readText() supersedes any pending one.
     void readText(const QImage& image, double dpr, std::function<void(QString text, QString error)> done);
+    // One-shot table recognition without opening the OCR window: copies TSV +
+    // HTML straight to the clipboard (or reports fallback plain text when no
+    // table structure is detected). Shares the single OCR worker thread.
+    struct TableResult {
+        QString text;
+        QString tableText;
+        QString tableHtml;
+        int rows = 0;
+        int cols = 0;
+        QString error;
+    };
+    void readTable(const QImage& image, double dpr, std::function<void(TableResult)> done);
     void retry(); // continue the original picture after an OCR package is installed
     void discardPending() { m_pendingImage = {}; }
     bool needsPackage() const { return !m_pendingImage.isNull(); }
@@ -223,6 +237,7 @@ private:
         int ticket = 0;
         QImage image;
         double scale = 1.0;
+        bool table = false;
     };
     struct ScanJob {
         int ticket = 0;
@@ -246,6 +261,7 @@ private:
     void done(int round, const QString& text, const OcrTable& table, const QString& error, const QList<OcrTextMap::Run>& runs);
     void setPicture(const QImage& picture);
     void textDone(int ticket, const QString& text, const QString& error);
+    void tableDone(int ticket, TableResult result);
     void clearTranslation();
     void scanDone(int ticket, RedactScan scan);
     void lineScanDone(int ticket, QList<RedactLine> lines);
@@ -264,6 +280,7 @@ private:
     QImage m_picture;
     OcrTextMap m_map;
     bool m_thenTranslate = false;
+    QString m_knownTranslation; // read(): shown with the words once read
     bool m_translating = false;
     int m_translateTicket = 0;
     QString m_translation;
@@ -278,6 +295,7 @@ private:
     std::deque<LineJob> m_lineQueue;
     int m_textTicket = 0;
     std::function<void(QString, QString)> m_textDone;
+    std::function<void(TableResult)> m_tableDone;
     int m_scanTicket = 0; // the GUI thread's: the scan whose result is wanted
     std::function<void(RedactScan)> m_scanDone;
     int m_lineTicket = 0;

@@ -35,7 +35,7 @@ constexpr qint64 kPeekMs = 2000; // a new picture is shown this long
 constexpr qint64 kAskedMs = 6000; // brought down on purpose, it waits this long for the pointer
 constexpr int kLeaveMs = 160; // a card taken down fades, then goes
 
-enum MenuId { Copy = 1, Pin, Edit, Ocr, SaveAs, Keep, TakeDown, TakeAll, CopyFile };
+enum MenuId { Copy = 1, Pin, Edit, Ocr, SaveAs, SavePdf, Keep, TakeDown, TakeAll, CopyFile };
 
 qint64 nowMs()
 {
@@ -242,6 +242,7 @@ void LineHost::look()
             const int still = std::max(1, int(std::lround(6 * facts->scale)));
             if (m_edgeWatch.feed({at, anyButton(), now, band, still, !band.contains(at) || keyHeld(m_key)})) {
                 reveal(monitor, Why::Edge);
+                m_calledFrom = at;
                 return;
             }
         } else {
@@ -260,7 +261,11 @@ void LineHost::look()
         m_window.setInput(over);
     // At the line: by the cards, or anywhere above them up to the top of the
     // screen; and where a card was just taken down, until the pointer moves on.
-    const bool inside = m_takenWatch.at(at, line::reachZone(cards, m_monitorRect, m_scale));
+    const QRect zone = line::reachZone(cards, m_monitorRect, m_scale);
+    // Called from aside of what hangs: there, and on the way to the cards, is at the line too (GitHub #620).
+    if (const std::optional<QPoint> from = std::exchange(m_calledFrom, std::nullopt))
+        m_takenWatch.taken(line::approachZone(*from, zone, m_scale));
+    const bool inside = m_takenWatch.at(at, zone);
     if (inside)
         m_visited = true;
     const bool waiting = m_asked && !m_visited && now < m_askedUntil;
@@ -288,6 +293,7 @@ void LineHost::reveal(HMONITOR monitor, Why why)
     m_awayWatch.reset();
     m_edgeWatch.reset();
     m_takenWatch.reset();
+    m_calledFrom.reset();
     const qint64 now = nowMs();
     if (why == Why::Peek)
         m_awayWatch.holdUntil(now + kPeekMs);
@@ -490,12 +496,15 @@ void LineHost::menu(quint64 id)
     shell::MenuItem keepItem = menuItem(Keep, kept ? tr("取消固定") : tr("固定在绳上"), kept ? 0xE77A : 0xE718);
     shell::MenuItem fileItem = menuItem(CopyFile, tr("复制为文件"));
     fileItem.glyph = u"ph:file-image"_s;
+    shell::MenuItem pdfItem = menuItem(SavePdf, tr("保存为 PDF…"));
+    pdfItem.glyph = u"ph:file-pdf"_s;
     const std::vector<shell::MenuItem> items {copyItem,
         fileItem,
         menuItem(Pin, tr("贴到屏幕")),
         menuItem(Edit, tr("编辑"), 0xE70F),
         menuItem(Ocr, tr("识别文字"), 0xE8D2),
         menuItem(SaveAs, tr("另存为…"), 0xE74E),
+        pdfItem,
         shell::MenuItem::separator(),
         keepItem,
         menuItem(TakeDown, tr("取下"), 0xE74D),
@@ -534,6 +543,13 @@ void LineHost::menu(quint64 id)
         withPicture(id, [this](const QImage& image, const QByteArray&, const line::Item&) {
             if (m_callbacks.saveAs)
                 m_callbacks.saveAs(image);
+        });
+        tuck();
+        break;
+    case SavePdf:
+        withPicture(id, [this](const QImage& image, const QByteArray&, const line::Item&) {
+            if (m_callbacks.savePdf)
+                m_callbacks.savePdf(image);
         });
         tuck();
         break;

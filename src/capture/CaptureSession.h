@@ -208,6 +208,8 @@ class CaptureSession : public QObject {
     Q_PROPERTY(bool active READ active NOTIFY activeChanged FINAL)
     // The OCR models are there: 识别文字 can read; else it says why not.
     Q_PROPERTY(bool ocrAvailable READ ocrAvailable NOTIFY ocrAvailableChanged FINAL)
+    // The 晾衣绳 is on: 挂到晾衣绳 has its button, its key and its row in the hints.
+    Q_PROPERTY(bool lineAvailable READ lineAvailable NOTIFY lineAvailableChanged FINAL)
     // The annotations of this capture (always there; active() once a selection is).
     Q_PROPERTY(AnnotationModel* annotation READ annotation CONSTANT FINAL)
     // The QR codes in the selection, found without being asked (CodeMarks):
@@ -265,10 +267,14 @@ public:
     // one at least kLongMinimum px each way. Qr: the QR codes in it are read
     // (Q); Delay: this capture ends and the next begins after the countdown (Ctrl+Shift+D).
     // Save: into the chosen save folder, or Save As when none was chosen (#194);
-    // SavePrevious: into the folder without a picker; SaveAs: always the picker.
+    // SavePrevious: into the folder without a picker; SaveAs: always the picker;
+    // SavePdf: always the picker, preselected to PDF.
     // OcrTranslate: pinned where it is, its words translated in place (GitHub #191).
+    // OcrTable: read table structure and copy directly as TSV+HTML (Excel/WPS).
     // Formula: the formula in it read as LaTeX (Shift+F; CaptureFormula).
-    enum class Action { Copy, Save, Cancel, Pin, Ocr, OcrCopy, OcrSearch, OcrWeb, Long, Qr, Delay, CopyPin, Record, SavePrevious, SaveAs, OcrTranslate, Formula };
+    // Hang: onto the 晾衣绳 (F4), the clipboard left alone: where a picture goes
+    // because the user sent it there, whether or not the others hang by themselves.
+    enum class Action { Copy, Save, Cancel, Pin, Ocr, OcrCopy, OcrSearch, OcrWeb, Long, Qr, Delay, CopyPin, Record, SavePrevious, SaveAs, OcrTranslate, Formula, Hang, SavePdf, OcrTable };
     Q_ENUM(Action)
     // One-shot picking modes: a drag or click finishes immediately without the toolbar.
     // Ocr: 识别屏幕文字 / 截图翻译 (#198, #356); Pin: 截图并直接贴图 (#450);
@@ -326,6 +332,8 @@ public:
     bool ocrAvailable() const { return m_ocrAvailable; }
     void setSmartHooks(SmartHooks hooks) { m_annot.setSmartHooks(std::move(hooks)); }
     void setOcrAvailable(bool on);
+    bool lineAvailable() const { return m_lineAvailable; }
+    void setLineAvailable(bool on);
     // The colour's format (C copies it, Shift alone changes it): kept between captures.
     void setColorFormat(ColorFormat format);
     ColorFormat colorFormat() const { return m_colorFormat; }
@@ -467,7 +475,7 @@ public:
     //   choosing: wheel, tab (windowsOnly), wasd, size, recall (some remembered),
     //             history (setHistoryAvailable), ocr (ocrAvailable), quit
     //             (识别屏幕文字: wheel, tab, wasd, quit)
-    //   selected: copy, save, pin, arrows, ocr, long, recalled (R brought it back)
+    //   selected: copy, save, pin, hang (lineAvailable), arrows, ocr, long, recalled (R brought it back)
     //   tool:     shift (shapes, lines and strokes), width, undo, delete, toolOff, hide
     // and none while busy.
     QStringList keyHintRows() const;
@@ -532,6 +540,7 @@ signals:
     void codeMarksChanged();
     void activeChanged();
     void ocrAvailableChanged();
+    void lineAvailableChanged();
     void hiddenButtonsChanged();
     void toolbarRowsChanged();
     void toolbarHiddenChanged();
@@ -602,7 +611,7 @@ private:
     // A step back: the right button; `leave`, Esc, which ends the capture
     // where the step would only take a bare selection back to picking.
     void back(bool leave = false);
-    enum class MouseAct { None, Copy, Save, Pin, Ocr, Cancel, Back, OcrCopy, OcrSearch, OcrWeb, CopyPin, OcrTranslate };
+    enum class MouseAct { None, Copy, Save, Pin, Ocr, Cancel, Back, OcrCopy, OcrSearch, OcrWeb, CopyPin, OcrTranslate, Hang };
     static MouseAct parseMouseAct(const QString& name, MouseAct fallback);
     static QStringList toolbarRowsOf(const QString& order);
     bool buttonMayAct() const; // a mouse button's action from the settings may run now
@@ -629,6 +638,7 @@ private:
     QRect m_flyout; // over all of m_windows.tops
     bool m_active = false;
     bool m_ocrAvailable = false;
+    bool m_lineAvailable = false;
     QStringList m_hiddenButtons;
     QStringList m_toolbarRows = toolbarRowsOf({});
     bool m_copyOnSelect = false;

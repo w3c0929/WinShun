@@ -183,6 +183,7 @@ qt_add_executable(WinShun WIN32
     platform/VolumeNotifier.cpp platform/VolumeNotifier.h
     platform/WinV.cpp platform/WinV.h
     platform/WindowEffects.cpp platform/WindowEffects.h
+    platform/WindowGraphics.h
     ${PROJECT_SOURCE_DIR}/resources/app.rc
     ${PROJECT_SOURCE_DIR}/resources/app.manifest
 )
@@ -199,6 +200,8 @@ set(qml_files
     qml/WindowEdge.qml
     qml/SearchBar.qml
     qml/ScopeTabs.qml
+    qml/ScopeTabSub.qml
+    qml/ScopeTabPluginSub.qml
     qml/HealthPage.qml
     qml/TypeStrip.qml
     qml/ResultRow.qml
@@ -261,6 +264,8 @@ set(qml_files
     qml/PreviewBody.qml
     qml/VideoPreview.qml
     qml/HoverTip.qml
+    qml/HoverTipBody.qml
+    qml/HoverTipWindow.qml
     qml/InfoDot.qml
     qml/ShortcutTip.qml
     qml/Shortcuts.qml
@@ -292,6 +297,7 @@ set(qml_files
     qml/DonateMoveDialog.qml
     qml/DonateSideKey.qml
     qml/SettingsSection.qml
+    qml/SettingsSectionLead.qml
     qml/SettingsContext.qml
     qml/SettingsPage.qml
     qml/PageSlot.qml
@@ -486,6 +492,7 @@ qt_add_qml_module(WinShun
         SoundClip.cpp SoundClip.h
         SystemTheme.cpp SystemTheme.h
         PhosphorGlyph.cpp PhosphorGlyph.h
+        StyleHook.cpp StyleHook.h
         UiSize.h
         Updater.cpp Updater.h UpdatePackage.cpp UpdatePackage.h UpdateDelta.cpp UpdateDelta.h UninstallCleanup.cpp UninstallCleanup.h
         Backup.cpp Backup.h BackupFiles.cpp BackupFiles.h BackupSecrets.cpp BackupSecrets.h

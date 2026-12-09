@@ -25,15 +25,15 @@ set_target_properties(WinShunCapture PROPERTIES AUTOMOC OFF MSVC_RUNTIME_LIBRARY
 # into this one, whose URI is WinShun too (another process, so no clash).
 set(app_dir ${PROJECT_SOURCE_DIR}/src/app)
 set(shared_qml
-    Theme.qml Hook.qml UiScale.qml WindowEdge.qml HoverTip.qml DropMenu.qml Glyph.qml GlyphFont.qml TitleBar.qml ToggleSwitch.qml ToggleGlow.qml FlatButton.qml FocusRing.qml
+    Theme.qml Hook.qml UiScale.qml WindowEdge.qml HoverTip.qml HoverTipBody.qml HoverTipWindow.qml DropMenu.qml Glyph.qml GlyphFont.qml TitleBar.qml ToggleSwitch.qml ToggleGlow.qml FlatButton.qml FocusRing.qml
     InputBox.qml Caret.qml CenteredNumber.qml KeyCap.qml HotkeyRecorder.qml ListScrollBar.qml ListWheelScroll.qml
-    ScrollPixelAlignment.qml SettingsSection.qml SettingRow.qml SettingRowMarks.qml SettingRowTip.qml PageTabs.qml ScopeTabs.qml)
+    ScrollPixelAlignment.qml SettingsSection.qml SettingsSectionLead.qml SettingRow.qml SettingRowMarks.qml SettingRowTip.qml PageTabs.qml ScopeTabs.qml ScopeTabSub.qml ScopeTabPluginSub.qml)
 set(capture_qml)
 foreach(name IN LISTS shared_qml)
     list(APPEND capture_qml "${app_dir}/qml/${name}")
 endforeach()
 foreach(name IN ITEMS CaptureOverlay AnnotateToolbar AnnotateToolIcon AnnotateStylePanel AnnotateSmartHint AnnotateLayer AnnotateObjects
-                      EditWindow OcrPanel OcrBubble LongCapturePanel RecordingPanel RecordingButton RecordingOptions CaptureOptions CaptureSettingsWindow CaptureSaveButton
+                      EditWindow OcrPanel OcrBubble KeyAgainHint LongCapturePanel RecordingPanel RecordingButton RecordingOptions CaptureOptions CaptureSettingsWindow CaptureSaveButton
                       SettingsSearch CaptureKeyHints CaptureKeyList CaptureSizeBox PresenterOverlay PresenterToolbar PinGroupPrompt
                       FormulaPanel CaptureToolbarButtons CaptureToolbarEditor CaptureCodeMarks)
     list(APPEND capture_qml "${CMAKE_CURRENT_SOURCE_DIR}/qml/${name}.qml")
@@ -113,6 +113,7 @@ qt_add_qml_module(WinShunCaptureApp
         CaptureSettings.cpp CaptureSettings.h
         ${app_dir}/SystemTheme.cpp ${app_dir}/SystemTheme.h
         ${app_dir}/PhosphorGlyph.cpp ${app_dir}/PhosphorGlyph.h
+        ${app_dir}/StyleHook.cpp ${app_dir}/StyleHook.h
         ${app_dir}/WindowFrame.cpp ${app_dir}/WindowFrame.h
         ${app_dir}/SavedWindowSize.cpp ${app_dir}/SavedWindowSize.h
         ${app_dir}/platform/IniStore.cpp ${app_dir}/platform/IniStore.h # capture.ini, state.ini off the GUI thread

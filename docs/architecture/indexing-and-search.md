@@ -60,17 +60,17 @@
 ## 3. 网络共享、WebDAV 与 WSL
 
 - **独立线程模型**：每个远程位置（SMB / WebDAV / WSL）作为 `FileIndex` 独立根（继承 `EntryFlag::Remote`），由 `ShareIndexer` 分配专属线程，不打断本地索引。
-  - **SMB（`ShareLister`）**：`share::probe` 多地址并发竞速连 445 发 SMB1/SMB2 NEGOTIATE 区分 SMB2 与 SMB1Only；列目录用 `FileFullDirectoryInfo`，同时读几个文件夹由 `share::Width` 定（无人时首次 16、核对 8；有人在用电脑时从 1 起实测，更快才加宽，自动核对固定 1）；监听挂独立 `watchLoop` 线程（移除卡死监听不阻塞主线程）并配合定期全量核对。
+  - **SMB（`ShareLister`）**：支持单个共享（`\\host\share`）与整台服务器根（`\\host`，`unc::isServer`/`unc::canonicalRoot`；不含裸 `\\wsl.localhost`/`\\wsl$` 与 WebDAV `@` 主机）。整台服务器由 `share::listShares`（`NetShareEnum`）枚举磁盘共享作为顶层目录，单共享失联/删除跳过不中止整轮，`Status::shareCount` 统计已发现共享数；`share::probe` 多地址并发竞速连 445 发 SMB1/SMB2 NEGOTIATE 区分 SMB2 与 SMB1Only；列目录用 `FileFullDirectoryInfo`，同时读几个文件夹由 `share::Width` 定（无人时首次 16、核对 8；有人在用电脑时从 1 起实测，更快才加宽，自动核对固定 1）；监听挂独立 `watchLoop` 线程（整台服务器展开到各已发现子共享分别挂载 `ChangeWatcher`，移除卡死监听不阻塞主线程）并配合定期全量核对。
   - **WebDAV（`WebDav`）**：经 Windows WebClient 访问；`unc::canonical` 归一 URL/映射盘/`DavWWWRoot` 为 `\\host@SSL@port\path`；在线探测用独立线程 DNS + 并发 HTTP `OPTIONS` / TLS ClientHello（穿透 TUN 代理假连通）；列目录用 `FindFirstFileEx`；在线期每 5 分钟及打开启动器超 1 分钟轻量探活；WebClient 停止时由 `webdav::startClient` 发 ETW 触发事件无提权拉起并预热。
   - **WSL（`Wsl`）**：`distributions()` 只读注册表（绝不拉起已停发行版），后台有界调 `wsl --list --running --quiet` 共享 5 秒运行态缓存，列目录用 `FindFirstFileEx`。
-- **延后删除、离线重试与凭据**：核对期 `pinIds()` 锁编号，遇断线/共享级错误整轮不删，消失项超 `max(1000, 一半)` 标 `State::Suspect` 待半小时复核或用户确认。离线按 1/2/4/5 分钟退避，网络变化/唤醒安静 5 秒重试，并用 `share::openRoot`（15 秒超时）纠偏慢 NAS 误报。Win顺 不自存密码，交互登录写 Windows 凭据管理器，后台永不弹框；UI 与搜索线程绝不阻塞等远端服务器。
+- **延后删除、定时时段、离线重试与凭据**：核对期 `pinIds()` 锁编号，遇断线/共享级错误整轮不删，消失项超 `max(1000, 一半)` 标 `State::Suspect` 待半小时复核或用户确认。自动扫描时段支持 `[Network] ScanScheduled/ScanFrom/ScanUntil` 全局默认与单位置 `ScanCustomSchedule` 覆盖（`Settings::effectiveShareScan`）；`SearchEngine` 标记离线结果经 `ShareIndexer::offlineRoots()` 单锁批量获取，避免逐行加锁。离线按 1/2/4/5 分钟退避，网络变化/唤醒安静 5 秒重试，并用 `share::openRoot`（15 秒超时）纠偏慢 NAS 误报。Win顺 不自存密码，交互登录写 Windows 凭据管理器，后台永不弹框；UI 与搜索线程绝不阻塞等远端服务器。
 - **远程内容索引（`RemoteContent`）**：开启 `[Shares] n\Content` 后每位置一独立线程，以大小+秒级修改时间作戳（读完 `stampAfterRead` 核验防半写），SMB 额外监听写入（3 秒安静 + 10 分钟冷却）。单文件上限取分类上限、WebClient 上限与 16 MB 最小；文档先整份缓存再交 `DocExtractor`；连错 3 次停止；门控避开按流量计费网络。内容搜索遇 `ContentVerdict::Remote` 仅查已存文字（离线可搜）。
 
 ## 4. 文件名搜索与排序
 
 - **查询解析（`ParsedQuery`）**：未加引号 `|` 拆 OR 分支，各分支独立维护 AND、`!排除`、通配符、`ext:`、`size:`、`dm:` 与快捷筛选 `conditions`（未实现布尔括号）；`^词`/`词$`/`regex:` 预编译正则并限步数/深度、不做拼音扩展；语法错误直接报错不退回历史。完整盘符/UNC 路径先现场 `listTyped` 再补索引子项；相对路径经 `findRelativePath` 最多 3 条置顶。
 - **类型与快捷筛选关键词**：`splitFileTypeQuery` / `splitQuickFilterQuery` 认独立词位置的 `:kw` 与 `kw:`，冒号也可以是中文输入法的全角 `：`（#599，`keywordOf`）；引号内、盘符 `C:` 与不认识的关键词保留原文。`[Results] TypeKeywordSpace`（默认关）打开后，搜索框（`SearchBar.completeKeyword`）在按空格前问 `Launcher::keywordSpaceCompletion` → `keywordCompleted`：框里只有一个关键词时补成 `kw: `，紧接着再按一次空格还原成 `kw `；插件关键词模式、文件夹内搜索与应用范围不补。测试：`tst_querysyntax`（`typeKeywordPosition`、`quickFilterKeywords`、`keywordThenSpace`）。
-- **两阶段并行扫描（`NameSearch`）**：持有读锁在 `WorkerPool` 并行：① 256 KB 分块扫去重名池填位图 `NameBits`；② 16,384 项分片扫 `EntryScan` 对置位项做完整匹配（每 OR 分支独立 1024 格祖先缓存）。文件/文件夹分堆（`kindsApart`），堆初始仅预留 1,024 项，大上限改用收集 + `nth_element` 防峰值内存暴涨。
+- **两阶段并行扫描（`NameSearch`）与按需线程**：各 `SearchEngine` 实例共用进程级 `WorkerPool::sharedNamesPool()`（工作线程按实际分块数动态扩容至 `min(m_targetThreads - 1, count - 1)`，永不析构防 CRT `atexit` 死锁），`SearchEngine` 的 `name`/`scan`/`drives` 线程与 `DocExtractor` 均在首次使用时懒创建。两阶段并行扫描持有读锁：① 256 KB 分块扫去重名池填位图 `NameBits`；② 16,384 项分片扫 `EntryScan` 对置位项做完整匹配（每 OR 分支独立 1024 格祖先缓存）。文件/文件夹分堆（`kindsApart`），堆初始仅预留 1,024 项，大上限改用收集 + `nth_element` 防峰值内存暴涨。
 - **排序、优先类型、历史与边缘提示**：
   - `RankBy::Match` 按历史匹配 → 完全同名 → 匹配分排序；`PreferredTypes`（默认 `exe, bat, cmd, ps1, msi`）在同名组置前并加分（非对话框/MCP 生效）。
   - `History` 按 14 天半衰期衰减，请求带不可变快照供工作线程读取；含汉字零命中时 `homophoneQueries` 展开最多 8 个拼音查询复搜并标 `approximate`；读音按音节用 `'` 隔开（“年度报高”→ `nian'du'bao'gao`），每个输入的字只对名称里的一个字，不会把字母连起来重新拆分（#615：“中行仪”不再配到“中心供应”）。

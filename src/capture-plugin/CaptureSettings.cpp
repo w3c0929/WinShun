@@ -11,6 +11,7 @@
 #include <QSettings>
 #include <QWindow>
 
+#include <algorithm>
 #include <utility>
 #include <vector>
 
@@ -39,7 +40,7 @@ template <typename T> T readOrDefault(QSettings& s, const QString& key, const T&
 const QStringList& mouseActions()
 {
     static const QStringList known {u"none"_s, u"copy"_s, u"copypin"_s, u"save"_s, u"pin"_s, u"ocr"_s, u"ocrcopy"_s,
-        u"ocrsearch"_s, u"ocrweb"_s, u"ocrtranslate"_s, u"cancel"_s};
+        u"ocrsearch"_s, u"ocrweb"_s, u"ocrtranslate"_s, u"hang"_s, u"cancel"_s};
     return known;
 }
 
@@ -81,6 +82,7 @@ enum class HotkeySlot : std::size_t {
     PinsRestore,
     Present,
     Ocr,
+    OcrTable,
     Translate,
     PinCapture,
     PinGroup,
@@ -97,6 +99,7 @@ std::vector<std::pair<QString, const char*>> ownHotkeys(const CaptureOptions& o)
         {o.pinsRestoreHotkey, QT_TRANSLATE_NOOP("ws::captureplugin::CaptureSettings", "找回穿透贴图")},
         {o.presentHotkey, QT_TRANSLATE_NOOP("ws::captureplugin::CaptureSettings", "演示 / 白板")},
         {o.ocrHotkey, QT_TRANSLATE_NOOP("ws::captureplugin::CaptureSettings", "识别屏幕文字")},
+        {o.ocrTableHotkey, QT_TRANSLATE_NOOP("ws::captureplugin::CaptureSettings", "识别屏幕表格")},
         {o.translateHotkey, QT_TRANSLATE_NOOP("ws::captureplugin::CaptureSettings", "截图翻译")},
         {o.pinCaptureHotkey, QT_TRANSLATE_NOOP("ws::captureplugin::CaptureSettings", "截图并直接贴图")},
         {o.pinGroupHotkey, QT_TRANSLATE_NOOP("ws::captureplugin::CaptureSettings", "切换贴图分组")},
@@ -153,7 +156,9 @@ CaptureOptions CaptureOptions::load(const QString& file)
     QSettings s(file, QSettings::IniFormat);
     o.hotkey = readOrDefault(s, u"Capture/Hotkey"_s, d.hotkey).trimmed();
     o.printScreen = readOrDefault(s, u"Capture/PrintScreen"_s, d.printScreen);
-    o.pauseInFullScreen = readOrDefault(s, u"Capture/PauseInFullScreen"_s, d.pauseInFullScreen);
+    o.guardedKeys = s.contains(u"Capture/GuardedKeys"_s)
+        ? std::clamp(readOrDefault(s, u"Capture/GuardedKeys"_s, d.guardedKeys), 0, 2)
+        : readOrDefault(s, u"Capture/PauseInFullScreen"_s, false) ? 2 : d.guardedKeys; // the switch it was
     o.printScreenBefore = readOrDefault(s, u"Capture/PrintScreenBefore"_s, d.printScreenBefore).trimmed();
     o.copyOnSelect = readOrDefault(s, u"Capture/CopyOnSelect"_s, d.copyOnSelect);
     o.keepTool = readOrDefault(s, u"Capture/KeepTool"_s, d.keepTool);
@@ -169,6 +174,7 @@ CaptureOptions CaptureOptions::load(const QString& file)
     o.ocrBubbleSeconds = bubbleSeconds == 0 || bubbleSeconds == 2 || bubbleSeconds == 4 ? bubbleSeconds : d.ocrBubbleSeconds;
     o.ocrMergeLines = readOrDefault(s, u"Capture/OcrMergeLines"_s, d.ocrMergeLines);
     o.line = readOrDefault(s, u"Capture/Line"_s, d.line);
+    o.lineAuto = readOrDefault(s, u"Capture/LineAuto"_s, d.lineAuto);
     o.lineEdge = readOrDefault(s, u"Capture/LineEdge"_s, d.lineEdge);
     const QString lineKey = readOrDefault(s, u"Capture/LineKey"_s, d.lineKey).trimmed().toLower();
     o.lineKey = lineKey == u"ctrl" || lineKey == u"shift" ? lineKey : u"none"_s;
@@ -214,6 +220,7 @@ CaptureOptions CaptureOptions::load(const QString& file)
     o.lastPinHotkey = readOrDefault(s, u"Capture/LastPinHotkey"_s, d.lastPinHotkey).trimmed();
     o.presentHotkey = readOrDefault(s, u"Capture/PresentHotkey"_s, d.presentHotkey).trimmed();
     o.ocrHotkey = readOrDefault(s, u"Capture/OcrHotkey"_s, d.ocrHotkey).trimmed();
+    o.ocrTableHotkey = readOrDefault(s, u"Capture/OcrTableHotkey"_s, d.ocrTableHotkey).trimmed();
     o.translateHotkey = readOrDefault(s, u"Capture/TranslateHotkey"_s, d.translateHotkey).trimmed();
     o.pinCaptureHotkey = readOrDefault(s, u"Capture/PinCaptureHotkey"_s, d.pinCaptureHotkey).trimmed();
     o.copyCaptureHotkey = readOrDefault(s, u"Capture/CopyCaptureHotkey"_s, d.copyCaptureHotkey).trimmed();
@@ -282,7 +289,8 @@ void CaptureOptions::writeTo(QSettings& s) const
 {
     s.setValue(u"Capture/Hotkey"_s, hotkey);
     s.setValue(u"Capture/PrintScreen"_s, printScreen);
-    s.setValue(u"Capture/PauseInFullScreen"_s, pauseInFullScreen);
+    s.setValue(u"Capture/GuardedKeys"_s, guardedKeys);
+    s.setValue(u"Capture/PauseInFullScreen"_s, guardedKeys == 2); // for a version before the three choices
     s.setValue(u"Capture/PrintScreenBefore"_s, printScreenBefore);
     s.setValue(u"Capture/CopyOnSelect"_s, copyOnSelect);
     s.setValue(u"Capture/KeepTool"_s, keepTool);
@@ -297,6 +305,7 @@ void CaptureOptions::writeTo(QSettings& s) const
     s.setValue(u"Capture/OcrBubbleSeconds"_s, ocrBubbleSeconds);
     s.setValue(u"Capture/OcrMergeLines"_s, ocrMergeLines);
     s.setValue(u"Capture/Line"_s, line);
+    s.setValue(u"Capture/LineAuto"_s, lineAuto);
     s.setValue(u"Capture/LineEdge"_s, lineEdge);
     s.setValue(u"Capture/LineKey"_s, lineKey);
     s.setValue(u"Capture/LinePeek"_s, linePeek);
@@ -331,6 +340,7 @@ void CaptureOptions::writeTo(QSettings& s) const
     s.setValue(u"Capture/LastPinHotkey"_s, lastPinHotkey);
     s.setValue(u"Capture/PresentHotkey"_s, presentHotkey);
     s.setValue(u"Capture/OcrHotkey"_s, ocrHotkey);
+    s.setValue(u"Capture/OcrTableHotkey"_s, ocrTableHotkey);
     s.setValue(u"Capture/TranslateHotkey"_s, translateHotkey);
     s.setValue(u"Capture/PinCaptureHotkey"_s, pinCaptureHotkey);
     s.setValue(u"Capture/CopyCaptureHotkey"_s, copyCaptureHotkey);
@@ -411,6 +421,12 @@ void CaptureSettings::setCaptureDelay(int seconds)
 {
     if (seconds == 3 || seconds == 5 || seconds == 10)
         change(m_options.delay, seconds);
+}
+
+void CaptureSettings::setCaptureGuardedKeys(int mode)
+{
+    if (mode >= 0 && mode <= 2)
+        change(m_options.guardedKeys, mode);
 }
 
 void CaptureSettings::setCaptureOcrBubbleSeconds(int seconds)
@@ -569,6 +585,11 @@ QString CaptureSettings::hotkeyConflict(QKeyCombination key, bool askSystem, cap
 QString CaptureSettings::ocrHotkeyClash() const
 {
     return clashBefore(ownHotkeys(m_options), static_cast<std::size_t>(HotkeySlot::Ocr));
+}
+
+QString CaptureSettings::ocrTableHotkeyClash() const
+{
+    return clashBefore(ownHotkeys(m_options), static_cast<std::size_t>(HotkeySlot::OcrTable));
 }
 
 QString CaptureSettings::translateHotkeyClash() const

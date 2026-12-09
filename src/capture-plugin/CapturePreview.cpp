@@ -235,19 +235,20 @@ int runSettings(const QStringList& args)
     window->resize(560, 640);
     showOffScreen(window);
     settle(window);
-    QObject* toggle = window->findChild<QObject*>(u"capturePauseFullScreen"_s);
+    // 游戏和全屏程序里按截图快捷键: each choice reaches the editor and the isolated file, ending on 直接截图.
+    QObject* toggle = window->findChild<QObject*>(u"captureGuardedKeysTabs"_s);
     bool ok = toggle != nullptr;
     if (toggle) {
-        for (const bool enabled : {true, false}) {
-            QMetaObject::invokeMethod(toggle, "toggled", Q_ARG(bool, enabled));
+        for (const int mode : {1, 2, 0}) {
+            QMetaObject::invokeMethod(toggle, "activated", Q_ARG(int, mode));
             settle(window);
-            ok = ok && editor.capturePauseInFullScreen() == enabled
-                && CaptureOptions::load(temporary.filePath(u"capture.ini"_s)).pauseInFullScreen == enabled
-                && toggle->property("checked").toBool() == enabled;
+            ok = ok && editor.captureGuardedKeys() == mode
+                && CaptureOptions::load(temporary.filePath(u"capture.ini"_s)).guardedKeys == mode
+                && toggle->property("current").toInt() == mode;
         }
     }
     if (!ok)
-        qWarning("capture settings: full-screen toggle did not update the editor and isolated file");
+        qWarning("capture settings: the guarded keys' choice did not update the editor and isolated file");
     // 截图时显示快捷键提示: on by default, off and on again through the switch.
     if (QObject* hints = window->findChild<QObject*>(u"captureKeyHintsSwitch"_s)) {
         bool switched = editor.captureKeyHints() && hints->property("checked").toBool();
@@ -598,6 +599,42 @@ int runSettings(const QStringList& args)
             settle(window);
         }
         say(u"captureToolbarNeverShown note: %1"_s.arg(noted ? u"ok"_s : u"WRONG"_s));
+        // 晾衣绳: nothing hangs by itself unless asked for. The row is there
+        // with the line on and off as a new user finds it, what it is turned
+        // to is kept in the file, and the look after a screenshot that hangs
+        // by itself comes and goes with it.
+        bool hangs = options != nullptr;
+        if (options) {
+            const int previousGroup = options->property("currentGroup").toInt();
+            options->setProperty("currentGroup", 2);
+            const int width = (std::max)(560, window->minimumWidth());
+            window->resize(width, 2400);
+            settle(window);
+            QQuickItem* autoRow = window->findChild<QQuickItem*>(u"captureLineAutoRow"_s);
+            QQuickItem* peekRow = window->findChild<QQuickItem*>(u"captureLinePeekRow"_s);
+            const auto stored = [&] { return CaptureOptions::load(temporary.filePath(u"capture.ini"_s)).lineAuto; };
+            hangs = autoRow && peekRow && autoRow->isVisible() && !peekRow->isVisible() && !editor.captureLineAuto();
+            hangs = hangs && saveGrab(window, out.filePath(u"capture-line.png"_s));
+            if (hangs) {
+                QObject* toggle = autoRow->findChild<QObject*>(u"toggleRowSwitch"_s);
+                hangs = toggle && QMetaObject::invokeMethod(toggle, "toggled", Q_ARG(bool, true));
+                settle(window);
+                hangs = hangs && editor.captureLineAuto() && stored() && autoRow->isVisible() && peekRow->isVisible();
+                hangs = saveGrab(window, out.filePath(u"capture-line-auto.png"_s)) && hangs;
+                editor.setCaptureLine(false);
+                settle(window);
+                hangs = hangs && !autoRow->isVisible();
+                editor.setCaptureLine(true);
+                editor.setCaptureLineAuto(false);
+            }
+            window->resize(560, 640);
+            options->setProperty("currentGroup", previousGroup);
+            settle(window);
+        }
+        say(u"captureLineAuto row: %1"_s.arg(hangs ? u"ok"_s : u"WRONG"_s));
+        if (!hangs)
+            qWarning("capture settings: the 晾衣绳's automatic-hang row is missing, not stored, or does not take its sub-row with it");
+        ok = ok && hangs;
         if (!noted)
             qWarning("capture settings: the toolbar tab did not say that 选好就复制 leaves no toolbar, or its button did not turn it off");
         ok = ok && noted;
@@ -837,6 +874,22 @@ int runOcr(const QStringList& args)
     WindowFrame frame(false);
     QQmlApplicationEngine engine;
     engine.addImportPath(QDir(valueAfter(args, u"--app-dir")).filePath(u"qml"_s));
+    // --key-again: "再按一次 … 截图" over a game (KeyAgainHint.qml), key-again.png: as wide as its words.
+    if (args.contains(u"--key-again"_s)) {
+        QQmlComponent hint(&engine, u"WinShun"_s, u"KeyAgainHint"_s);
+        auto* window = qobject_cast<QQuickWindow*>(hint.createWithInitialProperties({{u"frame"_s, QVariant::fromValue(&frame)}}));
+        if (!window) { say(hint.errorString()); return 3; }
+        frame.setWindow(window);
+        window->setProperty("key", u"Ctrl+Alt+A"_s);
+        window->setProperty("what", QCoreApplication::translate("ws::captureplugin::CaptureApp", "截图"));
+        showOffScreen(window);
+        settle(window);
+        const auto* words = window->findChild<QQuickItem*>(u"keyAgainWords"_s);
+        const bool fits = words && words->width() > 0 && window->width() >= words->width() + 24;
+        say(u"key again: %1 x %2, words %3 -> %4"_s.arg(window->width()).arg(window->height())
+                .arg(words ? words->width() : 0).arg(fits ? u"ok"_s : u"FAIL"_s));
+        return finish(window, saveGrab(window, out.filePath(u"key-again.png"_s)) && fits);
+    }
     // --bubble: 识别屏幕文字's card (#198) in its three states, ocr-bubble-<state>.png.
     if (args.contains(u"--bubble"_s)) {
         QQmlComponent card(&engine, u"WinShun"_s, u"OcrBubble"_s);
@@ -849,6 +902,8 @@ int runOcr(const QStringList& args)
         const std::tuple<QString, QString, QString> states[] {
             {u"reading"_s, QString(), QString()},
             {u"copied"_s, u"识别屏幕文字（#198）：按下快捷键直接框选，松开鼠标就识别并复制。\n第二行：Win顺 WinShun 0.20.0\n第三行，比较长的一行文字，用来看看三行之后是否会被省略号截断。\n第四行不该显示"_s, QString()},
+            {u"copiedTable"_s, u"项目\t数量\t金额\n苹果\t3\t15.00\n香蕉\t5\t12.50"_s, u"已复制为表格（3 行 × 3 列）"_s},
+            {u"copiedFallback"_s, u"第一行普通文字\n第二行普通文字"_s, u"未检测到表格，已复制纯文字"_s},
             {u"none"_s, QString(), QString()},
         };
         for (const auto& [state, words, detail] : states) {
@@ -1250,7 +1305,7 @@ int runOcr(const QStringList& args)
         // Words from no picture, and the window closed: no picture, no button.
         reader.showText(u"words read before"_s);
         settle(window);
-        check(!part->isVisible() && !toggle->isVisible() && window->width() == plainWidth, u"words from no picture stand alone"_s);
+        check(!part->isVisible() && !toggle->isVisible() && window->width() == window->property("wordsWidth").toInt(), u"words from no picture stand alone"_s); // narrower: the bar without the picture's button
         readIt(drawn(QSize(420, 190), QPoint(30, 24)));
         reader.releasePicture();
         settle(window);
@@ -1343,7 +1398,8 @@ int runOcr(const QStringList& args)
         reader.showText(u"other words"_s); // the part closes with the words it was for
         settle(window);
         say(u"translation closed: %1 (plain %2), setup asked %3"_s.arg(window->height()).arg(plain).arg(setup));
-        return finish(window, all && setup && window->height() == plain);
+        // As high as the new words alone (the window follows its words): no part under them.
+        return finish(window, all && setup && !reader.translationShown() && window->height() == window->property("plainHeight").toInt());
     }
     QImage image(600, 80, QImage::Format_RGB32);
     image.fill(Qt::white);
@@ -1688,6 +1744,7 @@ int runToolbarDrag(const QStringList& args)
     }
     screen.setImage(image);
     CaptureSession session;
+    session.setLineAvailable(true); // the 晾衣绳 is on unless turned off: 挂到晾衣绳 has its button
     // Dragged from its top left corner down to the right; `leftward`: from its top right one down to the left.
     const auto select = [&](QRect logicalRect, bool leftward = false) {
         session.begin({&screen}, {});
@@ -1759,6 +1816,18 @@ int runToolbarDrag(const QStringList& args)
         }
         return nullptr;
     };
+    // 挂到晾衣绳: beside 贴图 while the line is on, gone with its room when it is off.
+    if (row1) {
+        const auto hangButton = [&] { return inItems(row1, u"captureToolbarHang"_s); };
+        const qreal withHang = row1->width();
+        check(hangButton() && hangButton()->isVisible(), "the 挂到晾衣绳 button is missing with the line on");
+        session.setLineAvailable(false);
+        settle(window);
+        check(!hangButton() && row1->width() < withHang - 20, "the 挂到晾衣绳 button or its room stayed with the line off");
+        session.setLineAvailable(true);
+        settle(window);
+        check(hangButton() && std::abs(row1->width() - withHang) < 1 / dpr, "the 挂到晾衣绳 button did not come back with the line");
+    }
     const auto helpButton = [&] { return row2 ? inItems(row2, u"captureToolbarHelp"_s) : nullptr; };
     check(helpButton() && helpButton()->isVisible(), "the screenshot toolbar help button is missing");
     if (helpButton()) {

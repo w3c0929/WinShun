@@ -228,21 +228,19 @@ private:
 
             std::optional<Item> item;
             bool gone = false;
-            WIN32_FILE_ATTRIBUTE_DATA data {};
             const auto wide = path.toStdWString();
             const bool canRead = unc::wslDistribution(wide).empty() || wsl::probe(wide) == wsl::State::Running;
-            if (canRead && ::GetFileAttributesExW(longPath(path).c_str(), GetFileExInfoStandard, &data)) {
-                const auto written = (static_cast<std::uint64_t>(data.ftLastWriteTime.dwHighDateTime) << 32) | data.ftLastWriteTime.dwLowDateTime;
-                const auto seconds = static_cast<qint64>(written / 10'000'000) - 11'644'473'600; // since 1601 → since 1970
-                const bool isDir = data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY;
-                item = Item {isDir,
-                    static_cast<std::uint32_t>(std::clamp<qint64>(seconds, 0, std::numeric_limits<std::uint32_t>::max())),
-                    isDir ? -1 : static_cast<std::int64_t>((static_cast<std::uint64_t>(data.nFileSizeHigh) << 32) | data.nFileSizeLow),
-                    knownTime(fileTimeOf(win32::ticks(data.ftCreationTime)))};
-            } else if (canRead) {
-                // Not "the server is not there" (ERROR_BAD_NETPATH and the like), "access denied", "no disk".
-                const DWORD error = ::GetLastError();
-                gone = error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND;
+            if (canRead) {
+                const unc::PathProbeResult probed = unc::probePath(wide, unc::DiskProbe::windows());
+                if (probed.found) {
+                    const auto seconds = static_cast<qint64>(probed.writtenTicks / 10'000'000) - 11'644'473'600; // since 1601 → since 1970
+                    item = Item {probed.isDir,
+                        static_cast<std::uint32_t>(std::clamp<qint64>(seconds, 0, std::numeric_limits<std::uint32_t>::max())),
+                        probed.isDir ? -1 : probed.size,
+                        knownTime(fileTimeOf(probed.createdTicks))};
+                } else {
+                    gone = probed.gone;
+                }
             }
             const auto took = std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - began);
 
@@ -1002,6 +1000,20 @@ void arrange(SearchResults& results, const SearchEngine::Request& request, const
 
 // Whether the list is in an order the user chose: by time, or the launcher's
 // sorts (#44). Else it is ranked, best match first.
+// Mark results under unreachable shares using a single lock over ShareIndexer.
+void markOfflineShares(SearchResults& results, const IndexService& indexService)
+{
+    const std::vector<std::wstring> offline = indexService.shares().offlineRoots();
+    if (offline.empty())
+        return;
+    for (SearchResult& r : results) {
+        if (!r.path.startsWith(u"\\\\"))
+            continue;
+        const std::wstring wide = r.path.toStdWString();
+        r.offline = std::ranges::any_of(offline, [&](const std::wstring& root) { return unc::contains(root, wide); });
+    }
+}
+
 bool sortedByChoice(const SearchEngine::Request& request)
 {
     return request.rankBy != RankBy::Match || request.order.key != SortKey::Rank;
@@ -1160,7 +1172,9 @@ SearchResults favoriteRows(const QList<const Favorite*>& favorites, const AppLis
             || (f.kind == Favorite::Kind::Place && !windowsPlacesRead(places))))
             continue; // its catalog has not been read yet
         if (f.isFileOrFolder()) {
-            if (index && r.path.startsWith(u"\\\\") && index->shares().offline(r.path.toStdWString())) {
+            const std::wstring wide = r.path.toStdWString();
+            const std::wstring share = r.path.startsWith(u"\\\\") ? wide : unc::fromMappedDrive(wide);
+            if (index && !share.empty() && index->shares().offline(share)) {
                 r.offline = true;
             } else {
                 paths.push_back(f.path);
@@ -1413,7 +1427,6 @@ bool rankedBefore(const SearchResult& a, const SearchResult& b, RankBy by) noexc
 SearchEngine::SearchEngine(IndexService* index, AppCatalog* apps, SystemCatalog* places, QObject* parent)
     : QObject(parent)
     , m_index(index)
-    , m_documents(std::make_unique<DocExtractor>(4, DocExtractor::Priority::Normal))
     , m_apps(apps)
     , m_places(places)
     , m_onDisk(std::make_unique<RecentOnDisk>())
@@ -1425,15 +1438,13 @@ SearchEngine::SearchEngine(IndexService* index, AppCatalog* apps, SystemCatalog*
     qRegisterMetaType<ws::NameLeftOut>();
     qRegisterMetaType<ws::NameTypeCounts>();
     qRegisterMetaType<ws::LeftOutDrives>();
-    m_drivesWorker = std::jthread([this](std::stop_token stop) { drivesLoop(stop); });
-    m_scanWorker = std::jthread([this](std::stop_token stop) { workerLoop(stop, Lane::Scans); });
-    m_nameWorker = std::jthread([this](std::stop_token stop) { workerLoop(stop, Lane::Names); });
 }
 
 SearchEngine::~SearchEngine()
 {
     {
         std::lock_guard lock(m_mutex);
+        m_destroying = true;
         for (std::optional<Job>& pending : m_pending)
             pending.reset();
         m_drivesFor.reset();
@@ -1452,6 +1463,41 @@ SearchEngine::~SearchEngine()
 
 std::atomic<int> SearchEngine::s_namesRunning {0};
 std::atomic<int> SearchEngine::s_scansRunning {0};
+
+DocExtractor& SearchEngine::documents()
+{
+    std::call_once(m_docsOnce, [this] {
+        m_documents = std::make_unique<DocExtractor>(4, DocExtractor::Priority::Normal);
+    });
+    return *m_documents;
+}
+
+void SearchEngine::ensureWorkerLocked(Lane lane)
+{
+    if (m_destroying)
+        return;
+    std::jthread& slot = (lane == Lane::Scans) ? m_scanWorker : m_nameWorker;
+    if (!slot.joinable()) {
+        slot = std::jthread([this, lane](std::stop_token stop) {
+            try {
+                workerLoop(stop, lane);
+            } catch (...) {
+            }
+        });
+    }
+}
+
+void SearchEngine::ensureDrivesWorkerLocked()
+{
+    if (m_destroying || m_drivesWorker.joinable())
+        return;
+    m_drivesWorker = std::jthread([this](std::stop_token stop) {
+        try {
+            drivesLoop(stop);
+        } catch (...) {
+        }
+    });
+}
 
 WorkerPool& SearchEngine::scanPool()
 {
@@ -1476,6 +1522,7 @@ quint64 SearchEngine::submit(Request request)
     for (std::optional<Job>& pending : m_pending)
         pending.reset(); // one waiting on the other lane is old now too
     m_pending[static_cast<std::size_t>(lane)] = Job {id, std::move(request), now};
+    ensureWorkerLocked(lane);
     m_cv.notify_all();
     return id;
 }
@@ -1996,10 +2043,7 @@ void SearchEngine::runNameSearch(const Job& job)
         phase = "putting recent items first";
         arrange(results, request, matcher, rankBy, *m_onDisk, typedPath.folder);
         if (request.nameSet != NameSet::Shown) {
-            for (SearchResult& r : results) {
-                if (r.path.startsWith(u"\\\\"))
-                    r.offline = m_index->shares().offline(r.path.toStdWString());
-            }
+            markOfflineShares(results, *m_index);
             phase = "done";
             if (!isStale(job.id)) {
                 if (!results.isEmpty())
@@ -2100,10 +2144,7 @@ void SearchEngine::runNameSearch(const Job& job)
             }
         }
         // On a share that cannot be reached now: shown all the same, dimmed.
-        for (SearchResult& r : results) {
-            if (r.path.startsWith(u"\\\\"))
-                r.offline = m_index->shares().offline(r.path.toStdWString());
-        }
+        markOfflineShares(results, *m_index);
 
         // 全部: a web shortcut's keyword typed first ("gh", "gh WinShun")
         // puts its site or search on top. Then every app found, the best few
@@ -2521,9 +2562,8 @@ void SearchEngine::runNameSearch(const Job& job)
             for (SearchResult& r : results) {
                 r.approximate = true;
                 r.fuzzy = true;
-                if (r.path.startsWith(u"\\\\"))
-                    r.offline = m_index->shares().offline(r.path.toStdWString());
             }
+            markOfflineShares(results, *m_index);
         }
     }
 
@@ -2609,6 +2649,7 @@ void SearchEngine::runNameSearch(const Job& job)
     if (!query.isEmpty() && results.size() < request.limit) {
         std::lock_guard lock(m_mutex);
         m_drivesFor = job.id;
+        ensureDrivesWorkerLocked();
         m_cv.notify_all();
     }
 }
@@ -3475,12 +3516,12 @@ void SearchEngine::runContentSearch(const Job& job)
                         } else if (!text && intake.wants(path)) {
                             const std::uint64_t since = intake.since();
                             ContentIndexer::FileText read
-                                = ContentIndexer::readFile(path, maxBytes, stale, m_documents.get());
+                                = ContentIndexer::readFile(path, maxBytes, stale, &documents());
                             intake.take(candidate.id, read, since);
                             text = std::move(read.document);
                             overLimit = read.large;
                         } else if (!text) {
-                            DocExtractor::Result read = m_documents->extractFile(path, maxBytes, stale);
+                            DocExtractor::Result read = documents().extractFile(path, maxBytes, stale);
                             if (read.status == extractproto::Status::Ok)
                                 text = std::move(read.text);
                             overLimit = read.large;
@@ -3596,6 +3637,7 @@ void SearchEngine::runContentSearch(const Job& job)
         && found.load() < request.maxContentResults) {
         std::lock_guard lock(m_mutex);
         m_drivesFor = job.id;
+        ensureDrivesWorkerLocked();
         m_cv.notify_all();
     }
     enter("giving its memory back");

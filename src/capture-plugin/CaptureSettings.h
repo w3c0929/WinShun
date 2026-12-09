@@ -24,7 +24,10 @@ namespace ws::captureplugin {
 struct CaptureOptions {
     QString hotkey; // no default (PixPin and Snipaste have the usual ones): the user records one
     bool printScreen = false; // PrtScn captures too, taken from the Snipping Tool (printscreen::)
-    bool pauseInFullScreen = false; // global capture hotkeys only; manual actions remain available
+    // The capture hotkeys in a game or over a full-screen program (GameGuard.h's GuardedKeys): 0 at once,
+    // 1 only pressed again while the hint is up, 2 not at all. The menus' actions always go.
+    // Was the switch Capture/PauseInFullScreen: on reads as 2.
+    int guardedKeys = 0;
     QString printScreenBefore; // what PrtScn did before, put back when no longer taken
     bool copyOnSelect = false;
     // 截当前窗口 / 截当前屏幕: what is done with the picture at once: copy, save, pin, or none (stay in the capture).
@@ -35,14 +38,18 @@ struct CaptureOptions {
     QString lastTool; // that tool (annot::kindName()); the capture writes it, not the settings window
     bool magnifier = true;
     bool keyHints = true; // the shortcut hints in a corner of the capture (CaptureKeyHints.qml)
-    bool ocrBubble = true; // 识别屏幕文字 says what it copied in a card (OcrBubble.qml); off: only a failure is said
-    // How long the OCR result card stays before auto-hiding when untouched (0: no timer; 2 or 4 seconds; #531).
+    bool ocrBubble = true; // 识别屏幕文字 / 识别屏幕表格 / Shift+C says what it copied in a tip card (OcrBubble.qml); off: only failures/fallbacks show
+    // How long the OCR tip card stays before auto-hiding when untouched (0: no timer; 2 or 4 seconds; #531).
     int ocrBubbleSeconds = 2;
     // The words read have each paragraph's lines joined (合并换行) before they are shown or copied.
     bool ocrMergeLines = false;
     bool ocrPicture = true; // 识别文字's window shows the picture beside its words (the button in its header)
     // 晾衣绳 (Clothesline.h): the screenshots just taken hang at the top of the screen.
     bool line = true;
+    // Only what the user sends there hangs (挂到晾衣绳: F4, the toolbar, a pin's
+    // menu, Explorer's). On: a screenshot copied, saved or pinned hangs by
+    // itself as well, which is every one of them: not unless asked for.
+    bool lineAuto = false;
     bool lineEdge = true; // the pointer resting at the middle of the top edge brings it down
     QString lineKey = QStringLiteral("none"); // and only while this key is held: none, ctrl or shift
     bool linePeek = true; // it comes down for a moment with each new screenshot
@@ -86,6 +93,8 @@ struct CaptureOptions {
     // 识别屏幕文字 (#198): a region picked and its words copied, no picture taken.
     // No default: the user records one.
     QString ocrHotkey;
+    // 识别屏幕表格: a region picked and its table copied as TSV+HTML (Excel/WPS), no picture taken.
+    QString ocrTableHotkey;
     // 截图翻译 (#356): the same picking, its words translated in place when it ends.
     QString translateHotkey;
     // 截图并直接贴图 (#450): drag or click a window to pin immediately with no toolbar.
@@ -143,7 +152,7 @@ class CaptureSettings : public QObject {
     QML_UNCREATABLE("Made by the plugin")
     Q_PROPERTY(QString captureHotkey READ captureHotkey WRITE setCaptureHotkey NOTIFY changed FINAL)
     Q_PROPERTY(bool capturePrintScreen READ capturePrintScreen WRITE setCapturePrintScreen NOTIFY changed FINAL)
-    Q_PROPERTY(bool capturePauseInFullScreen READ capturePauseInFullScreen WRITE setCapturePauseInFullScreen NOTIFY changed FINAL)
+    Q_PROPERTY(int captureGuardedKeys READ captureGuardedKeys WRITE setCaptureGuardedKeys NOTIFY changed FINAL)
     Q_PROPERTY(bool captureCopyOnSelect READ captureCopyOnSelect WRITE setCaptureCopyOnSelect NOTIFY changed FINAL)
     Q_PROPERTY(QString captureWindowAction READ captureWindowAction WRITE setCaptureWindowAction NOTIFY changed FINAL)
     Q_PROPERTY(QString captureScreenAction READ captureScreenAction WRITE setCaptureScreenAction NOTIFY changed FINAL)
@@ -155,6 +164,7 @@ class CaptureSettings : public QObject {
     Q_PROPERTY(int captureOcrBubbleSeconds READ captureOcrBubbleSeconds WRITE setCaptureOcrBubbleSeconds NOTIFY changed FINAL)
     Q_PROPERTY(bool captureOcrMergeLines READ captureOcrMergeLines WRITE setCaptureOcrMergeLines NOTIFY changed FINAL)
     Q_PROPERTY(bool captureLine READ captureLine WRITE setCaptureLine NOTIFY changed FINAL)
+    Q_PROPERTY(bool captureLineAuto READ captureLineAuto WRITE setCaptureLineAuto NOTIFY changed FINAL)
     Q_PROPERTY(bool captureLineEdge READ captureLineEdge WRITE setCaptureLineEdge NOTIFY changed FINAL)
     Q_PROPERTY(QString captureLineKey READ captureLineKey WRITE setCaptureLineKey NOTIFY changed FINAL)
     Q_PROPERTY(bool captureLinePeek READ captureLinePeek WRITE setCaptureLinePeek NOTIFY changed FINAL)
@@ -187,6 +197,7 @@ class CaptureSettings : public QObject {
     Q_PROPERTY(QString captureLastPinHotkey READ captureLastPinHotkey WRITE setCaptureLastPinHotkey NOTIFY changed FINAL)
     Q_PROPERTY(QString capturePresentHotkey READ capturePresentHotkey WRITE setCapturePresentHotkey NOTIFY changed FINAL)
     Q_PROPERTY(QString captureOcrHotkey READ captureOcrHotkey WRITE setCaptureOcrHotkey NOTIFY changed FINAL)
+    Q_PROPERTY(QString captureOcrTableHotkey READ captureOcrTableHotkey WRITE setCaptureOcrTableHotkey NOTIFY changed FINAL)
     Q_PROPERTY(QString captureTranslateHotkey READ captureTranslateHotkey WRITE setCaptureTranslateHotkey NOTIFY changed FINAL)
     Q_PROPERTY(QString capturePinCaptureHotkey READ capturePinCaptureHotkey WRITE setCapturePinCaptureHotkey NOTIFY changed FINAL)
     Q_PROPERTY(QString captureCopyCaptureHotkey READ captureCopyCaptureHotkey WRITE setCaptureCopyCaptureHotkey NOTIFY changed FINAL)
@@ -208,6 +219,7 @@ class CaptureSettings : public QObject {
     Q_PROPERTY(QString captureLastPinHotkeyError READ captureLastPinHotkeyError NOTIFY problemsChanged FINAL)
     Q_PROPERTY(QString capturePresentHotkeyError READ capturePresentHotkeyError NOTIFY problemsChanged FINAL)
     Q_PROPERTY(QString captureOcrHotkeyError READ captureOcrHotkeyError NOTIFY problemsChanged FINAL)
+    Q_PROPERTY(QString captureOcrTableHotkeyError READ captureOcrTableHotkeyError NOTIFY problemsChanged FINAL)
     Q_PROPERTY(QString captureTranslateHotkeyError READ captureTranslateHotkeyError NOTIFY problemsChanged FINAL)
     Q_PROPERTY(QString capturePinCaptureHotkeyError READ capturePinCaptureHotkeyError NOTIFY problemsChanged FINAL)
     Q_PROPERTY(QString captureCopyCaptureHotkeyError READ captureCopyCaptureHotkeyError NOTIFY problemsChanged FINAL)
@@ -232,8 +244,8 @@ public:
     void setCaptureHotkey(const QString& v) { change(m_options.hotkey, v.trimmed()); }
     bool capturePrintScreen() const { return m_options.printScreen; }
     void setCapturePrintScreen(bool v) { change(m_options.printScreen, v); }
-    bool capturePauseInFullScreen() const { return m_options.pauseInFullScreen; }
-    void setCapturePauseInFullScreen(bool v) { change(m_options.pauseInFullScreen, v); }
+    int captureGuardedKeys() const { return m_options.guardedKeys; }
+    void setCaptureGuardedKeys(int mode);
     bool captureCopyOnSelect() const { return m_options.copyOnSelect; }
     void setCaptureCopyOnSelect(bool v) { change(m_options.copyOnSelect, v); }
     QString captureWindowAction() const { return m_options.windowAction; }
@@ -256,6 +268,8 @@ public:
     void setCaptureOcrMergeLines(bool v) { change(m_options.ocrMergeLines, v); }
     bool captureLine() const { return m_options.line; }
     void setCaptureLine(bool v) { change(m_options.line, v); }
+    bool captureLineAuto() const { return m_options.lineAuto; }
+    void setCaptureLineAuto(bool v) { change(m_options.lineAuto, v); }
     bool captureLineEdge() const { return m_options.lineEdge; }
     void setCaptureLineEdge(bool v) { change(m_options.lineEdge, v); }
     QString captureLineKey() const { return m_options.lineKey; }
@@ -320,6 +334,8 @@ public:
     void setCapturePresentHotkey(const QString& v) { change(m_options.presentHotkey, v.trimmed()); }
     QString captureOcrHotkey() const { return m_options.ocrHotkey; }
     void setCaptureOcrHotkey(const QString& v) { change(m_options.ocrHotkey, v.trimmed()); }
+    QString captureOcrTableHotkey() const { return m_options.ocrTableHotkey; }
+    void setCaptureOcrTableHotkey(const QString& v) { change(m_options.ocrTableHotkey, v.trimmed()); }
     QString captureTranslateHotkey() const { return m_options.translateHotkey; }
     void setCaptureTranslateHotkey(const QString& v) { change(m_options.translateHotkey, v.trimmed()); }
     QString capturePinCaptureHotkey() const { return m_options.pinCaptureHotkey; }
@@ -357,6 +373,7 @@ public:
     QString captureLastPinHotkeyError() const { return m_problems.lastPinHotkey; }
     QString capturePresentHotkeyError() const { return m_problems.presentHotkey; }
     QString captureOcrHotkeyError() const { return m_problems.ocrHotkey; }
+    QString captureOcrTableHotkeyError() const { return m_problems.ocrTableHotkey; }
     QString captureTranslateHotkeyError() const { return m_problems.translateHotkey; }
     QString capturePinCaptureHotkeyError() const { return m_problems.pinCaptureHotkey; }
     QString captureCopyCaptureHotkeyError() const { return m_problems.copyCaptureHotkey; }
@@ -365,7 +382,7 @@ public:
     // Why each hotkey is not the plugin's now, in words for the user (empty:
     // it is), and a note under 用 PrtScn 键截图.
     struct Problems {
-        QString hotkey, pinsHotkey, pinsRestoreHotkey, lastPinHotkey, presentHotkey, ocrHotkey, translateHotkey,
+        QString hotkey, pinsHotkey, pinsRestoreHotkey, lastPinHotkey, presentHotkey, ocrHotkey, ocrTableHotkey, translateHotkey,
             pinCaptureHotkey, copyCaptureHotkey, pinGroupHotkey, note;
         friend bool operator==(const Problems&, const Problems&) = default;
     };
@@ -374,6 +391,8 @@ public:
     // taken): why it cannot be registered too, in words; empty when not.
     // The other one keeps the key (it was there first).
     QString ocrHotkeyClash() const;
+    // The same for 识别屏幕表格.
+    QString ocrTableHotkeyClash() const;
     // The same for 截图翻译 (#356), registered after all the others, 识别屏幕文字 too.
     QString translateHotkeyClash() const;
     // The same for 截图并直接贴图 (#450), registered after the others.

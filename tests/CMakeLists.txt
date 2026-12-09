@@ -21,7 +21,12 @@ target_link_libraries(tst_mojibake PRIVATE wscore Qt6::Test)
 qt_add_executable(tst_encoding tst_encoding.cpp)
 target_compile_definitions(tst_encoding PRIVATE WS_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
 target_link_libraries(tst_encoding PRIVATE Qt6::Core Qt6::Test)
-foreach(test IN ITEMS tst_queryhistory tst_pluginreadme tst_mojibake tst_encoding)
+# No QML-written type in a QML function's signature: an argument typed so is
+# null once a second engine (the settings window's) has loaded that type.
+qt_add_executable(tst_qmlsignatures tst_qmlsignatures.cpp)
+target_compile_definitions(tst_qmlsignatures PRIVATE WS_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
+target_link_libraries(tst_qmlsignatures PRIVATE Qt6::Core Qt6::Test)
+foreach(test IN ITEMS tst_queryhistory tst_pluginreadme tst_mojibake tst_encoding tst_qmlsignatures)
     set_target_properties(${test} PROPERTIES WIN32_EXECUTABLE FALSE QT_QML_MODULE_NO_IMPORT_SCAN TRUE)
     add_test(NAME ${test} COMMAND ${test} -o -,txt)
     set_tests_properties(${test} PROPERTIES ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
@@ -288,10 +293,11 @@ add_test(NAME tst_settingsclipboardscreenshots COMMAND $<TARGET_FILE:WinShun>
 set_tests_properties(tst_settingsclipboardscreenshots PROPERTIES RUN_SERIAL TRUE TIMEOUT 90
     ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
 
-# The settings window is kept once made: closed, it hides and comes back as new
-# (first page, no search, no dialogs, no recording, nothing running while
-# hidden), and the ways in from elsewhere still land; the real App, isolated
-# (--probe-runtime), shown without activation.
+# The settings window is kept briefly once made: closed, it hides and comes back
+# as new (first page, no search, no dialogs, no recording, nothing running while
+# hidden), and after the idle unload timer its window and dedicated QML engine
+# are torn down cleanly; the ways in from elsewhere still land; the real App,
+# isolated (--probe-runtime), shown without activation.
 add_test(NAME tst_settingsreopen COMMAND $<TARGET_FILE:WinShun>
     --probe-runtime "${CMAKE_CURRENT_BINARY_DIR}/settings-reopen" --settings-reopen-check --settle-ms 1500
     --renderer d3d11)
@@ -299,13 +305,13 @@ set_tests_properties(tst_settingsreopen PROPERTIES RUN_SERIAL TRUE TIMEOUT 120
     ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
 
 # What the settings window leaves behind once it was closed a while (GitHub
-# #500): every page made, closed, then its pages, what it draws with and the
-# heap's freed blocks have gone back. No more than 170 MB over an App that
-# never opened it (242 MB before, with the graphics card's memory kept too;
-# ~110 MB now), none of the card's memory, and opened again it draws what it
-# drew. The real App, isolated, shown without activation.
+# #500): every page made, closed, then its window, dedicated QML engine, what it
+# draws with and the heap's freed blocks have gone back. No more than 120 MB
+# over an App that never opened it (242 MB originally, ~110 MB with shared
+# engine, ~72 MB now), none of the card's memory, and opened again it draws what
+# it drew. The real App, isolated, shown without activation.
 add_test(NAME tst_settingsmemory COMMAND $<TARGET_FILE:WinShun>
-    --probe-runtime "${CMAKE_CURRENT_BINARY_DIR}/settings-memory" --settings-memory-check --settings-memory-left 170
+    --probe-runtime "${CMAKE_CURRENT_BINARY_DIR}/settings-memory" --settings-memory-check --settings-memory-left 120
     --settle-ms 1500 --renderer d3d11)
 set_tests_properties(tst_settingsmemory PROPERTIES RUN_SERIAL TRUE TIMEOUT 120
     ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
@@ -318,9 +324,10 @@ add_test(NAME tst_wsplugin COMMAND $<TARGET_FILE:WinShun>
 set_tests_properties(tst_wsplugin PROPERTIES RUN_SERIAL TRUE TIMEOUT 180
     ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
 
-# The settings pages are made when needed: opening makes the page on show only,
-# each way in from elsewhere its own, a word typed all of them (results in page
-# order, as many as before), and after the first frame the rest, one per tick.
+# The settings pages are made when needed: opening makes the page on show only
+# (and does not eagerly fill other pages in the background), each way in from
+# elsewhere makes its own, and a word typed builds all of them (results in page
+# order, as many as before).
 add_test(NAME tst_settingslazy COMMAND $<TARGET_FILE:WinShun>
     --preview-settings "${CMAKE_CURRENT_BINARY_DIR}/settings-lazy" --lazy-pages)
 set_tests_properties(tst_settingslazy PROPERTIES RUN_SERIAL TRUE TIMEOUT 120
@@ -723,6 +730,7 @@ qt_add_executable(tst_foldermenu tst_foldermenu.cpp
     ${PROJECT_SOURCE_DIR}/src/app/SvgIcon.cpp
     ${PROJECT_SOURCE_DIR}/src/app/SystemTheme.cpp
     ${PROJECT_SOURCE_DIR}/src/app/PhosphorGlyph.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/StyleHook.cpp
     ${PROJECT_SOURCE_DIR}/src/app/Phosphor.cpp
     ${PROJECT_SOURCE_DIR}/src/app/platform/SiteIcons.cpp
     ${PROJECT_SOURCE_DIR}/src/app/platform/Http.cpp
@@ -1194,6 +1202,7 @@ qt_add_executable(tst_appearance tst_appearance.cpp
     ${PROJECT_SOURCE_DIR}/src/app/WindowFrame.cpp
     ${PROJECT_SOURCE_DIR}/src/app/SystemTheme.cpp
     ${PROJECT_SOURCE_DIR}/src/app/PhosphorGlyph.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/StyleHook.cpp
     ${PROJECT_SOURCE_DIR}/src/app/Phosphor.cpp
     ${PROJECT_SOURCE_DIR}/src/app/FileFacts.cpp
     ${PROJECT_SOURCE_DIR}/src/app/PopupReveal.cpp
@@ -1255,6 +1264,7 @@ qt_add_executable(tst_clipimage tst_clipimage.cpp
     ${PROJECT_SOURCE_DIR}/src/app/ColorSwatch.cpp
     ${PROJECT_SOURCE_DIR}/src/app/SystemTheme.cpp
     ${PROJECT_SOURCE_DIR}/src/app/PhosphorGlyph.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/StyleHook.cpp
     ${PROJECT_SOURCE_DIR}/src/app/Phosphor.cpp
     ${PROJECT_SOURCE_DIR}/src/app/TextLineSpacing.cpp
     ${PROJECT_SOURCE_DIR}/src/app/WindowPlacer.cpp
@@ -2413,11 +2423,11 @@ set_tests_properties(tst_pingroups PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
     ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
 
-# Save-back image writing (#427): format filter, atomic PNG/JPEG/BMP/TIFF encoding,
-# and read-only target protection without corrupting original files.
+# Save-back image writing (#427) and PDF export: format filter, atomic
+# PNG/JPEG/BMP/TIFF/PDF encoding, multi-page slicing, and read-only protection.
 qt_add_executable(tst_picturewrite tst_picturewrite.cpp ${PROJECT_SOURCE_DIR}/src/app/PictureFile.cpp)
 target_include_directories(tst_picturewrite PRIVATE ${PROJECT_SOURCE_DIR}/src/app)
-target_link_libraries(tst_picturewrite PRIVATE wscapture Qt6::Test ole32 windowscodecs)
+target_link_libraries(tst_picturewrite PRIVATE wscapture wsextract pdfium Qt6::Test ole32 windowscodecs)
 set_target_properties(tst_picturewrite PROPERTIES WIN32_EXECUTABLE FALSE)
 add_test(NAME tst_picturewrite COMMAND tst_picturewrite -o -,txt)
 set_tests_properties(tst_picturewrite PROPERTIES
@@ -2460,7 +2470,7 @@ set_tests_properties(tst_jumptargets PROPERTIES
 set(pluginui_app_dir "${PROJECT_SOURCE_DIR}/src/app")
 set(pluginui_qml)
 foreach(name IN ITEMS Theme Hook UiScale WindowEdge TitleBar FlatButton FocusRing InputBox Caret ToggleSwitch ToggleGlow
-    ChoiceBox ComboPopup SettingSlider PageTabs Glyph GlyphFont Tag HoverTip DropMenu ListScrollBar ListWheelScroll
+    ChoiceBox ComboPopup SettingSlider PageTabs Glyph GlyphFont Tag HoverTip HoverTipBody HoverTipWindow DropMenu ListScrollBar ListWheelScroll
     ScrollPixelAlignment PluginReport PluginUiWindow PluginUiSlot PluginUiNode PluginUiList PluginUiSplit PluginUiCode)
     list(APPEND pluginui_qml "${pluginui_app_dir}/qml/${name}.qml")
 endforeach()
@@ -2501,6 +2511,7 @@ qt_add_qml_module(tst_pluginui
         ${pluginui_app_dir}/PluginUiManager.cpp ${pluginui_app_dir}/PluginUiManager.h
         ${pluginui_app_dir}/SystemTheme.cpp ${pluginui_app_dir}/SystemTheme.h
         ${pluginui_app_dir}/PhosphorGlyph.cpp ${pluginui_app_dir}/PhosphorGlyph.h
+        ${pluginui_app_dir}/StyleHook.cpp ${pluginui_app_dir}/StyleHook.h
         ${pluginui_app_dir}/WindowFrame.cpp ${pluginui_app_dir}/WindowFrame.h
         ${pluginui_app_dir}/SavedWindowSize.cpp ${pluginui_app_dir}/SavedWindowSize.h)
 qt_add_resources(tst_pluginui "pluginui_phosphor"

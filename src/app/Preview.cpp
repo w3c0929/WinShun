@@ -13,6 +13,7 @@
 #include "PastePlainProbe.h"
 #include "SettingsMotionProbe.h"
 #include "platform/AllocationTrace.h"
+#include "platform/IniStore.h"
 #include "platform/MemoryCensus.h"
 #include "InteractionOptimizationProbe.h"
 #include "UiFont.h"
@@ -213,11 +214,23 @@ void say(const QString& line)
         file.write((line + u'\n').toUtf8());
 }
 
+// Programs a preview makes up (paths this PC does not have): the icon
+// provider says in the log that Windows has no picture for them, as it would
+// of a real program gone since. Those lines are wanted, not counted.
+QStringList g_madeUpPrograms;
+
+bool madeUpProgramIcon(const QString& message)
+{
+    return message.startsWith(u"Icons: Windows has no picture for ")
+        && std::ranges::any_of(g_madeUpPrograms, [&](const QString& path) { return message.contains(path); });
+}
+
 void countWarnings(QtMsgType type, const QMessageLogContext& context, const QString& message)
 {
     const bool offscreenSizeHint = QGuiApplication::platformName() == u"offscreen"
         && message == u"This plugin does not support propagateSizeHints()";
-    if (!offscreenSizeHint && (type == QtWarningMsg || type == QtCriticalMsg || type == QtFatalMsg))
+    if (!offscreenSizeHint && !madeUpProgramIcon(message)
+        && (type == QtWarningMsg || type == QtCriticalMsg || type == QtFatalMsg))
         ++g_warnings;
     if (g_previous)
         g_previous(type, context, message);
@@ -2346,7 +2359,11 @@ bool previewLazyPages(QQuickWindow* window, const std::function<QQuickWindow*()>
         showOffScreen(w);
         settle(w);
         check(madePages(w) == twoMade && g_warnings == warned, u"shown again: nothing more made"_s);
-        QMetaObject::invokeMethod(w, "refreshAfterOpen"); // after the first frame: the rest in the background
+        QMetaObject::invokeMethod(w, "refreshAfterOpen");
+        pump(150);
+        check(madePages(w) == twoMade && !evaluateIn(w, u"fillTimer.running"_s).toBool() && g_warnings == warned,
+            u"refreshAfterOpen: does not eagerly build unused pages"_s);
+        QMetaObject::invokeMethod(w, "fillInBackground"); // explicit background filling (e.g. search focus)
         pump(250);
         const QList<int> partly = madePages(w);
         w->hide();
@@ -2899,13 +2916,15 @@ int runSettings(const QStringList& args)
     // 搜索范围 › 应用 (#505): a folder of portable programs, one of them named
     // and one hidden; an installed app named; a named one gone since.
     const QString portable = uR"(D:\PortableApps)"_s;
+    const QString goneSince = uR"(E:\Tools\OldTool.exe)"_s;
+    g_madeUpPrograms = {portable + u'\\', goneSince};
     settings.portableFolders = {portable};
     settings.appNames = {{portable + uR"(\RevokeMsgPatcher\RevokeMsgPatcher.exe)"_s, u"微信防撤回"_s},
         {u"shell:AppsFolder\\Microsoft.Office.WINWORD.EXE.15"_s, u"文档"_s},
-        {uR"(E:\Tools\OldTool.exe)"_s, u"旧工具"_s}};
+        {goneSince, u"旧工具"_s}};
     settings.hiddenApps = {portable + uR"(\Everything\Everything-uninstall.exe)"_s};
     if (args.contains(u"--app-visibility"_s))
-        settings.hiddenApps.append(uR"(E:\Tools\OldTool.exe)"_s); // hidden before the program went missing
+        settings.hiddenApps.append(goneSince); // hidden before the program went missing
     // The real view-model and its real neighbours, as App::showSettings makes
     // them; the renderer "running" is the one set, so that no restart is asked for.
     auto* editor = new SettingsEditor(settings, Settings::resolveRenderer(settings.renderer), &engine);
@@ -3005,11 +3024,16 @@ int runSettings(const QStringList& args)
     editor->setContentIndexStatus(u"已收录 337,215 个文件，其中 5,815 个文档"_s);
     // The 运行状况 page (settings page 10): made-up current readings, indexing content or (--health-idle) at rest;
     // --health-memory-load <percent>: Windows' memory that much in use (IdleTrim::kShortOfMemoryLoad and up: the
-    // page says what stays then, GitHub #471, #500).
+    // page says what stays then, GitHub #471, #500); --health-held resumed|busy|window: the memory kept
+    // for that reason since an hour and a half (the page says since when and why).
     const qsizetype memoryLoadAt = args.indexOf(u"--health-memory-load"_s);
     const int memoryLoad = memoryLoadAt >= 0 && memoryLoadAt + 1 < args.size() ? std::clamp(args[memoryLoadAt + 1].toInt(), 0, 100) : -1;
+    const qsizetype heldAt = args.indexOf(u"--health-held"_s);
+    const QString heldName = heldAt >= 0 ? args.value(heldAt + 1) : QString();
+    const IdleTrim::Held held = heldName == u"resumed" ? IdleTrim::Held::Resumed : heldName == u"busy" ? IdleTrim::Held::Busy
+        : heldName == u"window" ? IdleTrim::Held::WindowUp : IdleTrim::Held::No;
     editor->setMonitor(args.contains(u"--health-monitor"_s) ? new HealthMonitor({}, editor)
-        : HealthMonitor::demo(editor, args.contains(u"--health-idle"_s), memoryLoad));
+        : HealthMonitor::demo(editor, args.contains(u"--health-idle"_s), memoryLoad, held));
     editor->setHistoryCount(128);
     editor->setClipboardCount(args.contains(u"--clipboard-disabled"_s) ? -1 : 57);
     { // 打开时显示's list, as Clipboard::openTabChoices gives it with two groups of the user's
@@ -4116,18 +4140,56 @@ int runSettings(const QStringList& args)
             if (!condition)
                 qWarning("share scan: %s", message);
         };
+        // Server root adding, deduplication against inner shares, and coverage check.
+        check(editor->addShare(u"\\\\127.0.0.1\\学习资料"_s).isEmpty(), "adding inner share failed");
+        editor->setShareContent(editor->shares().size() - 1, true);
+        check(editor->addShare(u"\\\\127.0.0.1"_s).isEmpty(), "adding bare SMB server failed");
+        check(editor->shareCovered(u"\\\\127.0.0.1\\学习资料"_s), "server root did not cover its share");
+        check(!editor->addShare(u"\\\\127.0.0.1\\学习资料"_s).isEmpty(), "child share under added server was accepted");
+        check(editor->shares().last().toMap().value(u"path"_s).toString() == u"\\\\127.0.0.1"_s
+            && editor->shares().last().toMap().value(u"content"_s).toBool()
+            && editor->shares().last().toMap().value(u"server"_s).toBool(),
+            "server root did not replace inner share or inherit content flag");
+        check(!editor->addShare(u"\\\\wsl.localhost"_s).isEmpty(), "bare WSL host should require distribution name");
+
+        // Global automatic scan window + per-location override + reset.
+        editor->setNetworkScanSchedule(true, u"22:30"_s, u"06:45"_s);
+        editor->setNetworkScanSchedule(true, u"25:99"_s, u"06:45"_s);
+        check(editor->networkScanScheduled() && editor->networkScanFrom() == u"22:30"_s
+            && editor->networkScanUntil() == u"06:45"_s, "global scan schedule validation failed");
         editor->setShareScan(0, true, u"23:15"_s, u"06:30"_s, 3);
         editor->setShareScan(0, true, u"26:00"_s, u"06:30"_s, 2);
         check(editor->shares().front().toMap().value(u"scanDepth"_s).toInt() == 3, "invalid time was accepted");
-        editor->setShareScan(2, true, u"22:00"_s, u"07:00"_s, 2);
+        editor->setShareScanMode(2, u"global"_s, u"22:00"_s, u"07:00"_s, 2);
+        check(editor->customShareScheduleCount() == 1, "custom share schedule count mismatch");
+
+        ShareIndexer::Status serverStatus = shareStatus(u"\\\\127.0.0.1"_s, ShareIndexer::State::Online, share::Problem::None, 18420);
+        serverStatus.shareCount = 4;
+        serverStatus.watching = true;
         editor->setShareStatuses({
             shareStatus(shareOnline, ShareIndexer::State::Paused, share::Problem::None, 48213),
             shareStatus(shareSignIn, ShareIndexer::State::Problem, share::Problem::NeedsSignIn, 0),
             shareStatus(shareWsl, ShareIndexer::State::Paused, share::Problem::None, 1230),
+            serverStatus,
         });
+        check(editor->shares().at(2).toMap().value(u"status"_s).toString().contains(u"22:30–06:45"_s),
+            "paused share following global did not display global window");
+        const QString serverCardStatus = editor->shares().last().toMap().value(u"status"_s).toString();
+        check(serverCardStatus.contains(u"4 个共享"_s) || serverCardStatus.contains(u"4 shares"_s),
+            "server root status did not report share count");
+
         QMetaObject::invokeMethod(window, "showPage", Q_ARG(QVariant, QVariant(u"scope"_s)), Q_ARG(QVariant, QVariant(3))); // 搜索范围 › 网络与 WSL
         window->resize(args.contains(u"--compact"_s) ? QSize(760, 420) : QSize(920, 720));
         settle(window, 3);
+        auto* globalFrom = visualNamed(window->contentItem(), u"globalScanFrom"_s);
+        auto* globalUntil = visualNamed(window->contentItem(), u"globalScanUntil"_s);
+        auto* resetAll = visualNamed(window->contentItem(), u"resetAllShareSchedules"_s);
+        check(globalFrom && globalUntil && resetAll && resetAll->isVisible(), "global scan controls not shown");
+        if (globalFrom) {
+            globalFrom->setProperty("text", u"22:00"_s);
+            QMetaObject::invokeMethod(globalFrom, "editingFinished");
+            check(editor->networkScanFrom() == u"22:00"_s, "global scan edit did not reach settings");
+        }
         std::function<QQuickItem*(QQuickItem*)> findControls = [&](QQuickItem* item) -> QQuickItem* {
             if (item->objectName() == u"shareScanControls" && item->property("share").toMap().value(u"path"_s).toString() == shareOnline)
                 return item;
@@ -4159,15 +4221,23 @@ int runSettings(const QStringList& args)
         depth->setProperty("text", u"4"_s);
         QMetaObject::invokeMethod(depth, "editingFinished");
         const auto scan = editor->shares().front().toMap();
-        check(scan.value(u"scanFrom"_s).toString() == u"23:45" && scan.value(u"scanDepth"_s).toInt() == 4, "QML edits did not reach settings");
-        QMetaObject::invokeMethod(window, "goTo", Q_ARG(QVariant, QVariant::fromValue(partOf(window, u"scope"_s, "sharesRow"))));
+        check(scan.value(u"scanMode"_s).toString() == u"custom"_s
+            && scan.value(u"scanFrom"_s).toString() == u"23:45" && scan.value(u"scanDepth"_s).toInt() == 4,
+            "QML edits did not reach settings");
+        QMetaObject::invokeMethod(window, "goTo", Q_ARG(QVariant, QVariant::fromValue(partOf(window, u"scope"_s, "networkScanRow"))));
         settle(window, 3);
+        check(saveGrab(window, out.filePath(u"share-scan-global.png"_s)), "global scan settings did not render");
         if (auto* viewport = qobject_cast<QQuickItem*>(flick)) {
             const auto top = controls->parentItem()->mapToItem(viewport, QPointF());
             flick->setProperty("contentY", flick->property("contentY").toDouble() + top.y() - 12);
             settle(window, 3);
         }
         check(saveGrab(window, out.filePath(u"share-scan.png"_s)), "settings did not render");
+        if (auto* viewport = qobject_cast<QQuickItem*>(flick)) {
+            flick->setProperty("contentY", std::max(0.0, flick->property("contentHeight").toDouble() - viewport->height()));
+            settle(window, 3);
+            check(saveGrab(window, out.filePath(u"share-scan-server.png"_s)), "server root card did not render");
+        }
         if (args.contains(u"--compact"_s)) {
             const auto bottom = controls->mapToItem(qobject_cast<QQuickItem*>(flick), QPointF(0, controls->height()));
             const double height = flick->property("height").toDouble();
@@ -4175,9 +4245,16 @@ int runSettings(const QStringList& args)
             settle(window, 3);
             check(saveGrab(window, out.filePath(u"share-scan-bottom.png"_s)), "compact scan controls did not render");
         }
+        // Reset all custom overrides back to global.
+        if (resetAll) {
+            QMetaObject::invokeMethod(resetAll, "clicked");
+            check(editor->customShareScheduleCount() == 0
+                && editor->shares().front().toMap().value(u"scanMode"_s).toString() == u"global"_s,
+                "resetAllShareSchedules did not switch shares back to global");
+        }
         if (tree)
             writeTree(window, out.filePath(u"share-scan.tree.txt"_s));
-        say(u"share scan: per-folder settings, validation, background refresh and QML edits checked on an isolated profile"_s);
+        say(u"share scan: server roots, global schedule, per-folder overrides, validation, background refresh and QML edits checked on an isolated profile"_s);
         return finish(window, ok);
     }
 
@@ -8457,7 +8534,10 @@ bool checkKeywordScope(QQmlEngine* engine, const QDir& output)
             count += launcher.results()->at(i)->isPlugin() ? 1 : 0;
         return count;
     };
-    const auto kept = [&] { return QSettings(stateFile, QSettings::IniFormat).value(u"Search/Scope"_s).toString(); };
+    const auto kept = [&] {
+        ws::ini::flush(stateFile, std::chrono::seconds(2));
+        return QSettings(stateFile, QSettings::IniFormat).value(u"Search/Scope"_s).toString();
+    };
     // The tabs show 全部 › 求和 (ScopeTabs: the plugin's chip in the first tab, current).
     const auto commandShown = [&] {
         return tabs->property("current").toInt() == 0 && tabs->property("pluginLabel").toString() == u"求和";
@@ -10677,7 +10757,10 @@ bool checkScopeMemory(QQuickWindow* window, const QDir& output)
         failures.append(message);
         qWarning().noquote() << u"scope memory: "_s + message;
     };
-    const auto kept = [&] { return QSettings(stateFile, QSettings::IniFormat).value(u"Search/Scope"_s).toString(); };
+    const auto kept = [&] {
+        ws::ini::flush(stateFile, std::chrono::seconds(2));
+        return QSettings(stateFile, QSettings::IniFormat).value(u"Search/Scope"_s).toString();
+    };
     struct Options {
         bool content = true;
         bool merged = false;
@@ -12754,7 +12837,7 @@ bool checkClipboardInteractions(
             const qint64 id = store.add(ClipCapture {.kind = ClipKind::Text, .text = u"sk-old-key"_s}, now + 6);
             clipboard.historyChanged();
             settle(window);
-            QQuickItem* const editor = window->findChild<QQuickItem*>(u"clipboardTextEditor"_s);
+            const auto findEditor = [&] { return window->findChild<QQuickItem*>(u"clipboardTextEditor"_s); };
             const auto editing = [&] { return page->property("editingId").toLongLong(); };
             const auto key = [&](int code, Qt::KeyboardModifiers modifiers, const QString& text = {}) {
                 QKeyEvent press(QEvent::KeyPress, code, modifiers, text);
@@ -12774,9 +12857,10 @@ bool checkClipboardInteractions(
                 }
                 return false;
             };
-            check(editor && listed(), "修改文字 is not in a text entry's menu");
+            check(listed(), "修改文字 is not in a text entry's menu");
             clipboard.trigger(0, Clipboard::EditText);
             settle(window);
+            QQuickItem* const editor = findEditor();
             check(editing() == id && page->property("previewOpen").toBool() && !clipboard.previewOpen(),
                 "修改文字 did not open the editor in the preview's place");
             check(editor && editor->isVisible() && window->activeFocusItem()
@@ -22668,11 +22752,14 @@ bool probeSettingsReopen(App& app, const QStringList& args, const QDir& out, QJs
         const bool allFirst = valueAfter(args, u"--settings-first-open") == u"all";
         if (!allFirst)
             check(madeFirst == js(w, u"String(currentPage)"_s).toString(), u"first_frame_made_one_page"_s);
-        // After the first frame the other pages are made in the background
-        // (refreshAfterOpen, fillInBackground), so that a press in the list
-        // finds its page made; a letter typed (--settings-type-at) makes them faster.
-        if (!allFirst)
-            check(js(w, u"fillTimer.running"_s).toBool(), u"filling_starts_after_first_frame"_s);
+        // After the first frame unused pages stay unloaded until hovered, clicked,
+        // or searched (avoiding 200+ MB of eager background page bloat).
+        const QString typeAt = valueAfter(args, u"--settings-type-at");
+        if (!allFirst) {
+            check(!js(w, u"fillTimer.running"_s).toBool(), u"opening_does_not_eagerly_fill_unused_pages"_s);
+            if (typeAt.isEmpty())
+                return;
+        }
         // --settings-fill-interval 16: as fast as while the search box has the keyboard.
         if (const int interval = valueAfter(args, u"--settings-fill-interval").toInt(); interval > 0)
             js(w, u"fillTimer.interval = %1"_s.arg(interval));
@@ -22707,7 +22794,6 @@ bool probeSettingsReopen(App& app, const QStringList& args, const QDir& out, QJs
         // first frame. Nothing made at once for it: the filling goes as fast as it
         // can and the results come once everything is made (searchReady).
         QJsonObject typed;
-        const QString typeAt = valueAfter(args, u"--settings-type-at");
         qint64 typedAt = -1, readyAt = -1, resultsAt = -1, typedBlock = 0, lastPoll = 0;
         bool nothingFoundMeanwhile = false;
         QTimer typing;
@@ -22869,6 +22955,12 @@ bool probeSettingsReopen(App& app, const QStringList& args, const QDir& out, QJs
     settle(window, 2);
     js(window, u"flick.contentY = 200"_s);
     js(window, u"searchBox.setText('主题')"_s);
+    {
+        QElapsedTimer waitSearch;
+        waitSearch.start();
+        while (!js(window, u"searchReady"_s).toBool() && waitSearch.elapsed() < 5000)
+            pump(10);
+    }
     pump(100);
     js(window, u"updateDialog.show()"_s);
     js(window, u"pluginDialog.ask('uninstall', {id: 'zz.fixture', name: 'Fixture'})"_s);
@@ -23037,21 +23129,18 @@ bool probeSettingsReopen(App& app, const QStringList& args, const QDir& out, QJs
         check(js(window, others).toInt() == 10, u"unload_not_at_once"_s); // opened again soon: as it was left
         guiThreadIdle(2500); // in an event loop that runs: destroy() is a deleteLater, which pump() never carries out
         const double after = commitMb();
-        check(js(window, others).toInt() == 0 && js(window, u"pageItem(0) !== null && !allPagesLoaded && !searchReady"_s).toBool(),
-            u"unload_pages_put_away"_s);
-        check(runningInWindow(window).isEmpty(), u"unload_leaves_nothing_running"_s);
+        // Closed past m_settingsUnload: the settings window and its dedicated QML
+        // engine are destroyed completely, returning all JS heap / QML / graphics memory.
+        check(made.isNull() && productionSettingsWindow() == nullptr, u"unload_destroys_closed_window_and_engine"_s);
         report.insert(u"unload_commit_mb"_s, QJsonObject {{u"with_pages"_s, std::round(withPages)}, {u"after"_s, std::round(after)}});
         say(u"settings pages put away: commit with all pages %1 MB, after %2 MB"_s.arg(std::round(withPages)).arg(std::round(after)));
-        // The ten pages' heap blocks (~480,000) go back to Windows with them,
-        // and what the window draws with: ~95 MB at 150% (the heap the manifest
-        // asks for; the default one kept what was freed, and ~38 MB went back).
-        // It was ~150 MB while the pages were half as heavy again (GitHub #500).
         check(withPages - after > 60, u"unload_gives_memory_back"_s);
 
-        window = open([&] { app.showSettings(); }, u"after pages were put away"_s);
-        // (The others are being made again behind it by now: refreshAfterOpen.)
-        check(app.settingsOpening().reused && js(window, u"currentPage === 0 && pageItem(0) !== null"_s).toBool(),
-            u"unload_reopened_on_first_page"_s);
+        window = open([&] { app.showSettings(); }, u"after settings were torn down"_s);
+        check(!app.settingsOpening().reused && window && js(window, u"currentPage === 0 && pageItem(0) !== null"_s).toBool(),
+            u"unload_reopened_cleanly_on_first_page"_s);
+        made = window;
+        const WId reopenedHandle = window ? window->winId() : 0;
         js(window, u"showPage(keysPage, keysListTab)"_s); // 按键一览, its sections made anew
         pump(500);
         check(js(window, u"currentPage === keysPage && pageItem(keysPage) !== null && shortcutModel.count === shortcutSections.length"_s).toBool(),
@@ -23107,16 +23196,15 @@ bool probeSettingsReopen(App& app, const QStringList& args, const QDir& out, QJs
 
         app.setSettingsUnloadAfter(60'000); // not during what follows
         close(window);
+        // More openings within the keep window reuse the same native window.
+        const int more = std::clamp(valueAfter(args, u"--settings-opens", u"5"_s).toInt(), 0, 100);
+        for (int i = 0; i < more; ++i) {
+            window = open([&] { app.showSettings(); }, u"timed"_s);
+            close(window);
+            pump(200);
+        }
+        check(made && made->winId() == reopenedHandle, u"one_native_window_across_quick_reopens"_s);
     }
-
-    // More openings, for their times.
-    const int more = std::clamp(valueAfter(args, u"--settings-opens", u"5"_s).toInt(), 0, 100);
-    for (int i = 0; i < more; ++i) {
-        window = open([&] { app.showSettings(); }, u"timed"_s);
-        close(window);
-        pump(200);
-    }
-    check(made && made->winId() == handle, u"one_native_window_throughout"_s);
     report.insert(u"warnings"_s, g_warnings - warningsBefore);
     check(g_warnings == warningsBefore, u"no_warnings"_s);
 

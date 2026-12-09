@@ -43,9 +43,9 @@ set(editor_dir ${CMAKE_CURRENT_SOURCE_DIR}/editor)
 # The common controls of Win顺's own module (src/app/qml), as the capture's
 # window has them (src/capture-plugin/CMakeLists.txt), and the window's own.
 set(editor_shared_qml
-    Theme.qml Hook.qml UiScale.qml WindowEdge.qml HoverTip.qml DropMenu.qml Glyph.qml GlyphFont.qml TitleBar.qml ToggleSwitch.qml ToggleGlow.qml FlatButton.qml FocusRing.qml
+    Theme.qml Hook.qml UiScale.qml WindowEdge.qml HoverTip.qml HoverTipBody.qml HoverTipWindow.qml DropMenu.qml Glyph.qml GlyphFont.qml TitleBar.qml ToggleSwitch.qml ToggleGlow.qml FlatButton.qml FocusRing.qml
     InputBox.qml Caret.qml CenteredNumber.qml KeyCap.qml HotkeyRecorder.qml ListScrollBar.qml ListWheelScroll.qml
-    ScrollPixelAlignment.qml SettingsSection.qml SettingRow.qml SettingRowMarks.qml SettingRowTip.qml PageTabs.qml ScopeTabs.qml Chip.qml SettingTextArea.qml)
+    ScrollPixelAlignment.qml SettingsSection.qml SettingsSectionLead.qml SettingRow.qml SettingRowMarks.qml SettingRowTip.qml PageTabs.qml ScopeTabs.qml ScopeTabSub.qml ScopeTabPluginSub.qml Chip.qml SettingTextArea.qml)
 set(editor_qml)
 foreach(name IN LISTS editor_shared_qml)
     list(APPEND editor_qml "${app_dir}/qml/${name}")
@@ -84,6 +84,7 @@ qt_add_library(WinShunGesturesEditor SHARED
     Gesture.cpp Gesture.h
     ${app_dir}/SystemTheme.cpp ${app_dir}/SystemTheme.h
     ${app_dir}/PhosphorGlyph.cpp ${app_dir}/PhosphorGlyph.h
+    ${app_dir}/StyleHook.cpp ${app_dir}/StyleHook.h
     ${app_dir}/WindowFrame.cpp ${app_dir}/WindowFrame.h
     ${app_dir}/HotkeyRule.h
     ${app_dir}/Phosphor.cpp ${app_dir}/platform/WindowEffects.cpp ${app_dir}/platform/ShellDialogs.cpp

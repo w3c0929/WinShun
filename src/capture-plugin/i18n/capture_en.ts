@@ -61,6 +61,38 @@
         <translation>Width %1</translation>
     </message>
     <message>
+        <source>实线</source>
+        <translation>Solid</translation>
+    </message>
+    <message>
+        <source>虚线</source>
+        <translation>Dashed</translation>
+    </message>
+    <message>
+        <source>点线</source>
+        <translation>Dotted</translation>
+    </message>
+    <message>
+        <source>%1（滚轮切换）</source>
+        <translation>%1 (scroll to switch)</translation>
+    </message>
+    <message>
+        <source>圆角</source>
+        <translation>Radius</translation>
+    </message>
+    <message>
+        <source>直角（滚轮可微调圆角）</source>
+        <translation>Sharp corners (scroll to fine-tune radius)</translation>
+    </message>
+    <message>
+        <source>圆角 %1（滚轮可微调）</source>
+        <translation>Corner radius %1 (scroll to fine-tune)</translation>
+    </message>
+    <message>
+        <source>荧光笔不透明度 %1%（滚轮可微调）</source>
+        <translation>Highlighter opacity %1% (scroll to fine-tune)</translation>
+    </message>
+    <message>
         <source>不填充</source>
         <translation>No fill</translation>
     </message>
@@ -340,6 +372,14 @@
         <translation>Formula: reads the formula in the picture as LaTeX, to edit and copy as a Word equation and more</translation>
     </message>
     <message>
+        <source>挂到晾衣绳</source>
+        <translation>Hang on clothesline</translation>
+    </message>
+    <message>
+        <source>挂到晾衣绳：挂在屏幕顶部，之后单击复制或拖进别的程序；不改剪贴板</source>
+        <translation>Hang on clothesline: along the top of the screen, to click and copy or drag into another program later; the clipboard is left alone</translation>
+    </message>
+    <message>
         <source>选择：点选画好的标注，再移动、修改或删除</source>
         <translation>Select: click an annotation to move, change or delete it</translation>
     </message>
@@ -432,8 +472,8 @@
         <translation>Pin: stays on the screen; drag it, zoom it</translation>
     </message>
     <message>
-        <source>识别文字：识别图里的文字，可复制或拿去搜索</source>
-        <translation>Recognise text: reads the words in the picture; copy them or search with them</translation>
+        <source>识别文字：打开识别结果窗口；右键直接复制为表格</source>
+        <translation>Recognise text: open the OCR result window; right-click to copy directly as a table</translation>
     </message>
     <message>
         <source>按键</source>
@@ -514,6 +554,10 @@
     <message>
         <source>保存到设置的保存位置</source>
         <translation>Save to the chosen save folder</translation>
+    </message>
+    <message>
+        <source>挂到晾衣绳：挂在屏幕顶部，不改剪贴板</source>
+        <translation>Hang on clothesline: along the top of the screen, the clipboard left alone</translation>
     </message>
     <message>
         <source>隐藏 / 显示工具条</source>
@@ -821,6 +865,10 @@
         <translation>Pin to the screen</translation>
     </message>
     <message>
+        <source>挂到晾衣绳</source>
+        <translation>Hang on clothesline</translation>
+    </message>
+    <message>
         <source>移动选区，加 Shift 改大小</source>
         <translation>Move the area, with Shift resize it</translation>
     </message>
@@ -1039,7 +1087,7 @@
         <translation>Join line breaks in recognized text</translation>
     </message>
     <message>
-        <source>一段话被屏幕宽度拆成的几行接回一段再显示和复制，句末、列表项和空行处仍然断开。“识别文字”窗口右上角的“合并换行”亮着，点一下看原来的换行</source>
+        <source>一段话被屏幕宽度拆成的几行接回一段再显示和复制，句末、列表项和空行处仍然断开。“识别结果”窗口右上角的“合并换行”亮着，点一下看原来的换行</source>
         <translation>Lines a paragraph was wrapped into are joined before the text is shown or copied; sentence ends, list items and empty lines still break. Merge lines in the text window is lit: a click on it shows the lines as read</translation>
     </message>
     <message>
@@ -1051,20 +1099,28 @@
         <translation>Reads text on pinned pictures in the background so you can drag-select text directly and press Copy; dragging blank space or holding Alt still moves the pin. Turn off to read text only on demand</translation>
     </message>
     <message>
-        <source>识别后显示结果卡片</source>
-        <translation>Show a card with the result</translation>
+        <source>复制后显示提示卡片</source>
+        <translation>Show tip card after quick copy</translation>
     </message>
     <message>
-        <source>识别屏幕文字，或截图、贴图按 Shift+C 复制文字后，在选区旁显示结果卡片（可编辑或钉住）。关闭后直接复制不弹窗口；没识别到文字时仍会提示</source>
-        <translation>Shows a result card beside the region after quick OCR or pressing Shift+C on a screenshot or pin (with Edit and Pin). When off, text is copied with no card; you are still told when no text is found.</translation>
+        <source>识别屏幕文字、识别屏幕表格，或截图、贴图按 Shift+C 快速复制后，在选区旁显示提示卡片（可编辑或钉住）。关闭后静默复制；点截图工具条或贴图菜单的“识别文字”仍会打开完整识别窗口（含复制为表格、原图对照）；未识别到内容时仍会提示</source>
+        <translation>Shows a lightweight tip card beside the region after quick text/table OCR or pressing Shift+C (with Edit and Pin). When off, quick copy stays silent while clicking Read text on the toolbar or pin menu still opens the full OCR window (including Copy as table and image comparison); failures are still shown.</translation>
     </message>
     <message>
-        <source>结果卡片自动消失</source>
-        <translation>Result card auto-hide</translation>
+        <source>提示卡片自动消失</source>
+        <translation>Tip card auto-hide</translation>
     </message>
     <message>
-        <source>点卡片外部或切换窗口时立即消失，移开鼠标后短暂消失；点卡片上的钉住按钮可一直保持显示</source>
-        <translation>Closes at once when you click outside or switch windows, and shortly after the mouse leaves; click the pin button on the card to keep it up.</translation>
+        <source>仅作用于上述提示卡片：点外部或切换窗口时立即消失，移开鼠标后短暂消失；点卡片上的钉住按钮可一直保持显示</source>
+        <translation>Applies to the tip card above only: closes immediately when clicking outside or switching windows, and shortly after the mouse leaves; click Pin on the card to keep it visible.</translation>
+    </message>
+    <message>
+        <source>识别表格快捷键</source>
+        <translation>Read table hotkey</translation>
+    </message>
+    <message>
+        <source>按下后直接拖选表格区域，松开鼠标就识别表格并复制（保留合并单元格，可直接粘贴进 Excel / WPS）。不设时可从托盘菜单、搜索“识别屏幕表格”、贴图菜单或右键截图工具条“识别文字”使用</source>
+        <translation>Press to drag over a table and copy it straight to the clipboard with merged cells preserved for Excel or WPS. Leave empty to use it from the tray menu, searching &quot;Read screen table&quot;, pin menu, or right-clicking Read text on the toolbar.</translation>
     </message>
     <message>
         <source>2 秒</source>
@@ -1189,6 +1245,10 @@
     <message>
         <source>识别屏幕文字</source>
         <translation>Read text on screen</translation>
+    </message>
+    <message>
+        <source>识别屏幕表格</source>
+        <translation>Read table on screen</translation>
     </message>
     <message>
         <source>按下后直接拖选区域或单击窗口，松开鼠标就识别文字并复制，没有截图工具条，也不留截图。Esc 或右键取消。不设时可从托盘菜单或搜索“识别屏幕文字”使用</source>
@@ -1367,6 +1427,10 @@
         <translation>Find controls in WinUI and similar programs</translation>
     </message>
     <message>
+        <source>挂到晾衣绳</source>
+        <translation>Hang on clothesline</translation>
+    </message>
+    <message>
         <source>截图并直接贴图</source>
         <translation>Capture and pin</translation>
     </message>
@@ -1397,6 +1461,30 @@
     <message>
         <source>自动框选设置、计算器等程序中的按钮和侧栏。Chrome、Edge、VS Code 这类 Chromium 程序不问（一问它们就打开屏幕阅读器模式），只框子窗口或整个窗口，可手动框选；管理员权限程序中的控件可能不可用。</source>
         <translation>Detect buttons and sidebars in apps such as Settings and Calculator. Chromium apps (Chrome, Edge, VS Code) are not asked, because asking makes them switch to screen reader mode: only their child windows or the whole window are picked; select manually when you need more. Controls in administrator apps may be unavailable.</translation>
+    </message>
+    <message>
+        <source>截图挂在屏幕顶部的一根绳上，平时收在屏幕外。单击复制，拖到聊天窗口、文档或文件夹里就是图片文件，双击继续编辑，右键还有贴到屏幕、识别文字、固定等。也可以从托盘菜单的“截图晾衣绳”放下它</source>
+        <translation>Screenshots hang on a line along the top of the screen, out of sight until wanted. Click one to copy it, drag it into a chat, a document or a folder as a picture file, double-click to go on editing, right-click to pin it to the screen, recognize its text, keep it and more. “Screenshot clothesline” in the tray menu brings the line down too</translation>
+    </message>
+    <message>
+        <source>复制、保存或贴图的截图也自动挂上</source>
+        <translation>Also hang screenshots that are copied, saved or pinned</translation>
+    </message>
+    <message>
+        <source>关着时绳上只挂你送上去的图：截图或编辑时按 F4（可在“按键”里改）或点工具条上的衣架按钮，贴图上按 F4 或右键“挂到晾衣绳”，资源管理器里右键图片也有这一项。打开后每张复制、保存或贴图的截图都会自己上绳</source>
+        <translation>Off: only the pictures you send there hang. While capturing or editing, press F4 (it can be changed under Keys) or the hanger button on the toolbar; on a pin, F4 or Hang on clothesline in its menu; a picture’s menu in File Explorer has it too. On: every screenshot you copy, save or pin hangs by itself as well</translation>
+    </message>
+    <message>
+        <source>自动;全部;一刀切;手动;挑选;只挂;不挂;F4;auto;manual;hang</source>
+        <translation>automatic;auto;all;every;manual;choose;pick;only;hang;F4</translation>
+    </message>
+    <message>
+        <source>自动挂上时放下来看一眼</source>
+        <translation>Show the line for a moment when one hangs by itself</translation>
+    </message>
+    <message>
+        <source>截图自动挂上时晾衣绳滑下来约 2 秒，新图挂在最右边；鼠标移上去就留住。你自己送上去的图总会放下来给你看</source>
+        <translation>When a screenshot hangs by itself the line comes down for about 2 seconds, the new picture at the right; move the pointer onto it and it stays. A picture you send there is always shown</translation>
     </message>
     <message>
         <source>延时截图</source>
@@ -1629,12 +1717,24 @@
         <translation>Turn it off</translation>
     </message>
     <message>
-        <source>全屏时不响应截图快捷键</source>
-        <translation>Pause screenshot hotkeys in full screen</translation>
+        <source>游戏和全屏程序里按截图快捷键</source>
+        <translation>Capture hotkeys in games and full-screen apps</translation>
     </message>
     <message>
-        <source>其他程序全屏时，截图快捷键和 PrtScn 不弹出截图；仍能从菜单手动开始</source>
-        <translation>While another app is full screen, the screenshot hotkey and PrtScn do not start a capture. You can still start one from the menu.</translation>
+        <source>玩游戏或其他程序全屏时按到截图快捷键、PrtScn：“再按一次”先在屏幕上方提示，提示还在时再按一次才截图（独占全屏的游戏里没有提示）；“不响应”什么都不发生。从菜单开始的截图不受影响</source>
+        <translation>When a capture hotkey or PrtScn is pressed in a game or while another app is full screen. Press again: a hint shows at the top of the screen, and pressing again while it is up starts the capture (no hint over a game in exclusive full screen). Ignore: nothing happens. Captures started from the menus are not affected.</translation>
+    </message>
+    <message>
+        <source>直接截图</source>
+        <translation>Capture</translation>
+    </message>
+    <message>
+        <source>再按一次</source>
+        <translation>Press again</translation>
+    </message>
+    <message>
+        <source>不响应</source>
+        <translation>Ignore</translation>
     </message>
     <message>
         <source>开始截图</source>
@@ -1661,12 +1761,8 @@
         <translation>Screenshot clothesline</translation>
     </message>
     <message>
-        <source>把刚截的图挂在屏幕顶部</source>
-        <translation>Hang new screenshots at the top of the screen</translation>
-    </message>
-    <message>
-        <source>复制、保存或贴图的截图会挂到屏幕顶部的一根绳上，平时收在屏幕外。单击复制，拖到聊天窗口、文档或文件夹里就是图片文件，双击继续编辑，右键还有贴到屏幕、识别文字、固定等。也可以从托盘菜单的“截图晾衣绳”放下它</source>
-        <translation>A screenshot you copy, save or pin hangs on a line along the top of the screen, out of sight until wanted. Click one to copy it, drag it into a chat, a document or a folder as a picture file, double-click to go on editing, right-click to pin it to the screen, recognize its text, keep it and more. “Screenshot clothesline” in the tray menu brings the line down too</translation>
+        <source>把截图挂在屏幕顶部</source>
+        <translation>Hang screenshots at the top of the screen</translation>
     </message>
     <message>
         <source>鼠标停在屏幕顶边中间时放下</source>
@@ -1699,14 +1795,6 @@
     <message>
         <source>鼠标在绳上的某张图上停一下，就在它下方按原始大小显示这张图（屏幕放不下时缩小到放得下），移开就收起；单击、拖动和右键照常</source>
         <translation>Rest the pointer on a picture on the line and it is shown under it at its own size (fitted to the screen when larger); it goes when the pointer leaves. Clicks, drags and the right-click menu work as before</translation>
-    </message>
-    <message>
-        <source>截图后放下来看一眼</source>
-        <translation>Show it for a moment after each screenshot</translation>
-    </message>
-    <message>
-        <source>每次截图后晾衣绳滑下来约 2 秒，新截的图挂在最右边；鼠标移上去就留住</source>
-        <translation>After each screenshot the line comes down for about 2 seconds, the new picture at the right; move the pointer onto it and it stays</translation>
     </message>
     <message>
         <source>最多挂几张</source>
@@ -1821,6 +1909,10 @@
     <message>
         <source>保存到截图文件夹</source>
         <translation>Save to Screenshots folder</translation>
+    </message>
+    <message>
+        <source>保存为 PDF…</source>
+        <translation>Save as PDF…</translation>
     </message>
 </context>
 <context>
@@ -1946,6 +2038,10 @@
     <message>
         <source>复制</source>
         <translation>Copy</translation>
+    </message>
+    <message>
+        <source>挂到晾衣绳</source>
+        <translation>Hang on clothesline</translation>
     </message>
 </context>
 <context>
@@ -2243,6 +2339,17 @@
     </message>
 </context>
 <context>
+    <name>KeyAgainHint</name>
+    <message>
+        <source>再按一次</source>
+        <translation>Press again</translation>
+    </message>
+    <message>
+        <source>再按一次 &lt;b&gt;%1&lt;/b&gt; %2</source>
+        <translation>Press &lt;b&gt;%1&lt;/b&gt; again: %2</translation>
+    </message>
+</context>
+<context>
     <name>OcrBubble</name>
     <message>
         <source>识别文字</source>
@@ -2255,6 +2362,14 @@
     <message>
         <source>已复制识别的文字</source>
         <translation>Copied recognized text</translation>
+    </message>
+    <message>
+        <source>已复制为表格</source>
+        <translation>Copied as table</translation>
+    </message>
+    <message>
+        <source>未检测到表格，已复制纯文字</source>
+        <translation>No table detected; copied plain text</translation>
     </message>
     <message>
         <source>没识别到文字</source>
@@ -2316,8 +2431,8 @@
         <translation>Open link</translation>
     </message>
     <message>
-        <source>识别文字</source>
-        <translation>Read text</translation>
+        <source>识别结果</source>
+        <translation>Recognized text</translation>
     </message>
     <message>
         <source>正在识别…</source>
@@ -2930,8 +3045,28 @@ The unfinished recording is kept at: %1</translation>
         <translation>Save screenshot</translation>
     </message>
     <message>
+        <source>保存为 PDF</source>
+        <translation>Save as PDF</translation>
+    </message>
+    <message>
         <source>PNG 图片</source>
         <translation>PNG image</translation>
+    </message>
+    <message>
+        <source>PDF 文档</source>
+        <translation>PDF document</translation>
+    </message>
+    <message>
+        <source>JPEG 图片</source>
+        <translation>JPEG image</translation>
+    </message>
+    <message>
+        <source>BMP 图片</source>
+        <translation>BMP image</translation>
+    </message>
+    <message>
+        <source>TIFF 图片</source>
+        <translation>TIFF image</translation>
     </message>
     <message>
         <source>找不到“屏幕截图”文件夹</source>
@@ -2944,6 +3079,10 @@ The unfinished recording is kept at: %1</translation>
     <message>
         <source>识别文字：拖选区域，或单击窗口 · Esc 取消</source>
         <translation>Read text: drag over an area, or click a window · Esc cancels</translation>
+    </message>
+    <message>
+        <source>识别表格：拖选表格区域，或单击窗口 · Esc 取消</source>
+        <translation>Read table: drag over a table, or click a window · Esc cancels</translation>
     </message>
     <message>
         <source>截图翻译：拖选区域，或单击窗口 · Esc 取消</source>
@@ -3075,6 +3214,10 @@ The unfinished recording is kept at: %1</translation>
         <translation>Save</translation>
     </message>
     <message>
+        <source>挂到晾衣绳</source>
+        <translation>Hang on clothesline</translation>
+    </message>
+    <message>
         <source>关闭贴图</source>
         <translation>Close the pin</translation>
     </message>
@@ -3089,6 +3232,10 @@ The unfinished recording is kept at: %1</translation>
     <message>
         <source>复制全部文字</source>
         <translation>Copy all text</translation>
+    </message>
+    <message>
+        <source>复制为表格</source>
+        <translation>Copy as table</translation>
     </message>
     <message>
         <source>识别公式</source>
@@ -3235,6 +3382,10 @@ The unfinished recording is kept at: %1</translation>
     <message>
         <source>已放弃这次的标注 · Ctrl+Z 恢复</source>
         <translation>Annotations given up · Ctrl+Z brings them back</translation>
+    </message>
+    <message>
+        <source>截图晾衣绳已关闭，在截图设置里打开后才能挂</source>
+        <translation>The screenshot clothesline is off; turn it on in the capture settings to hang pictures</translation>
     </message>
     <message>
         <source>%1 : %2</source>
@@ -3561,12 +3712,20 @@ click here to cancel</translation>
         <translation>Copy all text</translation>
     </message>
     <message>
+        <source>复制为表格</source>
+        <translation>Copy as table</translation>
+    </message>
+    <message>
         <source>复制图片</source>
         <translation>Copy picture</translation>
     </message>
     <message>
         <source>复制为文件</source>
         <translation>Copy as file</translation>
+    </message>
+    <message>
+        <source>挂到晾衣绳</source>
+        <translation>Hang on clothesline</translation>
     </message>
     <message>
         <source>保存到原文件（%1）</source>
@@ -3579,6 +3738,14 @@ click here to cancel</translation>
     <message>
         <source>另存为…</source>
         <translation>Save as…</translation>
+    </message>
+    <message>
+        <source>保存为 PDF…</source>
+        <translation>Save as PDF…</translation>
+    </message>
+    <message>
+        <source>原文和译文</source>
+        <translation>Words and translation</translation>
     </message>
     <message>
         <source>识别公式</source>
@@ -3619,6 +3786,14 @@ click here to cancel</translation>
     <message>
         <source>另存为</source>
         <translation>Save as</translation>
+    </message>
+    <message>
+        <source>保存为 PDF</source>
+        <translation>Save as PDF</translation>
+    </message>
+    <message>
+        <source>PDF 文档</source>
+        <translation>PDF document</translation>
     </message>
     <message>
         <source>PNG 图片</source>
@@ -3899,8 +4074,36 @@ Original video kept at: %2</translation>
         <translation>Read text on screen</translation>
     </message>
     <message>
+        <source>识别屏幕表格</source>
+        <translation>Read table on screen</translation>
+    </message>
+    <message>
         <source>框选一块屏幕，识别出的文字直接复制</source>
         <translation>Select part of the screen; the text in it is copied</translation>
+    </message>
+    <message>
+        <source>框选表格区域，直接复制为表格（支持合并单元格）</source>
+        <translation>Select a table on screen and copy it directly for Excel or WPS (merged cells preserved)</translation>
+    </message>
+    <message>
+        <source>识别表格</source>
+        <translation>Read table</translation>
+    </message>
+    <message>
+        <source>已复制为表格（%1 行 × %2 列）</source>
+        <translation>Copied as table (%1 × %2)</translation>
+    </message>
+    <message>
+        <source>已复制为表格</source>
+        <translation>Copied as table</translation>
+    </message>
+    <message>
+        <source>图片里没有找到表格或文字。</source>
+        <translation>No table or text was found in the image.</translation>
+    </message>
+    <message>
+        <source>未检测到表格，已复制纯文字</source>
+        <translation>No table detected; copied plain text</translation>
     </message>
     <message>
         <source>截图翻译</source>
@@ -4039,6 +4242,10 @@ Original video kept at: %2</translation>
         <translation>Screenshot saved</translation>
     </message>
     <message>
+        <source>已保存为 PDF</source>
+        <translation>Saved as PDF</translation>
+    </message>
+    <message>
         <source>点击打开所在文件夹</source>
         <translation>Click to show it in its folder</translation>
     </message>
@@ -4085,6 +4292,10 @@ Original video kept at: %2</translation>
     <message>
         <source>没能复制为文件</source>
         <translation>Could not copy as a file</translation>
+    </message>
+    <message>
+        <source>Tab 看原文 · %1 原文和译文</source>
+        <translation>Tab: original · %1: words and translation</translation>
     </message>
     <message>
         <source>图片没能写到磁盘，或剪贴板正被别的程序占用</source>
@@ -4278,6 +4489,10 @@ Original video kept at: %2</translation>
         <translation>Read text on screen</translation>
     </message>
     <message>
+        <source>识别屏幕表格</source>
+        <translation>Read table on screen</translation>
+    </message>
+    <message>
         <source>截图翻译</source>
         <translation>Translate screen region</translation>
     </message>
@@ -4341,6 +4556,10 @@ Original video kept at: %2</translation>
         <translation>Save as…</translation>
     </message>
     <message>
+        <source>保存为 PDF…</source>
+        <translation>Save as PDF…</translation>
+    </message>
+    <message>
         <source>取下</source>
         <translation>Take down</translation>
     </message>
@@ -4352,8 +4571,8 @@ Original video kept at: %2</translation>
 <context>
     <name>ws::captureplugin::LineWindow</name>
     <message>
-        <source>截图后会挂在这里</source>
-        <translation>Screenshots will hang here</translation>
+        <source>截图时点工具条上的衣架按钮，图就挂在这里</source>
+        <translation>The hanger button on the capture toolbar hangs a picture here</translation>
     </message>
     <message>
         <source>已复制</source>

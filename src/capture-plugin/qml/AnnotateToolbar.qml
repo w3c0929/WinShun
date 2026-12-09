@@ -42,7 +42,7 @@ Item {
         const out = []
         let last = after
         for (const id of ids) {
-            if (id.length === 0 || !shows(id) || (id === "pin" && !pinnable))
+            if (id.length === 0 || !shows(id) || (id === "pin" && !pinnable) || (id === "hang" && !hangable))
                 continue
             const group = buttons.group(id)
             if (last >= 0 && group !== last)
@@ -59,6 +59,8 @@ Item {
     property string copyText: qsTr("复制")
     property string sourceFileName: ""
     property bool pinnable: true
+    // 挂到晾衣绳 has a button: the 晾衣绳 is on (and in the editing window the picture is not a lent one).
+    property bool hangable: session ? session.lineAvailable : false
     // The toolbar's rows on the screen now (this one, and the style panel
     // when it shows), logical px in the window, and whether the toolbar
     // lies below the selection: the key list opens on the side away from it.
@@ -83,6 +85,7 @@ Item {
         editor: bar.editor
         annot: bar.annot
         pin: bar.pin
+        hangable: bar.hangable
         pinEditKey: bar.pinEditKey
         pinEditFinishes: bar.pinEditFinishes
         sourceFileName: bar.sourceFileName
@@ -310,7 +313,7 @@ Item {
 
     readonly property var parts: ({
         undo: undoPart, redo: redoPart, ocr: ocrPart, formula: formulaPart, translate: translatePart, qr: qrPart,
-        long: longPart, record: recordPart, delay: delayPart, pin: pinPart, save: savePart, help: helpPart,
+        long: longPart, record: recordPart, delay: delayPart, pin: pinPart, hang: hangPart, save: savePart, help: helpPart,
         cancel: cancelPart, copy: copyPart
     })
 
@@ -339,11 +342,14 @@ Item {
     Component { // without the models it still says why, in its tip and the OCR window
         id: ocrPart
         ActionButton {
+            objectName: "captureToolbarOcr"
             glyph: bar.buttons.glyphs.ocr
             name: qsTr("识别文字")
-            tipText: bar.ocrAvailable ? qsTr("识别文字：识别图里的文字，可复制或拿去搜索")
+            tipText: bar.ocrAvailable ? qsTr("识别文字：打开识别结果窗口；右键直接复制为表格")
                                       : qsTr("识别文字：安装增强文字识别后继续，安装后可离线使用")
+            acceptsRightClick: true
             onClicked: bar.act(CaptureSession.Ocr)
+            onRightClicked: bar.act(CaptureSession.OcrTable)
         }
     }
     Component {
@@ -416,6 +422,17 @@ Item {
         }
     }
     Component {
+        id: hangPart
+        ActionButton {
+            objectName: "captureToolbarHang"
+            glyph: bar.buttons.glyphs.hang
+            name: qsTr("挂到晾衣绳")
+            tipText: qsTr("挂到晾衣绳：挂在屏幕顶部，之后单击复制或拖进别的程序；不改剪贴板")
+            tipKeys: bar.annot ? bar.annot.hangKeyText : ""
+            onClicked: bar.act(CaptureSession.Hang)
+        }
+    }
+    Component {
         id: savePart
         CaptureSaveButton {
             keyText: bar.annot ? bar.annot.saveKeyText : ""
@@ -425,6 +442,7 @@ Item {
             onSaveRequested: bar.act(CaptureSession.Save)
             onSavePreviousRequested: bar.act(CaptureSession.SavePrevious)
             onSaveAsRequested: bar.act(CaptureSession.SaveAs)
+            onSavePdfRequested: bar.act(CaptureSession.SavePdf)
             onKeyForwarded: (event) => bar.keyForwarded(event)
             onKeyReleased: (event) => bar.keyReleased(event)
         }
@@ -708,7 +726,9 @@ Item {
         property string tipText
         property string tipKeys
         property bool primary: false
+        property bool acceptsRightClick: false
         signal clicked()
+        signal rightClicked()
 
         width: bar.toolWidth
         height: bar.buttonHeight
@@ -738,7 +758,13 @@ Item {
             id: actionArea
             anchors.fill: parent
             hoverEnabled: true
-            onClicked: action.clicked()
+            acceptedButtons: action.acceptsRightClick ? (Qt.LeftButton | Qt.RightButton) : Qt.LeftButton
+            onClicked: (mouse) => {
+                if (mouse.button === Qt.RightButton)
+                    action.rightClicked()
+                else
+                    action.clicked()
+            }
             onContainsMouseChanged: bar.hover(action, containsMouse, -1)
         }
     }

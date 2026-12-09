@@ -1036,6 +1036,10 @@ std::vector<Entry> buildCatalog()
                     "Pasting words from the history (a click, Enter, Alt+1-9, the quick paste keys) drops their formatting; "
                     "Shift+Enter or the menu's keep-formatting entry keeps it. Files and pictures paste as they are."},
         &Settings::clipboardPlainByDefault));
+    add(boolean({"Clipboard/TypeTextPaste", QT_TRANSLATE_NOOP("AiSettings", "用模拟键盘逐字输入粘贴文字"), "clipboard", 0,
+                    "Type plain text into the target window keystroke by keystroke via SendInput instead of Ctrl+V "
+                    "(for paste-disabled fields, remote desktops, or VMs; up to 2000 characters)."},
+        &Settings::clipboardTypeTextPaste));
     add(boolean({"Clipboard/KeepPlace", QT_TRANSLATE_NOOP("AiSettings", "粘贴后保持位置"), "clipboard", 0,
                     "Pasting an entry from the history leaves it where it is in the list; off: it moves to the top."},
         &Settings::clipboardKeepPlace));
@@ -1630,7 +1634,7 @@ QString applyChange(const Entry& e, State& s, const Change& c, const Env& env)
         if (e.type == Type::Hotkey && !text.isEmpty()) {
             // The settings window's recorder takes no more than this.
             if (!Settings::hotkeyAllowed(text))
-                return u"'%1' is not a shortcut AI may set: hold Ctrl, Alt or Win with a key (like Alt+Space, Ctrl+Alt+D or Win+V), or use a function key F1 to F24. Bare keys and Shift with a letter are refused."_s.arg(text);
+                return u"'%1' is not a shortcut AI may set: hold Ctrl, Alt or Win with a key (like Alt+Space, Ctrl+Alt+D or Win+V), use a function key F1 to F24, or Shift with a letter, a digit or Space (Shift+A; that capital is then no longer typed). Bare keys and Shift with Enter, Tab or a navigation key are refused."_s.arg(text);
             if (env.hotkeyValid && !env.hotkeyValid(text))
                 return u"'%1' is not a shortcut Win顺 can use; write one like Alt+Space, Ctrl+Alt+D or Win+V."_s.arg(text);
         }

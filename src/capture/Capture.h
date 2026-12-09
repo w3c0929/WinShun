@@ -52,8 +52,19 @@ void saveImage(std::jthread& thread, QObject* context, const QImage& image, cons
     std::function<void(const QString& path, const QString& error)> done, const QString& folder = {},
     std::shared_ptr<const HdrPixels> hdr = {});
 
-// Native Save As, with an automatically named PNG. Empty means cancelled.
-QString chooseScreenshotSavePath(QQuickWindow* owner);
+// Output format preselected in the native Save As dialog (the user can still
+// switch to any other listed format in the dialog's type dropdown).
+enum class SaveFormat { Png, Pdf, Jpeg, Bmp, Tiff };
+
+// Native Save As dialog offering PNG, PDF, JPEG, BMP, and TIFF.
+// `suggestedBaseName` is an optional stem (without extension); when empty, a
+// timestamped screenshot name (WinShun_yyyyMMdd_HHmmss) is generated.
+QString choosePictureSavePath(HWND owner, const QString& title, SaveFormat defaultFormat = SaveFormat::Png,
+    const QString& suggestedBaseName = {});
+
+// Native Save As for a screenshot window. Empty means cancelled.
+QString chooseScreenshotSavePath(QQuickWindow* owner, SaveFormat defaultFormat = SaveFormat::Png,
+    const QString& suggestedBaseName = {});
 
 // The screen capture (docs/design-capture.md; docs/architecture.md, 截图):
 // the grabber thread and per-monitor overlay windows (CaptureOverlay.qml)
@@ -89,6 +100,9 @@ public:
         // Ctrl+S and F3 also put the picture in the screenshot history,
         // leaving the system clipboard alone.
         std::function<void(const QImage&, const QByteArray& project, const Read& read)> record;
+        // F4, 挂到晾衣绳: in the screenshot history as record() puts it, and on
+        // the line whether or not the others hang by themselves.
+        std::function<void(const QImage&, const QByteArray& project, const Read& read)> hang;
         // Any completed regular capture or restored draft: fed into PinHistory (#446).
         std::function<void(CapturedShot)> captured;
         // What the annotation tools remember ([Capture] AnnotateStyles, JSON):
@@ -183,6 +197,8 @@ public:
     void setPinOnCopy(bool on) { m_session.setPinOnCopy(on); }
     void setMouseActions(const CaptureSession::MouseActions& actions) { m_session.setMouseActions(actions); }
     void setHiddenButtons(const QStringList& ids) { m_session.setHiddenButtons(ids); }
+    // The 晾衣绳 is on: 挂到晾衣绳 is offered (its button, its key, its hint).
+    void setLineAvailable(bool on) { m_session.setLineAvailable(on); }
     void setToolbarOrder(const QString& order) { m_session.setToolbarOrder(order); }
     // The shortcut hints in a corner of the capture ([Capture] KeyHints).
     void setKeyHints(bool on) { m_session.setKeyHints(on); }
@@ -231,7 +247,7 @@ public:
     // Callbacks::ocrThen with OcrTranslate, translated in place, no button
     // pressed. The key of the other purpose while one is up: this one's picking
     // goes on with the other purpose (it is not closed).
-    enum class OcrPurpose { Read, Translate };
+    enum class OcrPurpose { Read, Translate, ReadTable };
     void triggerOcr(OcrPurpose purpose = OcrPurpose::Read);
     // 截图并直接贴图 (#450): drag or click a window to pin immediately with no
     // toolbar. Again while it is up: it ends. While a capture is already open
@@ -263,10 +279,15 @@ public:
     // else is under way, nor over overlays already made.
     void prewarm(std::chrono::milliseconds after);
     // How long the overlays' graphics devices are kept after the last
-    // capture (or the prewarm): captures until then show in 0.1 s; after it
-    // the devices go too (two monitors, NVIDIA: 65 MB of commit) and the
-    // next capture makes them again (0.35 s).
-    void setGraphicsKeptFor(std::chrono::milliseconds idle) { m_release.setInterval(idle); }
+    // capture: captures until then show in 0.1 s; after it the devices go too
+    // (two monitors, NVIDIA: 65 MB of commit) and the next capture makes them
+    // again. Startup prewarm without a capture releases much sooner (15 s).
+    void setGraphicsKeptFor(std::chrono::milliseconds idle)
+    {
+        m_graphicsKeptFor = idle;
+        m_graphicsKeptCustom = true;
+        m_release.setInterval(idle);
+    }
 
     // 贴上最近一次截图 (the tray menu). When PinHistory is enabled the app
     // already keeps a compressed history and never calls pinLast(), so the
@@ -308,7 +329,7 @@ private:
         int closingFrames = 0; // frames to draw without the picture, shrunk, before hiding
     };
 
-    enum class QuickPurpose { None, ReadText, Translate, Pin, Copy };
+    enum class QuickPurpose { None, ReadText, ReadTable, Translate, Pin, Copy };
     // The picking a purpose is in the session.
     static CaptureSession::QuickMode quickMode(QuickPurpose purpose);
     // What a purpose that takes the picture as it is (Pin, Copy) does with
@@ -423,6 +444,9 @@ private:
     bool m_prewarmWanted = false; // prewarm() was asked for: the monitors changing asks again
     QTimer m_trim; // a moment after the overlays are hidden: trimOverlayGraphics
     QTimer m_release; // setGraphicsKeptFor after the trim: releaseOverlayGraphics
+    std::chrono::milliseconds m_graphicsKeptFor {std::chrono::minutes(2)};
+    bool m_graphicsKeptCustom = false;
+    bool m_capturedOnce = false;
     bool m_builtAtHotkey = false; // this capture made its overlays (none prewarmed): the diagnostics
     bool m_graphicsMade = false; // this capture made the overlays' graphics devices again: the diagnostics
     HWND m_flyout = nullptr; // the Start menu or a shell flyout in front at the hotkey, closing

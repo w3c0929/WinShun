@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CaptureSettings.h"
+#include "GameGuard.h"
 #include "PinHistory.h"
 #include "PrintScreen.h"
 #include "SmartRedact.h"
@@ -95,12 +96,15 @@ private:
     PresenterHost& presenter();
     // 晾衣绳 (LineHost): a screenshot copied, saved or pinned hangs at the top of the screen.
     void hangOnLine(const QImage& image, const QByteArray& project);
+    void hangByUser(const QImage& image, const QByteArray& project);
+    bool lineOn() const;
     void applyLine();
     bool presenterOpen() const;
     void togglePresenter();
     capture::CaptureOcr& captureOcr();
     capture::SmartHooks smartHooks();
-    void showCaptureOcr(const QImage& image, double dpr, const QRect& where, const QStringList* texts = nullptr, bool translate = false);
+    void showCaptureOcr(const QImage& image, double dpr, const QRect& where, const QStringList* texts = nullptr, bool translate = false,
+        const QString& translation = {});
     void closeCaptureOcr(bool destroy = false);
     // 公式识别 (CaptureFormula, FormulaPanel.qml): as the OCR window, one window beside the picture.
     capture::CaptureFormula& captureFormula();
@@ -117,15 +121,18 @@ private:
     // Bubble: 识别屏幕文字's, copied and said in the card by the region.
     enum class OcrThen { Search, Web, Bubble };
     void captureOcrThen(const QImage& image, double dpr, const QRect& where, OcrThen then);
-    // 识别屏幕文字 (#198): the hotkey, the search box, the tray menu; 截图翻译
-    // (#356) with `translate`.
-    void startOcr(bool translate = false);
+    // 识别屏幕文字 (#198) / 识别屏幕表格 / 截图翻译 (#356): the hotkey, search box, tray menu.
+    enum class OcrMode { Read, ReadTable, Translate };
+    void startOcr(OcrMode mode = OcrMode::Read);
     // 截图并直接贴图 (#450): the hotkey, the search box, the tray menu.
     void startPinCapture();
     // 截图并直接复制 (#612): the same three ways in.
     void startCopyCapture();
     void startWholeCapture(bool window); // 截当前窗口 / 截当前屏幕, then what the settings say
+    void ocrPressed(const QImage& image, double dpr, const QRect& where);
     void readScreenText(const QImage& image, double dpr, const QRect& where);
+    void readScreenTable(const QImage& image, double dpr, const QRect& where);
+    void copyTable(const QString& text, const QString& html);
     void showOcrBubble(const QString& phase, const QString& words, const QString& detail);
     void placeOcrBubble();
     bool closeOcrBubble(); // whether it was up
@@ -187,6 +194,9 @@ private:
     // ---- hotkeys, on a window of its own ----
     static LRESULT CALLBACK windowProc(HWND hwnd, UINT message, WPARAM w, LPARAM l);
     void hotkey(int id);
+    // "再按一次 … 截图" (KeyAgainHint.qml): a capture hotkey held back in a game until pressed again.
+    void showKeyAgainHint(int id);
+    bool hideKeyAgainHint(); // whether it was up
 
     Protocol& m_protocol;
     const QString m_appDir;
@@ -213,13 +223,22 @@ private:
     int m_translateTicket = 0; // the latest translateInPlace: an older one's answers are dropped
     std::shared_ptr<std::atomic<bool>> m_translateCancel; // cancels superseded translateInPlace scans on m_captureOcr
     QRect m_quickOcrWhere; // the region read, physical: the card goes by it
+    QImage m_quickOcrImage; // held only while OcrBubble is visible so 编辑 opens OcrPanel with the original picture
+    double m_quickOcrDpr = 1.0;
     std::unique_ptr<WindowFrame> m_bubbleFrame;
     QPointer<QQuickWindow> m_bubbleWindow;
     std::unique_ptr<OcrBubbleWatch> m_bubbleWatch;
+    std::unique_ptr<WindowFrame> m_keyHintFrame;
+    QPointer<QQuickWindow> m_keyHintWindow;
+    QTimer m_keyHintTimer; // the hint goes when the second press no longer counts
+    KeyAgain m_keyAgain; // the capture hotkey waited for a second time (GameGuard.h)
     bool m_bubbleMoved = false;
     bool m_placingBubble = false;
     std::unique_ptr<WindowFrame> m_ocrFrame;
     QPointer<QQuickWindow> m_ocrWindow;
+    QRect m_ocrWhere; // the picture it stands beside
+    QPoint m_ocrPlaced; // where that put it: moved since, it stays
+    bool m_ocrPlacePending = false; // placed again once its words (its height) are read
     bool m_resumeOcr = false; // the original picture waits while the settings window installs OCR
     std::unique_ptr<capture::CaptureFormula> m_captureFormula;
     std::unique_ptr<WindowFrame> m_formulaFrame;
