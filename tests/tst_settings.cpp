@@ -113,23 +113,77 @@ private slots:
         ws::Settings::useProfile(profile.path());
         ws::Settings settings;
         settings.load();
-        QCOMPARE(settings.doubleTapAction, u"launcher"_s);
+        // A new profile: Ctrl tapped twice, opening the launcher where it was left.
+        QVERIFY(settings.doubleTapCtrl && !settings.doubleTapAlt && !settings.doubleTapShift);
+        QCOMPARE(settings.doubleTapCtrlAction, u"launcher"_s);
+        QCOMPARE(settings.doubleTapCtrlScope, u"last"_s);
+        // Each key its own action, tab and side, kept together.
+        settings.doubleTapCtrlScope = u"all"_s;
+        settings.doubleTapAlt = true;
+        settings.doubleTapAltScope = u"apps"_s;
+        settings.doubleTapAltSide = u"left"_s;
+        settings.doubleTapShift = true;
+        settings.doubleTapShiftAction = u"clipboard"_s;
+        QVERIFY(settings.saveChecked());
+        ws::Settings restored;
+        restored.load();
+        QCOMPARE(restored.doubleTapCtrlScope, u"all"_s);
+        QVERIFY(restored.doubleTapAlt);
+        QCOMPARE(restored.doubleTapAltAction, u"launcher"_s);
+        QCOMPARE(restored.doubleTapAltScope, u"apps"_s);
+        QCOMPARE(restored.doubleTapAltSide, u"left"_s);
+        QCOMPARE(restored.doubleTapCtrlSide, u"both"_s);
+        QCOMPARE(restored.doubleTapShiftAction, u"clipboard"_s);
+        // A plugin's action is kept whole.
         for (const QString& action : {u"clipboard"_s, ws::doubletap::encode(u"winshun.capture"_s, u"Win+Shift+S"_s)}) {
-            settings.doubleTapAction = action;
-            QVERIFY(settings.saveChecked());
-            ws::Settings restored;
-            restored.load();
-            QCOMPARE(restored.doubleTapAction, action);
-            QCOMPARE(restored.doubleTapKey, u"ctrl"_s);
+            restored.doubleTapCtrlAction = action;
+            QVERIFY(restored.saveChecked());
+            ws::Settings again;
+            again.load();
+            QCOMPARE(again.doubleTapCtrlAction, action);
         }
-        const auto decoded = ws::doubletap::decode(settings.doubleTapAction);
+        const auto decoded = ws::doubletap::decode(restored.doubleTapCtrlAction);
         QCOMPARE(decoded.plugin, u"winshun.capture"_s);
         QCOMPARE(decoded.key, u"Win+Shift+S"_s);
+        // What is not a destination, and not a tab, comes back as the defaults.
         for (const QString& invalid : {u"bad"_s, u"plugin:/Ctrl+A"_s, u"plugin:x/"_s, u"plugin:../Ctrl+A"_s}) {
-            settings.doubleTapAction = invalid;
-            QVERIFY(settings.saveChecked());
-            settings.load();
-            QCOMPARE(settings.doubleTapAction, u"launcher"_s);
+            restored.doubleTapCtrlAction = invalid;
+            QVERIFY(restored.saveChecked());
+            restored.load();
+            QCOMPARE(restored.doubleTapCtrlAction, u"launcher"_s);
+        }
+        restored.doubleTapAltScope = u"nowhere"_s;
+        restored.doubleTapShiftSide = u"middle"_s;
+        QVERIFY(restored.saveChecked());
+        restored.load();
+        QCOMPARE(restored.doubleTapAltScope, u"last"_s);
+        QCOMPARE(restored.doubleTapShiftSide, u"both"_s);
+        // A file from before the three keys were told apart: the one key's
+        // binding, as it was.
+        {
+            QTemporaryDir old;
+            QVERIFY(old.isValid());
+            ws::Settings::useProfile(old.path());
+            QSettings raw(settled(ws::Settings::filePath()), QSettings::IniFormat);
+            raw.setValue(u"Launcher/DoubleCtrl"_s, true);
+            raw.setValue(u"Launcher/DoubleTapKey"_s, u"alt"_s);
+            raw.setValue(u"Launcher/DoubleTapAction"_s, u"clipboard"_s);
+            raw.setValue(u"Launcher/DoubleCtrlKey"_s, u"left"_s);
+            raw.sync();
+            ws::Settings migrated;
+            migrated.load();
+            QVERIFY(!migrated.doubleTapCtrl);
+            QVERIFY(migrated.doubleTapAlt);
+            QCOMPARE(migrated.doubleTapAltAction, u"clipboard"_s);
+            QVERIFY(!migrated.doubleTapShift);
+            // The old one side applies to the keys the setting now names.
+            QCOMPARE(migrated.doubleTapAltSide, u"left"_s);
+            QCOMPARE(migrated.doubleTapCtrlSide, u"left"_s);
+            // Saved as the three keys, read back the same.
+            QVERIFY(migrated.saveChecked());
+            ws::Settings again;
+            again.load();
+            QVERIFY(again.doubleTapAlt && again.doubleTapAltAction == u"clipboard"_s && !again.doubleTapCtrl);
         }
     }
     void searchHistoryAndScopePreferences()

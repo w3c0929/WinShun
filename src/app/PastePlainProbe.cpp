@@ -2357,9 +2357,11 @@ bool saveDrawn(QQuickWindow* window, const QString& path, const QRect& crop = {}
 
 bool seedDialogLive(Settings& settings, const QString& dataDir, const QStringList& args)
 {
-    settings.doubleCtrl = true; // into the bar as the hand goes: double Ctrl
-    settings.doubleTapKey = u"ctrl"_s;
-    settings.doubleTapAction = u"launcher"_s;
+    settings.doubleTapCtrl = true; // into the bar as the hand goes: double Ctrl
+    settings.doubleTapAlt = false;
+    settings.doubleTapShift = false;
+    settings.doubleTapCtrlAction = u"launcher"_s;
+    settings.doubleTapCtrlScope = u"last"_s;
     settings.letterJump = true;
     settings.letterJumpDialogBarOnOpen = true; // 打开即直达 (GitHub #508), the bar's
     settings.dialogBarFolderOnly = false; // 整个电脑, as it comes (GitHub #507)

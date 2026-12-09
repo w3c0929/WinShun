@@ -126,15 +126,15 @@ DoubleTapDetector detectorFor(Key key)
 
 bool takes(KeyListener::Keys keys, Key key)
 {
-    switch (keys) {
-    case KeyListener::Keys::All:
-        return true;
-    case KeyListener::Keys::Ctrl:
-        return key == Key::Ctrl;
-    case KeyListener::Keys::Alt:
-        return key == Key::Alt;
-    case KeyListener::Keys::Shift:
-        return key == Key::Shift;
+    using K = KeyListener::Keys;
+    const auto bits = static_cast<std::uint8_t>(keys);
+    switch (key) {
+    case Key::Ctrl:
+        return (bits & static_cast<std::uint8_t>(K::Ctrl)) != 0;
+    case Key::Alt:
+        return (bits & static_cast<std::uint8_t>(K::Alt)) != 0;
+    case Key::Shift:
+        return (bits & static_cast<std::uint8_t>(K::Shift)) != 0;
     }
     return false;
 }
@@ -208,15 +208,28 @@ bool keyLogWanted()
 
 const char* keysName(KeyListener::Keys keys)
 {
+    using K = KeyListener::Keys;
     switch (keys) {
-    case KeyListener::Keys::Ctrl:
+    case K::None:
+        return "no key";
+    case K::Ctrl:
         return "Ctrl";
-    case KeyListener::Keys::Alt:
+    case K::Alt:
         return "Alt";
-    case KeyListener::Keys::Shift:
+    case K::Shift:
         return "Shift";
-    case KeyListener::Keys::All:
+    case K::All:
+        return "Ctrl, Alt and Shift";
+    default:
         break;
+    }
+    switch (static_cast<std::uint8_t>(keys)) {
+    case static_cast<std::uint8_t>(K::Ctrl) | static_cast<std::uint8_t>(K::Alt):
+        return "Ctrl and Alt";
+    case static_cast<std::uint8_t>(K::Ctrl) | static_cast<std::uint8_t>(K::Shift):
+        return "Ctrl and Shift";
+    case static_cast<std::uint8_t>(K::Alt) | static_cast<std::uint8_t>(K::Shift):
+        return "Alt and Shift";
     }
     return "Ctrl, Alt and Shift";
 }
@@ -508,7 +521,7 @@ void KeyListener::onKeyboard(const RAWKEYBOARD& key, bool device, std::uint32_t 
         const bool own = d.isKey(vk);
         if (own && !up) {
             d.setMaxGap(maxGapMs());
-            d.setSide(m_side.load());
+            d.setSide(m_sides[static_cast<std::size_t>(d.key())].load());
         }
         bool fire = up ? d.keyUp(vk, time, pt.x, pt.y, sent, late) : d.keyDown(vk, time, pt.x, pt.y, sent, late);
         if (own && !up && mouseButtonHeld())
@@ -542,7 +555,11 @@ void KeyListener::onKeyboard(const RAWKEYBOARD& key, bool device, std::uint32_t 
     }
     if (m_keyLog)
         log(std::format("{}, {} ms late; keys {}, side {}; service active {}, tells {}, used {}{}",
-            describeKey(key, vk, up, device, sent, time), late, keysName(keys), sideName(m_side.load()),
+            describeKey(key, vk, up, device, sent, time), late, keysName(keys),
+            sideName(m_sides[static_cast<std::size_t>(vk == VK_LMENU || vk == VK_RMENU ? Key::Alt
+                    : vk == VK_LSHIFT || vk == VK_RSHIFT                          ? Key::Shift
+                                                                                  : Key::Ctrl)]
+                         .load()),
             yesNo(serviceActive()), yesNo(serviceTells()), yesNo(m_usingService), states));
     // The UIAccess listener's word of it may be in already: a posted message
     // is taken before the input queued ahead of it. Then nothing is held for
@@ -562,20 +579,18 @@ bool KeyListener::serviceActive() const noexcept
 
 // The UIAccess listener tells of the key's taps, and then only it, so that
 // none comes twice. One from before double Alt (or Shift) never tells of
-// that key's: they are left to this one.
+// that key's: they are left to this one. With several keys, every one of
+// them has to be the service's; Ctrl's taps are from the first.
 bool KeyListener::serviceTells() const noexcept
 {
     if (!serviceActive())
         return false;
-    switch (m_keys.load()) {
-    case Keys::Alt:
-        return (m_serviceReports.load() & keyproto::kReportsAlt) != 0;
-    case Keys::Shift:
-        return (m_serviceReports.load() & keyproto::kReportsShift) != 0;
-    case Keys::Ctrl:
-    case Keys::All:
-        break;
-    }
+    const auto keys = static_cast<std::uint8_t>(m_keys.load());
+    const LPARAM reports = m_serviceReports.load();
+    if ((keys & static_cast<std::uint8_t>(Keys::Alt)) && !(reports & keyproto::kReportsAlt))
+        return false;
+    if ((keys & static_cast<std::uint8_t>(Keys::Shift)) && !(reports & keyproto::kReportsShift))
+        return false;
     return true;
 }
 
@@ -585,8 +600,10 @@ void KeyListener::followService()
 {
     // Said once: Alt is then this process's own, and over administrator
     // windows its Raw Input brings nothing (UIPI, docs/pitfalls.md).
-    if (!m_oldServiceLogged && (m_keys.load() == Keys::Alt || m_keys.load() == Keys::Shift) && serviceActive()
-        && !serviceTells()) {
+    const auto keys = static_cast<std::uint8_t>(m_keys.load());
+    const auto altOrShift
+        = static_cast<std::uint8_t>(static_cast<std::uint8_t>(Keys::Alt) | static_cast<std::uint8_t>(Keys::Shift));
+    if (!m_oldServiceLogged && (keys & altOrShift) && serviceActive() && !serviceTells()) {
         m_oldServiceLogged = true;
         log("Double Alt or Shift: the service's UIAccess listener is from before that key and does not tell of it. "
             "Over administrator windows it does nothing until the service is updated.");
@@ -618,7 +635,7 @@ bool KeyListener::wanted(std::uint32_t key) const noexcept
     if ((!alt && !shift && key != VK_LCONTROL && key != VK_RCONTROL)
         || !takes(m_keys.load(), alt ? Key::Alt : shift ? Key::Shift : Key::Ctrl))
         return false;
-    switch (m_side.load()) {
+    switch (m_sides[static_cast<std::size_t>(alt ? Key::Alt : shift ? Key::Shift : Key::Ctrl)].load()) {
     case DoubleTapDetector::Side::Left:
         return key == VK_LCONTROL || key == VK_LMENU || key == VK_LSHIFT;
     case DoubleTapDetector::Side::Right:

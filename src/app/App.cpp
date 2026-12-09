@@ -2285,7 +2285,7 @@ void App::stepClipboardUiSize(int delta)
 
 QString App::trayTooltip() const
 {
-    QString tip = m_settings.doubleCtrl && m_settings.doubleTapAction == u"launcher"
+    QString tip = m_settings.doubleTapOpensLauncher()
         ? tr("Win顺 — %1 打开").arg(doubleCtrlName()) : tr("Win顺");
     const SwitchState awake = m_switches ? m_switches->state(u"keep-awake") : SwitchState {};
     if (awake.on == SwitchState::Value::On)
@@ -2296,15 +2296,21 @@ QString App::trayTooltip() const
     return tip;
 }
 
-// "双击 Ctrl", "双击左 Alt", "双击 Shift": the key as set.
+// "双击 Ctrl", "双击左 Alt / 双击 Shift": every key that is tapped twice, as
+// set (Settings::doubleTapCtrl…, each with its own side).
 QString App::doubleCtrlName() const
 {
-    const QString key = m_settings.doubleTapKey == u"alt" ? u"Alt"_s : m_settings.doubleTapKey == u"shift" ? u"Shift"_s : u"Ctrl"_s;
-    if (m_settings.doubleCtrlKey == u"left")
-        return tr("双击左 %1").arg(key);
-    if (m_settings.doubleCtrlKey == u"right")
-        return tr("双击右 %1").arg(key);
-    return tr("双击 %1").arg(key);
+    const auto part = [this](bool on, const QString& side, const QString& key) {
+        if (!on)
+            return QString();
+        const QString word = side == u"left" ? tr("左 ") : side == u"right" ? tr("右 ") : QString();
+        return tr("双击%1%2").arg(word, key);
+    };
+    QStringList parts {part(m_settings.doubleTapCtrl, m_settings.doubleTapCtrlSide, u"Ctrl"_s),
+        part(m_settings.doubleTapAlt, m_settings.doubleTapAltSide, u"Alt"_s),
+        part(m_settings.doubleTapShift, m_settings.doubleTapShiftSide, u"Shift"_s)};
+    parts.removeAll(QString());
+    return parts.join(QStringLiteral(" / "));
 }
 
 void App::applyKeyListener(bool force)
@@ -2320,8 +2326,8 @@ void App::applyKeyListener(bool force)
     // service's UIAccess listener holds them back over administrators'
     // windows and tells this one (GitHub #243), double tap or not.
     const std::vector<std::uint32_t> plainKeys = plainkeys::relayed();
-    const int listenTo = (m_settings.doubleCtrl ? 1 : 0) | (doubleClicks ? 2 : 0) | (m_dropPie ? 4 : 0) | (middleClicks ? 8 : 0)
-        | (plainKeys.empty() ? 0 : 16);
+    const int listenTo = (m_settings.doubleTapAny() ? 1 : 0) | (doubleClicks ? 2 : 0) | (m_dropPie ? 4 : 0)
+        | (middleClicks ? 8 : 0) | (plainKeys.empty() ? 0 : 16);
     if (force || listenTo != m_keyListenerMode) {
         m_serviceKeyListener.reset();
         m_keyListener.reset(); // the process's one mouse registration goes with it first
@@ -2329,7 +2335,7 @@ void App::applyKeyListener(bool force)
         if (listenTo != 0) {
             // Called on the listener thread: hop to the GUI thread.
             KeyListener::Callbacks callbacks;
-            if (m_settings.doubleCtrl)
+            if (m_settings.doubleTapAny())
                 callbacks.doubleCtrl = [this](const KeyListener::Tap& tap) {
                     // A program made the taps: which keys came, for "it opens by itself".
                     // A few times a run (a key remapped to Ctrl makes every one).
@@ -2348,9 +2354,9 @@ void App::applyKeyListener(bool force)
                     // seen before it (GitHub #111).
                     QMetaObject::invokeMethod(this, [this, tap] { onDoubleCtrl(tap); }, Qt::QueuedConnection);
                 };
-            if (m_settings.doubleCtrl) // an administrator's window keeps its keys from this listener (GitHub #606)
+            if (m_settings.doubleTapAny()) // an administrator's window keeps its keys from this listener (GitHub #606)
                 callbacks.keysUnseenIn = &integrity::higherThanOurs;
-            if (m_settings.doubleCtrl) // a double tap that came to nothing, for the journal
+            if (m_settings.doubleTapAny()) // a double tap that came to nothing, for the journal
                 callbacks.note = [this](const KeyListener::Note& note) {
                     QMetaObject::invokeMethod(this, [this, note] { journalTapNote(note); }, Qt::QueuedConnection);
                 };
@@ -2377,22 +2383,31 @@ void App::applyKeyListener(bool force)
             callbacks.log = [](const std::string& line) { qWarning().noquote() << QString::fromStdString(line); };
             m_keyListener = std::make_unique<KeyListener>(std::move(callbacks));
             m_keyListenerMade.start();
-            if ((m_settings.doubleCtrl || !plainKeys.empty()) && m_keyListener->isActive())
+            if ((m_settings.doubleTapAny() || !plainKeys.empty()) && m_keyListener->isActive())
                 m_serviceKeyListener = std::make_unique<ServiceKeyListener>(m_keyListener->window(),
                     [listener = m_keyListener.get()](DWORD pid) { listener->setServiceProcess(pid); }, plainKeys);
         }
     }
     if (m_keyListener) {
-        m_keyListener->setKeys(m_settings.doubleTapKey == u"alt"     ? KeyListener::Keys::Alt
-                : m_settings.doubleTapKey == u"shift"                ? KeyListener::Keys::Shift
-                                                                      : KeyListener::Keys::Ctrl);
-        m_keyListener->setSide(m_settings.doubleCtrlKey == u"left" ? DoubleTapDetector::Side::Left
-                : m_settings.doubleCtrlKey == u"right"            ? DoubleTapDetector::Side::Right
-                                                                  : DoubleTapDetector::Side::Both);
+        auto keys = static_cast<std::uint8_t>(KeyListener::Keys::None);
+        if (m_settings.doubleTapCtrl)
+            keys |= static_cast<std::uint8_t>(KeyListener::Keys::Ctrl);
+        if (m_settings.doubleTapAlt)
+            keys |= static_cast<std::uint8_t>(KeyListener::Keys::Alt);
+        if (m_settings.doubleTapShift)
+            keys |= static_cast<std::uint8_t>(KeyListener::Keys::Shift);
+        m_keyListener->setKeys(static_cast<KeyListener::Keys>(keys));
+        const auto sideOf = [](const QString& side) {
+            return side == u"left" ? DoubleTapDetector::Side::Left
+                : side == u"right" ? DoubleTapDetector::Side::Right
+                                   : DoubleTapDetector::Side::Both;
+        };
+        m_keyListener->setSides(sideOf(m_settings.doubleTapCtrlSide), sideOf(m_settings.doubleTapAltSide),
+            sideOf(m_settings.doubleTapShiftSide));
     }
     // With double tap paused in games: whether a hidden pointer was Windows'
     // doing for typing, by the keys the listener saw (GameGuard, GitHub #111).
-    if (m_keyListener && m_settings.doubleCtrl && m_settings.doubleCtrlPauseInGames) {
+    if (m_keyListener && m_settings.doubleTapAny() && m_settings.doubleCtrlPauseInGames) {
         if (!m_pointerWatch)
             m_pointerWatch = std::make_unique<PointerWatch>([this](std::uint32_t atOrBefore) {
                 return m_keyListener ? m_keyListener->keyDownAtOrBefore(atOrBefore) : std::nullopt;
@@ -7022,25 +7037,62 @@ void App::onDoubleCtrl(const KeyListener::Tap& tap)
         facts.cursorHiddenByTyping = m_pointerWatch->hiddenByTyping();
     const IgnoreReason reason = doubleCtrlIgnoreReason(facts,
         {m_settings.doubleCtrlPauseInGames, m_settings.doubleCtrlPauseInFullScreen, m_settings.doubleCtrlExcludedApps});
+    // The key this tap was of, and its own binding (Settings::doubleTapCtrl…):
+    // another key may be listened for meanwhile, with another destination.
+    const QString tapKey = doubletap::keyName(tap.key);
+    const bool tapEnabled = tapKey == u"ctrl"    ? m_settings.doubleTapCtrl
+        : tapKey == u"alt"                       ? m_settings.doubleTapAlt
+        : tapKey == u"shift"                     ? m_settings.doubleTapShift
+                                                 : false;
+    if (!tapEnabled)
+        return;
+    const QString& action = tapKey == u"ctrl"    ? m_settings.doubleTapCtrlAction
+        : tapKey == u"alt"                       ? m_settings.doubleTapAltAction
+                                                 : m_settings.doubleTapShiftAction;
+    const QString& scopeWord = tapKey == u"ctrl" ? m_settings.doubleTapCtrlScope
+        : tapKey == u"alt"                       ? m_settings.doubleTapAltScope
+                                                 : m_settings.doubleTapShiftScope;
     if (reason == IgnoreReason::None) {
-        if (m_settings.doubleTapAction == u"clipboard") {
+        if (action == u"clipboard") {
             toggleClipboard(tickTime(tap.firstPress.value_or(tap.time), now));
             return;
         }
-        if (m_settings.doubleTapAction != u"launcher") {
+        if (action != u"launcher") {
             m_triggers->decided("plugin-action");
-            if (!invokePluginAction(m_settings.doubleTapAction)) {
+            if (!invokePluginAction(action)) {
                 m_messages->showNotification(tr("双击动作暂不可用"),
                     tr("请启用对应插件，并在“快捷键”的双击设置中重新选择动作。"));
             }
             return;
         }
+        // The tab its binding opens at; last: where it was left.
+        std::optional<TabScope> scope;
+        if (scopeWord == u"all")
+            scope = TabScope::All;
+        else if (scopeWord == u"files")
+            scope = TabScope::Files;
+        else if (scopeWord == u"content")
+            scope = TabScope::Content;
+        else if (scopeWord == u"apps")
+            scope = TabScope::Apps;
+        // The window up already and this another key (or none opened it by a
+        // double tap): the tab the key names comes at once, the window stays —
+        // the tap that opened it is the tap that closes it. The same key's tap
+        // is the toggle below, as ever (seenBy: GitHub #111).
+        if (launcherShown() && m_launcherOpenedByTap != tapKey) {
+            if (scope && m_launcher->scope() != static_cast<Launcher::Scope>(static_cast<int>(*scope)))
+                m_launcher->setScope(static_cast<Launcher::Scope>(static_cast<int>(*scope)));
+            m_launcherOpenedByTap = tapKey;
+            m_triggers->decided("scope-switch", TriggerWindow::Launcher);
+            return;
+        }
+        m_launcherOpenedByTap = tapKey;
         // Pressed again or not by where it began (seenBy): a double tap made
         // again just before the launcher came, as nothing had, ends after it,
         // and judged by its release it closed what had just come (GitHub
         // #111). By its release when its first press is not known (an older
         // UIAccess listener's word).
-        toggleLauncher(true, tickTime(tap.firstPress.value_or(tap.time), now));
+        toggleLauncher(true, tickTime(tap.firstPress.value_or(tap.time), now), scope);
         return;
     }
     // Nothing shown over a game. The log says why, for "double Ctrl does nothing".
@@ -7061,7 +7113,7 @@ void App::onDoubleCtrl(const KeyListener::Tap& tap)
     }
 }
 
-void App::toggleLauncher(bool byShortcut, std::optional<std::uint64_t> pressedAt)
+void App::toggleLauncher(bool byShortcut, std::optional<std::uint64_t> pressedAt, std::optional<TabScope> scope)
 {
     const std::uint64_t at = pressedAt.value_or(::GetTickCount64());
     const auto decided = [this](const char* action, std::optional<TriggerWindow> coming = std::nullopt) {
@@ -7111,6 +7163,10 @@ void App::toggleLauncher(bool byShortcut, std::optional<std::uint64_t> pressedAt
         decided("raise");
         break;
     case ShortcutAction::Show:
+        // A double tap's binding names the tab to open at (Settings' scope);
+        // before the showing, which searches (Launcher::setScopeForOpening).
+        if (scope && m_launcher->scope() != static_cast<Launcher::Scope>(static_cast<int>(*scope)))
+            m_launcher->setScopeForOpening(static_cast<Launcher::Scope>(static_cast<int>(*scope)));
         decided("show", TriggerWindow::Launcher);
         showLauncher();
         if (!m_launcherReveal.pending()) // up already (behind a window, sliding out): seen now
@@ -7473,7 +7529,7 @@ void App::checkStrandedLauncher()
 // (another window of ours took it), unknown (Windows could not say).
 const char* App::rawInputState() const
 {
-    if (!m_keyListener || !m_settings.doubleCtrl)
+    if (!m_keyListener || !m_settings.doubleTapAny())
         return "off";
     const KeyboardRawInput raw = keyboardRawInput();
     if (raw.error)
@@ -9115,7 +9171,7 @@ QString programTitle(HWND window, const std::shared_ptr<const AppList>& apps)
 // hears every key), or said already.
 void App::adminTapFront(HWND window)
 {
-    if (!m_settings.doubleCtrl || m_adminTapShownThisRun || integrity::processElevated()
+    if (!m_settings.doubleTapAny() || m_adminTapShownThisRun || integrity::processElevated()
         || m_settings.adminTapHinted.size() >= admintap::kMostPrograms) {
         m_adminTapDwell.stop();
         return;
@@ -9135,7 +9191,7 @@ void App::adminTapCheck()
     if (f.level != kAdministratorLevel)
         return; // the usual case: not even logged
     f.elevated = integrity::elevated(front);
-    f.doubleTap = m_settings.doubleCtrl && m_keyListener->isActive();
+    f.doubleTap = m_settings.doubleTapAny() && m_keyListener->isActive();
     // Who hears the tap there: the service's UIAccess listener for this key;
     // an old one (from before double Alt or Shift); a service that runs and
     // has not answered yet; one stopped or disabled; none.
@@ -9165,7 +9221,7 @@ void App::adminTapCheck()
     const bool shipped = QFile::exists(QCoreApplication::applicationDirPath() + u"/WinShunService.exe"_s);
     const bool canInstall = userIsAdministrator() && shipped
         && (f.listener != Listener::Old || !Settings::portableFolder().isEmpty());
-    const Advice advice = advise(m_settings.doubleTapAction == u"launcher" && m_hotkeyOverAdmin,
+    const Advice advice = advise(m_settings.doubleTapOpensLauncher() && m_hotkeyOverAdmin,
         fixFor(f.listener, canInstall));
     // Each program and verdict once a run, in the log and the journal.
     if (const QString seen = f.program.toLower() + u' ' + QLatin1StringView(name(verdict)); !m_adminTapLogged.contains(seen)) {
@@ -9409,6 +9465,7 @@ void App::hideLauncher()
     cancelTypingSelection();
     hideSelectionMark();
     m_typingOrigin = {}; // whatever opened it, that opening is over
+    m_launcherOpenedByTap.clear(); // the next opening is its own
     stopLauncherRouting(); // the keys are the window's in front again
     if (!m_window || !m_window->isVisible() || m_launcherClosing)
         return;
@@ -9728,7 +9785,7 @@ void App::showTrayMenu()
                 : tr("正在加载索引…");
     const QString show = tr("打开 Win顺");
     std::vector<shell::MenuItem> items {
-        {ShowCommand, m_settings.doubleCtrl && m_settings.doubleTapAction == u"launcher" ? show + u'\t' + doubleCtrlName() : show, false, true, true},
+        {ShowCommand, m_settings.doubleTapOpensLauncher() ? show + u'\t' + doubleCtrlName() : show, false, true, true},
         {ClipboardCommand, m_clipboardShortcut.isEmpty() ? tr("剪贴板历史") : tr("剪贴板历史") + u'\t' + m_clipboardShortcut},
         {PauseClipboardCommand, tr("暂停记录剪贴板"), m_clipboardPaused, m_settings.clipboard},
         shell::MenuItem::separator(),

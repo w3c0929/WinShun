@@ -4315,11 +4315,15 @@ bool checkLetterJumpOnOpenSettings(QQuickWindow* window, SettingsEditor* editor,
     }
     auto* bar = item(window->contentItem(), rows[2].first);
     const QString withTap = bar ? bar->property("description").toString() : QString();
-    editor->setDoubleCtrl(false);
+    const QVariantMap ctrlTap = editor->doubleTapBindings().first().toMap();
+    const QString tapAction = ctrlTap.value(u"action"_s).toString();
+    const QString tapScope = ctrlTap.value(u"scope"_s).toString();
+    const QString tapSide = ctrlTap.value(u"side"_s).toString();
+    editor->setDoubleTapBinding(u"ctrl"_s, false, tapAction, tapScope, tapSide);
     settle(window);
     const QString withoutTap = bar ? bar->property("description").toString() : QString();
     check(withTap.contains(u"Ctrl"_s) && withoutTap != withTap, u"the dialog bar's row says when the double tap is off"_s);
-    editor->setDoubleCtrl(true);
+    editor->setDoubleTapBinding(u"ctrl"_s, true, tapAction, tapScope, tapSide);
     if (auto* toggle = item(window->contentItem(), rows[0].second))
         QMetaObject::invokeMethod(toggle, "toggled", Q_ARG(bool, true));
     settle(window);

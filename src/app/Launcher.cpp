@@ -1093,7 +1093,6 @@ void Launcher::restoreScope()
     if (m_stateFile.isEmpty())
         return;
     const QString tab = ini::Store::of(m_stateFile).value(u"Search/Scope"_s).toString();
-    m_keywordFrom.reset();
     Scope scope = All;
     if (tab == u"content" && m_contentEnabled)
         scope = Content;
@@ -1101,6 +1100,20 @@ void Launcher::restoreScope()
         scope = Apps;
     else if (tab == u"files" && !(m_mergeFileScope && m_fileType < 0 && !m_foldersChosen)) // as setMergeFileScope has it
         scope = m_foldersChosen ? Folders : Files;
+    setScopeForOpening(scope);
+}
+
+void Launcher::setScopeForOpening(Scope scope)
+{
+    // A tab the settings do not have now: 全部, as setScope has it.
+    if (scope == Content && !m_contentEnabled)
+        scope = All;
+    if (scope == Apps && !appsTab())
+        scope = All;
+    // Back in 文件: as it was left (文件夹, or the kind chosen kept meanwhile).
+    if (scope == Files && m_scope != Folders && m_foldersChosen)
+        scope = Folders;
+    m_keywordFrom.reset();
     if (scope == m_scope)
         return;
     // Not through setScope: nothing is searched before the first showing,

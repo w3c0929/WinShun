@@ -199,8 +199,10 @@ void Onboarding::apply(bool later)
     chosen.contentIndex = !later && m_contentIndex;
     chosen.clipboard = !later && m_clipboard;
     chosen.clipboardWinV = chosen.clipboard && m_clipboardWinV;
-    chosen.doubleCtrl = later || m_activation != 3;
-    chosen.doubleTapKey = later || m_activation == 0 ? u"ctrl"_s : m_activation == 1 ? u"alt"_s : u"shift"_s;
+    const int activation = later ? 0 : m_activation; // later: double Ctrl, as it comes
+    chosen.doubleTapCtrl = activation == 0;
+    chosen.doubleTapAlt = activation == 1;
+    chosen.doubleTapShift = activation == 2;
     chosen.hotkey = !later && m_activation == 3 ? m_launchHotkey : QString();
     if (!chosen.saveChecked()) {
         m_message = tr("无法保存设置，请检查配置目录是否可写后重试。你的选择仍保留在此页面。");

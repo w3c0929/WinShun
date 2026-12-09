@@ -146,7 +146,7 @@ public:
 
     // Whose double taps count: the key set, or all for the UIAccess
     // listener, whose GUI keeps the one set.
-    enum class Keys : std::uint8_t { Ctrl, Alt, Shift, All };
+    enum class Keys : std::uint8_t { None = 0, Ctrl = 1, Alt = 2, Shift = 4, All = Ctrl | Alt | Shift };
 
     // The callbacks run on the listener thread: post to the GUI thread from them.
     explicit KeyListener(Callbacks callbacks);
@@ -175,9 +175,15 @@ public:
     void holdDragPages(bool on);
 
     // Which key's double tap counts, and which of its two (from any thread);
-    // the next press goes by them.
+    // the next press goes by them. Each key has its own side: Ctrl left
+    // twice, Alt either one, as the settings' bindings give them.
     void setKeys(Keys keys) noexcept { m_keys = keys; }
-    void setSide(DoubleTapDetector::Side side) noexcept { m_side = side; }
+    void setSides(DoubleTapDetector::Side ctrl, DoubleTapDetector::Side alt, DoubleTapDetector::Side shift) noexcept
+    {
+        m_sides[static_cast<std::size_t>(DoubleTapDetector::Key::Ctrl)] = ctrl;
+        m_sides[static_cast<std::size_t>(DoubleTapDetector::Key::Alt)] = alt;
+        m_sides[static_cast<std::size_t>(DoubleTapDetector::Key::Shift)] = shift;
+    }
 
     // The last press of a key other than a modifier at or before `time` (the
     // input's clock), as this process's Raw Input saw it: a key's first, not
@@ -272,7 +278,8 @@ private:
     std::size_t m_recentNext = 0;
     std::atomic<bool> m_menuOpen {false};
     std::atomic<Keys> m_keys {Keys::Ctrl};
-    std::atomic<DoubleTapDetector::Side> m_side {DoubleTapDetector::Side::Both};
+    std::array<std::atomic<DoubleTapDetector::Side>, 3> m_sides {
+        DoubleTapDetector::Side::Both, DoubleTapDetector::Side::Both, DoubleTapDetector::Side::Both};
     std::atomic<HWND> m_window {nullptr};
     std::atomic<bool> m_active {false};
     std::atomic<DWORD> m_servicePid {0};

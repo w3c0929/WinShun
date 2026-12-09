@@ -11,6 +11,7 @@
 #include "ContentPane.h"
 #include "FilePreview.h"
 #include "SearchEngine.h"
+#include "SearchScope.h"
 #include "SearchTypes.h"
 #include "WebShortcut.h"
 #include "WebSuggester.h"
@@ -362,6 +363,12 @@ public:
     // ask for it (appsTab), its rows the installed apps and nothing else.
     enum Scope { All, Files, Content, Folders, Apps };
     Q_ENUM(Scope)
+    static_assert(static_cast<int>(All) == static_cast<int>(TabScope::All)
+            && static_cast<int>(Files) == static_cast<int>(TabScope::Files)
+            && static_cast<int>(Content) == static_cast<int>(TabScope::Content)
+            && static_cast<int>(Folders) == static_cast<int>(TabScope::Folders)
+            && static_cast<int>(Apps) == static_cast<int>(TabScope::Apps),
+        "Launcher::Scope and ws::TabScope (SearchScope.h) name the same tabs");
     enum AppsView { FrequentApps, FavoriteApps, AllApps, RunningApps };
     Q_ENUM(AppsView)
     // Alternate: Shift+Enter, a plugin row's third action (Open elsewhere).
@@ -509,6 +516,11 @@ public:
     // (after setFileChoice): 文件 as it was left there, 全部 where the
     // tabs have no 文件 (mergeFileScope) or 内容 is not searched.
     void restoreScope();
+    // The tab a double tap opens at (Settings::doubleTapCtrlScope…), set
+    // just before the first showing, which searches itself. A tab the
+    // settings do not have now (内容, 应用) is 全部; one that is the scope
+    // already changes nothing.
+    void setScopeForOpening(Scope scope);
     int currentRow() const { return m_currentRow; }
     void setCurrentRow(int row);
     // The row the keys for a row are for when that is the pointer's and not

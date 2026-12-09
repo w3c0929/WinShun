@@ -4,6 +4,7 @@
 #include "AiSettings.h"
 #include "FrameReveal.h"
 #include "PinnedStacking.h"
+#include "SearchScope.h"
 #include "Settings.h"
 #include "TriggerJournal.h"
 #include "Win32Util.h"
@@ -208,8 +209,10 @@ public:
     // byShortcut: the custom key or the double tap (ShortcutAgain);
     // pressedAt: when, on the 64-bit tick clock (now if not known): a press
     // made before the window was there to be seen does not close it (seenBy,
-    // GitHub #111).
-    void toggleLauncher(bool byShortcut = false, std::optional<std::uint64_t> pressedAt = std::nullopt);
+    // GitHub #111). scope: the tab a double tap's binding opens at
+    // (Settings::doubleTapCtrlScope…), none to open where it was left.
+    void toggleLauncher(bool byShortcut = false, std::optional<std::uint64_t> pressedAt = std::nullopt,
+        std::optional<TabScope> scope = std::nullopt);
     void toggleClipboard(std::optional<std::uint64_t> pressedAt = std::nullopt); // the clipboard window (Win+V)
     // With `spot`, over the taskbar, as Windows' own search (taskbar::);
     // `inBox`: over Win顺's box there, its field drawn in the box when the
@@ -895,6 +898,11 @@ private:
     // press of their key before that moment did not see them (seenBy).
     std::optional<std::uint64_t> m_launcherRevealedAt;
     std::optional<std::uint64_t> m_clipRevealedAt;
+    // Which double tap opened the launcher ("ctrl"/"alt"/"shift"), when one
+    // did: another key's tap with the window up switches its tab at once
+    // instead of closing it; the same key's tap closes it as ever. Empty: no
+    // double tap opened it (a hotkey, the tray, the taskbar box).
+    QString m_launcherOpenedByTap;
     std::unique_ptr<TriggerJournal> m_triggers; // what each press came to, for the diagnostics journal
     diagnostics::JournalBudget m_tapNotes; // double taps that came to nothing (journalTapNote)
     // Whether a hidden pointer was Windows' doing on a key press (GameGuard;

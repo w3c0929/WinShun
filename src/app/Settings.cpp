@@ -1032,16 +1032,44 @@ void Settings::load()
     onboardingComplete = readOrDefault(s, u"Setup/Completed"_s, !firstRun);
     onboardingCapturePending = readOrDefault(s, u"Setup/CapturePending"_s, false);
 
-    doubleCtrl = readOrDefault(s, u"Launcher/DoubleCtrl"_s, d.doubleCtrl);
-    doubleTapAction = readOrDefault(s, u"Launcher/DoubleTapAction"_s, d.doubleTapAction);
-    if (!doubletap::valid(doubleTapAction))
-        doubleTapAction = d.doubleTapAction;
-    doubleTapKey = readOrDefault(s, u"Launcher/DoubleTapKey"_s, d.doubleTapKey).trimmed().toLower();
-    if (doubleTapKey != u"alt" && doubleTapKey != u"shift")
-        doubleTapKey = d.doubleTapKey;
-    doubleCtrlKey = readOrDefault(s, u"Launcher/DoubleCtrlKey"_s, d.doubleCtrlKey).trimmed().toLower();
-    if (doubleCtrlKey != u"left" && doubleCtrlKey != u"right")
-        doubleCtrlKey = d.doubleCtrlKey;
+    // Ctrl, Alt and Shift tapped twice, each its own gesture. A configuration
+    // from before the three were told apart (Launcher/DoubleCtrl, DoubleTapKey,
+    // DoubleTapAction, DoubleCtrlKey) is read as the one key's binding it was.
+    const bool legacyTap = !s.contains(u"Launcher/DoubleTapCtrlEnabled"_s)
+        && (s.contains(u"Launcher/DoubleCtrl"_s) || s.contains(u"Launcher/DoubleTapKey"_s)
+            || s.contains(u"Launcher/DoubleTapAction"_s));
+    const bool legacyOn = readOrDefault(s, u"Launcher/DoubleCtrl"_s, d.doubleTapCtrl);
+    const QString legacyAction = readOrDefault(s, u"Launcher/DoubleTapAction"_s, d.doubleTapCtrlAction);
+    const QString legacyKey = readOrDefault(s, u"Launcher/DoubleTapKey"_s, u"ctrl"_s).trimmed().toLower();
+    const QString legacySide = readOrDefault(s, u"Launcher/DoubleCtrlKey"_s, u"both"_s).trimmed().toLower();
+    const auto tapKey = [&](const char* name, bool& enabled, QString& action, QString& scope, QString& side,
+                            bool defaultOn) {
+        const QString prefix = u"Launcher/"_s + QLatin1StringView(name);
+        if (legacyTap) {
+            const QString mine = QString::fromLatin1(name).mid(9).toLower(); // DoubleTapCtrl -> ctrl
+            enabled = legacyOn && legacyKey == mine;
+            action = legacyAction;
+            scope = u"last"_s;
+            side = legacySide;
+        } else {
+            enabled = readOrDefault(s, prefix + u"Enabled"_s, defaultOn);
+            action = readOrDefault(s, prefix + u"Action"_s, u"launcher"_s);
+            scope = readOrDefault(s, prefix + u"Scope"_s, u"last"_s);
+            side = readOrDefault(s, prefix + u"Side"_s, u"both"_s);
+        }
+        if (!doubletap::valid(action))
+            action = u"launcher"_s;
+        scope = scope.trimmed().toLower();
+        if (!doubletap::validScope(scope))
+            scope = u"last"_s;
+        side = side.trimmed().toLower();
+        if (!doubletap::validSide(side))
+            side = u"both"_s;
+    };
+    tapKey("DoubleTapCtrl", doubleTapCtrl, doubleTapCtrlAction, doubleTapCtrlScope, doubleTapCtrlSide, d.doubleTapCtrl);
+    tapKey("DoubleTapAlt", doubleTapAlt, doubleTapAltAction, doubleTapAltScope, doubleTapAltSide, d.doubleTapAlt);
+    tapKey("DoubleTapShift", doubleTapShift, doubleTapShiftAction, doubleTapShiftScope, doubleTapShiftSide,
+        d.doubleTapShift);
     doubleCtrlPauseInGames = readOrDefault(s, u"Launcher/DoubleCtrlPauseInGames"_s, d.doubleCtrlPauseInGames);
     doubleCtrlPauseInFullScreen
         = readOrDefault(s, u"Launcher/DoubleCtrlPauseInFullScreen"_s, d.doubleCtrlPauseInFullScreen);
@@ -1651,10 +1679,18 @@ void Settings::writeTo(QSettings& s) const
 {
     s.setValue(u"Setup/Completed"_s, onboardingComplete);
     s.setValue(u"Setup/CapturePending"_s, onboardingCapturePending);
-    s.setValue(u"Launcher/DoubleCtrl"_s, doubleCtrl);
-    s.setValue(u"Launcher/DoubleTapAction"_s, doubleTapAction);
-    s.setValue(u"Launcher/DoubleTapKey"_s, doubleTapKey);
-    s.setValue(u"Launcher/DoubleCtrlKey"_s, doubleCtrlKey);
+    s.setValue(u"Launcher/DoubleTapCtrlEnabled"_s, doubleTapCtrl);
+    s.setValue(u"Launcher/DoubleTapCtrlAction"_s, doubleTapCtrlAction);
+    s.setValue(u"Launcher/DoubleTapCtrlScope"_s, doubleTapCtrlScope);
+    s.setValue(u"Launcher/DoubleTapCtrlSide"_s, doubleTapCtrlSide);
+    s.setValue(u"Launcher/DoubleTapAltEnabled"_s, doubleTapAlt);
+    s.setValue(u"Launcher/DoubleTapAltAction"_s, doubleTapAltAction);
+    s.setValue(u"Launcher/DoubleTapAltScope"_s, doubleTapAltScope);
+    s.setValue(u"Launcher/DoubleTapAltSide"_s, doubleTapAltSide);
+    s.setValue(u"Launcher/DoubleTapShiftEnabled"_s, doubleTapShift);
+    s.setValue(u"Launcher/DoubleTapShiftAction"_s, doubleTapShiftAction);
+    s.setValue(u"Launcher/DoubleTapShiftScope"_s, doubleTapShiftScope);
+    s.setValue(u"Launcher/DoubleTapShiftSide"_s, doubleTapShiftSide);
     s.setValue(u"Launcher/DoubleCtrlPauseInGames"_s, doubleCtrlPauseInGames);
     s.setValue(u"Launcher/DoubleCtrlPauseInFullScreen"_s, doubleCtrlPauseInFullScreen);
     s.setValue(u"Launcher/DoubleCtrlExcludedApps"_s, doubleCtrlExcludedApps);

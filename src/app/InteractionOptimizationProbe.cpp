@@ -92,10 +92,11 @@ bool checkDoubleTapSettings(QQuickWindow* window, SettingsEditor* editor, const 
     Checks check;
     const QString action = doubletap::encode(u"winshun.capture"_s, u"Win+Shift+S"_s);
     editor->setDoubleTapPluginActions({QVariantMap {{u"value"_s, action}, {u"text"_s, u"截图录屏 · Win+Shift+S"_s}}});
-    QMetaObject::invokeMethod(window, "showSetting", Q_ARG(QVariant, u"keys"_s), Q_ARG(QVariant, 0), // 快捷键 › 打开 Win顺
-        Q_ARG(QVariant, QCoreApplication::translate("SettingsWindow", "双击后做什么")));
+    QMetaObject::invokeMethod(window, "showSetting", Q_ARG(QVariant, u"keys"_s), Q_ARG(QVariant, 0), // 快捷键 › 双击 Ctrl
+        Q_ARG(QVariant, QCoreApplication::translate("SettingsWindow", "双击 Ctrl")));
     settle();
-    auto* picker = find(window->contentItem(), u"doubleTapActionPicker"_s);
+    // Each key its own row: its own action, its own tab (only for 搜索框), its own switch.
+    auto* picker = find(window->contentItem(), u"doubleTapCtrlActionPicker"_s);
     check(picker && picker->isVisible(), u"double-tap destination is reachable in production settings"_s);
     if (!picker) return false;
     check(picker->property("count").toInt() == 3, u"launcher, clipboard and registered plugin action are listed"_s);
@@ -107,16 +108,48 @@ bool checkDoubleTapSettings(QQuickWindow* window, SettingsEditor* editor, const 
     choose(1);
     Settings saved;
     saved.load();
-    check(saved.doubleTapAction == u"clipboard" && editor->doubleTapAction() == u"clipboard",
+    check(saved.doubleTapCtrlAction == u"clipboard"
+            && editor->doubleTapBindings().first().toMap().value(u"action"_s).toString() == u"clipboard"_s,
         u"choosing clipboard saves through the real control and editor"_s);
     const QString chord = saved.clipboardHotkey;
-    editor->setDoubleTapKey(u"shift"_s);
-    saved.load();
-    check(saved.doubleTapKey == u"shift" && saved.doubleTapAction == u"clipboard" && saved.clipboardHotkey == chord,
-        u"changing the tap key retains the destination and conventional shortcut"_s);
+    check(saved.clipboardHotkey == chord, u"the conventional shortcut stays"_s);
     choose(2);
     saved.load();
-    check(saved.doubleTapAction == action, u"plugin identity and original shortcut round trip"_s);
+    check(saved.doubleTapCtrlAction == action, u"plugin identity and original shortcut round trip"_s);
+    // The tab the key opens at: only for 搜索框, here 应用.
+    choose(0);
+    auto* scopeTabs = find(window->contentItem(), u"doubleTapCtrlScope"_s);
+    check(scopeTabs && scopeTabs->isVisible(), u"the tab to open at is offered for the launcher"_s);
+    if (scopeTabs) {
+        check(scopeTabs->property("current").toInt() == 0, u"the tab starts as the one left (跟随上次)"_s);
+        QMetaObject::invokeMethod(scopeTabs, "activated", Q_ARG(int, 4)); // 应用
+        settle();
+        saved.load();
+        check(saved.doubleTapCtrlScope == u"apps", u"choosing 应用 saves the tab the key opens at"_s);
+    }
+    // The switch beside the row: this key alone.
+    auto* toggle = find(window->contentItem(), u"doubleTapCtrlSwitch"_s);
+    check(toggle && toggle->isVisible(), u"each key has its own switch"_s);
+    if (toggle) {
+        toggle->setProperty("checked", false);
+        QMetaObject::invokeMethod(toggle, "toggled", Q_ARG(bool, false));
+        settle();
+        saved.load();
+        check(!saved.doubleTapCtrl, u"the switch saves the key off"_s);
+        toggle->setProperty("checked", true);
+        QMetaObject::invokeMethod(toggle, "toggled", Q_ARG(bool, true));
+        settle();
+    }
+    // Each key its own side: the one another program clashes with can be left out.
+    auto* sideTabs = find(window->contentItem(), u"doubleTapCtrlSide"_s);
+    check(sideTabs && sideTabs->isVisible(), u"each key has its own side"_s);
+    if (sideTabs) {
+        check(sideTabs->property("current").toInt() == 0, u"the side starts as either one"_s);
+        QMetaObject::invokeMethod(sideTabs, "activated", Q_ARG(int, 1)); // 左边
+        settle();
+        saved.load();
+        check(saved.doubleTapCtrlSide == u"left", u"choosing 左边 saves the side the key counts on"_s);
+    }
     check(window->grabWindow().save(output.filePath(u"double-tap-settings.png"_s)), u"capture double-tap settings"_s);
     auto* popup = picker->property("popup").value<QObject*>();
     check(popup != nullptr, u"destination uses a standard keyboard-accessible popup"_s);
@@ -129,21 +162,25 @@ bool checkDoubleTapSettings(QQuickWindow* window, SettingsEditor* editor, const 
         QMetaObject::invokeMethod(popup, "close");
         settle();
     }
+    choose(2);
     editor->setDoubleTapPluginActions({});
     settle();
-    check(editor->doubleTapAction() == action && picker->property("currentIndex").toInt() == 2
-        && picker->property("currentText").toString().contains(u"winshun.capture"),
+    saved.load();
+    check(saved.doubleTapCtrlAction == action && picker->property("currentText").toString().contains(u"winshun.capture"),
         u"unavailable plugin keeps the selection and displays its identity"_s);
-    editor->setDoubleTapAction(u"plugin:unknown/Alt+X"_s);
-    check(editor->doubleTapAction() == action, u"unregistered destinations cannot be selected"_s);
+    editor->setDoubleTapBinding(u"ctrl"_s, true, u"plugin:unknown/Alt+X"_s, u"last"_s, u"both"_s);
+    check(editor->doubleTapBindings().first().toMap().value(u"action"_s).toString() == action,
+        u"unregistered destinations cannot be selected"_s);
     choose(0);
-    editor->setDoubleTapKey(u"ctrl"_s);
-    key(picker, Qt::Key_Down);
+    picker->setProperty("currentIndex", 1);
+    QMetaObject::invokeMethod(picker, "activated", Q_ARG(int, 1));
     settle();
-    check(editor->doubleTapAction() == u"clipboard", u"keyboard selection uses the same save path"_s);
+    check(editor->doubleTapBindings().first().toMap().value(u"action"_s).toString() == u"clipboard",
+        u"keyboard selection uses the same save path"_s);
     check(picker->mapToItem(window->contentItem(), QPointF()).x() + picker->width() <= window->width(),
         u"destination control fits the settings width"_s);
     check(!window->isActive(), u"settings validation never activates the window"_s);
+    editor->setDoubleTapBinding(u"ctrl"_s, true, u"launcher"_s, u"last"_s, u"both"_s);
     return check.save(output, u"double-tap-settings.json"_s);
 }
 
@@ -279,7 +316,8 @@ struct DoubleTapActionsProbe {
             u"search and clipboard are hidden before the plugin gesture"_s);
         const Settings original = app.m_settings;
         const auto restore = qScopeGuard([&] { app.m_settings = original; });
-        app.m_settings.doubleTapAction = doubletap::encode(id, shortcut);
+        app.m_settings.doubleTapCtrl = true;
+        app.m_settings.doubleTapCtrlAction = doubletap::encode(id, shortcut);
         app.m_settings.doubleCtrlPauseInGames = false;
         app.m_settings.doubleCtrlPauseInFullScreen = false;
         app.m_settings.doubleCtrlExcludedApps.clear();

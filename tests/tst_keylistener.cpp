@@ -117,7 +117,7 @@ private slots:
         QCOMPARE(count.load(), 1);
         tap(listener, first, VK_LCONTROL, time);
         QCOMPARE(count.load(), 1); // same physical gesture, one notification
-        listener.setSide(DoubleTapDetector::Side::Right);
+        listener.setSides(DoubleTapDetector::Side::Right, DoubleTapDetector::Side::Right, DoubleTapDetector::Side::Right);
         tap(listener, first, VK_LCONTROL, ++time);
         QCOMPARE(count.load(), 1);
         tap(listener, first, VK_RCONTROL, ++time);
@@ -213,7 +213,7 @@ private slots:
         QCOMPARE(count.load(), 0);
         tap(listener, pid, VK_LMENU, ++time);
         QCOMPARE(count.load(), 1);
-        listener.setSide(DoubleTapDetector::Side::Right);
+        listener.setSides(DoubleTapDetector::Side::Right, DoubleTapDetector::Side::Right, DoubleTapDetector::Side::Right);
         tap(listener, pid, VK_LMENU, ++time);
         QCOMPARE(count.load(), 1);
         tap(listener, pid, VK_RMENU, ++time);
@@ -231,7 +231,7 @@ private slots:
         tap(listener, pid, VK_RMENU, ++time);
         QCOMPARE(count.load(), 2);
         listener.setKeys(KeyListener::Keys::Ctrl);
-        listener.setSide(DoubleTapDetector::Side::Both);
+        listener.setSides(DoubleTapDetector::Side::Both, DoubleTapDetector::Side::Both, DoubleTapDetector::Side::Both);
         tap(listener, pid, VK_LCONTROL, ++time);
         QCOMPARE(count.load(), 3);
     }
@@ -254,7 +254,7 @@ private slots:
         QCOMPARE(count.load(), 0);
         tap(listener, pid, VK_LSHIFT, ++time);
         QCOMPARE(count.load(), 1);
-        listener.setSide(DoubleTapDetector::Side::Right);
+        listener.setSides(DoubleTapDetector::Side::Right, DoubleTapDetector::Side::Right, DoubleTapDetector::Side::Right);
         tap(listener, pid, VK_LSHIFT, ++time);
         QCOMPARE(count.load(), 1);
         tap(listener, pid, VK_RSHIFT, ++time);
@@ -272,7 +272,7 @@ private slots:
         tap(listener, pid, VK_RSHIFT, ++time);
         QCOMPARE(count.load(), 2);
         listener.setKeys(KeyListener::Keys::Alt); // Alt's it still tells of
-        listener.setSide(DoubleTapDetector::Side::Both);
+        listener.setSides(DoubleTapDetector::Side::Both, DoubleTapDetector::Side::Both, DoubleTapDetector::Side::Both);
         tap(listener, pid, VK_LMENU, ++time);
         QCOMPARE(count.load(), 3);
     }

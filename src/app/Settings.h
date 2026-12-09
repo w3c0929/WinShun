@@ -93,10 +93,23 @@ struct Settings {
     bool onboardingComplete = true;
     bool onboardingCapturePending = false;
     // [Launcher]
-    bool doubleCtrl = true; // enable the Ctrl/Alt/Shift gesture (doubleTapKey), routed by doubleTapAction
-    QString doubleTapKey = QStringLiteral("ctrl"); // ctrl | alt | shift
-    QString doubleTapAction = QStringLiteral("launcher"); // launcher | clipboard | plugin:<id>/<registered key>
-    QString doubleCtrlKey = QStringLiteral("both"); // both | left | right: which of the two is tapped (twice the same one)
+    // Ctrl, Alt or Shift tapped twice, each its own gesture: `enabled`, what
+    // it does (`action`: launcher | clipboard | plugin:<id>/<registered key>),
+    // for the launcher the tab it opens at (`scope`: last | all | files |
+    // content | apps; last is the one left, the scope tab's memory), and
+    // which of the two keys counts (`side`: both | left | right).
+    bool doubleTapCtrl = true;
+    QString doubleTapCtrlAction = QStringLiteral("launcher");
+    QString doubleTapCtrlScope = QStringLiteral("last");
+    QString doubleTapCtrlSide = QStringLiteral("both");
+    bool doubleTapAlt = false;
+    QString doubleTapAltAction = QStringLiteral("launcher");
+    QString doubleTapAltScope = QStringLiteral("last");
+    QString doubleTapAltSide = QStringLiteral("both");
+    bool doubleTapShift = false;
+    QString doubleTapShiftAction = QStringLiteral("launcher");
+    QString doubleTapShiftScope = QStringLiteral("last");
+    QString doubleTapShiftSide = QStringLiteral("both");
     bool doubleCtrlPauseInGames = true; // not while a game has the mouse or exclusive full screen (GameGuard)
     bool doubleCtrlPauseInFullScreen = false; // not over any full-screen window
     QStringList doubleCtrlExcludedApps; // program files ("TheFinals.exe") in front of which double Ctrl does nothing
@@ -983,6 +996,17 @@ struct Settings {
     // What is typed or written for a share, as it is kept: "\\host\share[\folder]"
     // (a mapped drive's share instead of the letter); empty when it is no share.
     static QString sharePath(const QString& text);
+
+    // Whether any of Ctrl, Alt or Shift is tapped twice at all, and whether
+    // one of them opens the launcher: the listener, the tips and the
+    // command line's Show go by these.
+    bool doubleTapAny() const { return doubleTapCtrl || doubleTapAlt || doubleTapShift; }
+    bool doubleTapOpensLauncher() const
+    {
+        const auto launcher = [](const QString& action) { return action == QStringLiteral("launcher"); };
+        return (doubleTapCtrl && launcher(doubleTapCtrlAction)) || (doubleTapAlt && launcher(doubleTapAltAction))
+            || (doubleTapShift && launcher(doubleTapShiftAction));
+    }
 };
 
 } // namespace ws

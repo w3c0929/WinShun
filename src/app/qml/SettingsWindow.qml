@@ -78,10 +78,17 @@ Window {
     // 按键一览: every shortcut of the search box and the clipboard (Shortcuts),
     // in sections [{title, note, rows: [{keys, text, setting}]}].
     readonly property var shortcutSections: {
+        // 双击 Ctrl, 双击 Alt…: every key whose binding opens that window.
+        const tapKeys = function (action) {
+            const names = {ctrl: "Ctrl", alt: "Alt", shift: "Shift"};
+            return window.editor.doubleTapBindings
+                .filter(binding => binding.enabled && binding.action === action)
+                .map(binding => qsTr("双击 %1").arg(names[binding.key] || binding.key));
+        };
         const context = {
             all: true,
-            openKeys: [window.editor.doubleCtrl && window.editor.doubleTapAction === "launcher" ? qsTr("双击 %1").arg(window.tapKey) : "", window.editor.hotkey, window.editor.taskbarWinS ? "Win+S" : ""].filter(keys => keys.length > 0).join(" / "),
-            clipboardHotkey: [window.editor.doubleCtrl && window.editor.doubleTapAction === "clipboard" ? qsTr("双击 %1").arg(window.tapKey) : "", window.editor.clipboardWinV ? "Win+V" : "", window.editor.clipboardHotkey].filter(keys => keys.length > 0).join(" / "),
+            openKeys: tapKeys("launcher").concat([window.editor.hotkey, window.editor.taskbarWinS ? "Win+S" : ""]).filter(keys => keys.length > 0).join(" / "),
+            clipboardHotkey: tapKeys("clipboard").concat([window.editor.clipboardWinV ? "Win+V" : "", window.editor.clipboardHotkey]).filter(keys => keys.length > 0).join(" / "),
             folderMenuHotkey: window.editor.folderMenuHotkey,
             panelHotkey: window.editor.panelHotkey,
             settingsHotkey: window.editor.settingsHotkey,
@@ -153,7 +160,11 @@ Window {
     readonly property int gleaningPage: pageIndex("gleaning")
     readonly property int advancedPage: generalPage // compatibility for preview clients: where the updates are
     readonly property int webPage: pluginsPage // compatibility for preview clients
-    readonly property string tapKey: editor.doubleTapKey === "alt" ? "Alt" : editor.doubleTapKey === "shift" ? "Shift" : "Ctrl" // the key tapped twice to open Win顺
+    // The keys tapped twice, "Ctrl / Alt"…, or empty when none is.
+    readonly property string tapKeyNames: window.editor.doubleTapBindings
+        .filter(binding => binding.enabled)
+        .map(binding => binding.key === "alt" ? "Alt" : binding.key === "shift" ? "Shift" : "Ctrl")
+        .join(" / ")
     property int webEditing: -2
     property Item webReturnFocus: null
     function editWebShortcut(index, button) {
@@ -3053,96 +3064,118 @@ Window {
                 SettingRow {
                     title: qsTr("双击 Ctrl、Alt 或 Shift 打开")
                     keywords: qsTr("双击;连按;呼出;唤出;double ctrl;double alt;double shift").split(";")
-                    unlocks: [doubleTapActionRow, doubleCtrlKeyRow, gamesRow, fullScreenRow, doubleCtrlAppsRow]
-                    description: qsTr("连按两下 %1，执行下方选择的动作").arg(window.tapKey)
-                    tip: window.tapKey === "Shift"
-                         ? qsTr("输入法用 Shift 切换中英文时，双击会切换两次并回到原状态。管理员或部分输入法窗口中需要 Win顺 服务支持")
-                         : qsTr("管理员或部分输入法窗口中需要 Win顺 服务支持")
-
-                    ScopeTabs {
-                        labels: ["Ctrl", "Alt", "Shift", qsTr("关闭")]
-                        current: !window.editor.doubleCtrl ? 3 : Math.max(0, ["ctrl", "alt", "shift"].indexOf(window.editor.doubleTapKey))
-                        onActivated: (index) => {
-                            if (index < 3)
-                                window.editor.doubleTapKey = ["ctrl", "alt", "shift"][index]
-                            window.editor.doubleCtrl = index < 3
-                        }
-                    }
+                    description: qsTr("三个键可以同时用，各自选做什么；选“搜索框”的键还能各自选打开后停在哪个标签")
+                    tip: qsTr("管理员或部分输入法窗口中需要 Win顺 服务支持。“双击 Shift”在输入法用 Shift 切换中英文时会切换两次并回到原状态")
                 }
 
-                SettingRow {
-                    id: doubleTapActionRow
-                    sub: true
-                    shown: window.editor.doubleCtrl
-                    title: qsTr("双击后做什么")
-                    description: qsTr("每个双击键只执行一个动作。列表只显示支持此功能的已启用插件；原组合键仍可使用")
-                    keywords: qsTr("剪贴板;截图;插件;双击;动作;clipboard;plugin;double tap").split(";")
+                Repeater {
+                    model: window.editor.doubleTapBindings
 
-                    ChoiceBox {
-                        id: doubleTapActionPicker
-                        objectName: "doubleTapActionPicker"
-                        implicitWidth: 280
-                        implicitHeight: 36
-                        model: window.editor.doubleTapActions
-                        textRole: "text"
-                        valueRole: "value"
-                        currentIndex: window.editor.doubleTapActions.findIndex(action => action.value === window.editor.doubleTapAction)
-                        onActivated: window.editor.doubleTapAction = currentValue
-                        Accessible.name: qsTr("双击后做什么")
-                        dpr: window.dpr
-                        leftPadding: 12
-                        contentItem: Text {
-                            text: doubleTapActionPicker.displayText
-                            font: doubleTapActionPicker.font
-                            color: doubleTapActionPicker.palette.buttonText
-                            verticalAlignment: Text.AlignVCenter
-                            elide: Text.ElideRight
-                        }
-                        Connections {
-                            target: doubleTapActionPicker.popup
-                            function onOpened() { window.frame.addPopup(doubleTapActionPicker.popup.background) }
-                        }
-                    }
-                }
+                    delegate: SettingRow {
+                        id: doubleTapBindingRow
+                        required property var modelData
+                        readonly property string keyName: modelData.key === "alt" ? "Alt" : modelData.key === "shift" ? "Shift" : "Ctrl"
+                        readonly property string keyId: modelData.key === "alt" ? "Alt" : modelData.key === "shift" ? "Shift" : "Ctrl"
+                        sub: true
+                        title: qsTr("双击 %1").arg(keyName)
+                        keywords: [qsTr("双击"), "double", modelData.key, keyName].join(";")
+                        description: modelData.enabled
+                                     ? (modelData.action === "launcher"
+                                        ? qsTr("连按两下 %1 打开搜索框，停在下面选好的标签").arg(keyName)
+                                        : qsTr("连按两下 %1 执行下面选的动作").arg(keyName))
+                                     : qsTr("关掉时这个键的双击不起作用")
 
-                SettingRow {
-                    id: doubleCtrlKeyRow
-                    sub: true
-                    shown: window.editor.doubleCtrl
-                    title: qsTr("用哪个 %1").arg(window.tapKey)
-                    keywords: qsTr("左 Ctrl;右 Ctrl;左 Alt;右 Alt;左 Shift;右 Shift;左边;右边;冲突;PowerToys;查找鼠标;left ctrl;right ctrl;left alt;right alt;left shift;right shift").split(";")
-                    description: qsTr("同一个 %1 连按两下才算。和别的软件撞了时，可以只用一边").arg(window.tapKey)
-                    bodyShown: window.editor.doubleCtrlClash.length > 0
-
-                    ScopeTabs {
-                        labels: [qsTr("左右都行"), qsTr("左 %1").arg(window.tapKey), qsTr("右 %1").arg(window.tapKey)]
-                        current: Math.max(0, ["both", "left", "right"].indexOf(window.editor.doubleCtrlKey))
-                        onActivated: (index) => window.editor.doubleCtrlKey = ["both", "left", "right"][index]
-                    }
-
-                    // PowerToys' Find My Mouse comes on the same double tap: say so, one click away from the other side.
-                    body: Row {
-                        readonly property string other: window.editor.doubleCtrlClash === "left" ? "right" : "left"
-                        visible: window.editor.doubleCtrlClash.length > 0
-                        width: parent.width
-                        spacing: 8
-
-                        Text {
-                            width: Math.min(implicitWidth, parent.width - clashButton.width - parent.spacing)
-                            anchors.verticalCenter: parent.verticalCenter
-                            text: window.editor.doubleCtrlClash === "left"
-                                  ? qsTr("PowerToys 的“查找鼠标”也是双击左 Ctrl，两边会一起出来。")
-                                  : qsTr("PowerToys 的“查找鼠标”也是双击右 Ctrl，两边会一起出来。")
-                            color: Theme.subtext
-                            font.pixelSize: Theme.fontCaption
-                            wrapMode: Text.Wrap
-                        }
-                        FlatButton {
+                        ToggleSwitch {
                             dpr: window.dpr
-                            id: clashButton
-                            anchors.verticalCenter: parent.verticalCenter
-                            text: parent.other === "right" ? qsTr("Win顺 改用右 Ctrl") : qsTr("Win顺 改用左 Ctrl")
-                            onClicked: window.editor.doubleCtrlKey = parent.other
+                            objectName: "doubleTap" + doubleTapBindingRow.keyId + "Switch"
+                            checked: doubleTapBindingRow.modelData.enabled
+                            Accessible.name: qsTr("双击 %1").arg(doubleTapBindingRow.keyName)
+                            onToggled: (on) => window.editor.setDoubleTapBinding(doubleTapBindingRow.modelData.key, on,
+                                doubleTapBindingRow.modelData.action, doubleTapBindingRow.modelData.scope,
+                                doubleTapBindingRow.modelData.side)
+                        }
+
+                        body: Column {
+                            width: parent.width
+                            spacing: 8
+
+                            ChoiceBox {
+                                id: actionPicker
+                                objectName: "doubleTap" + doubleTapBindingRow.keyId + "ActionPicker"
+                                width: 280
+                                implicitHeight: 36
+                                model: window.editor.doubleTapActions
+                                textRole: "text"
+                                valueRole: "value"
+                                currentIndex: window.editor.doubleTapActions.findIndex(action => action.value === doubleTapBindingRow.modelData.action)
+                                onActivated: window.editor.setDoubleTapBinding(doubleTapBindingRow.modelData.key,
+                                    doubleTapBindingRow.modelData.enabled, currentValue, doubleTapBindingRow.modelData.scope,
+                                    doubleTapBindingRow.modelData.side)
+                                Accessible.name: qsTr("双击 %1 后做什么").arg(doubleTapBindingRow.keyName)
+                                dpr: window.dpr
+                                leftPadding: 12
+                                contentItem: Text {
+                                    text: actionPicker.displayText
+                                    font: actionPicker.font
+                                    color: actionPicker.palette.buttonText
+                                    verticalAlignment: Text.AlignVCenter
+                                    elide: Text.ElideRight
+                                }
+                                Connections {
+                                    target: actionPicker.popup
+                                    function onOpened() { window.frame.addPopup(actionPicker.popup.background) }
+                                }
+                            }
+
+                            ScopeTabs {
+                                objectName: "doubleTap" + doubleTapBindingRow.keyId + "Scope"
+                                visible: doubleTapBindingRow.modelData.action === "launcher"
+                                labels: window.editor.doubleTapScopes.map(scope => scope.text)
+                                current: Math.max(0, window.editor.doubleTapScopes.findIndex(scope => scope.value === doubleTapBindingRow.modelData.scope))
+                                onActivated: (index) => window.editor.setDoubleTapBinding(doubleTapBindingRow.modelData.key,
+                                    doubleTapBindingRow.modelData.enabled, doubleTapBindingRow.modelData.action,
+                                    window.editor.doubleTapScopes[index].value, doubleTapBindingRow.modelData.side)
+                            }
+
+                            // Which of the two keys counts: each key its own (a program
+                            // that takes the double tap may do so on one side only).
+                            ScopeTabs {
+                                objectName: "doubleTap" + doubleTapBindingRow.keyId + "Side"
+                                labels: [qsTr("左右都行"), qsTr("左边"), qsTr("右边")]
+                                current: Math.max(0, ["both", "left", "right"].indexOf(doubleTapBindingRow.modelData.side))
+                                onActivated: (index) => window.editor.setDoubleTapBinding(doubleTapBindingRow.modelData.key,
+                                    doubleTapBindingRow.modelData.enabled, doubleTapBindingRow.modelData.action,
+                                    doubleTapBindingRow.modelData.scope, ["both", "left", "right"][index])
+                            }
+
+                            // PowerToys' Find My Mouse comes on the same double Ctrl: say so,
+                            // one click away from the other side (the Ctrl row only).
+                            Row {
+                                readonly property string other: window.editor.doubleCtrlClash === "left" ? "right" : "left"
+                                visible: doubleTapBindingRow.modelData.key === "ctrl" && window.editor.doubleCtrlClash.length > 0
+                                width: parent.width
+                                spacing: 8
+
+                                Text {
+                                    width: Math.min(implicitWidth, parent.width - clashButton.width - parent.spacing)
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    text: window.editor.doubleCtrlClash === "left"
+                                          ? qsTr("PowerToys 的“查找鼠标”也是双击左 Ctrl，两边会一起出来。")
+                                          : qsTr("PowerToys 的“查找鼠标”也是双击右 Ctrl，两边会一起出来。")
+                                    color: Theme.subtext
+                                    font.pixelSize: Theme.fontCaption
+                                    wrapMode: Text.Wrap
+                                }
+                                FlatButton {
+                                    dpr: window.dpr
+                                    id: clashButton
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    text: parent.other === "right" ? qsTr("Win顺 改用右 Ctrl") : qsTr("Win顺 改用左 Ctrl")
+                                    onClicked: window.editor.setDoubleTapBinding(doubleTapBindingRow.modelData.key,
+                                        doubleTapBindingRow.modelData.enabled, doubleTapBindingRow.modelData.action,
+                                        doubleTapBindingRow.modelData.scope, parent.other)
+                                }
+                            }
                         }
                     }
                 }
@@ -3150,11 +3183,10 @@ Window {
                 SettingRow {
                     id: gamesRow
                     sub: true
-                    shown: window.editor.doubleCtrl
-                    title: qsTr("玩游戏时不响应双击 %1").arg(window.tapKey)
+                    shown: window.editor.doubleTapAny
+                    title: qsTr("玩游戏时不响应双击")
                     keywords: qsTr("游戏;蹲下;误触;game").split(";")
-                    description: window.tapKey !== "Ctrl" ? qsTr("游戏全屏或藏起鼠标时不打开，免得误触")
-                                                         : qsTr("游戏全屏或藏起鼠标时不打开，免得蹲下时误触")
+                    description: qsTr("游戏全屏或藏起鼠标时不打开，免得误触")
 
                     ToggleSwitch {
                         dpr: window.dpr
@@ -3166,8 +3198,8 @@ Window {
                 SettingRow {
                     id: fullScreenRow
                     sub: true
-                    shown: window.editor.doubleCtrl
-                    title: qsTr("任何程序全屏时都不响应双击 %1").arg(window.tapKey)
+                    shown: window.editor.doubleTapAny
+                    title: qsTr("任何程序全屏时都不响应双击")
                     keywords: qsTr("全屏;视频;幻灯片;误触;fullscreen").split(";")
                     description: qsTr("看视频、放幻灯片时也不打开")
 
@@ -3181,8 +3213,8 @@ Window {
                 SettingRow {
                     id: doubleCtrlAppsRow
                     sub: true
-                    shown: window.editor.doubleCtrl
-                    title: qsTr("在这些程序里不响应双击 %1").arg(window.tapKey)
+                    shown: window.editor.doubleTapAny
+                    title: qsTr("在这些程序里不响应双击")
                     keywords: qsTr("排除;程序;游戏;exe").split(";")
                     values: window.editor.doubleCtrlExcludedApps
                     description: qsTr("没被认出来的游戏，可以加在这里")
@@ -6503,8 +6535,8 @@ Window {
                     shown: window.editor.letterJump
                     title: qsTr("对话框搜索栏进入即直达")
                     // Only the keyboard's way in (DialogBar::enteredByKey): the bar comes with each dialog.
-                    description: window.editor.doubleCtrl
-                                 ? qsTr("双击 %1 进到“打开”“另存为”窗口下的搜索栏时就有字母，按字母转到那一行；用鼠标点进去照常打字").arg(window.tapKey)
+                    description: window.editor.doubleTapAny
+                                 ? qsTr("双击 %1 进到“打开”“另存为”窗口下的搜索栏时就有字母，按字母转到那一行；用鼠标点进去照常打字").arg(window.tapKeyNames)
                                  : qsTr("用双击修饰键进到“打开”“另存为”窗口下的搜索栏时才有；双击修饰键现在关着")
                     keywords: qsTr("字母直达;打开;默认;直接;对话框;另存为;双击").split(";")
 

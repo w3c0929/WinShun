@@ -38,11 +38,15 @@ class SettingsEditor : public QObject {
     Q_MOC_INCLUDE("UserAppsSettings.h")
     QML_ELEMENT
     QML_UNCREATABLE("Provided by the application")
-    Q_PROPERTY(bool doubleCtrl READ doubleCtrl WRITE setDoubleCtrl NOTIFY changed FINAL)
-    Q_PROPERTY(QString doubleTapAction READ doubleTapAction WRITE setDoubleTapAction NOTIFY changed FINAL)
+    // Ctrl, Alt and Shift tapped twice, each its own: {key: "ctrl"/"alt"/
+    // "shift", enabled, action, scope, side}; scope (the tab the launcher
+    // opens at): last | all | files | content | apps; side (which of the two
+    // keys counts): both | left | right. setDoubleTapBinding saves one of
+    // them whole.
+    Q_PROPERTY(QVariantList doubleTapBindings READ doubleTapBindings NOTIFY changed FINAL)
+    Q_PROPERTY(QVariantList doubleTapScopes READ doubleTapScopes CONSTANT FINAL)
     Q_PROPERTY(QVariantList doubleTapActions READ doubleTapActions NOTIFY doubleTapActionsChanged FINAL)
-    Q_PROPERTY(QString doubleTapKey READ doubleTapKey WRITE setDoubleTapKey NOTIFY changed FINAL) // ctrl | alt | shift
-    Q_PROPERTY(QString doubleCtrlKey READ doubleCtrlKey WRITE setDoubleCtrlKey NOTIFY changed FINAL) // both | left | right
+    Q_PROPERTY(bool doubleTapAny READ doubleTapAny NOTIFY changed FINAL)
     // The Ctrl PowerToys' Find My Mouse also opens on with a double tap,
     // when that is one Win顺 listens to as well: left | right; empty when
     // none (refreshDoubleCtrlClash).
@@ -492,16 +496,13 @@ public:
     SettingsEditor(const Settings& settings, const QString& runningRenderer, QObject* parent = nullptr);
     ~SettingsEditor() override;
 
-    bool doubleCtrl() const { return m_settings.doubleCtrl; }
-    void setDoubleCtrl(bool on);
-    QString doubleTapAction() const { return m_settings.doubleTapAction; }
-    void setDoubleTapAction(const QString& action);
+    QVariantList doubleTapBindings() const;
+    QVariantList doubleTapScopes() const;
+    Q_INVOKABLE void setDoubleTapBinding(const QString& key, bool enabled, const QString& action, const QString& scope,
+        const QString& side);
     QVariantList doubleTapActions() const;
     void setDoubleTapPluginActions(const QVariantList& actions);
-    QString doubleTapKey() const { return m_settings.doubleTapKey; }
-    void setDoubleTapKey(const QString& key);
-    QString doubleCtrlKey() const { return m_settings.doubleCtrlKey; }
-    void setDoubleCtrlKey(const QString& key);
+    bool doubleTapAny() const { return m_settings.doubleTapAny(); }
     QString doubleCtrlClash() const { return m_doubleCtrlClash; }
     Q_INVOKABLE void refreshDoubleCtrlClash();
     bool doubleCtrlPauseInGames() const { return m_settings.doubleCtrlPauseInGames; }

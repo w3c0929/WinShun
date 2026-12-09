@@ -165,7 +165,10 @@ private slots:
         QStringList missing;
         // Titles with the tapped key's name in them, or on tabs of one row: the
         // search's nearest row is the one opened, not an exact title.
-        const QStringList nearest {u"Launcher/DoubleTapKey"_s, u"Launcher/DoubleCtrlKey"_s, u"Launcher/DoubleCtrlPauseInGames"_s,
+        const QStringList nearest {u"Launcher/DoubleTapCtrlEnabled"_s, u"Launcher/DoubleTapAltEnabled"_s,
+            u"Launcher/DoubleTapShiftEnabled"_s, u"Launcher/DoubleTapCtrlScope"_s, u"Launcher/DoubleTapAltScope"_s,
+            u"Launcher/DoubleTapShiftScope"_s, u"Launcher/DoubleTapCtrlSide"_s, u"Launcher/DoubleTapAltSide"_s,
+            u"Launcher/DoubleTapShiftSide"_s, u"Launcher/DoubleCtrlPauseInGames"_s,
             u"Launcher/DoubleCtrlPauseInFullScreen"_s, u"Launcher/DoubleCtrlExcludedApps"_s, u"Launcher/FileManagerRevealCommand"_s,
             u"Results/DoubleClickToOpen"_s, u"Results/DoubleClickToOpen"_s, u"Results/ClickPreviews"_s, u"Results/FavoriteTiles"_s, u"Results/TabEntersFavoriteFolder"_s, u"Capture/Keyword"_s};
         for (const aisettings::Entry& e : catalog()) {
@@ -423,8 +426,8 @@ private slots:
         QTest::addColumn<QString>("key");
         QTest::addColumn<QJsonValue>("value");
         QTest::addColumn<QString>("mention"); // what the message names
-        QTest::newRow("bool as string") << u"Launcher/DoubleCtrl"_s << QJsonValue(u"yes"_s) << u"true or false"_s;
-        QTest::newRow("bool as number") << u"Launcher/DoubleCtrl"_s << QJsonValue(1) << u"true or false"_s;
+        QTest::newRow("bool as string") << u"Launcher/DoubleTapCtrlEnabled"_s << QJsonValue(u"yes"_s) << u"true or false"_s;
+        QTest::newRow("bool as number") << u"Launcher/DoubleTapCtrlEnabled"_s << QJsonValue(1) << u"true or false"_s;
         QTest::newRow("unknown choice") << u"Results/Sort"_s << QJsonValue(u"alphabetical"_s) << u"match, newest, oldest"_s;
         QTest::newRow("choice as number") << u"Results/Sort"_s << QJsonValue(3) << u"match, newest, oldest"_s;
         QTest::newRow("theme") << u"Appearance/Theme"_s << QJsonValue(u"blue"_s) << u"system, light, dark"_s;
@@ -809,10 +812,10 @@ private slots:
     void batchesAreChecked()
     {
         const State state = defaultState();
-        QJsonArray changes {QJsonObject {{u"key"_s, u"Launcher/DoubleCtrl"_s}, {u"value"_s, false}},
+        QJsonArray changes {QJsonObject {{u"key"_s, u"Launcher/DoubleTapCtrlEnabled"_s}, {u"value"_s, false}},
             QJsonObject {{u"key"_s, u"Results/Sort"_s}, {u"value"_s, u"nope"_s}},
             QJsonObject {{u"key"_s, u"Mcp/Enabled"_s}, {u"value"_s, true}},
-            QJsonObject {{u"key"_s, u"Launcher/DoubleCtrl"_s}, {u"value"_s, true}},
+            QJsonObject {{u"key"_s, u"Launcher/DoubleTapCtrlEnabled"_s}, {u"value"_s, true}},
             QJsonObject {{u"key"_s, u"Results/ShowModified"_s}},
             QJsonObject {{u"key"_s, u"Results/ShowModified"_s}, {u"value"_s, true}, {u"add"_s, 1}},
             QJsonObject {{u"value"_s, true}}, QJsonValue(5)};
@@ -908,7 +911,7 @@ private slots:
         QVERIFY(plan.result.settings.excludedPaths.contains(u"d:\\Games"_s));
         plan = makePlan(plan.result, adding(u"Index/ExcludedPaths"_s, QJsonArray {u"D:\\games"_s}), {});
         QVERIFY(!plan.changed()); // the same folder
-        plan = makePlan(state, adding(u"Launcher/DoubleCtrl"_s, u"x"_s), {});
+        plan = makePlan(state, adding(u"Launcher/DoubleTapCtrlEnabled"_s, u"x"_s), {});
         QVERIFY(problemText(plan).contains(u"takes a value"));
         plan = makePlan(state, one(u"Launcher/DialogAutoJump"_s, true), {});
         QVERIFY(plan.result.settings.dialogAutoJumpAsked); // as the settings window does
@@ -935,8 +938,8 @@ private slots:
         q.words = u"best match"_s; // from a choice's meaning
         QVERIFY(keys(q).contains(u"Results/Sort"_s));
         q = {};
-        q.keys = {u"launcher/doublectrl"_s, u"Mcp/Enabled"_s};
-        QCOMPARE(keys(q), (QStringList {u"Launcher/DoubleCtrl"_s}));
+        q.keys = {u"launcher/doubletapctrlscope"_s, u"Mcp/Enabled"_s};
+        QCOMPARE(keys(q), (QStringList {u"Launcher/DoubleTapCtrlScope"_s}));
         q = {};
         q.changedOnly = true;
         QVERIFY(keys(q).isEmpty());
@@ -965,7 +968,7 @@ private slots:
     void userTexts()
     {
         State state = defaultState();
-        Plan plan = makePlan(state, one(u"Launcher/DoubleCtrl"_s, false), {});
+        Plan plan = makePlan(state, one(u"Launcher/DoubleTapCtrlEnabled"_s, false), {});
         QCOMPARE(plan.items.front().oldText, u"开"_s);
         QCOMPARE(plan.items.front().newText, u"关"_s);
         plan = makePlan(state, one(u"Appearance/Theme"_s, u"dark"_s), {});

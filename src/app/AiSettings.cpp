@@ -186,16 +186,54 @@ std::vector<Entry> buildCatalog()
     const auto add = [&t](Entry e) -> Entry& { return t.emplace_back(std::move(e)); };
 
     // ---- 快捷键 ----
-    add(boolean({"Launcher/DoubleCtrl", QT_TRANSLATE_NOOP("AiSettings", "双击 Ctrl、Alt 或 Shift 打开"), "shortcuts", 0,
-                    "Tapping Ctrl twice quickly (or Alt or Shift, Launcher/DoubleTapKey) opens the search window. Turn off if it fires by accident or clashes with another program."},
-        &Settings::doubleCtrl));
-    add(choice({"Launcher/DoubleTapKey", QT_TRANSLATE_NOOP("AiSettings", "双击哪个键"), "shortcuts", 0,
-                   "Which key is tapped twice to open the search window. Alt when another program already takes double Ctrl (Listary, PowerToys' Find My Mouse); its first tap may light up the menu bar of the program in front for a moment. Shift when the user wants it: a Chinese input method that switches between Chinese and English on a lone Shift switches twice (back where it was); typing a capital letter never counts."},
-        &Settings::doubleTapKey,
-        {{u"ctrl"_s, u"the Ctrl key"_s, "Ctrl"}, {u"alt"_s, u"the Alt key"_s, "Alt"}, {u"shift"_s, u"the Shift key"_s, "Shift"}}));
-    add(choice({"Launcher/DoubleCtrlKey", QT_TRANSLATE_NOOP("AiSettings", "用哪一边"), "shortcuts", 0,
-                   "Which of the two keys (left or right Ctrl, Alt or Shift, as Launcher/DoubleTapKey says) counts for the double tap. Use one side only when another program (PowerToys' Find My Mouse) uses the same double tap."},
-        &Settings::doubleCtrlKey,
+    add(boolean({"Launcher/DoubleTapCtrlEnabled", QT_TRANSLATE_NOOP("AiSettings", "双击 Ctrl"), "shortcuts", 0,
+                    "Ctrl tapped twice quickly opens the search window or does its own action: its own gesture, the other keys' may be on too. Turn off if it fires by accident or clashes with another program."},
+        &Settings::doubleTapCtrl));
+    add(choice({"Launcher/DoubleTapCtrlScope", QT_TRANSLATE_NOOP("AiSettings", "双击 Ctrl 打开后停在"), "shortcuts", 0,
+                   "The tab of the search window a double Ctrl opens at: the one it was left on, or one named here."},
+        &Settings::doubleTapCtrlScope,
+        {{u"last"_s, u"the tab it was left at"_s, QT_TRANSLATE_NOOP("AiSettings", "跟随上次")},
+            {u"all"_s, u"everything found"_s, QT_TRANSLATE_NOOP("AiSettings", "全部")},
+            {u"files"_s, u"files and folders"_s, QT_TRANSLATE_NOOP("AiSettings", "文件")},
+            {u"content"_s, u"words inside files"_s, QT_TRANSLATE_NOOP("AiSettings", "内容")},
+            {u"apps"_s, u"apps"_s, QT_TRANSLATE_NOOP("AiSettings", "应用")}}));
+    add(boolean({"Launcher/DoubleTapAltEnabled", QT_TRANSLATE_NOOP("AiSettings", "双击 Alt"), "shortcuts", 0,
+                    "Alt tapped twice quickly: its own gesture with its own action, usable beside double Ctrl. Alt when another program already takes double Ctrl (Listary, PowerToys' Find My Mouse); its first tap may light up the menu bar of the program in front for a moment."},
+        &Settings::doubleTapAlt));
+    add(choice({"Launcher/DoubleTapAltScope", QT_TRANSLATE_NOOP("AiSettings", "双击 Alt 打开后停在"), "shortcuts", 0,
+                   "The tab of the search window a double Alt opens at: the one it was left on, or one named here."},
+        &Settings::doubleTapAltScope,
+        {{u"last"_s, u"the tab it was left at"_s, QT_TRANSLATE_NOOP("AiSettings", "跟随上次")},
+            {u"all"_s, u"everything found"_s, QT_TRANSLATE_NOOP("AiSettings", "全部")},
+            {u"files"_s, u"files and folders"_s, QT_TRANSLATE_NOOP("AiSettings", "文件")},
+            {u"content"_s, u"words inside files"_s, QT_TRANSLATE_NOOP("AiSettings", "内容")},
+            {u"apps"_s, u"apps"_s, QT_TRANSLATE_NOOP("AiSettings", "应用")}}));
+    add(boolean({"Launcher/DoubleTapShiftEnabled", QT_TRANSLATE_NOOP("AiSettings", "双击 Shift"), "shortcuts", 0,
+                    "Shift tapped twice quickly: its own gesture with its own action. A Chinese input method that switches between Chinese and English on a lone Shift switches twice (back where it was); typing a capital letter never counts."},
+        &Settings::doubleTapShift));
+    add(choice({"Launcher/DoubleTapShiftScope", QT_TRANSLATE_NOOP("AiSettings", "双击 Shift 打开后停在"), "shortcuts", 0,
+                   "The tab of the search window a double Shift opens at: the one it was left on, or one named here."},
+        &Settings::doubleTapShiftScope,
+        {{u"last"_s, u"the tab it was left at"_s, QT_TRANSLATE_NOOP("AiSettings", "跟随上次")},
+            {u"all"_s, u"everything found"_s, QT_TRANSLATE_NOOP("AiSettings", "全部")},
+            {u"files"_s, u"files and folders"_s, QT_TRANSLATE_NOOP("AiSettings", "文件")},
+            {u"content"_s, u"words inside files"_s, QT_TRANSLATE_NOOP("AiSettings", "内容")},
+            {u"apps"_s, u"apps"_s, QT_TRANSLATE_NOOP("AiSettings", "应用")}}));
+    add(choice({"Launcher/DoubleTapCtrlSide", QT_TRANSLATE_NOOP("AiSettings", "双击 Ctrl 用哪一边"), "shortcuts", 0,
+                   "Which of the two Ctrl keys counts for a double Ctrl. Use one side only when another program (PowerToys' Find My Mouse) uses the same double tap."},
+        &Settings::doubleTapCtrlSide,
+        {{u"both"_s, u"either key (the same one twice)"_s, QT_TRANSLATE_NOOP("AiSettings", "左右都行")},
+            {u"left"_s, u"only the left one"_s, QT_TRANSLATE_NOOP("AiSettings", "左边")},
+            {u"right"_s, u"only the right one"_s, QT_TRANSLATE_NOOP("AiSettings", "右边")}}));
+    add(choice({"Launcher/DoubleTapAltSide", QT_TRANSLATE_NOOP("AiSettings", "双击 Alt 用哪一边"), "shortcuts", 0,
+                   "Which of the two Alt keys counts for a double Alt."},
+        &Settings::doubleTapAltSide,
+        {{u"both"_s, u"either key (the same one twice)"_s, QT_TRANSLATE_NOOP("AiSettings", "左右都行")},
+            {u"left"_s, u"only the left one"_s, QT_TRANSLATE_NOOP("AiSettings", "左边")},
+            {u"right"_s, u"only the right one"_s, QT_TRANSLATE_NOOP("AiSettings", "右边")}}));
+    add(choice({"Launcher/DoubleTapShiftSide", QT_TRANSLATE_NOOP("AiSettings", "双击 Shift 用哪一边"), "shortcuts", 0,
+                   "Which of the two Shift keys counts for a double Shift."},
+        &Settings::doubleTapShiftSide,
         {{u"both"_s, u"either key (the same one twice)"_s, QT_TRANSLATE_NOOP("AiSettings", "左右都行")},
             {u"left"_s, u"only the left one"_s, QT_TRANSLATE_NOOP("AiSettings", "左边")},
             {u"right"_s, u"only the right one"_s, QT_TRANSLATE_NOOP("AiSettings", "右边")}}));

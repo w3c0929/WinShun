@@ -21696,8 +21696,8 @@ bool probeOnboarding(const QStringList& args, const QDir& out, QJsonObject& repo
     check(u"index_choice_saved"_s, saved.contentIndex == (action != u"later"));
     check(u"no_clipboard_without_opt_in"_s, !saved.clipboard && !saved.clipboardWinV);
     check(u"capture_pending_saved"_s, saved.onboardingCapturePending == (capturing && action != u"capture" && action != u"retry"));
-    check(u"activation_choice_saved"_s, action == u"later" ? saved.doubleCtrl && saved.doubleTapKey == u"ctrl"
-        : !saved.doubleCtrl && saved.hotkey == launchHotkey);
+    check(u"activation_choice_saved"_s, action == u"later" ? saved.doubleTapCtrl && !saved.doubleTapAlt && !saved.doubleTapShift
+        : !saved.doubleTapAny() && saved.hotkey == launchHotkey);
     report.insert(u"checks"_s, checks);
     return passed;
 }
@@ -23538,7 +23538,9 @@ int runRuntime(const QStringList& args)
         settings.theme = args.contains(u"--dark"_s) ? u"dark"_s : u"light"_s;
         settings.transparency = u"off"_s; // grabWindow cannot capture the native Mica behind a transparent surface
     }
-    settings.doubleCtrl = false;
+    settings.doubleTapCtrl = false;
+    settings.doubleTapAlt = false;
+    settings.doubleTapShift = false;
     settings.hotkey.clear();
     settings.dialogJump = false;
     settings.dialogBar = args.contains(u"--file-dialog-window"_s);

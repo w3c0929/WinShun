@@ -1015,21 +1015,59 @@ void SettingsEditor::refreshNumberKeys()
     emit numberKeysNoteChanged();
 }
 
-void SettingsEditor::setDoubleCtrl(bool on)
+QVariantList SettingsEditor::doubleTapBindings() const
 {
-    if (m_settings.doubleCtrl == on)
-        return;
-    m_settings.doubleCtrl = on;
-    commit();
-    refreshDoubleCtrlClash();
+    const auto binding = [](const char* key, bool enabled, const QString& action, const QString& scope,
+                            const QString& side) {
+        return QVariantMap {{u"key"_s, QString::fromLatin1(key)}, {u"enabled"_s, enabled}, {u"action"_s, action},
+            {u"scope"_s, scope}, {u"side"_s, side}};
+    };
+    return {binding("ctrl", m_settings.doubleTapCtrl, m_settings.doubleTapCtrlAction, m_settings.doubleTapCtrlScope,
+                m_settings.doubleTapCtrlSide),
+        binding("alt", m_settings.doubleTapAlt, m_settings.doubleTapAltAction, m_settings.doubleTapAltScope,
+            m_settings.doubleTapAltSide),
+        binding("shift", m_settings.doubleTapShift, m_settings.doubleTapShiftAction, m_settings.doubleTapShiftScope,
+            m_settings.doubleTapShiftSide)};
 }
 
-void SettingsEditor::setDoubleTapKey(const QString& key)
+QVariantList SettingsEditor::doubleTapScopes() const
 {
-    if (m_settings.doubleTapKey == key || (key != u"ctrl" && key != u"alt" && key != u"shift"))
+    return {QVariantMap {{u"value"_s, u"last"_s}, {u"text"_s, tr("跟随上次")}},
+        QVariantMap {{u"value"_s, u"all"_s}, {u"text"_s, tr("全部")}},
+        QVariantMap {{u"value"_s, u"files"_s}, {u"text"_s, tr("文件")}},
+        QVariantMap {{u"value"_s, u"content"_s}, {u"text"_s, tr("内容")}},
+        QVariantMap {{u"value"_s, u"apps"_s}, {u"text"_s, tr("应用")}}};
+}
+
+void SettingsEditor::setDoubleTapBinding(const QString& key, bool enabled, const QString& action, const QString& scope,
+    const QString& side)
+{
+    const bool knownKey = key == u"ctrl" || key == u"alt" || key == u"shift";
+    if (!knownKey || !doubletap::valid(action) || !doubletap::validScope(scope) || !doubletap::validSide(side))
         return;
-    m_settings.doubleTapKey = key;
+    const QVariantList available = doubleTapActions();
+    if (std::ranges::none_of(available, [&](const QVariant& item) {
+            return item.toMap().value(u"value"_s).toString() == action;
+        }))
+        return;
+    bool& on = key == u"ctrl" ? m_settings.doubleTapCtrl : key == u"alt" ? m_settings.doubleTapAlt : m_settings.doubleTapShift;
+    QString& actionField = key == u"ctrl"    ? m_settings.doubleTapCtrlAction
+        : key == u"alt"                      ? m_settings.doubleTapAltAction
+                                             : m_settings.doubleTapShiftAction;
+    QString& scopeField = key == u"ctrl"     ? m_settings.doubleTapCtrlScope
+        : key == u"alt"                      ? m_settings.doubleTapAltScope
+                                             : m_settings.doubleTapShiftScope;
+    QString& sideField = key == u"ctrl"      ? m_settings.doubleTapCtrlSide
+        : key == u"alt"                      ? m_settings.doubleTapAltSide
+                                             : m_settings.doubleTapShiftSide;
+    if (on == enabled && actionField == action && scopeField == scope && sideField == side)
+        return;
+    on = enabled;
+    actionField = action;
+    scopeField = scope;
+    sideField = side;
     commit();
+    emit doubleTapActionsChanged(); // a destination that is gone may be listed for another key yet
     refreshDoubleCtrlClash();
 }
 
@@ -1039,12 +1077,16 @@ QVariantList SettingsEditor::doubleTapActions() const
         QVariantMap {{u"value"_s, u"launcher"_s}, {u"text"_s, tr("搜索框")}},
         QVariantMap {{u"value"_s, u"clipboard"_s}, {u"text"_s, tr("剪贴板")}}};
     actions.append(m_doubleTapPluginActions);
-    if (std::ranges::none_of(actions, [this](const QVariant& action) {
-            return action.toMap().value(u"value"_s).toString() == m_settings.doubleTapAction;
-        })) {
-        const auto plugin = doubletap::decode(m_settings.doubleTapAction);
-        actions.append(QVariantMap {{u"value"_s, m_settings.doubleTapAction},
-            {u"text"_s, tr("暂不可用：%1 · %2").arg(plugin.plugin, plugin.key)}});
+    // A key whose action is not available now (a plugin disabled since):
+    // listed as such, for that key's own picker.
+    for (const QString& action : {m_settings.doubleTapCtrlAction, m_settings.doubleTapAltAction,
+             m_settings.doubleTapShiftAction}) {
+        if (std::ranges::none_of(actions, [&](const QVariant& item) {
+                return item.toMap().value(u"value"_s).toString() == action;
+            })) {
+            const auto plugin = doubletap::decode(action);
+            actions.append(QVariantMap {{u"value"_s, action}, {u"text"_s, tr("暂不可用：%1 · %2").arg(plugin.plugin, plugin.key)}});
+        }
     }
     return actions;
 }
@@ -1056,29 +1098,6 @@ void SettingsEditor::setDoubleTapPluginActions(const QVariantList& actions)
     m_doubleTapPluginActions = actions;
     emit doubleTapActionsChanged();
     emit trayActionsChanged();
-}
-
-void SettingsEditor::setDoubleTapAction(const QString& action)
-{
-    if (action == m_settings.doubleTapAction || !doubletap::valid(action))
-        return;
-    const QVariantList available = doubleTapActions();
-    if (std::ranges::none_of(available, [&](const QVariant& item) {
-            return item.toMap().value(u"value"_s).toString() == action;
-        }))
-        return;
-    m_settings.doubleTapAction = action;
-    commit();
-    emit doubleTapActionsChanged();
-}
-
-void SettingsEditor::setDoubleCtrlKey(const QString& key)
-{
-    if (m_settings.doubleCtrlKey == key || (key != u"both" && key != u"left" && key != u"right"))
-        return;
-    m_settings.doubleCtrlKey = key;
-    commit();
-    refreshDoubleCtrlClash();
 }
 
 namespace {
@@ -1115,9 +1134,9 @@ QString findMyMouseCtrl()
 void SettingsEditor::refreshDoubleCtrlClash()
 {
     QString clash;
-    if (m_settings.doubleCtrl && m_settings.doubleTapKey == u"ctrl") {
+    if (m_settings.doubleTapCtrl) { // Find My Mouse comes on a double Ctrl only
         clash = findMyMouseCtrl();
-        if (m_settings.doubleCtrlKey != u"both" && m_settings.doubleCtrlKey != clash)
+        if (m_settings.doubleTapCtrlSide != u"both" && m_settings.doubleTapCtrlSide != clash)
             clash.clear();
     }
     if (clash == m_doubleCtrlClash)
