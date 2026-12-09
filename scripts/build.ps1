@@ -72,7 +72,14 @@ Push-Location $root
 try {
     cmake --preset $preset -B $binary
     if ($LASTEXITCODE) { throw 'configure failed' }
-    cmake --build $binary --config $Config
+    # Leave the desktop its share of the machine (the user may be working):
+    # below normal priority, and a tenth of the cores short. WINSHUN_BUILD_JOBS
+    # overrides the thread count (the build.ps1 -Deploy run the release script
+    # makes inherits it).
+    try { (Get-Process -Id $PID).PriorityClass = [System.Diagnostics.ProcessPriorityClass]::BelowNormal } catch {}
+    $jobs = if ($env:WINSHUN_BUILD_JOBS) { [int]$env:WINSHUN_BUILD_JOBS }
+        else { [Math]::Max(1, [int][Math]::Ceiling([Environment]::ProcessorCount * 0.9)) }
+    cmake --build $binary --config $Config --parallel $jobs
     if ($LASTEXITCODE) { throw 'build failed' }
     if ($Tests) {
         ctest --test-dir $binary -C $Config --output-on-failure -R $Tests
