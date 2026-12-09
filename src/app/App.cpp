@@ -6645,7 +6645,6 @@ void App::applyFolderMenu()
                 showLauncher(words);
             }
         });
-        m_folderMenuWindow = window;
         m_folderMenu = std::move(menu);
     }
     if (m_folderMenu) {

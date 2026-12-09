@@ -202,6 +202,13 @@ winget install LingCore.WinShun
 
 ### 最近更新
 
+**0.78.2**（自用构建）
+
+- ⌨️ **双击 Ctrl、Alt、Shift 各自配置**：每键一个动作（搜索框/剪贴板/插件动作）、选搜索框时的目标标签（跟随上次/全部/文件/内容/应用）、只认左边/右边/左右都行；三键可同时用，搜索框开着时双击另一个键直接切到它的标签。📋 上游：剪贴板**逐字输入**（#624）、文件夹里打 `>` **在当前目录运行**（#626）、**整台 SMB 服务器**索引（#627）、截图标注虚线/圆角/PDF（1.1.68）、插件国内 CNB 副本（#603）、结果行按钮叠放修复（#630）。
+- 🧩 **自建功能全部保留**：运行托盘、对话框栏「应用」视图、文件夹菜单图标行与「应用」列、置顶三项、应用视图去重、开始菜单监听、自建更新源（CNB 镜像）等。
+
+详见 [0.78.2 发布说明](docs/release-notes/v0.78.2.md)。
+
 **0.78.1**
 
 - 🛠️ 修复 0.78.0 里**打开过设置窗口后，结果行右侧的按钮全部叠在一起**的问题。
@@ -492,6 +499,13 @@ Standard and portable packages install enhanced text recognition on demand. Open
 </details>
 
 ### What's new
+
+**0.78.2** (a personal build)
+
+- ⌨️ **Ctrl, Alt and Shift tapped twice, each its own**: an action per key (search box / clipboard / a plugin's), the tab the box opens at (last / all / files / content / apps), and which side counts (either / left / right); all three can be on, and with the box up another key's tap switches its tab at once. 📋 From upstream: the clipboard's **typed paste** (#624), `>` **runs in the folder you are in** (#626), a **whole SMB server** indexed (#627), annotation dashes, rounded corners and PDF (1.1.68), the plugin library's CNB copy (#603), the piled row buttons fixed (#630).
+- 🧩 **Every self-build feature is kept**: the 运行 tray icons, the dialog bar's 应用 view, the folder menu's icon row and 应用 column, the three pinned start places, the app view dedup, the Start-menu watcher, the fork's own update source with the CNB mirror.
+
+See the [0.78.2 release notes](docs/release-notes/v0.78.2.md).
 
 **0.78.1**
 
