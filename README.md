@@ -204,16 +204,15 @@ winget install LingCore.WinShun
 
 ### 最近更新
 
-**0.85.0**
+**0.85.1**（自用构建）
 
-**0.78.2**（自用构建）
-
-- ⌨️ **双击 Ctrl、Alt、Shift 各自配置**：每键一个动作（搜索框/剪贴板/插件动作）、选搜索框时的目标标签（跟随上次/全部/文件/内容/应用）、只认左边/右边/左右都行；三键可同时用，搜索框开着时双击另一个键直接切到它的标签。📋 上游：剪贴板**逐字输入**（#624）、文件夹里打 `>` **在当前目录运行**（#626）、**整台 SMB 服务器**索引（#627）、截图标注虚线/圆角/PDF（1.1.68）、插件国内 CNB 副本（#603）、结果行按钮叠放修复（#630）。
+- ⌨️ **双击三键各自配置**（上一版新增，本版保留）：Ctrl、Alt、Shift 各设动作（搜索框/剪贴板/插件动作）、目标标签（跟随上次/全部/文件/内容/应用）与只认哪边（左右都行/左边/右边）；三键可同时用，搜索框开着时双击另一个键直接切标签。本版起与上游的**剪贴板独立双击键**（Caps Lock、F 键等）共存，冲突时自动避让并说明。
+- 📦 上游 0.79.0–0.85.0：**按空格预览文件**（#637）、**设置与收藏跨电脑同步**、收藏各设全局快捷键、剪贴板**点一下就能复制**、**模型预览**插件（FBX）、截图元素框选/PDF/识别表格（1.1.75）、手势运行命令与二维码（2.8.0）；修复磁盘忙界面卡住、7-Zip 选项被截走（#644）、WPS 表格乱码。
 - 🧩 **自建功能全部保留**：运行托盘、对话框栏「应用」视图、文件夹菜单图标行与「应用」列、置顶三项、应用视图去重、开始菜单监听、自建更新源（CNB 镜像）等。
 
-详见 [0.78.2 发布说明](docs/release-notes/v0.78.2.md)。
+详见 [0.85.1 发布说明](docs/release-notes/v0.85.1.md)。
 
-**0.78.1**
+**0.85.0**
 
 - 🎯 **截图能框住窗口里的元素**：浏览器、VS Code、微信、QQ 里的按钮、图片、聊天气泡，鼠标指到就框住。
 - 🧊 **新插件“模型预览”**：打开 FBX 模型旋转、缩放着看（感谢 @csdjk）。
@@ -243,9 +242,45 @@ winget install LingCore.WinShun
 - 🔄 **多台电脑同步**设置和收藏（同步盘文件夹或云备份插件）；📋 **从 CopyQ 导入**，标签页变成分组；🔢 序号工具直接拖出箭头（#639）。
 - 🛠️ 修复在设置里点更新后**剪贴板呼不出来**、Chrome 里双击 Alt 开错位置、Win+D 回到桌面后打字没反应。
 
-详见 [0.82.0 发布说明](docs/release-notes/v0.82.0.md)。以往版本见 [Releases](https://github.com/LingCore/WinShun/releases)。
+详见 [0.82.0 发布说明](docs/release-notes/v0.82.0.md)。
 
-详见 [0.76.0 发布说明](docs/release-notes/v0.76.0.md)。以往版本见 [Releases](https://github.com/w3c0929/WinShun/releases)。
+**0.81.0**
+
+- 📋 **剪贴板可以单独设一个双击键**打开（左右 Ctrl、Alt、Shift、Caps Lock、F 键都行，与搜索的双击自动避让）。
+- 🖱️ 鼠标手势在**最大化的程序和管理员窗口**里也能用；修复截图编辑画面错乱、剪贴板分类滚不动、笔记本用手势关屏后睡眠。
+
+详见 [0.81.0 发布说明](docs/release-notes/v0.81.0.md)。
+
+**0.80.0**
+
+- ⚡ 搜索框里打“录屏”“长截图”“贴图”“识别文字”“剪贴板”**回车就做**；打“帮助”打开功能一览。
+- ⌨️ 结果可以 `Ctrl+A` 全选、`Ctrl+X` 剪切；文字识别支持 7 种其他语言；透明底的图片能透明地贴到屏幕上。
+
+详见 [0.80.0 发布说明](docs/release-notes/v0.80.0.md)。
+
+**0.79.0**
+
+- ⭐ **收藏可以各设一个全局快捷键**，文件夹一按就打开在搜索框里；贴图在更新、重启或电脑重启后回到原处。
+
+详见 [0.79.0 发布说明](docs/release-notes/v0.79.0.md)。
+
+**0.78.2**（自用构建）
+
+- ⌨️ **双击 Ctrl、Alt、Shift 各自配置**：每键一个动作、目标标签与左右；📋 上游 0.74–0.78：剪贴板逐字输入（#624）、`>` 在当前目录运行（#626）、整台 SMB 服务器索引（#627）、截图标注虚线/圆角/PDF（1.1.68）、插件国内 CNB 副本（#603）。
+
+详见 [0.78.2 发布说明](docs/release-notes/v0.78.2.md)。
+
+**0.78.1**
+
+- 🛠️ 修复 0.78.0 里打开过设置窗口后，结果行右侧的按钮全部叠在一起的问题。
+
+详见 [0.78.1 发布说明](docs/release-notes/v0.78.1.md)。
+
+**0.78.0**
+
+- 📋 剪贴板逐字输入（#624）、`>` 在当前目录运行（#626）、整台 SMB 服务器索引与定时扫描（#627）、截图与录屏 1.1.68、鼠标手势 2.6.0。
+
+详见 [0.78.0 发布说明](docs/release-notes/v0.78.0.md)。以往版本见 [Releases](https://github.com/w3c0929/WinShun/releases)。
 
 ### 常见问题
 
@@ -502,6 +537,14 @@ Standard and portable packages install enhanced text recognition on demand. Open
 
 ### What's new
 
+**0.85.1** (a personal build)
+
+- ⌨️ **The three double-tap keys, each its own** (kept from the last build): Ctrl, Alt and Shift each with their own action (search box / clipboard / a plugin's), tab (last / all / files / content / apps) and side; another key's tap switches the tab while the box is up. **Beside upstream's clipboard double tap** (Caps Lock, F keys), stepping aside where they clash.
+- 📦 Upstream 0.79.0–0.85.0: **Space previews a selected file** (#637), **settings and favorites sync between computers**, global hotkeys for favorites, a clipboard **entry copies at a click**, the **modelview** plugin (FBX), element picking / PDF / table OCR in capture 1.1.75, gestures 2.8.0 (commands, QR codes); a busy disk no longer stalls the UI, 7-Zip's archive name is left alone (#644), WPS table paste is fixed.
+- 🧩 **Every self-build feature is kept**: the 运行 tray icons, the dialog bar's 应用 view, the folder menu's icon row and 应用 column, the three pinned start places, the app view dedup, the Start-menu watcher, the fork's own update source with the CNB mirror.
+
+See the [0.85.1 release notes](docs/release-notes/v0.85.1.md).
+
 **0.85.0**
 
 - 🎯 **Screenshots pick elements inside windows**: buttons, pictures and message bubbles in browsers, VS Code and chat apps.
@@ -513,26 +556,64 @@ See the [0.85.0 release notes](docs/release-notes/v0.85.0.md).
 **0.84.0**
 
 - 📋 **One click can copy**: a clicked clipboard entry can be previewed, copied or pasted, your choice.
-- 👀 **Preview with Space in Directory Opus** too; Open in that preview works again.
-- 🛠️ **Tab moves between fields** in the settings and plugin windows (#640); the right button on a screenshot selection says to click once more to leave.
+- 👀 **Space preview in Directory Opus too**; the preview's Open works again.
+- 🛠️ **Tab goes from field to field** in the settings and plugin windows (#640); a first right click after a selection says to click again to leave the capture.
 
 See the [0.84.0 release notes](docs/release-notes/v0.84.0.md).
 
 **0.83.0**
 
-- 📋 Fixes **a stray line above tables pasted into WPS** (Screenshot and recording 1.1.73).
-- 👀 A document previewed as text now **says why**: a downloaded file offers Unblock, a preview handler that failed offers Try again.
-- 🛠️ Fixes **the window freezing for tens of seconds while the disk was busy**; the rescan after a start uses less CPU; LAN transfer shows this PC's IP when it finds nobody.
+- 📋 The table copied from a screenshot **pastes into WPS without a garbled first row** (Screenshot and recording 1.1.73).
+- 👀 A document preview that shows text alone **says why**; a downloaded file previews as it is once unblocked.
+- 🛠️ A **busy disk no longer stalls the UI** for tens of seconds; the scan after a start takes less CPU; LAN transfer says the local IP when a device is not found.
 
 See the [0.83.0 release notes](docs/release-notes/v0.83.0.md).
 
 **0.82.0**
 
-- 👀 **Preview with Space** (#637): select a file in File Explorer or on the desktop and press Space to see it without opening it; Space again closes it, the arrows move on.
-- 🔄 **Settings and favorites synced between computers** (a synced folder or the Cloud backup plugin); 📋 **import from CopyQ**, tabs becoming groups; 🔢 drag with the number tool to point with an arrow (#639).
-- 🛠️ Fixes **no clipboard after updating** from the settings window, double Alt opening in the wrong place in Chrome, and nothing happening on the desktop after Win+D.
+- 👀 **Space previews a file** (#637): select one in Explorer or on the desktop and press Space; Space again closes, the arrow keys step on.
+- 🔄 **Settings and favorites sync between computers**; 📋 **CopyQ's history imports** into groups; the number tool drags out an arrow (#639).
+- 🛠️ Fixed: the clipboard would not come up after updating from the settings, double Alt opened in the wrong place in Chrome, typing after Win+D did nothing.
 
-See the [0.82.0 release notes](docs/release-notes/v0.82.0.md). Earlier versions are on [Releases](https://github.com/w3c0929/WinShun/releases).
+See the [0.82.0 release notes](docs/release-notes/v0.82.0.md).
+
+**0.81.0**
+
+- 📋 **The clipboard can have a double tap of its own** (either Ctrl, Alt or Shift, Caps Lock, F keys), stepping aside where the search's is.
+- 🖱️ Gestures work in maximized programs and over administrator windows; fixed the capture editor's garbled picture, the clipboard's category scroll, a laptop sleeping after a gesture turned the screen off.
+
+See the [0.81.0 release notes](docs/release-notes/v0.81.0.md).
+
+**0.80.0**
+
+- ⚡ 录屏, 长截图, 贴图, 识别文字 or 剪贴板 typed into the box **just runs**; 帮助 opens the feature list.
+- ⌨️ Results take `Ctrl+A` and `Ctrl+X`; recognized text knows 7 more languages; a transparent picture pins transparently.
+
+See the [0.80.0 release notes](docs/release-notes/v0.80.0.md).
+
+**0.79.0**
+
+- ⭐ **A global hotkey for each favorite**: a folder opens in the search box at a press; pins come back after an update or a restart.
+
+See the [0.79.0 release notes](docs/release-notes/v0.79.0.md).
+
+**0.78.2** (a personal build)
+
+- ⌨️ **Ctrl, Alt and Shift, each its own**: action, tab and side per key. 📋 Upstream 0.74–0.78: typed paste (#624), `>` in the folder you are in (#626), whole-SMB-server indexing (#627), annotation dashes and PDF (1.1.68), the plugin library's CNB copy (#603).
+
+See the [0.78.2 release notes](docs/release-notes/v0.78.2.md).
+
+**0.78.1**
+
+- 🛠️ The row buttons no longer pile up after the settings window has been opened.
+
+See the [0.78.1 release notes](docs/release-notes/v0.78.1.md).
+
+**0.78.0**
+
+- 📋 Typed paste (#624), `>` in the folder you are in (#626), SMB server roots and scan windows (#627), capture 1.1.68, gestures 2.6.0.
+
+See the [0.78.0 release notes](docs/release-notes/v0.78.0.md). Earlier versions are on [Releases](https://github.com/w3c0929/WinShun/releases).
 
 ### FAQ
 

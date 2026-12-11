@@ -9,7 +9,7 @@
         "索引服务不随 Scoop 安装；要索引整个磁盘，到 设置 > 搜索范围 > 磁盘 > 索引方式 里开启。"
     ],
     "url": "https://github.com/w3c0929/WinShun/releases/download/v0.85.1/WinShun-0.85.1-x64-portable.zip",
-    "hash": "f3613c0600b8fa843e8f8642db66c6f6da2a1f44c5cb7ebd9ff8eb0ea7e70624",
+    "hash": "b9720fe11ddbaf9717fb717fce1627afb23d5f5e8ec44c6d3b683653365cdd9c",
     "extract_dir": "WinShun",
     "bin": "bin\\ws.exe",
     "shortcuts": [
