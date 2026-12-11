@@ -657,8 +657,11 @@ PluginListModel::Card PluginSettings::cardFor(const QString& id) const
     const plugin::Host::State state = m_host->state(id);
     const bool dark = darkMode();
     c.bundled = e->source == plugin::Entry::Source::Bundled;
-    c.hasReadme = readme::exists(e->dir);
-    c.hasData = QFileInfo::exists(QDir(m_dataRoot).filePath(id + u".data"_s));
+    auto disk = m_onDisk.constFind(id);
+    if (disk == m_onDisk.cend())
+        disk = m_onDisk.insert(id, {readme::exists(e->dir), QFileInfo::exists(QDir(m_dataRoot).filePath(id + u".data"_s))});
+    c.hasReadme = disk->readme;
+    c.hasData = disk->data;
     c.enabled = config && config->enabled;
     if (!e->manifest) {
         c.name = id;
@@ -835,7 +838,7 @@ PluginListModel::Card PluginSettings::cardFor(const QString& id) const
         c.keywords.push_back(QVariantMap {{u"command"_s, command.id}, {u"title"_s, title},
             {u"keyword"_s, overridden ? user : command.keywords.join(u' ')}, {u"defaults"_s, command.keywords.join(u' ')},
             {u"inUse"_s, catalog.keywordsOf(id, command.id).join(u' ')}, {u"conflict"_s, conflict}, {u"user"_s, overridden},
-            {u"hotkey"_s, hotkey},
+            {u"hotkey"_s, hotkey}, {u"runs"_s, !command.shortcutRuns.isEmpty()}, // its shortcut: runs at once
             {u"hotkeyError"_s, hotkey.isEmpty() ? QString() : m_commandHotkeyErrors.value(id + u'/' + command.id)}});
     }
     c.permissions = permissionRows(id);
@@ -926,6 +929,13 @@ void PluginSettings::rebuild()
         m_gallery.rebuild();
         return;
     }
+    m_onDisk.clear(); // a README or kept data may have come or gone
+    updateCards();
+    m_gallery.rebuild(); // what is installed now, the cards' icons, the language
+}
+
+void PluginSettings::updateCards()
+{
     std::vector<PluginListModel::Card> cards;
     for (const plugin::Entry& e : m_host->catalog().entries())
         cards.push_back(cardFor(e.id));
@@ -945,7 +955,6 @@ void PluginSettings::rebuild()
     }
     if (rowsChanged)
         emit listChanged();
-    m_gallery.rebuild(); // what is installed now, the cards' icons, the language
 }
 
 void PluginSettings::readMemory()
@@ -955,8 +964,10 @@ void PluginSettings::readMemory()
     bool running = false;
     for (const plugin::Entry& e : m_host->catalog().entries())
         running = running || m_host->state(e.id).status == plugin::Host::State::Status::Running;
+    // Every 2 s while the page is up, on the GUI thread: not to the disk
+    // again (a disk once took 23 s to say whether a README is there).
     if (running)
-        rebuild();
+        updateCards();
 }
 
 bool PluginSettings::fitsFilter(int row, const QString& filter) const

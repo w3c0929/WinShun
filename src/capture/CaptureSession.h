@@ -279,10 +279,11 @@ public:
     // One-shot picking modes: a drag or click finishes immediately without the toolbar.
     // Ocr: 识别屏幕文字 / 截图翻译 (#198, #356); Pin: 截图并直接贴图 (#450);
     // Copy: 截图并直接复制 (#612), 选好就复制 for this capture alone.
+    // Record, Long: 录屏 and 长截图 asked for by name (the search box, the tray).
     // Not a Q_ENUM: QML reads enum keys unscoped (CaptureSession.Pin), so its
     // Ocr and Pin took over the toolbar's Action ones (1.1.33: 识别文字 saved,
     // 贴图 cancelled). Every Q_ENUM key here must be unique (tst_capture).
-    enum class QuickMode { None, Ocr, Pin, Copy };
+    enum class QuickMode { None, Ocr, Pin, Copy, Record, Long };
     static constexpr int kLongMinimum = 48;
     static constexpr int kSelectionHistoryLimit = 10;
     // The "screen" of a selection over more than one monitor (GitHub #409):
@@ -300,6 +301,11 @@ public:
         // (UiaProbe); what it finds is joined to children(i) and refreshHover()
         // called. Optional.
         std::function<void(std::size_t i, QPoint point)> probe;
+        // What the frozen picture shows at `point` within `area` (the window
+        // there, or the monitor), the innermost first (PictureElements); all
+        // physical, virtual desktop. Empty while it is being read, and
+        // refreshHover() is called once it has been. Optional.
+        std::function<std::vector<QRect>(const QRect& area, QPoint point)> elements;
     };
 
 
@@ -583,7 +589,15 @@ private:
     // A selection drawn on monitor `screen` from `from` to `to` (its pixels,
     // `to` beyond its edges too): on it while the pointer is, else over the
     // desktop when the pointer is on another monitor.
-    Pick drawn(int screen, QPoint from, QPoint to) const;
+    // `ratio`: the shape it is held to (dragRatio); empty: as the two points span.
+    Pick drawn(int screen, QPoint from, QPoint to, QSize ratio) const;
+    // The shape a drag of the selection keeps: the one held (ratioLocked);
+    // else, while Shift is down, `withShift` (a square for a selection being
+    // drawn, its own shape for one whose edge or corner is dragged); else none.
+    QSize dragRatio(Qt::KeyboardModifiers modifiers, QSize withShift) const;
+    // Shift went down or up while the selection is drawn or resized: the
+    // shape follows at once, not at the next move of the mouse.
+    void shiftChanged(bool down);
     QImage pictureOf(int screen) const; // a monitor's frozen picture, or the desktop's
     void updateHover(int screen, QPoint p);
     void updateCursor(int screen, QPoint p);
@@ -682,6 +696,10 @@ private:
     QPoint m_cursorAt;
     bool m_cursorCovered = false; // over the toolbar, not the picture, since the last move
     bool m_shiftAlone = false; // Shift pressed, and no other key, button or wheel since
+    // The last move of the pointer as it came (pointerMove), for shiftChanged().
+    int m_moveScreen = -1;
+    QPoint m_moveAt;
+    Qt::KeyboardModifiers m_moveModifiers;
     // The hover: its monitor, the picks under the cursor smallest first
     // (hitChain), and how far out the wheel went.
     int m_hoverScreen = -1;

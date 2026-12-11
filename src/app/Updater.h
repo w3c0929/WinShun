@@ -146,8 +146,11 @@ public:
     // Asks the service for userCounts, when the page showing them opens; at
     // most once in ten minutes. A failure leaves the counts as they were.
     Q_INVOKABLE void fetchUserCounts();
-    // --preview-settings --update-failed: a newer version (`notes` its
-    // release notes) whose install failed, blocked here or not; no network.
+    // --preview-settings --update-notes: a newer version, `notes` its
+    // release notes; no network.
+    void showFoundForPreview(const QString& version, const QString& notes);
+    // --preview-settings --update-failed: such a version whose install
+    // failed, blocked here or not.
     void showFailedForPreview(const QString& version, const QString& notes, bool blocked);
 
 signals:
@@ -201,6 +204,9 @@ private:
     bool m_checkedThisRun = false;
     QString m_etag; // of this run's last answer from the service
     QString m_lastSaid; // the answer last written to the journal (update-check)
+    // How the last check failed (its status and error), empty once one is
+    // answered: said in the log once, not every few minutes of an evening offline.
+    QString m_failedHow;
     bool m_chinese = true;
     QString m_problem;
     QDateTime m_lastChecked;

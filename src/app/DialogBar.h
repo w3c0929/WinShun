@@ -470,7 +470,6 @@ private:
     QString m_scopeFolder; // ... while m_folderOnly
     void refreshScope();
     Place m_side = Place::Below; // where the bar is: not Auto
-    bool m_overTaskbar = false; // below the work area: topmost, over the taskbar (#362)
     HWND m_originDialog = nullptr;
     QString m_origin; // see originName
 

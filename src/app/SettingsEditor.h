@@ -99,9 +99,11 @@ class SettingsEditor : public QObject {
     Q_PROPERTY(bool explorerPinPicture READ explorerPinPicture WRITE setExplorerPinPicture NOTIFY changed FINAL)
     Q_PROPERTY(bool explorerHangPicture READ explorerHangPicture WRITE setExplorerHangPicture NOTIFY changed FINAL)
     Q_PROPERTY(bool uriProtocol READ uriProtocol WRITE setUriProtocol NOTIFY changed FINAL)
+    Q_PROPERTY(bool removedByDeleting READ removedByDeleting CONSTANT FINAL) // a portable copy: 清理并退出 is there
     Q_PROPERTY(bool explorerTyping READ explorerTyping WRITE setExplorerTyping NOTIFY changed FINAL)
     Q_PROPERTY(bool explorerTypingFrame READ explorerTypingFrame WRITE setExplorerTypingFrame NOTIFY changed FINAL)
     Q_PROPERTY(bool desktopTyping READ desktopTyping WRITE setDesktopTyping NOTIFY changed FINAL)
+    Q_PROPERTY(bool spacePreview READ spacePreview WRITE setSpacePreview NOTIFY changed FINAL)
     Q_PROPERTY(bool opusTyping READ opusTyping WRITE setOpusTyping NOTIFY changed FINAL)
     Q_PROPERTY(bool oneCommanderTyping READ oneCommanderTyping WRITE setOneCommanderTyping NOTIFY changed FINAL)
     Q_PROPERTY(bool everythingCompat READ everythingCompat WRITE setEverythingCompat NOTIFY changed FINAL)
@@ -333,13 +335,20 @@ class SettingsEditor : public QObject {
     Q_PROPERTY(QString winVState READ winVState NOTIFY winVStateChanged FINAL)
     Q_PROPERTY(bool canRestartExplorer READ canRestartExplorer NOTIFY winVStateChanged FINAL)
     Q_PROPERTY(QString clipboardHotkey READ clipboardHotkey WRITE setClipboardHotkey NOTIFY changed FINAL)
+    // The clipboard's own double tap: the key as set (tapkey), its name, why
+    // it does nothing or clashes (empty: it works), and the name of the one in
+    // force (empty: none).
+    Q_PROPERTY(QString clipboardDoubleTap READ clipboardDoubleTap WRITE setClipboardDoubleTap NOTIFY changed FINAL)
+    Q_PROPERTY(QString clipboardDoubleTapName READ clipboardDoubleTapName NOTIFY changed FINAL)
+    Q_PROPERTY(QString clipboardDoubleTapProblem READ clipboardDoubleTapProblem NOTIFY changed FINAL)
+    Q_PROPERTY(QString clipboardTapInForce READ clipboardTapInForce NOTIFY changed FINAL)
     Q_PROPERTY(QString clipboardHotkeyError READ clipboardHotkeyError NOTIFY hotkeyErrorChanged FINAL)
     Q_PROPERTY(int clipboardMaxItems READ clipboardMaxItems WRITE setClipboardMaxItems NOTIFY changed FINAL)
     Q_PROPERTY(int clipboardMaxDays READ clipboardMaxDays WRITE setClipboardMaxDays NOTIFY changed FINAL)
     Q_PROPERTY(QString clipboardMissingFiles READ clipboardMissingFiles WRITE setClipboardMissingFiles NOTIFY changed FINAL) // keep | hide | clean
     Q_PROPERTY(bool clipboardImages READ clipboardImages WRITE setClipboardImages NOTIFY changed FINAL)
     Q_PROPERTY(QString clipboardScreenshots READ clipboardScreenshots WRITE setClipboardScreenshots NOTIFY changed FINAL) // all | copied | off
-    Q_PROPERTY(bool clipboardClickToPaste READ clipboardClickToPaste WRITE setClipboardClickToPaste NOTIFY changed FINAL)
+    Q_PROPERTY(QString clipboardClickAction READ clipboardClickAction WRITE setClipboardClickAction NOTIFY changed FINAL) // select | copy | paste
     Q_PROPERTY(bool clipboardPlainByDefault READ clipboardPlainByDefault WRITE setClipboardPlainByDefault NOTIFY changed FINAL)
     Q_PROPERTY(bool clipboardTypeTextPaste READ clipboardTypeTextPaste WRITE setClipboardTypeTextPaste NOTIFY changed FINAL)
     Q_PROPERTY(QString clipboardUiSize READ clipboardUiSize WRITE setClipboardUiSize NOTIFY changed FINAL) // follow | dense | compact | standard | roomy
@@ -452,6 +461,7 @@ class SettingsEditor : public QObject {
     Q_PROPERTY(bool autoUpdate READ autoUpdate WRITE setAutoUpdate NOTIFY changed FINAL)
     Q_PROPERTY(bool pluginAutoUpdate READ pluginAutoUpdate WRITE setPluginAutoUpdate NOTIFY changed FINAL)
     Q_PROPERTY(bool usageReport READ usageReport WRITE setUsageReport NOTIFY changed FINAL)
+    Q_PROPERTY(bool settingsSync READ settingsSync WRITE setSettingsSync NOTIFY changed FINAL) // 多台电脑同步 (see SettingsSync)
     Q_PROPERTY(QString backupFolder READ backupFolder NOTIFY changed FINAL) // empty: no backups (see Backup)
     Q_PROPERTY(bool restartRequired READ restartRequired NOTIFY changed FINAL)
     Q_PROPERTY(bool isDefault READ isDefault NOTIFY changed FINAL)
@@ -591,6 +601,8 @@ public:
     void setExplorerTypingFrame(bool on);
     bool desktopTyping() const { return m_settings.desktopTyping; }
     void setDesktopTyping(bool on);
+    bool spacePreview() const { return m_settings.spacePreview; }
+    void setSpacePreview(bool on);
     bool opusTyping() const { return m_settings.opusTyping; }
     void setOpusTyping(bool on);
     bool oneCommanderTyping() const { return m_settings.oneCommanderTyping; }
@@ -809,6 +821,9 @@ public:
     HealthMonitor* monitor() const { return m_monitor; }
     void setMonitor(HealthMonitor* monitor);
     Q_INVOKABLE void giveMemoryBack() { emit giveBackMemoryRequested(); }
+    // 功能一览's rows: "search", "content", "settings" (the search box, as the
+    // row says), "clipboard", or a plugin row's winshun:plugin/ link. App does it.
+    Q_INVOKABLE void tryFeature(const QString& what) { emit featureRequested(what); }
     // The window put pages away (SettingsWindow.putPagesAway): `open`, the ones
     // left behind while it is on show; closed a while, all but the first.
     Q_INVOKABLE void pagesPutAway(bool open) { emit pagesWentAway(open); }
@@ -858,6 +873,8 @@ public:
     bool autoUpdate() const { return m_settings.autoUpdate; }
     bool pluginAutoUpdate() const { return m_settings.pluginAutoUpdate; }
     bool usageReport() const { return m_settings.usageReport; }
+    bool settingsSync() const { return m_settings.settingsSync; }
+    void setSettingsSync(bool on);
     QString backupFolder() const { return QDir::toNativeSeparators(m_settings.backupFolder); }
     void setAutoUpdate(bool on);
     void setPluginAutoUpdate(bool on);
@@ -901,6 +918,16 @@ public:
     void setClipboardHotkey(const QString& hotkey);
     QString clipboardHotkeyError() const { return m_clipboardHotkeyError; }
     void setClipboardHotkeyError(const QString& error);
+    QString clipboardDoubleTap() const { return m_settings.clipboardDoubleTap; }
+    void setClipboardDoubleTap(const QString& key);
+    QString clipboardDoubleTapName() const { return tapKeyName(m_settings.clipboardDoubleTap); }
+    QString clipboardDoubleTapProblem() const;
+    QString clipboardTapInForce() const { return tapKeyName(m_settings.clipboardTapKey()); }
+    // A press in the row's recorder (Qt's key and scan code): set as the
+    // clipboard's double tap, or why that key cannot be.
+    Q_INVOKABLE QString recordClipboardDoubleTap(int key, int scanCode);
+    // "Ctrl", "右 Alt", "Caps Lock", "F8"; empty for none.
+    static QString tapKeyName(const QString& key);
     int clipboardMaxItems() const { return m_settings.clipboardMaxItems; }
     void setClipboardMaxItems(int items);
     int clipboardMaxDays() const { return m_settings.clipboardMaxDays; }
@@ -911,8 +938,8 @@ public:
     void setClipboardImages(bool on);
     QString clipboardScreenshots() const { return m_settings.clipboardScreenshots; }
     void setClipboardScreenshots(const QString& mode);
-    bool clipboardClickToPaste() const { return m_settings.clipboardClickToPaste; }
-    void setClipboardClickToPaste(bool on);
+    QString clipboardClickAction() const { return m_settings.clipboardClickAction; }
+    void setClipboardClickAction(const QString& action);
     bool clipboardPlainByDefault() const { return m_settings.clipboardPlainByDefault; }
     void setClipboardPlainByDefault(bool on);
     bool clipboardTypeTextPaste() const { return m_settings.clipboardTypeTextPaste; }
@@ -1321,6 +1348,7 @@ public:
     Q_INVOKABLE QString pickClipboardImportFile();
     Q_INVOKABLE bool clipboardImportAsksSplit(const QString& path) const; // a plain text file
     Q_INVOKABLE QString dittoDatabase() const; // Ditto's own database, "" if there is none
+    Q_INVOKABLE QString copyqData() const; // the folder of CopyQ's tabs, "" if there is none
     Q_INVOKABLE void importClipboard(const QString& path, int split);
     Q_INVOKABLE void cancelClipboardImport() { emit clipboardImportCancelled(); }
     bool clipboardImporting() const { return m_clipboardImporting; }
@@ -1359,6 +1387,10 @@ public:
     Q_INVOKABLE void resetIndexFolder() { setIndexFolder({}); } // back to the default place
     Q_INVOKABLE void openIndexFolder();
     Q_INVOKABLE void restart() { emit restartRequested(); } // after changing the renderer
+    bool removedByDeleting() const { return Settings::removedByDeleting(); }
+    // 删除便携版 › 清理并退出 (GitHub #643): takes back what this copy added to
+    // Windows and quits, saying so in a box (UninstallCleanup.h).
+    Q_INVOKABLE void cleanUpAndQuit();
 
     // 拾穗计划 page
     Q_INVOKABLE void openUrl(const QString& url);
@@ -1510,6 +1542,8 @@ signals:
     // A favorite that is a page or an option of these settings, tried here
     // (FavoritesSettings; GitHub #601): its command, "winshun:settings/…".
     void settingsPlaceRequested(const QString& command);
+    // 功能一览's 试一下 (tryFeature).
+    void featureRequested(const QString& what);
 
 private:
     friend class PluginSettings; // edits m_settings' plugin sections and commits

@@ -46,6 +46,7 @@ namespace ws {
 namespace {
 
 QString g_profile; // see Settings::useProfile()
+bool g_removedByDeleting = false; // see Settings::setRemovedByDeleting()
 // Settings::filePath(), asked of QSettings once: a QSettings of the file made
 // on the GUI thread waits on the file's mutex while the writer has it.
 QMutex g_filePathMutex;
@@ -370,7 +371,8 @@ constexpr BuiltInFileType kBuiltInFileTypes[] {
     {"pictures", QT_TRANSLATE_NOOP("ws::Settings", "图片"),
         "jpg jpeg jfif png gif bmp webp heic heif avif tif tiff ico svg psd ai raw cr2 cr3 nef arw dng orf rw2"},
     {"videos", QT_TRANSLATE_NOOP("ws::Settings", "视频"),
-        "mp4 mkv avi mov wmv flv webm m4v mpg mpeg ts m2ts 3gp rm rmvb vob"},
+        // No ts: far more of those are TypeScript than recordings (代码 has it).
+        "mp4 mkv avi mov wmv flv webm m4v mpg mpeg m2ts mts 3gp rm rmvb vob"},
     {"audio", QT_TRANSLATE_NOOP("ws::Settings", "音频"),
         "mp3 wav flac aac m4a ogg opus wma ape aiff alac mid midi amr"},
     {"archives", QT_TRANSLATE_NOOP("ws::Settings", "压缩包"), "zip rar 7z tar gz tgz bz2 xz zst iso cab lzh arj"},
@@ -380,6 +382,20 @@ constexpr BuiltInFileType kBuiltInFileTypes[] {
         "c h cpp hpp cc cxx cs java kt py js mjs ts jsx tsx go rs swift rb php lua html htm css scss json xml yaml "
         "yml toml ini sql sh ps1 qml vue"},
 };
+
+// A built-in kind's extensions as an earlier version wrote them: the kinds
+// go into everyone's file on its first run (readFileTypes), so a default put
+// right reaches nobody unless a list still exactly as written then, never
+// edited, follows it.
+constexpr BuiltInFileType kEarlierFileTypes[] {
+    // Up to 0.79.0: ts, and 视频 full of TypeScript sources.
+    {"videos", nullptr, "mp4 mkv avi mov wmv flv webm m4v mpg mpeg ts m2ts 3gp rm rmvb vob"},
+};
+
+QStringList extensionsOf(const BuiltInFileType& type)
+{
+    return QString::fromLatin1(type.extensions).split(u' ', Qt::SkipEmptyParts);
+}
 
 void writeFileTypes(QSettings& s, const FileTypes& types)
 {
@@ -462,9 +478,13 @@ FileTypes readFileTypes(QSettings& s, const FileTypes& fallback)
         type.id = s.value(u"Id"_s).toString().trimmed();
         type.name = s.value(u"Name"_s).toString().trimmed();
         type.extensions = Settings::fileTypeExtensions(s.value(u"Extensions"_s).toString());
-        const bool builtIn = std::ranges::any_of(kBuiltInFileTypes, [&](const BuiltInFileType& b) { return type.id == QLatin1StringView(b.id); });
+        const auto sameKind = [&](const BuiltInFileType& b) { return type.id == QLatin1StringView(b.id); };
+        const auto current = std::ranges::find_if(kBuiltInFileTypes, sameKind);
+        const bool builtIn = current != std::ranges::end(kBuiltInFileTypes);
         if (!builtIn)
             type.id.clear();
+        else if (std::ranges::any_of(kEarlierFileTypes, [&](const BuiltInFileType& b) { return sameKind(b) && type.extensions == extensionsOf(b); }))
+            type.extensions = extensionsOf(*current);
         type.keyword = normalizedTypeKeyword(s.value(u"Keyword"_s, type.id).toString()).value_or(QString());
         type.folder = pathtext::pathFromText(s.value(u"Folder"_s).toString());
         if ((type.name.isEmpty() && !builtIn) || type.extensions.isEmpty())
@@ -789,6 +809,16 @@ QString Settings::portableFolder()
     return QFileInfo(folder).isDir() ? QDir::toNativeSeparators(folder) : QString();
 }
 
+void Settings::setRemovedByDeleting(bool on)
+{
+    g_removedByDeleting = on;
+}
+
+bool Settings::removedByDeleting()
+{
+    return g_removedByDeleting;
+}
+
 QString Settings::dataDir()
 {
     if (!g_profile.isEmpty())
@@ -827,7 +857,7 @@ FileTypes Settings::defaultFileTypes()
 {
     FileTypes types;
     for (const BuiltInFileType& b : kBuiltInFileTypes)
-        types.append({{}, QString::fromLatin1(b.extensions).split(u' ', Qt::SkipEmptyParts), QString::fromLatin1(b.id), QString::fromLatin1(b.id)});
+        types.append({{}, extensionsOf(b), QString::fromLatin1(b.id), QString::fromLatin1(b.id)});
     return types;
 }
 
@@ -1011,6 +1041,8 @@ Settings Settings::defaults()
     d.renderer = defaultRenderer();
     d.transparency = lowMemory() ? u"off"_s : u"on"_s;
     d.corners = QOperatingSystemVersion::current() >= QOperatingSystemVersion::Windows11 ? u"round"_s : u"square"_s;
+    if (removedByDeleting())
+        d.explorerMenu = d.explorerPinPicture = d.explorerHangPicture = d.uriProtocol = false;
     return d;
 }
 
@@ -1141,14 +1173,29 @@ void Settings::load()
         fileManager = d.fileManager;
     fileManagerOpenCommand = readOrDefault(s, u"Launcher/FileManagerOpenCommand"_s, d.fileManagerOpenCommand).trimmed();
     fileManagerRevealCommand = readOrDefault(s, u"Launcher/FileManagerRevealCommand"_s, d.fileManagerRevealCommand).trimmed();
-    explorerMenu = readOrDefault(s, u"Launcher/ExplorerMenu"_s, d.explorerMenu);
-    explorerPinPicture = readOrDefault(s, u"Launcher/ExplorerPinPicture"_s, d.explorerPinPicture);
-    explorerHangPicture = readOrDefault(s, u"Launcher/ExplorerHangPicture"_s, d.explorerHangPicture);
-    uriProtocol = readOrDefault(s, u"Launcher/UriProtocol"_s, d.uriProtocol);
+    // What Win顺 adds to Windows. An ini with other things in it but not these
+    // is an earlier version's, which had them on. A new copy removed by
+    // deleting its folder has them off, written at once: loading writes to the
+    // ini too (below), so the next load is not a first run.
+    const struct {
+        bool Settings::* on;
+        QString key;
+    } added[] = {
+        {&Settings::explorerMenu, u"Launcher/ExplorerMenu"_s},
+        {&Settings::explorerPinPicture, u"Launcher/ExplorerPinPicture"_s},
+        {&Settings::explorerHangPicture, u"Launcher/ExplorerHangPicture"_s},
+        {&Settings::uriProtocol, u"Launcher/UriProtocol"_s},
+    };
+    for (const auto& a : added) {
+        this->*a.on = readOrDefault(s, a.key, !firstRun || d.*a.on);
+        if (firstRun && removedByDeleting())
+            s.setValue(a.key, this->*a.on);
+    }
     // On for new installs; an ini from before without the key had it off.
     explorerTyping = readOrDefault(s, u"Launcher/ExplorerTyping"_s, firstRun ? d.explorerTyping : false);
     explorerTypingFrame = readOrDefault(s, u"Launcher/ExplorerTypingFrame"_s, d.explorerTypingFrame);
     desktopTyping = readOrDefault(s, u"Launcher/DesktopTyping"_s, d.desktopTyping);
+    spacePreview = readOrDefault(s, u"Launcher/SpacePreview"_s, d.spacePreview);
     opusTyping = readOrDefault(s, u"Launcher/OpusTyping"_s, d.opusTyping);
     oneCommanderTyping = readOrDefault(s, u"Launcher/OneCommanderTyping"_s, d.oneCommanderTyping);
     everythingCompat = readOrDefault(s, u"Launcher/EverythingCompat"_s, d.everythingCompat);
@@ -1372,6 +1419,7 @@ void Settings::load()
     usageReport = readOrDefault(s, u"Update/UsageReport"_s, d.usageReport);
     // Picked folders some program garbled before they were kept (#346): as they were.
     backupFolder = ungarbledPath(readOrDefault(s, u"Backup/Folder"_s, d.backupFolder));
+    settingsSync = readOrDefault(s, u"Sync/Enabled"_s, d.settingsSync);
 
     portableFolders.clear();
     for (const QString& folder : readOrDefault(s, u"Apps/PortableFolders"_s, d.portableFolders)) {
@@ -1474,6 +1522,9 @@ void Settings::load()
     clipboard = readOrDefault(s, u"Clipboard/Enabled"_s, d.clipboard);
     clipboardWinV = readOrDefault(s, u"Clipboard/WinV"_s, d.clipboardWinV);
     clipboardHotkey = readOrDefault(s, u"Clipboard/Hotkey"_s, d.clipboardHotkey);
+    clipboardDoubleTap = readOrDefault(s, u"Clipboard/DoubleTap"_s, d.clipboardDoubleTap).trimmed().toLower();
+    if (!tapkey::valid(clipboardDoubleTap))
+        clipboardDoubleTap.clear();
     pastePlainHotkey = readOrDefault(s, u"Clipboard/PastePlainHotkey"_s, d.pastePlainHotkey).trimmed();
     clipboardMaxItems = readOrDefault(s, u"Clipboard/MaxItems"_s, d.clipboardMaxItems);
     if (clipboardMaxItems != 0) // 0 = no limit (GitHub #32)
@@ -1488,7 +1539,11 @@ void Settings::load()
     clipboardScreenshots = readOrDefault(s, u"Clipboard/Screenshots"_s, screenshotDefault).trimmed().toLower();
     if (clipboardScreenshots != u"all" && clipboardScreenshots != u"copied" && clipboardScreenshots != u"off")
         clipboardScreenshots = screenshotDefault;
-    clipboardClickToPaste = readOrDefault(s, u"Clipboard/ClickToPaste"_s, d.clipboardClickToPaste);
+    // Clipboard/ClickToPaste was a switch until 0.83: on is "paste".
+    clipboardClickAction = readOrDefault(s, u"Clipboard/ClickAction"_s,
+        s.value(u"Clipboard/ClickToPaste"_s, false).toBool() ? u"paste"_s : d.clipboardClickAction).trimmed().toLower();
+    if (clipboardClickAction != u"select" && clipboardClickAction != u"copy" && clipboardClickAction != u"paste")
+        clipboardClickAction = d.clipboardClickAction;
     clipboardPlainByDefault = readOrDefault(s, u"Clipboard/PlainByDefault"_s, d.clipboardPlainByDefault);
     clipboardTypeTextPaste = readOrDefault(s, u"Clipboard/TypeTextPaste"_s, d.clipboardTypeTextPaste);
     clipboardUiSize = readOrDefault(s, u"Clipboard/UiSize"_s, d.clipboardUiSize).trimmed().toLower();
@@ -1751,6 +1806,7 @@ void Settings::writeTo(QSettings& s) const
     s.setValue(u"Launcher/ExplorerTyping"_s, explorerTyping);
     s.setValue(u"Launcher/ExplorerTypingFrame"_s, explorerTypingFrame);
     s.setValue(u"Launcher/DesktopTyping"_s, desktopTyping);
+    s.setValue(u"Launcher/SpacePreview"_s, spacePreview);
     s.setValue(u"Launcher/OpusTyping"_s, opusTyping);
     s.setValue(u"Launcher/OneCommanderTyping"_s, oneCommanderTyping);
     s.setValue(u"Launcher/EverythingCompat"_s, everythingCompat);
@@ -1881,6 +1937,7 @@ void Settings::writeTo(QSettings& s) const
     s.setValue(u"Update/Plugins"_s, pluginAutoUpdate);
     s.setValue(u"Update/UsageReport"_s, usageReport);
     s.setValue(u"Backup/Folder"_s, backupFolder);
+    s.setValue(u"Sync/Enabled"_s, settingsSync);
     s.setValue(u"Results/HomeApps"_s, homeApps);
     for (const auto& [key, list] : {std::pair {u"Apps/PortableFolders"_s, &portableFolders}, std::pair {u"Apps/Hidden"_s, &hiddenApps},
              std::pair {u"Results/HomeAppsHidden"_s, &homeAppsHidden}}) {
@@ -1924,13 +1981,15 @@ void Settings::writeTo(QSettings& s) const
     s.setValue(u"Clipboard/Enabled"_s, clipboard);
     s.setValue(u"Clipboard/WinV"_s, clipboardWinV);
     s.setValue(u"Clipboard/Hotkey"_s, clipboardHotkey);
+    s.setValue(u"Clipboard/DoubleTap"_s, clipboardDoubleTap);
     s.setValue(u"Clipboard/PastePlainHotkey"_s, pastePlainHotkey);
     s.setValue(u"Clipboard/MaxItems"_s, clipboardMaxItems);
     s.setValue(u"Clipboard/MaxDays"_s, clipboardMaxDays);
     s.setValue(u"Clipboard/MissingFiles"_s, clipboardMissingFiles);
     s.setValue(u"Clipboard/Images"_s, clipboardImages);
     s.setValue(u"Clipboard/Screenshots"_s, clipboardScreenshots);
-    s.setValue(u"Clipboard/ClickToPaste"_s, clipboardClickToPaste);
+    s.setValue(u"Clipboard/ClickAction"_s, clipboardClickAction);
+    s.remove(u"Clipboard/ClickToPaste"_s); // said by ClickAction now
     s.setValue(u"Clipboard/PlainByDefault"_s, clipboardPlainByDefault);
     s.setValue(u"Clipboard/TypeTextPaste"_s, clipboardTypeTextPaste);
     s.setValue(u"Clipboard/UiSize"_s, clipboardUiSize);

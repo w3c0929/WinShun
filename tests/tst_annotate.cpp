@@ -2361,6 +2361,28 @@ private slots:
         QCOMPARE(numbers(lone).value(stray), 1);
     }
 
+    // The words by a number are on its right, except where its arrow goes off
+    // that way (GitHub #639): above it then, below when the arrow goes up.
+    void numberWordsKeepClearOfItsArrow()
+    {
+        const QPointF centre(200.5, 200.5);
+        Item number = numberItem(centre, 1, kRed, 27);
+        number.text = u"第一步"_s;
+        const NumberGeometry plain = numberGeometry(number, 1, 1.0);
+        QVERIFY(plain.wordsBox.left() > plain.disc.right());
+        number.points.append(centre);
+        const auto towards = [&](QPointF way) {
+            number.points[1] = centre + way;
+            return numberGeometry(number, 1, 1.0);
+        };
+        const NumberGeometry downRight = towards({120, 20});
+        QVERIFY(downRight.wordsBox.bottom() < downRight.disc.top());
+        const NumberGeometry upRight = towards({120, -20});
+        QVERIFY(upRight.wordsBox.top() > upRight.disc.bottom());
+        for (const QPointF way : {QPointF(-120, 0), QPointF(20, 120), QPointF(20, -120), QPointF(100, 90)})
+            QCOMPARE(towards(way).wordsOrigin, plain.wordsOrigin);
+    }
+
     // A number that points at something: its second point, an arrow from the
     // disc's edge to it in the number's colour, under the disc.
     void numberPointsAtItsSecondPoint()
@@ -4069,9 +4091,19 @@ private slots:
         const QImage outMarker = comp.exportImage(mDoc, whiteCanvas, whiteCanvas.rect());
         QVERIFY(qRed(outMarker.pixel(90, 30)) > qRed(outMarker.pixel(30, 30)) + 80);
 
+        // The marker's rectangle rounds its corners as the Rect tool's does.
+        Item mRound = mFull;
+        mRound.style.cornerRadius = 16;
+        mDoc.items = {mRound};
+        comp.clear();
+        const QImage outRound = comp.exportImage(mDoc, whiteCanvas, whiteCanvas.rect());
+        QCOMPARE(outRound.pixel(11, 11), qRgb(255, 255, 255)); // the corner is rounded away
+        QCOMPARE(outRound.pixel(30, 11), outRound.pixel(30, 30)); // the straight edge between corners is not
+
         // 4) Format & StyleMemory round-trip.
         mSoft.id = 3;
         mSoft.seq = 3;
+        mSoft.style.cornerRadius = 12;
         doc.items.append(arrow);
         doc.items.append(mSoft);
         const QByteArray zip = writeProject(doc, base);
@@ -4083,6 +4115,7 @@ private slots:
         QCOMPARE(loaded->doc.items[0].style.cornerRadius, 16);
         QCOMPARE(loaded->doc.items[1].style.lineStyle, LineStyle::Dotted);
         QCOMPARE(loaded->doc.items[2].style.markerOpacity, 40);
+        QCOMPARE(loaded->doc.items[2].style.cornerRadius, 12);
 
         StyleMemory mem;
         mem.remember(Kind::Rect, rect.style, 1.0);
@@ -4093,6 +4126,8 @@ private slots:
         QCOMPARE(round.tool(Kind::Rect).cornerRadius, 16);
         QCOMPARE(round.tool(Kind::Arrow).lineStyle, LineStyle::Dotted);
         QCOMPARE(round.tool(Kind::Marker).markerOpacity, 40);
+        QCOMPARE(round.tool(Kind::Marker).cornerRadius, 12);
+        QCOMPARE(round.tool(Kind::Rect).cornerRadius, 16); // each tool its own
     }
 };
 

@@ -119,12 +119,18 @@ struct CaptureOptions {
     int recordingFormat = 0; // 0: MP4, 1: GIF
     QString recordingKeys = QStringLiteral("off");
     bool recordingMouseButtons = false;
+    // Where the keys and buttons pressed show in the frame (keycaps::placeName): a corner, or the middle of an edge.
+    QString recordingKeysPlace = QStringLiteral("bottom-right");
     bool recordingCursorTrail = false; // a line behind the pointer (Recorder::cursorTrail)
     QString pinDoubleClick = QStringLiteral("reset");
     // Quietly OCR pinned pictures in the background so text can be drag-selected directly.
     bool pinAutoOcr = true;
     // The border and shadow round a pin; off: the picture alone (each pin's menu can differ).
     bool pinFrame = true;
+    // The pins on the screen come back after Win顺 starts again (GitHub #629,
+    // pinkeep): their pictures are kept in the plugin's data. Off: nothing of
+    // them is on the disk.
+    bool pinKeep = true;
     // 连按贴图键按顺序贴出历史截图/贴图 (#446): 0 disables history cycling (only current/last).
     int pinHistoryCount = 20;
     // "closed": most recently closed or captured first; "created": strictly by capture/creation time.
@@ -211,6 +217,7 @@ class CaptureSettings : public QObject {
     Q_PROPERTY(QString capturePinDoubleClick READ capturePinDoubleClick WRITE setCapturePinDoubleClick NOTIFY changed FINAL)
     Q_PROPERTY(bool capturePinAutoOcr READ capturePinAutoOcr WRITE setCapturePinAutoOcr NOTIFY changed FINAL)
     Q_PROPERTY(bool capturePinFrame READ capturePinFrame WRITE setCapturePinFrame NOTIFY changed FINAL)
+    Q_PROPERTY(bool capturePinKeep READ capturePinKeep WRITE setCapturePinKeep NOTIFY changed FINAL)
     Q_PROPERTY(int capturePinHistoryCount READ capturePinHistoryCount WRITE setCapturePinHistoryCount NOTIFY changed FINAL)
     Q_PROPERTY(QString capturePinHistoryOrder READ capturePinHistoryOrder WRITE setCapturePinHistoryOrder NOTIFY changed FINAL)
     Q_PROPERTY(QString captureHotkeyError READ captureHotkeyError NOTIFY problemsChanged FINAL)
@@ -362,6 +369,8 @@ public:
     void setCapturePinAutoOcr(bool v) { change(m_options.pinAutoOcr, v); }
     bool capturePinFrame() const { return m_options.pinFrame; }
     void setCapturePinFrame(bool v) { change(m_options.pinFrame, v); }
+    bool capturePinKeep() const { return m_options.pinKeep; }
+    void setCapturePinKeep(bool v) { change(m_options.pinKeep, v); }
     int capturePinHistoryCount() const { return m_options.pinHistoryCount; }
     void setCapturePinHistoryCount(int count) { change(m_options.pinHistoryCount, std::clamp(count, 0, 100)); }
     QString capturePinHistoryOrder() const { return m_options.pinHistoryOrder; }

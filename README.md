@@ -52,7 +52,7 @@
 
 1. 到[CNB 镜像](https://cnb.cool/w3c0929/winshun/-/releases)（腾讯云，国内快）或 [GitHub Releases](https://github.com/w3c0929/WinShun/releases/latest) 下载 `WinShun-版本号-x64-setup.exe`，双击安装。Windows 提示“已保护你的电脑”时，点 **更多信息 → 仍要运行**（还没有代码签名证书）。
 2. 第一次启动有两页简单设置：内容索引、剪贴板历史、截图要不要开，用哪个键打开 Win顺。选好点 **开始使用**；不想选就点 **稍后设置**，以后在设置里随时改。
-3. 连按两下 `Ctrl`，打字，按 `Enter` 打开。再按两下 `Ctrl` 或按 `Esc` 关掉。
+3. 连按两下 `Ctrl`，打字，按 `Enter` 打开。再按两下 `Ctrl` 或按 `Esc` 关掉。不知道还能做什么，打 `帮助`。
 
 不想安装，或者用 Scoop、WinGet 管理软件？见下面的[下载安装](#下载安装)。
 
@@ -63,15 +63,15 @@
 | 🔍 | [搜文件](docs/使用说明.md#搜文件) | 按名字、拼音、首字母找；本机磁盘、U 盘、NAS 和共享文件夹、WSL 都能搜 |
 | 📄 | [搜文件里的字](docs/使用说明.md#搜文件里的文字) | Word、Excel、PPT、PDF、WPS 和文本、代码，结果显示命中的那一行；可以用正则表达式，也能直接写 `*.docx`、`ext:py` 指定只读哪类文件 |
 | 🗂️ | [搜索面板](docs/使用说明.md#搜索面板筛选和排序) | `Ctrl+E` 展开：按类型、时间、大小、位置、名称筛选，常用条件可存成一点就用的快捷筛选，按列排序，大图浏览 |
-| 👀 | [预览](docs/使用说明.md#预览文件) | `Alt+P` 看图片、文档、PDF，展开搜索面板时在面板内并排预览 |
+| 👀 | [预览](docs/使用说明.md#按空格预览文件) | 在资源管理器和桌面选中文件按**空格**，不打开就能看图片、文档、PDF、视频；搜索框里按 `Alt+P` |
 | 🚀 | [应用和系统设置](docs/使用说明.md#打开应用和系统设置) | 开始菜单里的应用和约 1200 个设置页，`vsc`、`网卡` 都能找到；解压就用的便携软件也能加进来，应用可以起别名；可以加一个把应用排成图标网格的“应用”标签，还能切换已打开的窗口 |
-| 📋 | [剪贴板历史](docs/使用说明.md#剪贴板历史) ¹ | 代替 `Win+V`，保存文字、图片和文件，支持分组查找、悬停预览、单条快捷键与自定义面板快捷键 |
+| 📋 | [剪贴板历史](docs/使用说明.md#剪贴板历史) ¹ | 代替 `Win+V`，保存文字、图片和文件，支持分组查找、悬停预览、单条快捷键与自定义面板快捷键；能从 CopyQ、Ditto 搬过来 |
 | 📂 | [“打开”“另存为”对话框](docs/使用说明.md#打开另存为对话框) ² | 对话框旁多一个搜索框；`Ctrl+G` 转到文件管理器正开着的文件夹 |
 | 🖱️ | [在资源管理器里](docs/使用说明.md#在资源管理器里) ² | 双击空白处弹出常用文件夹，可一层层走进子文件夹；在文件列表里直接打字就搜 |
 | ⭐ | [收藏夹](docs/使用说明.md#收藏夹) | 给常用的文件、文件夹、应用起个关键词，一打就开；点列头按名称、日期、类型、大小排好；还能自定义命令（也可放进文件的右键菜单）、收藏快捷键和插件的功能 |
 | 🔎 | [任务栏搜索框](docs/使用说明.md#任务栏搜索框) ² | 在 Windows 10 / 11 任务栏上放一个 Win顺 的搜索框 |
 | 🤖 | [AI 助手和命令行](docs/使用说明.md#给-ai-助手用mcp) ² | 让 Claude、Cursor 等 AI 搜你的文件（默认只读）；终端里用 `ws` 命令搜 |
-| 🎨 | [外观和备份](docs/使用说明.md#外观设置和备份) | 四种界面风格（含液态玻璃），自选字体与界面大小；设置自动备份，换电脑一键迁移，也可以用云备份插件传到 WebDAV 或 GitHub 私有仓库 |
+| 🎨 | [外观和备份](docs/使用说明.md#外观设置和备份) | 四种界面风格（含液态玻璃），自选字体与界面大小；设置自动备份，换电脑一键迁移，几台电脑的设置和收藏可以自动同步，也可以用云备份插件传到 WebDAV 或 GitHub 私有仓库 |
 
 ¹ 在第一次启动的引导里选，或以后在设置里打开。　² 默认关着，用的话在设置里打开。
 
@@ -103,6 +103,7 @@
 | [压缩包搜索](src/archive-plugin/package/README.md) | 按文件名找 zip、7z、rar、tar.gz 等压缩包里的文件：直接搜，或打 `zip 名字` 只看压缩包里的；后台只读文件列表，不解压 | 插件库 |
 | [云备份](docs/使用说明.md#外观设置和备份) | 设置自动备份到 WebDAV（坚果云、NAS）或 GitHub 私有仓库，`cloud` 立即备份；云端的备份可选内容恢复、存到本机或删除 | 插件库 |
 | 开发工具 | `json` 格式化、压缩、转义剪贴板里的 JSON，`Enter` 打开树形窗口查看、搜索键名和值；直接粘贴 JSON 也认 | 插件库 |
+| [模型预览](src/modelview-plugin/package/README.md) | 打开 FBX 模型，旋转、平移、缩放着看；右键 `.fbx` 选“预览模型”，也可以设成双击直接打开；`模型` 开窗 | 插件库 |
 
 想自己写插件：零代码的 `plugin.json`、任意语言的脚本都行，附 Python / PowerShell / C++ SDK，并支持零依赖的主程序原生界面（`hostUi`），见 [插件文档](docs/plugins.md)。
 
@@ -120,6 +121,7 @@
 | `Tab` | 切换范围：全部 / 文件 / 内容（打开了“应用”标签时还有应用） |
 | `Ctrl+E` | 展开成搜索面板 |
 | `Alt+P` | 预览 |
+| `空格`（在资源管理器、桌面里） | 预览选中的文件，再按一次关闭 |
 | `Ctrl+S` | 排序：最匹配 / 最新 / 最早 |
 | `Ctrl+C` / `Ctrl+Shift+C` | 复制文件 / 复制路径 |
 | `Ctrl+G`（在对话框里） | 转到文件管理器正开着的文件夹 |
@@ -151,7 +153,7 @@
 | 下载哪个 | 适合谁 |
 |---|---|
 | **安装版** `WinShun-版本号-x64-setup.exe` | 大多数人。“为所有用户安装”带索引服务，最快；“只为我安装”不要管理员权限，只索引你选的文件夹 |
-| **便携版** `WinShun-版本号-x64-portable.zip` | 不想安装。解压后运行 `WinShun.exe`，设置和索引都在旁边的 `data` 文件夹，可以整个带走 |
+| **便携版** `WinShun-版本号-x64-portable.zip` | 不想安装。解压后运行 `WinShun.exe`，设置和索引都在旁边的 `data` 文件夹，可以整个带走；不要了就在设置 › 常规里点“清理并退出”，再删文件夹 |
 | **离线安装版** `WinShun-版本号-x64-offline-setup.exe` | 没网的电脑。自带增强文字识别组件 |
 | **Scoop** | `scoop bucket add winshun https://github.com/LingCore/WinShun`，再 `scoop install winshun` |
 | **WinGet** | `winget install LingCore.WinShun` |
@@ -202,6 +204,8 @@ winget install LingCore.WinShun
 
 ### 最近更新
 
+**0.85.0**
+
 **0.78.2**（自用构建）
 
 - ⌨️ **双击 Ctrl、Alt、Shift 各自配置**：每键一个动作（搜索框/剪贴板/插件动作）、选搜索框时的目标标签（跟随上次/全部/文件/内容/应用）、只认左边/右边/左右都行；三键可同时用，搜索框开着时双击另一个键直接切到它的标签。📋 上游：剪贴板**逐字输入**（#624）、文件夹里打 `>` **在当前目录运行**（#626）、**整台 SMB 服务器**索引（#627）、截图标注虚线/圆角/PDF（1.1.68）、插件国内 CNB 副本（#603）、结果行按钮叠放修复（#630）。
@@ -211,39 +215,35 @@ winget install LingCore.WinShun
 
 **0.78.1**
 
-- 🛠️ 修复 0.78.0 里**打开过设置窗口后，结果行右侧的按钮全部叠在一起**的问题。
+- 🎯 **截图能框住窗口里的元素**：浏览器、VS Code、微信、QQ 里的按钮、图片、聊天气泡，鼠标指到就框住。
+- 🧊 **新插件“模型预览”**：打开 FBX 模型旋转、缩放着看（感谢 @csdjk）。
+- 🖱️ **鼠标手势能运行命令、生成二维码、截图**；修复 7-Zip 压缩时名字被改掉（#644）。
 
-详见 [0.78.1 发布说明](docs/release-notes/v0.78.1.md)。
+详见 [0.85.0 发布说明](docs/release-notes/v0.85.0.md)。
 
-**0.78.0**
+**0.84.0**
 
-- 📋 **剪贴板支持模拟键盘逐字输入**（#624），绕过禁止 `Ctrl+V` 的密码框、远程桌面或虚拟机；⌨️ **在文件夹里打 `>` 直接在当前目录运行命令**（#626）；🌐 网络共享支持**整台 SMB 服务器根索引与定时扫描时段**，并修复映射盘误判（#627）。
-- 🎨 截图与录屏 1.1.68：标注新增**实线/虚线/点线、矩形圆角、荧光笔不透明度**，支持直接**保存为 PDF**（超长图自动多页切片，#625）、OCR **复制为表格**与**找回穿透贴图**快捷键；🖱️ 鼠标手势 2.6.0：**亮度调节步长支持 1%–25% 自定义**（#623）。
-- ⚡ 多项**底层内存与界面懒加载优化**（共享图标纹理、独立设置引擎、按需线程池），桌面直接打字搜索更稳。
+- 📋 **剪贴板点一下就能复制**：设置 › 剪贴板里“单击一条时”可以选预览、复制或粘贴。
+- 👀 **Directory Opus 里按空格也能预览**；修复空格预览里的“打开”点了没反应。
+- 🛠️ 设置和插件窗口里**能按 Tab 换输入框**（#640）；框选后第一下右键会提示再点一次才退出截图。
 
-详见 [0.78.0 发布说明](docs/release-notes/v0.78.0.md)。
+详见 [0.84.0 发布说明](docs/release-notes/v0.84.0.md)。
 
-**0.77.0**
+**0.83.0**
 
-- 🇨🇳 **国内下载插件不再只靠 GitHub**：插件库的安装包在国内（CNB）有一份副本，中国大陆的电脑先从那里下载，GitHub 和中转都连不上时插件库照样打得开（#603）。
-- 🧺 截图与录屏 1.1.67：晾衣绳上**只挂你送上去的图**（`F4` 或衣架按钮“挂到晾衣绳”，随手截的默认不再自己上绳）；玩游戏时误按截图键可以设成**再按一次才截**；🌐 翻译 2.8.0：**输入 `tr` 就能开始截图翻译**，译文贴图上能对照原文。
-- ⌨️ 全局快捷键可以用 **`Shift` 加一个字母或数字**；Directory Opus 的图标、缩略图视图里打字能搜索了（#621）；闲着时**确实把内存还回去**；晾衣绳不再反复出现、消失（#620）。
+- 📋 修复“复制为表格”**粘进 WPS 时第一行多出一串乱码**（截图与录屏 1.1.73）。
+- 👀 文档预览只显示文字时**写明原因**：网上下载的文件点“解除锁定”按原样看，预览程序没打开点“重试”。
+- 🛠️ 修复**磁盘忙时界面卡住几十秒**；开机后的后台扫描少占 CPU；局域网传输找不到设备时显示本机 IP。
 
-详见 [0.77.0 发布说明](docs/release-notes/v0.77.0.md)。
+详见 [0.83.0 发布说明](docs/release-notes/v0.83.0.md)。
 
-**0.76.1**（自用构建）
+**0.82.0**
 
-- 🖥️ 桌面上的**快捷方式也算应用**（#608）；**文件和文件夹可以混在一起排**（#600）；“打开”对话框旁的结果**点一下就打开**。📋 剪贴板里打 `@` **按来源程序筛选**（#598），**几万条历史照样打开**（#609）；🔎 搜索框**能直接找到设置窗口的某一页、某个选项**（#601）。
-- 🧺 截图与录屏 1.1.66：晾衣绳上的图**拖着排顺序**、可设成**按住 `Ctrl`/`Shift` 才放下**、新增**“截图并直接复制”快捷键**（#612）；🖱️ 鼠标手势 2.5.0 **可以斜着画**（#616）；🌐 翻译 2.7.0 **会思考的模型不再让你干等**（#611）。
-- 🧩 **自建功能全部保留**：运行托盘、对话框栏「应用」视图、文件夹菜单图标行与「应用」列、置顶三项、应用视图去重、开始菜单监听、自建更新源（CNB 镜像）等。
+- 👀 **按空格预览文件**（#637）：在资源管理器或桌面选中文件按空格，不打开就能看；再按一次关掉，方向键换下一个。
+- 🔄 **多台电脑同步**设置和收藏（同步盘文件夹或云备份插件）；📋 **从 CopyQ 导入**，标签页变成分组；🔢 序号工具直接拖出箭头（#639）。
+- 🛠️ 修复在设置里点更新后**剪贴板呼不出来**、Chrome 里双击 Alt 开错位置、Win+D 回到桌面后打字没反应。
 
-详见 [0.76.1 发布说明](docs/release-notes/v0.76.1.md)。
-
-**0.76.0**
-
-- 🧺 截图与录屏 1.1.66：晾衣绳上的图可以**拖着排顺序**，也可以设成**按住 `Ctrl` 或 `Shift` 才放下**；新增**“截图并直接复制”快捷键**，一个键进工具条、另一个键直接进剪贴板（#612）。
-- 🖱️ 鼠标手势 2.5.0：可以**斜着画** ↗ ↘ ↙ ↖（#616）；🌐 翻译 2.7.0：**会思考的模型不再让你干等**（#611）。
-- 📋 剪贴板历史有**几万条时照样打开**（#609）；“按读音找到”不再把字拆开来凑（#615）；点“捐赠”不再卡一下。
+详见 [0.82.0 发布说明](docs/release-notes/v0.82.0.md)。以往版本见 [Releases](https://github.com/LingCore/WinShun/releases)。
 
 详见 [0.76.0 发布说明](docs/release-notes/v0.76.0.md)。以往版本见 [Releases](https://github.com/w3c0929/WinShun/releases)。
 
@@ -350,7 +350,7 @@ WinShun (Win顺, "Windows made smooth"): press `Ctrl` twice and a search box pop
 
 1. Download `WinShun-<version>-x64-setup.exe` from the [Releases page](https://github.com/w3c0929/WinShun/releases/latest) (or, faster from mainland China, the [CNB mirror](https://cnb.cool/w3c0929/winshun/-/releases)) and run it. If Windows says “Windows protected your PC”, click **More info → Run anyway**: the app is not code-signed yet.
 2. The first start shows two short setup pages: the content index, clipboard history, screenshots, and the key that opens WinShun. Choose **Get started**, or **Set up later** and change anything in the settings whenever you like.
-3. Press `Ctrl` twice, type, press `Enter`. `Ctrl` twice again or `Esc` closes it.
+3. Press `Ctrl` twice, type, press `Enter`. `Ctrl` twice again or `Esc` closes it. Wondering what else it does? Type `help`.
 
 No installer, or Scoop and WinGet? See [Download and install](#download-and-install).
 
@@ -361,15 +361,15 @@ No installer, or Scoop and WinGet? See [Download and install](#download-and-inst
 | 🔍 | [File search](docs/features.en.md#file-search) | By name, pinyin or initials; local drives, USB drives, NAS and network shares, WSL |
 | 📄 | [Text inside files](docs/features.en.md#full-text-search) | Word, Excel, PowerPoint, PDF, WPS, text and code, showing the matching line; regular expressions too, and `*.docx` or `ext:py` typed among the words picks which files to read |
 | 🗂️ | [Search panel](docs/features.en.md#file-search) | `Ctrl+E` expands it: filter by kind, date, size, folder and name, save your own quick filters, sort by column, large icons |
-| 👀 | [Preview](docs/features.en.md#file-search) | `Alt+P` shows pictures, documents and PDFs alongside results in the expanded panel |
+| 👀 | [Preview](docs/features.en.md#in-file-explorer) | Select a file in File Explorer or on the desktop and press **Space** to see pictures, documents, PDFs and videos without opening them; `Alt+P` in the search box |
 | 🚀 | [Apps and settings](docs/features.en.md#apps-and-settings) | Start menu apps and about 1,200 Windows settings pages; portable programs you only unzipped too, and apps under names of your own; an optional Apps tab shows the apps as a grid of icons and switches to open windows |
-| 📋 | [Clipboard history](docs/features.en.md#clipboard-history) ¹ | Replaces `Win+V` with text, pictures and files, group search, hover previews, per-entry shortcuts and customizable panel shortcuts |
+| 📋 | [Clipboard history](docs/features.en.md#clipboard-history) ¹ | Replaces `Win+V` with text, pictures and files, group search, hover previews, per-entry shortcuts and customizable panel shortcuts; imports from CopyQ and Ditto |
 | 📂 | [Open / Save dialogs](docs/features.en.md#open-and-save-dialogs) ² | A search bar beside the dialog; `Ctrl+G` jumps to the folder open in your file manager |
 | 🖱️ | [In File Explorer](docs/features.en.md#in-file-explorer) ² | Double-click empty space for your folders and the folders inside them; type in a file list to search |
 | ⭐ | [Favorites](docs/features.en.md#favorites) | Give files, folders and apps a keyword to open them; sort them by name, date, type or size with a click; your own commands too, also in the right-click menu of files, key combinations pressed by a keyword, and plugins' functions |
 | 🔎 | [Taskbar search box](docs/features.en.md#taskbar-search-box) ² | A WinShun search box on the Windows 10 / 11 taskbar |
 | 🤖 | [AI assistants and the command line](docs/features.en.md#ai-assistants-mcp) ² | Let Claude, Cursor and others search your files (read-only by default); `ws` searches from a terminal |
-| 🎨 | [Looks and backup](docs/features.en.md#looks-and-settings) | Four interface styles (including Liquid Glass), your font and interface size; settings backups and migration, to WebDAV or a private GitHub repository with the Cloud Backup plugin |
+| 🎨 | [Looks and backup](docs/features.en.md#looks-and-settings) | Four interface styles (including Liquid Glass), your font and interface size; settings backups and migration, settings and favorites kept the same across computers, to WebDAV or a private GitHub repository with the Cloud Backup plugin |
 
 ¹ Chosen during the first-start setup, or turned on later in the settings.　² Off by default; turn it on in the settings.
 
@@ -401,6 +401,7 @@ Some plugins come with WinShun; the rest are installed when you want them from *
 | [Archive search](src/archive-plugin/package/README.md) | Finds files by name inside zip, 7z, rar, tar.gz and other archives: just search, or type `zip name` for archives only; only the lists of files are read, nothing is unpacked | Plugin library |
 | [Cloud backup](docs/features.en.md#looks-and-settings) | Keeps the settings backup on a WebDAV server or in a private GitHub repository; `cloud` backs up; the cloud's backups restore with a choice of parts, save to this PC or are removed | Plugin library |
 | Developer tools | `json` formats, minifies or escapes the JSON on the clipboard, `Enter` opens a tree to browse and search it; JSON pasted into the box works too | Plugin library |
+| [Model preview](src/modelview-plugin/package/README.md) | Look at an FBX model: turn, move and zoom it; right-click a `.fbx` for Preview model, or have a double-click open it; `model` opens the window | Plugin library |
 
 Write your own: a zero-code `plugin.json` or scripts in any language, with SDKs for Python, PowerShell and C++ plus zero-SDK host-rendered native UI (`hostUi`). See [docs/plugins.en.md](docs/plugins.en.md).
 
@@ -415,9 +416,10 @@ Hand it to an AI assistant: `npx skills add LingCore/WinShun` installs WinShun's
 | `Ctrl+Enter` | Show in folder |
 | `Ctrl+Shift+Enter` | Run as administrator |
 | `Ctrl+1`…`Ctrl+9` | Open the nth row |
-| `Tab` | Switch scope: All / Files / Content |
+| `Tab` | Switch scope: All / Files / Content (and Apps when its tab is on) |
 | `Ctrl+E` | Expand to the search panel |
 | `Alt+P` | Preview |
+| `Space` (in File Explorer or on the desktop) | Preview the selected file; again to close |
 | `Ctrl+S` | Sort: best match / newest / oldest |
 | `Ctrl+C` / `Ctrl+Shift+C` | Copy the file / copy its path |
 | `Ctrl+G` (in a file dialog) | Go to the folder open in your file manager |
@@ -500,50 +502,37 @@ Standard and portable packages install enhanced text recognition on demand. Open
 
 ### What's new
 
-**0.78.2** (a personal build)
+**0.85.0**
 
-- ⌨️ **Ctrl, Alt and Shift tapped twice, each its own**: an action per key (search box / clipboard / a plugin's), the tab the box opens at (last / all / files / content / apps), and which side counts (either / left / right); all three can be on, and with the box up another key's tap switches its tab at once. 📋 From upstream: the clipboard's **typed paste** (#624), `>` **runs in the folder you are in** (#626), a **whole SMB server** indexed (#627), annotation dashes, rounded corners and PDF (1.1.68), the plugin library's CNB copy (#603), the piled row buttons fixed (#630).
-- 🧩 **Every self-build feature is kept**: the 运行 tray icons, the dialog bar's 应用 view, the folder menu's icon row and 应用 column, the three pinned start places, the app view dedup, the Start-menu watcher, the fork's own update source with the CNB mirror.
+- 🎯 **Screenshots pick elements inside windows**: buttons, pictures and message bubbles in browsers, VS Code and chat apps.
+- 🧊 **New plugin, Model preview**: turn and zoom an FBX model (thanks to @csdjk).
+- 🖱️ **Gestures run commands, show QR codes and take screenshots**; 7-Zip's archive name is left alone (#644).
 
-See the [0.78.2 release notes](docs/release-notes/v0.78.2.md).
+See the [0.85.0 release notes](docs/release-notes/v0.85.0.md).
 
-**0.78.1**
+**0.84.0**
 
-- 🛠️ Fixes 0.78.0's **result-row buttons piling on top of each other once the settings window had been opened**.
+- 📋 **One click can copy**: a clicked clipboard entry can be previewed, copied or pasted, your choice.
+- 👀 **Preview with Space in Directory Opus** too; Open in that preview works again.
+- 🛠️ **Tab moves between fields** in the settings and plugin windows (#640); the right button on a screenshot selection says to click once more to leave.
 
-See the [0.78.1 release notes](docs/release-notes/v0.78.1.md).
+See the [0.84.0 release notes](docs/release-notes/v0.84.0.md).
 
-**0.78.0**
+**0.83.0**
 
-- 📋 **Clipboard simulated typing paste** (#624) for password boxes, remote desktops and VMs that block `Ctrl+V`; ⌨️ **type `>` in a folder to run commands right in that directory** (#626); 🌐 network shares support **whole SMB server indexing and scan schedules**, plus a mapped-drive probe fix (#627).
-- 🎨 Screenshot and recording 1.1.68: **solid/dashed/dotted lines, rectangle corner radius, highlighter opacity**, **Save as PDF** with auto-slicing for long captures (#625), OCR **Copy as table**, and a **Restore click-through pins** hotkey; 🖱️ Mouse gestures 2.6.0: **customizable brightness step (1%–25%)** (#623).
-- ⚡ Broad **memory and lazy-loading optimizations** (shared glyph textures, isolated Settings QML engine, demand-grown worker pools) and more reliable desktop type-to-search.
+- 📋 Fixes **a stray line above tables pasted into WPS** (Screenshot and recording 1.1.73).
+- 👀 A document previewed as text now **says why**: a downloaded file offers Unblock, a preview handler that failed offers Try again.
+- 🛠️ Fixes **the window freezing for tens of seconds while the disk was busy**; the rescan after a start uses less CPU; LAN transfer shows this PC's IP when it finds nobody.
 
-See the [0.78.0 release notes](docs/release-notes/v0.78.0.md).
+See the [0.83.0 release notes](docs/release-notes/v0.83.0.md).
 
-**0.77.0**
+**0.82.0**
 
-- 🇨🇳 **Plugins no longer depend on GitHub alone in mainland China**: the library's packages have a copy on CNB, asked first by a computer set up for mainland China, and the library still opens with GitHub and its relays out of reach (#603).
-- 🧺 Screenshot and recording 1.1.67: **only what you send hangs on the clothesline** (`F4` or the hanger button; screenshots no longer hang by themselves by default); a capture key pressed by mistake in a game can **wait for a second press**; 🌐 Translate 2.8.0: **`tr` starts a screen translation**, and its pin shows the original beside the translation.
-- ⌨️ A global hotkey can be **`Shift` with a letter or a digit**; typing searches in Directory Opus's icon and thumbnail views (#621); memory **really goes back** while WinShun sits unused; the clothesline no longer comes and goes over and over (#620).
+- 👀 **Preview with Space** (#637): select a file in File Explorer or on the desktop and press Space to see it without opening it; Space again closes it, the arrows move on.
+- 🔄 **Settings and favorites synced between computers** (a synced folder or the Cloud backup plugin); 📋 **import from CopyQ**, tabs becoming groups; 🔢 drag with the number tool to point with an arrow (#639).
+- 🛠️ Fixes **no clipboard after updating** from the settings window, double Alt opening in the wrong place in Chrome, and nothing happening on the desktop after Win+D.
 
-See the [0.77.0 release notes](docs/release-notes/v0.77.0.md).
-
-**0.76.1** (a personal build)
-
-- 🖥️ **The shortcuts on the desktop are apps** (#608); **files and folders can be one mixed list** (#600); a result beside an Open dialog **opens at a click**. 📋 In the clipboard, **`@` filters by program** (#598) and **tens of thousands of entries open as usual** (#609); 🔎 the search box **finds a settings page or option** (#601).
-- 🧺 Screenshot and recording 1.1.66: the clothesline's pictures are **dragged into order**, the line can **wait for `Ctrl`/`Shift`**, and a **Capture-and-copy shortcut** is new (#612); 🖱️ Mouse gestures 2.5.0 **draws slants** (#616); 🌐 Translate 2.7.0 **no longer waits on a reasoning model** (#611).
-- 🧩 **Every self-build feature is kept**: the 运行 tray icons, the dialog bar's 应用 view, the folder menu's icon row and 应用 column, the three pinned start places, the app view dedup, the Start-menu watcher, the fork's own update source with the CNB mirror.
-
-See the [0.76.1 release notes](docs/release-notes/v0.76.1.md).
-
-**0.76.0**
-
-- 🧺 Screenshot and recording 1.1.66: pictures on the clothesline can be **dragged into order**, and the line can **wait for `Ctrl` or `Shift`**; a **Capture and copy shortcut** beside the one that goes on to the toolbar (#612).
-- 🖱️ Mouse gestures 2.5.0: **slanted gestures** ↗ ↘ ↙ ↖ (#616); 🌐 Translate 2.7.0: **a model that reasons no longer keeps you waiting** (#611).
-- 📋 A clipboard history of **tens of thousands of entries opens as usual** (#609); names that sound alike are matched character by character (#615); Donate no longer hitches.
-
-See the [0.76.0 release notes](docs/release-notes/v0.76.0.md). Earlier versions are on [Releases](https://github.com/w3c0929/WinShun/releases).
+See the [0.82.0 release notes](docs/release-notes/v0.82.0.md). Earlier versions are on [Releases](https://github.com/w3c0929/WinShun/releases).
 
 ### FAQ
 

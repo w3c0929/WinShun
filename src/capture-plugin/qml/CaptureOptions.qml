@@ -395,7 +395,7 @@ Column {
 
                     SettingRow {
                         title: qsTr("游戏和全屏程序里按截图快捷键")
-                        description: qsTr("玩游戏或其他程序全屏时按到截图快捷键、PrtScn：“再按一次”先在屏幕上方提示，提示还在时再按一次才截图（独占全屏的游戏里没有提示）；“不响应”什么都不发生。从菜单开始的截图不受影响")
+                        description: qsTr("玩游戏或其他程序全屏时按到截图快捷键、PrtScn：“再按一次”先在屏幕上方提示，提示还在时再按一次才截图（独占全屏的游戏里没有提示）；“不响应”不截图，按键照常交给游戏。从菜单开始的截图不受影响")
 
                         ScopeTabs {
                             objectName: "captureGuardedKeysTabs"
@@ -439,7 +439,7 @@ Column {
                         id: ocrTableHotkeyRow
                         objectName: "captureOcrTableHotkey"
                         title: qsTr("识别表格快捷键")
-                        description: qsTr("按下后直接拖选表格区域，松开鼠标就识别表格并复制（保留合并单元格，可直接粘贴进 Excel / WPS）。不设时可从托盘菜单、搜索“识别屏幕表格”、贴图菜单或右键截图工具条“识别文字”使用")
+                        description: qsTr("按下后直接拖选表格区域，松开鼠标就识别表格并复制（保留合并单元格，可直接粘贴进 Excel / WPS）。不设时可点截图工具条的“识别表格”，或从托盘菜单、贴图菜单、搜索“识别屏幕表格”使用")
                         hotkey: card.editor.captureOcrTableHotkey
                         error: card.editor.captureOcrTableHotkeyError
                         onRecorded: (hotkey) => card.editor.captureOcrTableHotkey = hotkey
@@ -663,9 +663,10 @@ Column {
                         }
                     }
                     ToggleRow {
+                        visible: !card.editor.captureWindowsOnly // nothing inside a window is looked for then
                         key: "captureControlsUia"
-                        title: qsTr("识别 WinUI 等程序里的控件")
-                        description: qsTr("自动框选设置、计算器等程序中的按钮和侧栏。Chrome、Edge、VS Code 这类 Chromium 程序不问（一问它们就打开屏幕阅读器模式），只框子窗口或整个窗口，可手动框选；管理员权限程序中的控件可能不可用。")
+                        title: qsTr("识别窗口里的元素")
+                        description: qsTr("鼠标指到哪，就框出那里的按钮、图片、卡片或一段文字，浏览器、VS Code、微信里也行；滚轮向上框得更大。关闭后只框窗口和系统控件。")
                     }
                     ToggleRow {
                         key: "captureGridLines"
@@ -692,7 +693,7 @@ Column {
                         description: qsTr("松开鼠标或点选窗口后立即复制并结束，不出工具条，不能标注和调整。关闭时可继续编辑，再按 Enter 复制，或按保存键保存。只想给某个键这样用，在“快捷键”分类设“截图并直接复制”。")
                     }
                     Repeater { // 截当前窗口 / 截当前屏幕: what each does with the picture at once
-                        model: [["captureWindowAction", qsTr("截当前窗口后"), qsTr("“截当前窗口”截的是最前面的那个窗口，不用框选。在托盘菜单“截图”里，或在搜索框输入 cap 选它；收藏后可以在 Win顺 设置里给它设快捷键。")],
+                        model: [["captureWindowAction", qsTr("截当前窗口后"), qsTr("“截当前窗口”截的是最前面的那个窗口，不用框选。在托盘菜单“截图 › 其他截图方式”里，或在搜索框输入 cap 选它；收藏后可以在 Win顺 设置里给它设快捷键。")],
                             ["captureScreenAction", qsTr("截当前屏幕后"), qsTr("“截当前屏幕”截的是鼠标所在的整块屏幕，入口和快捷键的设法同上。选“留下标注”时停在截图界面，可以接着调整和标注。")]]
 
                         delegate: SettingRow {
@@ -780,7 +781,7 @@ Column {
                     SettingRow {
                         title: qsTr("把截图挂在屏幕顶部")
                         unlocks: [lineAutoRow, linePeekRow, lineEdgeRow, lineKeyRow, lineZoomRow, lineStyleRow, lineCountRow, lineClickRow]
-                        description: qsTr("截图挂在屏幕顶部的一根绳上，平时收在屏幕外。单击复制，拖到聊天窗口、文档或文件夹里就是图片文件，双击继续编辑，右键还有贴到屏幕、识别文字、固定等。也可以从托盘菜单的“截图晾衣绳”放下它")
+                        description: qsTr("截图挂在屏幕顶部的一根绳上，平时收在屏幕外。单击复制，拖到聊天窗口、文档或文件夹里就是图片文件，双击继续编辑，右键还有贴到屏幕、识别文字、固定等。也可以从托盘菜单“截图 › 贴图 › 截图晾衣绳”放下它")
 
                         ToggleSwitch {
                             dpr: card.dpr
@@ -898,7 +899,7 @@ Column {
 
                     SettingRow { // the delayed capture's seconds
                         title: qsTr("延时截图")
-                        description: qsTr("从托盘菜单“截图 › 延时截图”开始，或截图时按 D，适合截菜单和悬停提示。再次按截图快捷键或点击倒计时可取消。")
+                        description: qsTr("从托盘菜单“截图 › 其他截图方式”选几秒后截图，或截图时按 D，适合截菜单和悬停提示。再次按截图快捷键或点击倒计时可取消。")
 
                         ScopeTabs {
                             objectName: "captureDelayTabs"
@@ -1031,6 +1032,13 @@ Column {
                         objectName: "capturePinFrameSwitch"
                         title: qsTr("贴图带边框和阴影")
                         description: qsTr("关闭后贴图只有图片本身，贴在原处和屏幕连成一片。单张贴图可在它的右键菜单“边框和阴影”里单独开关；收起的小块和顶边标签始终带边框")
+                    }
+
+                    ToggleRow { // #629: the pins on the screen come back after a restart
+                        key: "capturePinKeep"
+                        objectName: "capturePinKeepSwitch"
+                        title: qsTr("重启后恢复贴图")
+                        description: qsTr("Win顺 更新、重新启动或电脑重启后，屏幕上的贴图回到原来的位置、大小和分组，标注还能再编辑；关掉的贴图不会回来。贴图的图片保存在本机的插件数据里，关闭后立即删除")
                     }
 
                     SettingRow { // #446: recall previous captures/pins on repeated pin hotkey presses

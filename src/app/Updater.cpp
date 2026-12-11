@@ -408,6 +408,7 @@ void Updater::finishCheck(int status, const QByteArray& body, unsigned long erro
     if (status == 304 && m_checkedThisRun) {
         // Nothing new since the last answer; a normal version's turn
         // (release::announceDue) may have come meanwhile.
+        m_failedHow.clear();
         m_lastChecked = QDateTime::currentDateTime();
         state().setValue(u"LastChecked"_s, m_lastChecked);
         emit changed();
@@ -440,13 +441,20 @@ void Updater::finishCheck(int status, const QByteArray& body, unsigned long erro
             problem = tr("连接更新服务器超时，请检查网络（或代理）后重试。");
         else
             problem = tr("连不上更新服务器，请检查网络（或代理）后重试。");
-        qWarning().noquote() << "Update check failed:" << status << error;
+        // Once for each way of failing: a PC offline for an evening wrote the
+        // same line every five minutes (552 of them in one user's log). Asked
+        // for by hand, it is said each time.
+        const QString how = u"%1 %2"_s.arg(status).arg(error);
+        if (manual || how != std::exchange(m_failedHow, how))
+            qWarning().noquote() << "Update check failed:" << status << error
+                                 << (manual ? "" : "(said once while it goes on failing so)");
         if (manual)
             m_problem = problem;
         emit changed();
         return;
     }
 
+    m_failedHow.clear(); // answered: the next failure is said again
     m_checkedThisRun = true;
     m_etag = etag;
     m_lastChecked = QDateTime::currentDateTime();
@@ -538,7 +546,7 @@ void Updater::openDownloads()
     shell::openUrl(QString::fromLatin1(kDownloadsPage));
 }
 
-void Updater::showFailedForPreview(const QString& version, const QString& notes, bool blocked)
+void Updater::showFoundForPreview(const QString& version, const QString& notes)
 {
     release::Info info;
     info.version = version;
@@ -546,6 +554,11 @@ void Updater::showFailedForPreview(const QString& version, const QString& notes,
     m_release = info;
     m_kind = update::Kind::AllUsers;
     emit changed();
+}
+
+void Updater::showFailedForPreview(const QString& version, const QString& notes, bool blocked)
+{
+    showFoundForPreview(version, notes);
     if (blocked)
         failBlocked();
     else

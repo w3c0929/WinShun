@@ -13,6 +13,8 @@
 #include "AppCatalog.h"
 #include "UserAppsSettings.h"
 #include "Backup.h"
+#include "BackupFiles.h"
+#include "SettingsSync.h"
 #include "Grabber.h" // take_screenshot (MCP)
 #include "CliSetup.h"
 #include "ClipBackupFiles.h"
@@ -30,6 +32,7 @@
 #include "FileIconProvider.h"
 #include "FilePreview.h"
 #include "Backdrop.h"
+#include "QuickLook.h"
 #include "ThumbnailProvider.h"
 #include "ClipThumbnailProvider.h"
 #include "DropPie.h"
@@ -44,6 +47,8 @@
 #include "KeyChord.h"
 #include "KeyPresser.h"
 #include "Launcher.h"
+#include "LauncherNavigation.h"
+#include "LoneAlt.h"
 #include "McpServer.h"
 #include "McpTools.h"
 #include "MissingFiles.h"
@@ -112,6 +117,7 @@
 #include "platform/Paster.h"
 #include "platform/PointerWatch.h"
 #include "platform/Power.h"
+#include "platform/ScreenScale.h"
 #include "platform/SelectedText.h"
 #include "CaptureSurfaceProtocol.h"
 #include "platform/ServiceCaptureSurface.h"
@@ -162,6 +168,7 @@
 #include <QQmlComponent>
 #include <QQuickItem>
 #include <QQuickWindow>
+#include <QRegularExpression>
 #include <QScreen>
 #include <QSettings>
 #include <QStandardPaths>
@@ -210,6 +217,9 @@ constexpr int kEntryHotkeys = 200;
 // plugin's id, which has no colon. As many as one owner may register.
 constexpr QLatin1StringView kCommandKeysOwner(":commands");
 constexpr int kCommandHotkeys = 32;
+// And of the favorites' own shortcuts (applyFavoriteHotkeys).
+constexpr QLatin1StringView kFavoriteKeysOwner(":favorites");
+constexpr int kFavoriteHotkeys = 32;
 // For another program to tell where its text caret is: longer, and the
 // clipboard would open late; it opens by the mouse pointer then.
 constexpr auto kCaretWait = 100ms;
@@ -224,6 +234,26 @@ QScreen* screenOf(HMONITOR monitor)
             return screen;
     }
     return QGuiApplication::primaryScreen();
+}
+
+// Qt's screens at the scale Windows has for them (platform/ScreenScale.h:
+// after a sleep or hibernation Qt may have every monitor at 100%, and the
+// windows a size too small). Before a window is shown and a while after
+// waking; said in the log when it had to be put right, with `when`. Not
+// asked again within ten seconds: a monitor still dark stays unread.
+void reconcileScreenScale(const char* when)
+{
+    static QElapsedTimer told;
+    if (told.isValid() && told.elapsed() < 10'000)
+        return;
+    const int stale = screenscale::reconcile();
+    if (stale == 0)
+        return;
+    told.start();
+    diagnostics::record(u"screen-scale-reread"_s,
+        {{u"when"_s, QString::fromLatin1(when)}, {u"stale_screens"_s, std::max(stale, 0)}, {u"qt_told"_s, stale > 0}});
+    qWarning("Screens: Qt has %d screen(s) at a scale that is not the monitor's (%s); %s", std::max(stale, 0), when,
+        stale > 0 ? "told to read the monitors again" : "its observer of display changes was not found");
 }
 
 // The favorites' keywords (keyword, name), which the plugins' give way to.
@@ -254,6 +284,7 @@ enum TrayCommand {
     KeepAwakeCommand, // 保持唤醒（到 16:42）: only while it is on; ends it
     PluginUpdatesCommand, // N plugins have a newer version
     PauseContentIndexCommand, // 暂停建立内容索引: while it is built, or paused
+    GuideCommand, // 功能一览…
     PluginMenuCommand = 1000 // and up: the entries of the plugins' submenus (trayMenu)
 };
 
@@ -651,6 +682,7 @@ bool App::start(const StartOptions& options)
 
     if (options.elevateAfterUpdate)
         elevateOnceUpdated();
+    ntfs::ServiceVolumeAccess::start(); // it stopped with the last Win顺
     if (!m_settings.onboardingComplete)
         return showOnboarding(options);
     return startRuntime(options, firstRun, clipboardIsNew);
@@ -829,6 +861,9 @@ bool App::startRuntime(const StartOptions& options, bool firstRun, bool clipboar
             m_pluginHost->setFavoriteKeywords(favoriteKeywords(*m_favorites));
         applyScreenshots(); // a favorite given the word takes it
         applyMenuCommands();
+        applyFavoriteHotkeys(); // one given a shortcut, or gone with its own
+        if (m_sync)
+            m_sync->soon();
     });
     applyMenuCommands();
     // Sites' icons: fetched when a row of theirs is first shown, not before.
@@ -1078,6 +1113,15 @@ bool App::startRuntime(const StartOptions& options, bool firstRun, bool clipboar
     connect(m_launcher.get(), &Launcher::settingsPlaceRequested, this,
         [this](const QString& command) { showSettingsAt(winshunuri::parse(command)); });
     connect(m_launcher.get(), &Launcher::elevatedRestartRequested, this, [this] { restart({}, Elevation::Elevated); });
+    // 剪贴板历史 picked in the search box. The front goes back to the window
+    // the box was opened over first: the clipboard pastes into what has it.
+    connect(m_launcher.get(), &Launcher::clipboardRequested, this, [this] {
+        if (m_launcherTarget && ::IsWindow(m_launcherTarget) && m_window && m_window->isActive())
+            ::SetForegroundWindow(m_launcherTarget);
+        if (!m_launcher->pinned())
+            hideLauncher();
+        QTimer::singleShot(100ms, this, &App::showClipboard);
+    });
     // The 内容 strip's switch: as the settings' 建立内容索引 (built or cleared a second later).
     connect(m_launcher.get(), &Launcher::contentIndexRequested, this, [this](bool on) {
         if (m_settings.contentIndex == on)
@@ -1348,6 +1392,13 @@ bool App::startRuntime(const StartOptions& options, bool firstRun, bool clipboar
                 Q_ARG(QVariant, QVariant(0)), Q_ARG(QVariant, QVariant(QCoreApplication::translate("SettingsWindow", "恢复设置"))));
         });
     });
+    m_sync = std::make_unique<SettingsSync>(SettingsSync::Host {Settings::filePath(), Settings::dataDir(), m_favorites.get(),
+                                                [this] { // another computer's settings are in the file: applied as an edit of it
+                                                    reloadSettings();
+                                                    m_backup->soon();
+                                                }},
+        backupfiles::computerName());
+    connect(m_sync.get(), &SettingsSync::stateChanged, this, [this] { m_backup->setSync(m_sync->state()); });
     m_updater->setChinese(m_language == u"zh");
     connect(m_updater.get(), &Updater::changed, this, [this] {
         // Where the tray's badge is, the footer's word is too: the one place
@@ -1528,6 +1579,10 @@ bool App::startRuntime(const StartOptions& options, bool firstRun, bool clipboar
         // every program read its own back (GitHub #111). The clipboard's too:
         // the first hotkey after a while away may be its.
         m_idleTrim->resumed();
+        // Before the prewarm below draws at it, and again once the displays
+        // have had time to come back.
+        for (const auto after : {2s, 12s, 40s})
+            QTimer::singleShot(after, this, [] { reconcileScreenScale("resumed"); });
         QTimer::singleShot(5s, this, [this] {
             if (!launcherShown())
                 prewarmLauncher();
@@ -1939,12 +1994,31 @@ bool App::createClipWindow()
 // is every file's from then on; FilePreview still places it by the launcher.
 QQuickWindow* App::createPreviewWindow()
 {
-    m_previewFrame = std::make_unique<WindowFrame>(false);
+    return makePreviewWindow(*m_preview, nullptr, m_previewFrame, u"Preview"_s);
+}
+
+// 空格预览's, the same window in the middle of the screen, with a size of its
+// own (state.ini [QuickLook]).
+QQuickWindow* App::createQuickLookWindow()
+{
+    // Its pictures from the preview there is now (turned off and on, a new one).
+    m_qml->removeImageProvider(u"quicklook"_s);
+    m_qml->addImageProvider(u"quicklook"_s, m_quickLook->preview()->imageProvider());
+    return makePreviewWindow(*m_quickLook->preview(), m_quickLook.get(), m_quickLookFrame, u"QuickLook"_s);
+}
+
+QQuickWindow* App::makePreviewWindow(
+    FilePreview& preview, QuickLook* quickLook, std::unique_ptr<WindowFrame>& frame, const QString& sizeGroup)
+{
+    frame = std::make_unique<WindowFrame>(false);
     QQmlComponent component(m_qml.get(), u"WinShun"_s, u"PreviewWindow"_s);
-    QObject* object = component.createWithInitialProperties({
-        {u"preview"_s, QVariant::fromValue(m_preview.get())},
-        {u"frame"_s, QVariant::fromValue(m_previewFrame.get())},
-    });
+    QVariantMap properties {
+        {u"preview"_s, QVariant::fromValue(&preview)},
+        {u"frame"_s, QVariant::fromValue(frame.get())},
+    };
+    if (quickLook)
+        properties.insert(u"quickLook"_s, QVariant::fromValue(quickLook));
+    QObject* object = component.createWithInitialProperties(properties);
     auto* window = qobject_cast<QQuickWindow*>(object);
     if (!window) {
         qWarning().noquote() << component.errorString();
@@ -1955,14 +2029,14 @@ QQuickWindow* App::createPreviewWindow()
     window->create();
     styleWindow(window, SystemTheme::backdropAvailable());
     win::setDarkFrame(window, isDarkMode());
-    m_previewFrame->setWindow(window);
-    m_previewFrame->setNoActivate(true); // the launcher keeps the keyboard; Mica drawn as active all the same
-    m_previewFrame->setResizable(true);
-    auto* size = new SavedWindowSize(statePath(), u"Preview"_s, window);
+    frame->setWindow(window);
+    frame->setNoActivate(true); // the launcher (or Explorer) keeps the keyboard; Mica drawn as active all the same
+    frame->setResizable(true);
+    auto* size = new SavedWindowSize(statePath(), sizeGroup, window);
     size->setOwnerPlaced(true);
     size->setWindow(window);
-    connect(size, &SavedWindowSize::chosenChanged, m_preview.get(), [this, size] { m_preview->setUserSize(size->chosen()); });
-    m_preview->setUserSize(size->chosen());
+    connect(size, &SavedWindowSize::chosenChanged, &preview, [&preview, size] { preview.setUserSize(size->chosen()); });
+    preview.setUserSize(size->chosen());
     win::attachIdleGraphics(window, 3s, 60s, [this] {
         if (m_qml)
             m_qml->collectGarbage();
@@ -2162,6 +2236,11 @@ void App::applyTheme()
         styleWindow(preview, SystemTheme::backdropAvailable());
     if (m_preview)
         m_preview->setDark(dark);
+    if (m_quickLook) {
+        if (QQuickWindow* preview = m_quickLook->preview()->window())
+            styleWindow(preview, SystemTheme::backdropAvailable());
+        m_quickLook->preview()->setDark(dark);
+    }
     if (m_settingsWindow)
         styleWindow(m_settingsWindow, SystemTheme::backdropAvailable());
     if (m_pluginUi)
@@ -2210,7 +2289,7 @@ void App::applyAppearance()
         if (m_placement)
             m_placement->resized();
         if (m_clipboard && m_settings.clipboardUiSize == u"follow")
-            m_clipboard->setRowOptions(m_settings.clipboardClickToPaste, m_settings.clipboardPictureSize, m_settings.uiSize);
+            m_clipboard->setRowOptions(m_settings.clipboardClickAction, m_settings.clipboardPictureSize, m_settings.uiSize);
         if (m_clipPlacement)
             m_clipPlacement->resized();
         if (m_dropPieHelper)
@@ -2301,7 +2380,7 @@ void App::stepClipboardUiSize(int delta)
             if (m_settingsEditor)
                 m_settingsEditor->setSettings(m_settings);
             if (m_clipboard)
-                m_clipboard->setRowOptions(m_settings.clipboardClickToPaste, m_settings.clipboardPictureSize, m_settings.uiSize);
+                m_clipboard->setRowOptions(m_settings.clipboardClickAction, m_settings.clipboardPictureSize, m_settings.uiSize);
             if (m_clipPlacement)
                 m_clipPlacement->resized();
         }
@@ -2316,7 +2395,7 @@ void App::stepClipboardUiSize(int delta)
         if (m_settingsEditor)
             m_settingsEditor->setSettings(m_settings);
         if (m_clipboard)
-            m_clipboard->setRowOptions(m_settings.clipboardClickToPaste, m_settings.clipboardPictureSize, m_settings.clipboardUiSize);
+            m_clipboard->setRowOptions(m_settings.clipboardClickAction, m_settings.clipboardPictureSize, m_settings.clipboardUiSize);
         if (m_clipPlacement)
             m_clipPlacement->resized();
     }
@@ -2337,8 +2416,9 @@ QString App::trayTooltip() const
     return tip;
 }
 
-// "双击 Ctrl", "双击左 Alt / 双击 Shift": every key that is tapped twice, as
-// set (Settings::doubleTapCtrl…, each with its own side).
+// "双击 Ctrl", "双击左 Alt / 双击 Shift": every key that is tapped twice,
+// as set (Settings::doubleTapCtrl…, each with its own side); the clipboard's
+// own double tap too, when one is set beside them.
 QString App::doubleCtrlName() const
 {
     const auto part = [this](bool on, const QString& side, const QString& key) {
@@ -2350,6 +2430,8 @@ QString App::doubleCtrlName() const
     QStringList parts {part(m_settings.doubleTapCtrl, m_settings.doubleTapCtrlSide, u"Ctrl"_s),
         part(m_settings.doubleTapAlt, m_settings.doubleTapAltSide, u"Alt"_s),
         part(m_settings.doubleTapShift, m_settings.doubleTapShiftSide, u"Shift"_s)};
+    if (const QString clip = m_settings.clipboardTapKey(); !clip.isEmpty())
+        parts.append(tr("双击 %1").arg(SettingsEditor::tapKeyName(clip)));
     parts.removeAll(QString());
     return parts.join(QStringLiteral(" / "));
 }
@@ -2367,8 +2449,13 @@ void App::applyKeyListener(bool force)
     // service's UIAccess listener holds them back over administrators'
     // windows and tells this one (GitHub #243), double tap or not.
     const std::vector<std::uint32_t> plainKeys = plainkeys::relayed();
-    const int listenTo = (m_settings.doubleTapAny() ? 1 : 0) | (doubleClicks ? 2 : 0) | (m_dropPie ? 4 : 0)
-        | (middleClicks ? 8 : 0) | (plainKeys.empty() ? 0 : 16);
+    const bool doubleTap = m_settings.anyDoubleTap();
+    const int listenTo = (doubleTap ? 1 : 0) | (doubleClicks ? 2 : 0) | (m_dropPie ? 4 : 0) | (middleClicks ? 8 : 0)
+        | (plainKeys.empty() ? 0 : 16);
+    {
+        const std::scoped_lock lock(m_tapExceptionsMutex);
+        m_tapExceptions = m_settings.doubleCtrlExcludedApps;
+    }
     if (force || listenTo != m_keyListenerMode) {
         m_serviceKeyListener.reset();
         m_keyListener.reset(); // the process's one mouse registration goes with it first
@@ -2376,7 +2463,7 @@ void App::applyKeyListener(bool force)
         if (listenTo != 0) {
             // Called on the listener thread: hop to the GUI thread.
             KeyListener::Callbacks callbacks;
-            if (m_settings.doubleTapAny())
+            if (doubleTap)
                 callbacks.doubleCtrl = [this](const KeyListener::Tap& tap) {
                     // A program made the taps: which keys came, for "it opens by itself".
                     // A few times a run (a key remapped to Ctrl makes every one).
@@ -2395,9 +2482,20 @@ void App::applyKeyListener(bool force)
                     // seen before it (GitHub #111).
                     QMetaObject::invokeMethod(this, [this, tap] { onDoubleCtrl(tap); }, Qt::QueuedConnection);
                 };
-            if (m_settings.doubleTapAny()) // an administrator's window keeps its keys from this listener (GitHub #606)
+            if (doubleTap) // an administrator's window keeps its keys from this listener (GitHub #606)
                 callbacks.keysUnseenIn = &integrity::higherThanOurs;
-            if (m_settings.doubleTapAny()) // a double tap that came to nothing, for the journal
+            if (doubleTap) // a browser would take the keyboard to its menu on a double Alt's taps
+                callbacks.keepLoneAltFrom = [this](HWND window) {
+                    wchar_t name[64] {};
+                    const int length = ::GetClassNameW(window, name, static_cast<int>(std::size(name)));
+                    if (length <= 0 || !loneAltTakesKeyboard({name, static_cast<std::size_t>(length)}))
+                        return false;
+                    // Where the double tap does nothing, Alt stays the program's.
+                    const QString program = foreground::programOf(window);
+                    const std::scoped_lock lock(m_tapExceptionsMutex);
+                    return !m_tapExceptions.contains(program, Qt::CaseInsensitive);
+                };
+            if (doubleTap) // a double tap that came to nothing, for the journal
                 callbacks.note = [this](const KeyListener::Note& note) {
                     QMetaObject::invokeMethod(this, [this, note] { journalTapNote(note); }, Qt::QueuedConnection);
                 };
@@ -2424,31 +2522,38 @@ void App::applyKeyListener(bool force)
             callbacks.log = [](const std::string& line) { qWarning().noquote() << QString::fromStdString(line); };
             m_keyListener = std::make_unique<KeyListener>(std::move(callbacks));
             m_keyListenerMade.start();
-            if ((m_settings.doubleTapAny() || !plainKeys.empty()) && m_keyListener->isActive())
+            if ((doubleTap || !plainKeys.empty()) && m_keyListener->isActive())
                 m_serviceKeyListener = std::make_unique<ServiceKeyListener>(m_keyListener->window(),
                     [listener = m_keyListener.get()](DWORD pid) { listener->setServiceProcess(pid); }, plainKeys);
         }
     }
     if (m_keyListener) {
-        auto keys = static_cast<std::uint8_t>(KeyListener::Keys::None);
+        using Keys = KeyListener::Keys;
+        using Side = DoubleTapDetector::Side;
+        // The three keys of the bindings, each its own side; the clipboard's
+        // own double tap may be one without a pair (Other).
+        auto keys = Keys::None;
         if (m_settings.doubleTapCtrl)
-            keys |= static_cast<std::uint8_t>(KeyListener::Keys::Ctrl);
+            keys = keys | Keys::Ctrl;
         if (m_settings.doubleTapAlt)
-            keys |= static_cast<std::uint8_t>(KeyListener::Keys::Alt);
+            keys = keys | Keys::Alt;
         if (m_settings.doubleTapShift)
-            keys |= static_cast<std::uint8_t>(KeyListener::Keys::Shift);
-        m_keyListener->setKeys(static_cast<KeyListener::Keys>(keys));
+            keys = keys | Keys::Shift;
+        const QString clipboard = m_settings.clipboardTapKey();
+        const std::uint32_t other = tapkey::virtualKey(clipboard);
+        if (other)
+            keys = keys | Keys::Other;
+        m_keyListener->setOtherKey(other);
+        m_keyListener->setKeys(keys);
         const auto sideOf = [](const QString& side) {
-            return side == u"left" ? DoubleTapDetector::Side::Left
-                : side == u"right" ? DoubleTapDetector::Side::Right
-                                   : DoubleTapDetector::Side::Both;
+            return side == u"left" ? Side::Left : side == u"right" ? Side::Right : Side::Both;
         };
         m_keyListener->setSides(sideOf(m_settings.doubleTapCtrlSide), sideOf(m_settings.doubleTapAltSide),
             sideOf(m_settings.doubleTapShiftSide));
     }
     // With double tap paused in games: whether a hidden pointer was Windows'
     // doing for typing, by the keys the listener saw (GameGuard, GitHub #111).
-    if (m_keyListener && m_settings.doubleTapAny() && m_settings.doubleCtrlPauseInGames) {
+    if (m_keyListener && m_settings.anyDoubleTap() && m_settings.doubleCtrlPauseInGames) {
         if (!m_pointerWatch)
             m_pointerWatch = std::make_unique<PointerWatch>([this](std::uint32_t atOrBefore) {
                 return m_keyListener ? m_keyListener->keyDownAtOrBefore(atOrBefore) : std::nullopt;
@@ -2537,6 +2642,15 @@ void App::applySettings(bool initial)
         m_pluginUpdates->setPolicy(m_settings.pluginDeveloperMode, m_settings.plugins);
     }
     m_backup->setFolder(m_settings.backupFolder);
+    if (m_sync) {
+        // Besides the backup folder, settings sync can go through the cloud
+        // backup plugin once it is on and has an address.
+        const PluginConfig* cloud = m_settings.plugin(u"winshun.cloudbackup");
+        const bool throughCloud = cloud && cloud->enabled && std::ranges::any_of(cloud->settings, [](const auto& setting) {
+            return (setting.first == u"webdavUrl" || setting.first == u"githubRepo") && !setting.second.trimmed().isEmpty();
+        });
+        m_sync->configure(m_settings.settingsSync, m_settings.backupFolder, throughCloud);
+    }
     m_launcher->setRecordHistory(m_settings.recordHistory);
     m_launcher->setRememberAdmin(m_settings.rememberAdmin);
     m_launcher->setMergeFileScope(m_settings.mergeFileScope);
@@ -2589,6 +2703,8 @@ void App::applySettings(bool initial)
         m_launcher->setPinned(m_settings.keepPinned);
     applyLauncherPin();
     m_preview->setTextExtensions(m_settings.contentExtensions);
+    if (m_quickLook)
+        m_quickLook->preview()->setTextExtensions(m_settings.contentExtensions);
     m_clipboard->filePreview()->setTextExtensions(m_settings.contentExtensions);
     m_clipboard->setNumberKeys(m_settings.clipboardNumberKeys);
     const bool clipKeysChanged = m_clipboard->keys() != m_settings.clipboardKeys;
@@ -2617,7 +2733,7 @@ void App::applySettings(bool initial)
     m_clipboard->setLetterJumpOnOpenDelayMs(m_settings.letterJumpOnOpenDelayMs);
     const QString clipboardSize = m_settings.clipboardUiSize == u"follow" ? m_settings.uiSize : m_settings.clipboardUiSize;
     const bool clipboardResized = clipboardSize != m_clipboard->uiSize();
-    m_clipboard->setRowOptions(m_settings.clipboardClickToPaste, m_settings.clipboardPictureSize, clipboardSize);
+    m_clipboard->setRowOptions(m_settings.clipboardClickAction, m_settings.clipboardPictureSize, clipboardSize);
     m_clipboard->setPastePlain(m_settings.clipboardPlainByDefault);
     m_clipboard->setTypeTextPaste(m_settings.clipboardTypeTextPaste);
     if (clipboardResized && m_clipPlacement)
@@ -2849,6 +2965,17 @@ namespace {
 
 constexpr QStringView kScreenshotPlugin = u"winshun.capture";
 
+// The item a plugin command's own shortcut runs (Command::shortcutRuns);
+// empty: it opens the search box.
+QString shortcutRuns(const plugin::Catalog& catalog, const QString& pluginId, const QString& commandId)
+{
+    const plugin::Entry* entry = catalog.find(pluginId);
+    if (!entry || !entry->manifest)
+        return {};
+    const auto command = std::ranges::find(entry->manifest->commands, commandId, &plugin::Command::id);
+    return command == entry->manifest->commands.end() ? QString() : command->shortcutRuns;
+}
+
 // A picture the screenshot plugin hands over (clipboard_add_image): its
 // pixels behind a small header (writeClipboardImageFile), so neither side
 // encodes a PNG for the other. Null if it is not one.
@@ -2983,8 +3110,14 @@ void App::updateScreenshotPlugin()
     if (!m_settingsEditor || !m_pluginHost)
         return;
     const auto keys = m_pluginHotkeys.find(kScreenshotPlugin.toString());
+    QStringList shortcuts = keys == m_pluginHotkeys.end() ? QStringList() : keys->second;
+    // And one recorded on its card beside a command, which captures too (#647).
+    for (const Settings::CommandHotkey& h : std::as_const(m_commandHotkeys)) {
+        if (h.plugin == kScreenshotPlugin && !shortcutRuns(m_pluginHost->catalog(), h.plugin, h.command).isEmpty())
+            shortcuts.append(h.keys);
+    }
     m_settingsEditor->setScreenshotPlugin(m_pluginHost->catalog().find(kScreenshotPlugin) != nullptr,
-                                          screenshotPluginOn(), keys == m_pluginHotkeys.end() ? QStringList() : keys->second);
+                                          screenshotPluginOn(), shortcuts);
 }
 
 // 贴到屏幕 and 编辑 go to the plugin that does them (`picture`), with the
@@ -3446,6 +3579,53 @@ void App::setUpAppTools()
         [](const QString&, const QString&, const QJsonObject& arguments, std::function<void(mcp::ToolResult)> done) {
             selection::run(arguments, std::move(done));
         }});
+    // A command set on a mouse gesture (processes; the gestures plugin 2.8):
+    // `line` as the Run box runs it, with the user's normal rights, or as
+    // administrator (`admin`, UAC asks); `hidden` with no window; `query`, the
+    // text selected, where the line has {query}. `state`: ok, failed, or words
+    // (cmd.exe would read some of them as its own, so nothing was run).
+    tools.push_back({u"run_line"_s, plugin::Permission::Processes,
+        [this](const QString&, const QString&, const QJsonObject& arguments, std::function<void(mcp::ToolResult)> done) {
+            const QString line = arguments.value(u"line"_s).toString().trimmed();
+            if (line.isEmpty() || line.size() > 8000) {
+                done(toolError(u"line must be 1 to 8000 characters"_s));
+                return;
+            }
+            shell::runCommandLine(line, arguments.value(u"query"_s).toString().left(4000), arguments.value(u"hidden"_s).toBool(),
+                arguments.value(u"admin"_s).toBool(), [this, done = std::move(done)](shell::LineResult result) {
+                    const QString state = result == shell::LineResult::Started ? u"ok"_s
+                        : result == shell::LineResult::WordsRefused         ? u"words"_s
+                                                                            : u"failed"_s;
+                    QMetaObject::invokeMethod(this, [done, state] { done({QJsonObject {{u"state"_s, state}}}); }, Qt::QueuedConnection);
+                });
+        }});
+    // A function of the screenshot plugin for a mouse gesture (winshun:open;
+    // the gestures plugin 2.8): `item` as its `cap` list names it ("start"
+    // 开始截图, "last" 贴图, "ocr" 识别屏幕文字), done as Enter on its row.
+    // `state`: ok, or missing / off with the settings opened where that is put
+    // right.
+    tools.push_back({u"screenshot"_s, plugin::Permission::WinshunOpen,
+        [this](const QString&, const QString&, const QJsonObject& arguments, std::function<void(mcp::ToolResult)> done) {
+            const QString item = arguments.value(u"item"_s).toString();
+            static const QRegularExpression name(u"^[A-Za-z]{1,32}$"_s);
+            if (!name.match(item).hasMatch()) {
+                done(toolError(u"item must name a screenshot function, like start, last or ocr"_s));
+                return;
+            }
+            const QString id = kScreenshotPlugin.toString();
+            if (!m_pluginHost || !m_pluginHost->catalog().find(id)) {
+                showSettings([id](QQuickWindow* window) {
+                    QMetaObject::invokeMethod(window, "showPluginLibrary", Q_ARG(QVariant, QVariant(id)));
+                });
+                done({QJsonObject {{u"state"_s, u"missing"_s}}});
+            } else if (!m_pluginHost->catalog().enabled(id)) {
+                showPluginSettings(id);
+                done({QJsonObject {{u"state"_s, u"off"_s}}});
+            } else {
+                m_launcher->performPluginLink(u"winshun:plugin/%1/capture/%2"_s.arg(id, item));
+                done({QJsonObject {{u"state"_s, u"ok"_s}}});
+            }
+        }});
     // GitHub #225: open_item opens files and folders only, so a link the
     // screenshot plugin read (a QR code) did nothing. Web and mail links,
     // as a plugin row's open allows them, with the user's normal rights.
@@ -3485,11 +3665,14 @@ void App::setUpAppTools()
             done({model->state()});
         }});
     tools.push_back({u"show_ocr_setup"_s, plugin::Permission::Ui,
-        [this](const QString&, const QString&, const QJsonObject&, std::function<void(mcp::ToolResult)> done) {
-            showSettings([](QQuickWindow* window) {
+        [this](const QString&, const QString&, const QJsonObject& arguments, std::function<void(mcp::ToolResult)> done) {
+            // {"row": "language"}: the row where another language is picked.
+            const bool language = arguments.value(u"row"_s).toString() == u"language";
+            showSettings([language](QQuickWindow* window) {
                 QMetaObject::invokeMethod(window, "showSetting",
                     Q_ARG(QVariant, window->property("clipboardPage")), Q_ARG(QVariant, QVariant(0)),
-                    Q_ARG(QVariant, QVariant(QCoreApplication::translate("OcrPackageRow", "增强文字识别"))));
+                    Q_ARG(QVariant, QVariant(language ? QCoreApplication::translate("OcrLanguageRow", "识别其他语言")
+                                                      : QCoreApplication::translate("OcrPackageRow", "增强文字识别"))));
             });
             done({});
         }});
@@ -3514,6 +3697,23 @@ void App::setUpAppTools()
             const plugin::Entry* e = m_pluginHost ? m_pluginHost->catalog().find(pluginId) : nullptr;
             const QString from = e && e->manifest ? e->manifest->name.pick(m_language) : pluginId;
             m_backup->restoreTool(dataDir, arguments, from, backupTool(std::move(done)));
+        }});
+    // 多台电脑同步 through the cloud (the cloud backup plugin 1.3.0): this
+    // computer's file for it to upload, and the others' it downloaded
+    // (SettingsSync.h).
+    tools.push_back({u"sync_export"_s, plugin::Permission::WinshunBackup,
+        [this, backupTool](const QString&, const QString& dataDir, const QJsonObject& arguments, std::function<void(mcp::ToolResult)> done) {
+            if (m_sync)
+                m_sync->exportTool(dataDir, arguments, backupTool(std::move(done)));
+            else
+                done(toolError(u"Win顺 is still starting"_s));
+        }});
+    tools.push_back({u"sync_merge"_s, plugin::Permission::WinshunBackup,
+        [this, backupTool](const QString&, const QString& dataDir, const QJsonObject& arguments, std::function<void(mcp::ToolResult)> done) {
+            if (m_sync)
+                m_sync->mergeTool(dataDir, arguments, backupTool(std::move(done)));
+            else
+                done(toolError(u"Win顺 is still starting"_s));
         }});
     // UIAccess Band-2 DWM mirror surface for winshun.capture over full-screen
     // Band-8 Store apps (e.g. Media Player): the plugin stays ordinary
@@ -3950,7 +4150,7 @@ void App::applyPluginHotkeysSuspended()
     const bool recording = m_settingsEditor && m_settingsEditor->recordingHotkey();
     const auto failed = m_pluginKeyRelay->setSuspended(recording);
     for (const auto& [owner, errors] : failed) {
-        if (owner != kCommandKeysOwner)
+        if (owner != kCommandKeysOwner && owner != kFavoriteKeysOwner)
             setPluginHotkeyErrors(owner, errors);
     }
 }
@@ -3988,7 +4188,7 @@ void App::applyCommandHotkeys()
             const QString row = h.plugin + u'/' + h.command;
             const QString keys = normalizedKeys(h);
             const qsizetype holder = std::ranges::find(wanted, keys, normalizedKeys) - wanted.begin();
-            if (catalog.keywordsOf(h.plugin, h.command).isEmpty())
+            if (command->shortcutRuns.isEmpty() && catalog.keywordsOf(h.plugin, h.command).isEmpty())
                 errors.insert(row, tr("这个命令现在没有可用的关键字，快捷键打不开它，请先设好关键字。"));
             else if (own.contains(keys))
                 errors.insert(row, tr("%1 已是 Win顺 自己的快捷键，请换一个。").arg(h.keys));
@@ -3996,6 +4196,8 @@ void App::applyCommandHotkeys()
                 errors.insert(row, tr("%1 已用于剪贴板里的一条内容，请换一个。").arg(h.keys));
             else if (holder < wanted.size())
                 errors.insert(row, tr("%1 已用于“%2”，请换一个。").arg(h.keys, titles.at(holder)));
+            else if (std::ranges::any_of(m_favoriteHotkeys, [&](const FavoriteHotkey& f) { return hotkeys::normalized(f.keys) == keys; }))
+                errors.insert(row, tr("%1 已用于收藏夹里的一项，请换一个。").arg(h.keys));
             else if (wanted.size() == kCommandHotkeys)
                 errors.insert(row, tr("最多 %1 个命令可以设快捷键，这一个没有生效。").arg(kCommandHotkeys));
             else {
@@ -4022,6 +4224,7 @@ void App::applyCommandHotkeys()
     m_commandHotkeys = std::move(wanted);
     if (recording)
         return; // let go of for the recording: what was said of them stands
+    updateScreenshotPlugin(); // the screenshot's shortcuts the settings name
     // Told once: what did not work before is not news.
     QStringList fresh;
     QStringList all;
@@ -4037,6 +4240,137 @@ void App::applyCommandHotkeys()
         m_settingsEditor->plugins()->setCommandHotkeyErrors(m_commandHotkeyErrors);
     if (!settingsShown() && !fresh.isEmpty() && !m_aiApplying)
         m_messages->showNotification(tr("插件命令的快捷键不可用"), fresh.join(u'\n'));
+}
+
+void App::applyFavoriteHotkeys()
+{
+    // Not while the app is still being made (the plugins are set up before
+    // its message window is): it is asked again once they are read.
+    if (!m_pluginKeyRelay || !m_favorites || !m_messages)
+        return;
+    const bool recording = m_settingsEditor && m_settingsEditor->recordingHotkey();
+    QHash<QString, QString> errors;
+    QList<FavoriteHotkey> wanted;
+    QStringList names; // of `wanted`
+    // None while a shortcut is recorded: the keys being pressed must reach the settings window.
+    if (!recording) {
+        QStringList own;
+        for (const QString& keys : m_settings.globalHotkeys())
+            own.append(hotkeys::normalized(keys));
+        if (m_settings.clipboard && (m_settings.clipboardQuickPaste == u"ctrl" || m_settings.clipboardQuickPaste == u"alt")) {
+            for (int n = 1; n <= 9; ++n)
+                own.append(hotkeys::normalized(m_settings.clipboardQuickPaste + u'+' + QString::number(n)));
+        }
+        for (const Favorite& f : m_favorites->items()) {
+            if (f.hotkey.isEmpty() || f.pressesKeys())
+                continue;
+            const QString row = f.path.toCaseFolded();
+            const QString keys = hotkeys::normalized(f.hotkey);
+            const qsizetype holder
+                = std::ranges::find(wanted, keys, [](const FavoriteHotkey& h) { return hotkeys::normalized(h.keys); }) - wanted.begin();
+            if (keys.isEmpty())
+                errors.insert(row, tr("无法识别“%1”，请重新设置。").arg(f.hotkey));
+            else if (own.contains(keys))
+                errors.insert(row, tr("%1 已是 Win顺 自己的快捷键，请换一个。").arg(f.hotkey));
+            else if (m_clipStore && m_clipStore->isOpen() && m_clipStore->hotkeyEntry(f.hotkey) != 0)
+                errors.insert(row, tr("%1 已用于剪贴板里的一条内容，请换一个。").arg(f.hotkey));
+            else if (std::ranges::any_of(m_commandHotkeys, [&](const Settings::CommandHotkey& h) { return hotkeys::normalized(h.keys) == keys; }))
+                errors.insert(row, tr("%1 已用于一个插件命令，请换一个。").arg(f.hotkey));
+            else if (holder < wanted.size())
+                errors.insert(row, tr("%1 已用于“%2”，请换一个。").arg(f.hotkey, names.at(holder)));
+            else if (wanted.size() == kFavoriteHotkeys)
+                errors.insert(row, tr("最多 %1 个收藏可以设快捷键，这一个没有生效。").arg(kFavoriteHotkeys));
+            else {
+                names.append(f.name);
+                wanted.append({f.path, f.hotkey});
+            }
+        }
+    }
+    QStringList keys;
+    for (const FavoriteHotkey& h : std::as_const(wanted))
+        keys.append(h.keys);
+    // Only what changed is let go of or registered (PluginHotkeys::replace).
+    const QJsonObject failed = m_pluginKeyRelay->replace(kFavoriteKeysOwner, keys);
+    wanted.removeIf([&](const FavoriteHotkey& h) {
+        const auto code = failed.constFind(h.keys);
+        if (code == failed.constEnd())
+            return false;
+        errors.insert(h.path.toCaseFolded(), code->toInt() == int(ERROR_INVALID_PARAMETER)
+                ? tr("无法识别“%1”，请重新设置。").arg(h.keys)
+                : tr("“%1” 已被其他程序或系统占用，请换一个。").arg(h.keys));
+        return true;
+    });
+    m_favoriteHotkeys = std::move(wanted);
+    if (recording)
+        return; // let go of for the recording: what was said of them stands
+    // Told once: what did not work before is not news.
+    QStringList fresh;
+    QStringList all;
+    for (auto it = errors.cbegin(); it != errors.cend(); ++it) {
+        if (m_favoriteHotkeyErrors.value(it.key()) != it.value())
+            fresh.append(it.value());
+        all.append(it.value());
+    }
+    all.sort();
+    m_favoriteHotkeyErrors = std::move(errors);
+    noteApplyProblem(u"Favorites/Hotkeys"_s, all.join(u' '));
+    if (m_settingsEditor)
+        m_settingsEditor->favorites()->setHotkeyErrors(m_favoriteHotkeyErrors);
+    if (!settingsShown() && !fresh.isEmpty() && !m_aiApplying)
+        m_messages->showNotification(tr("收藏的快捷键不可用"), fresh.join(u'\n'));
+}
+
+void App::openPluginFavorite(const QString& path)
+{
+    const qsizetype at = m_favorites ? m_favorites->indexOf(path) : -1;
+    if (at < 0 || !m_launcher)
+        return;
+    SearchResults rows {pluginFavoriteRow(m_favorites->items()[at])};
+    m_launcher->fillPluginFavorites(rows);
+    // A command kept: the launcher with its keyword typed, as its row's Enter.
+    if (const QString words = m_launcher->performPluginFavorite(rows.first()); !words.isEmpty()) {
+        m_launcher->setScope(Launcher::All);
+        showLauncher(words);
+    }
+}
+
+void App::favoriteHotkey(const QString& keys)
+{
+    const auto pressed = std::ranges::find(m_favoriteHotkeys, keys, &FavoriteHotkey::keys);
+    const qsizetype index = pressed == m_favoriteHotkeys.end() || !m_favorites ? -1 : m_favorites->indexOf(pressed->path);
+    if (index < 0 || !m_launcher || !m_window)
+        return; // gone since it was registered: the next apply lets its keys go
+    const Favorite favorite = m_favorites->items()[index]; // a copy: opening it may change the list
+    const std::uint64_t at = ::GetTickCount64();
+    beginTrigger(TriggerSource::Hotkey, at);
+    if (favorite.kind != Favorite::Kind::Folder) {
+        if (m_triggers)
+            m_triggers->decided("favorite");
+        if (favorite.kind == Favorite::Kind::Plugin)
+            openPluginFavorite(favorite.path);
+        else
+            m_launcher->openFavoriteAway(favorite.path);
+        return;
+    }
+    const QString typed = navigation::browseQuery(favorite.path);
+    // Pressed again with the box still in that folder: it closes what it
+    // opened, as the launcher's own shortcut does. Not a press made before
+    // the window was there to be seen (seenBy, GitHub #111).
+    if (launcherShown() && !clipboardInCharge() && m_window->isActive()
+        && m_launcher->query().startsWith(typed, Qt::CaseInsensitive) && seenBy(m_launcherRevealedAt, at)) {
+        hideLauncher();
+        if (m_triggers)
+            m_triggers->decided("hide");
+        return;
+    }
+    if (clipboardInCharge())
+        hideClipboard();
+    if (m_triggers)
+        m_triggers->decided("favorite", TriggerWindow::Launcher);
+    m_launcher->browseNewest(favorite.path);
+    showLauncher(typed);
+    if (!m_launcherReveal.pending())
+        openingSeen(TriggerWindow::Launcher);
 }
 
 void App::setPluginHotkeyErrors(const QString& owner, const QJsonObject& errors)
@@ -4056,8 +4390,18 @@ void App::setPluginHotkeyErrors(const QString& owner, const QJsonObject& errors)
 void App::commandHotkey(const QString& keys)
 {
     const auto pressed = std::ranges::find(m_commandHotkeys, keys, &Settings::CommandHotkey::keys);
-    if (pressed == m_commandHotkeys.end() || !m_pluginHost || !m_window)
+    if (pressed == m_commandHotkeys.end() || !m_pluginHost || !m_launcher || !m_window)
         return;
+    // A command that says what its shortcut runs (the screenshot's 开始截图):
+    // that, at once, as Enter on its row, no search box in between (#647).
+    if (const QString item = shortcutRuns(m_pluginHost->catalog(), pressed->plugin, pressed->command); !item.isEmpty()) {
+        const QString link = u"winshun:plugin/%1/%2/%3"_s.arg(pressed->plugin, pressed->command, item);
+        beginTrigger(TriggerSource::Hotkey, ::GetTickCount64());
+        if (m_triggers)
+            m_triggers->decided("command");
+        m_launcher->performPluginLink(link);
+        return;
+    }
     const QString keyword = m_pluginHost->catalog().keywordsOf(pressed->plugin, pressed->command).value(0);
     if (keyword.isEmpty())
         return; // gone since it was registered: the next apply says so
@@ -4134,6 +4478,9 @@ void App::setEntryHotkey(qint64 id, const QString& hotkey)
         && (m_settings.globalHotkeys().contains(keys, Qt::CaseInsensitive)
             || std::ranges::any_of(m_commandHotkeys, [&](const Settings::CommandHotkey& h) {
                    return hotkeys::normalized(h.keys) == hotkeys::normalized(keys);
+               })
+            || std::ranges::any_of(m_favoriteHotkeys, [&](const FavoriteHotkey& f) {
+                   return hotkeys::normalized(f.keys) == hotkeys::normalized(keys);
                }))) {
         m_entryHotkeyRefused = {id, tr("%1 已是 Win顺 自己的快捷键，请换一个。").arg(keys)};
     } else {
@@ -4170,14 +4517,63 @@ void App::applyTaskbar(bool initial)
     applySearchBox();
 }
 
+// 空格预览 (GitHub #637): there while the setting is on. Its window is made the
+// first time Space wants it.
+void App::applyQuickLook()
+{
+    if (!m_settings.spacePreview) {
+        if (m_quickLook) {
+            m_quickLook->close();
+            delete m_quickLook->preview()->window(); // before what it shows goes
+            m_quickLook.reset();
+            m_quickLookFrame.reset();
+        }
+        return;
+    }
+    if (m_quickLook)
+        return;
+    m_quickLook = std::make_unique<QuickLook>(statePath());
+    FilePreview* preview = m_quickLook->preview();
+    preview->setWindowFactory([this] { return createQuickLookWindow(); });
+    preview->setDark(isDarkMode());
+    preview->setTextExtensions(m_settings.contentExtensions);
+    connect(m_quickLook.get(), &QuickLook::stateChanged, this, &App::tellTypingPreview);
+    connect(m_quickLook.get(), &QuickLook::openRequested, this, [](const QString& path) { shell::open(path); });
+    // Queued: turning it off deletes the object that asks.
+    connect(m_quickLook.get(), &QuickLook::turnOffRequested, this, &App::turnOffSpacePreview, Qt::QueuedConnection);
+}
+
+void App::tellTypingPreview()
+{
+    if (m_typing)
+        m_typing->setPreview(m_quickLook && m_quickLook->isShowing(), m_quickLook && m_quickLook->hasTextPicked(),
+            m_quickLook && m_quickLook->holdsFile());
+}
+
+// 关掉空格预览, pressed under a preview.
+void App::turnOffSpacePreview()
+{
+    m_settings.spacePreview = false;
+    m_settings.save();
+    if (m_settingsEditor)
+        m_settingsEditor->setSettings(m_settings);
+    if (m_backup)
+        m_backup->soon();
+    applyTypeToSearch();
+    if (m_messages && m_messages->trayVisible())
+        m_messages->showNotification(tr("空格预览已关掉"), tr("想要时在 设置 › 系统整合 › 文件管理器 里重新打开。"));
+}
+
 void App::applyTypeToSearch()
 {
+    applyQuickLook();
     const TypeToSearch::Surfaces wanted {.startMenu = m_settings.taskbarStartTyping,
         .explorer = m_settings.explorerTyping,
         .opus = m_settings.opusTyping,
         .oneCommander = m_settings.oneCommanderTyping,
         .desktop = m_settings.desktopTyping,
-        .pasteFile = m_settings.pasteFileEnabled && m_settings.pasteFileCtrlV};
+        .pasteFile = m_settings.pasteFileEnabled && m_settings.pasteFileCtrlV,
+        .preview = m_settings.spacePreview};
     if (m_typing && m_typing->surfaces() == wanted)
         return;
     m_typing.reset();
@@ -4232,6 +4628,12 @@ void App::applyTypeToSearch()
     callbacks.pastedInto = [this](HWND view) {
         QMetaObject::invokeMethod(this, [this, view] { pasteAsFile(view); }, Qt::QueuedConnection);
     };
+    callbacks.preview = [this](spacepreview::Act act, HWND root, HWND tab, unsigned vk) {
+        QMetaObject::invokeMethod(this, [this, act, root, tab, vk] {
+            if (m_quickLook)
+                m_quickLook->key(act, root, tab, vk);
+        }, Qt::QueuedConnection);
+    };
     // The keys held for a launcher whose keys are routed to it (GitHub
     // #203): into it as the router's would go, ahead of those, which come
     // after them from the router's thread. Gone meanwhile: to no one.
@@ -4245,6 +4647,7 @@ void App::applyTypeToSearch()
     m_typing->setRouted(TypeToSearch::Router::Launcher, launcherRouted());
     m_typing->setRouted(TypeToSearch::Router::Clipboard, m_keyRouter != nullptr);
     m_typing->setRouted(TypeToSearch::Router::FolderMenu, m_folderMenu && m_folderMenu->isOpen());
+    tellTypingPreview();
 }
 
 void App::pasteAsFile(HWND view)
@@ -5325,6 +5728,8 @@ void App::settingsEdited(const Settings& edited)
     if (m_onboardingEditor)
         m_onboardingEditor->setSettings(m_settings);
     m_backup->soon();
+    if (m_sync)
+        m_sync->soon();
     if (accessChanged)
         applyIndexAccess();
 }
@@ -5476,6 +5881,8 @@ void App::showSettingsNow(const std::function<void(QQuickWindow*)>& at)
         connect(editor, &SettingsEditor::recordingHotkeyChanged, this, &App::applyPastePlainHotkey);
         connect(editor, &SettingsEditor::recordingHotkeyChanged, this, &App::applyPluginHotkeysSuspended);
         connect(editor, &SettingsEditor::recordingHotkeyChanged, this, &App::applyCommandHotkeys);
+        connect(editor, &SettingsEditor::recordingHotkeyChanged, this, &App::applyFavoriteHotkeys);
+        editor->favorites()->setHotkeyErrors(m_favoriteHotkeyErrors);
         editor->plugins()->setCommandHotkeyErrors(m_commandHotkeyErrors);
         editor->plugins()->setSettingHotkeyErrors(m_settingHotkeyErrors);
         // Queued: the recorder that sent the keys stops first, then its list is made again.
@@ -5491,6 +5898,7 @@ void App::showSettingsNow(const std::function<void(QQuickWindow*)>& at)
         connect(editor, &SettingsEditor::explorerRestartRequested, this, &App::restartExplorer);
         connect(editor, &SettingsEditor::settingsPlaceRequested, this,
             [this](const QString& command) { showSettingsAt(winshunuri::parse(command)); }, Qt::QueuedConnection);
+        connect(editor, &SettingsEditor::featureRequested, this, &App::tryFeature, Qt::QueuedConnection);
         connect(editor, &SettingsEditor::giveBackRequested, this, &App::giveBackWinKey);
         connect(editor, &SettingsEditor::autostartRequested, this, &App::setAutostart);
         // 打开时显示's list: the tabs as the window has them, groups renamed, added or removed too.
@@ -5661,6 +6069,8 @@ void App::showSettingsNow(const std::function<void(QQuickWindow*)>& at)
             const auto access = m_index->volumeAccessKind();
             context[u"index_access"_s] = access == ntfs::VolumeAccess::Kind::Direct ? u"direct"_s
                 : access == ntfs::VolumeAccess::Kind::Service ? u"service"_s : u"directory-walk"_s;
+            // As set (索引方式): a PC that walks with the service running chose to.
+            context[u"index_access_setting"_s] = m_settings.indexAccess;
             // 索引哪些地方 (GitHub #52): in effect, as set, and each chosen folder's
             // last walk (no paths: they name the user).
             context[u"index_scope"_s] = m_foldersInEffect ? u"folders"_s : u"whole-disks"_s;
@@ -6468,6 +6878,24 @@ void App::showSettingsAt(const winshunuri::Request& request)
     }
 }
 
+void App::tryFeature(const QString& what)
+{
+    if (what == u"search") {
+        m_launcher->setScope(Launcher::All);
+        showLauncher();
+    } else if (what == u"content") {
+        m_launcher->setScope(Launcher::Content);
+        showLauncher();
+    } else if (what == u"settings") {
+        m_launcher->setScope(Launcher::All);
+        showLauncher(tr("蓝牙", "an example typed in the search box"));
+    } else if (what == u"clipboard") {
+        showClipboard();
+    } else {
+        m_launcher->performPluginLink(what); // the plugin gone or off since: its card instead
+    }
+}
+
 void App::dumpLauncher(const QString& file) const
 {
     QJsonObject state;
@@ -6633,18 +7061,7 @@ void App::applyFolderMenu()
         connect(menu.get(), &FolderMenu::keysRequested, this, [this](const QString& command, const QString& name, quintptr window) {
             pressFavoriteKeys(command, name, reinterpret_cast<HWND>(window));
         });
-        connect(menu.get(), &FolderMenu::pluginFavoriteRequested, this, [this](const QString& path) {
-            const qsizetype at = m_favorites ? m_favorites->indexOf(path) : -1;
-            if (at < 0 || !m_launcher)
-                return;
-            SearchResults rows {pluginFavoriteRow(m_favorites->items()[at])};
-            m_launcher->fillPluginFavorites(rows);
-            // A command kept: the launcher with its keyword typed, as its row's Enter.
-            if (const QString words = m_launcher->performPluginFavorite(rows.first()); !words.isEmpty()) {
-                m_launcher->setScope(Launcher::All);
-                showLauncher(words);
-            }
-        });
+        connect(menu.get(), &FolderMenu::pluginFavoriteRequested, this, &App::openPluginFavorite);
         m_folderMenu = std::move(menu);
     }
     if (m_folderMenu) {
@@ -6907,6 +7324,9 @@ void App::applyDialogs()
         callbacks.dialogDragged = [this](bool dragged) {
             if (m_dialogBar)
                 m_dialogBar->dialogDragged(dragged);
+        };
+        callbacks.keptOut = [this](HWND dialog) {
+            return m_settings.dialogBarExcludedApps.contains(foreground::programOf(dialog), Qt::CaseInsensitive);
         };
         callbacks.autoJumped = [this](HWND dialog, std::wstring from) { // on DialogJump's thread
             QMetaObject::invokeMethod(this, [this, dialog, from = QString::fromStdWString(from)] {
@@ -7233,7 +7653,7 @@ void App::onDoubleCtrl(const KeyListener::Tap& tap)
         : tapKey == u"alt"                       ? m_settings.doubleTapAltScope
                                                  : m_settings.doubleTapShiftScope;
     if (reason == IgnoreReason::None) {
-        if (action == u"clipboard") {
+        if (tapkey::matches(m_settings.clipboardTapKey(), tap.key) || action == u"clipboard") {
             toggleClipboard(tickTime(tap.firstPress.value_or(tap.time), now));
             return;
         }
@@ -7709,7 +8129,7 @@ void App::checkStrandedLauncher()
 // (another window of ours took it), unknown (Windows could not say).
 const char* App::rawInputState() const
 {
-    if (!m_keyListener || !m_settings.doubleTapAny())
+    if (!m_keyListener || !m_settings.anyDoubleTap())
         return "off";
     const KeyboardRawInput raw = keyboardRawInput();
     if (raw.error)
@@ -7758,6 +8178,7 @@ void App::showLauncher(const QString& asked, const std::optional<taskbar::Spot>&
     if (!m_window)
         return;
     m_pendingSettings.reset();
+    reconcileScreenScale("launcher");
     // Opened for nothing in particular just after a copy (GitHub #171): the
     // copy is what is searched, selected so that typing replaces it.
     const bool mayFill = asked.isEmpty() && !avoid && !asPanel && !(m_launcher->pinned() && launcherShown());
@@ -7789,6 +8210,7 @@ void App::showLauncher(const QString& asked, const std::optional<taskbar::Spot>&
     armLettersOnOpen();
     m_boxPressGrace.stop();
     m_launcherShown.start();
+    m_launcherShownHandle = reinterpret_cast<HWND>(m_window->winId());
     m_frontTakenBack = 0;
     m_pinnedStacking.inFront();
     applyLauncherPin(); // left not topmost by a pin of before, perhaps
@@ -7945,6 +8367,7 @@ void App::showClipboard()
     m_pendingSettings.reset();
     if (!m_clipWindow && !createClipWindow())
         return;
+    reconcileScreenScale("clipboard");
     m_idleTrim->used(); // it never takes the focus, which would tell IdleTrim
     // Digits that are Win顺's own shortcuts stay so (KeyRouter passes them
     // on): their rows show the chord struck through.
@@ -7982,6 +8405,7 @@ void App::showClipboard()
         m_clipboard->setActive(true); // under the launcher's search box, it folds its rows away (Main.qml)
         m_clipboard->handleShown(); // the list alone again: its width as it opens
         const bool byCaret = m_settings.clipboardOpenAt == u"caret";
+        const char* placedBy = "field"; // for the journal
         if (field && byCaret) {
             // Dropping down under the field's box (the launcher's search bar,
             // the bar by a file dialog, a box in the settings window).
@@ -8001,10 +8425,14 @@ void App::showClipboard()
             if (m_settings.clipboardOpenAt == u"last") {
                 QScreen* screen = QGuiApplication::screenAt(QCursor::pos());
                 m_clipPlacement->placeOn(screen ? screen : QGuiApplication::primaryScreen());
-            } else if (caret)
+                placedBy = "last";
+            } else if (caret) {
                 m_clipPlacement->attachNative(*caret);
-            else
+                placedBy = "caret";
+            } else {
                 m_clipPlacement->attach(QRect(QCursor::pos(), QSize(1, 0)));
+                placedBy = "pointer";
+            }
             // As Windows' own: that program stays in front, whatever closes
             // without the focus stays open there (VS Code's command palette,
             // a browser's suggestions), the caret stays where the paste goes.
@@ -8037,6 +8465,10 @@ void App::showClipboard()
                 avoidClipboardShellFlyout(front);
         }
         m_clipboard->handlePlaced(); // the preview, if left open: as wide as there is room for here
+        // For "it opens in the wrong place": by the pointer where the caret
+        // was asked for means that program told of none.
+        diagnostics::record(u"clipboard-placed"_s,
+            {{u"asked"_s, m_settings.clipboardOpenAt}, {u"by"_s, QLatin1StringView(placedBy)}, {u"over"_s, over.program}});
         // Draw as active from the first frame (ClipboardWindow.arriving) so Mica
         // does not fade in over 250 ms after activation.
         if (!keepFocus)
@@ -8864,9 +9296,12 @@ void App::clipboardPinnedChanged()
     if (!m_clipWindow || !m_clipWindow->isVisible() || !m_clipboard->active() || m_clipPrewarming.load()
         || m_clipboard->closing()) // unpinned to go: no keys taken back for a moment
         return;
-    if (m_clipboard->pinned())
-        releaseClipboard(false); // the keys back to the program in front; the window stays
-    else
+    // Pinned: it stays up, and the keys stay where they are. Typing goes on
+    // searching it, as in one opened pinned (打开时钉住), until a paste or a
+    // click elsewhere turns to the program (Clipboard::dismiss, hideClipboard).
+    // Given back at the pin itself, the search went dead the moment the
+    // window was told to stay (website feedback d1704914).
+    if (!m_clipboard->pinned())
         engageClipboard(); // a menu again: clicking elsewhere hides it
 }
 
@@ -9365,7 +9800,7 @@ QString programTitle(HWND window, const std::shared_ptr<const AppList>& apps)
 // hears every key), or said already.
 void App::adminTapFront(HWND window)
 {
-    if (!m_settings.doubleTapAny() || m_adminTapShownThisRun || integrity::processElevated()
+    if (!m_settings.anyDoubleTap() || m_adminTapShownThisRun || integrity::processElevated()
         || m_settings.adminTapHinted.size() >= admintap::kMostPrograms) {
         m_adminTapDwell.stop();
         return;
@@ -9385,7 +9820,7 @@ void App::adminTapCheck()
     if (f.level != kAdministratorLevel)
         return; // the usual case: not even logged
     f.elevated = integrity::elevated(front);
-    f.doubleTap = m_settings.doubleTapAny() && m_keyListener->isActive();
+    f.doubleTap = m_settings.anyDoubleTap() && m_keyListener->isActive();
     // Who hears the tap there: the service's UIAccess listener for this key;
     // an old one (from before double Alt or Shift); a service that runs and
     // has not answered yet; one stopped or disabled; none.
@@ -9412,10 +9847,13 @@ void App::adminTapCheck()
     // Both a portable copy and an all-users installed copy with WinShunService.exe
     // beside it offer to install the service from the row under 索引方式; only a
     // portable copy's own service offers an in-place update from there.
-    const bool shipped = QFile::exists(QCoreApplication::applicationDirPath() + u"/WinShunService.exe"_s);
+    // Looked for once a run (it does not come or go under a running copy):
+    // this is on the GUI thread, every time an administrator's window takes
+    // the front, and a disk once took 39 s to answer.
+    static const bool shipped = QFile::exists(QCoreApplication::applicationDirPath() + u"/WinShunService.exe"_s);
     const bool canInstall = userIsAdministrator() && shipped
         && (f.listener != Listener::Old || !Settings::portableFolder().isEmpty());
-    const Advice advice = advise(m_settings.doubleTapOpensLauncher() && m_hotkeyOverAdmin,
+    const Advice advice = advise(m_settings.anyDoubleTap() && m_hotkeyOverAdmin,
         fixFor(f.listener, canInstall));
     // Each program and verdict once a run, in the log and the journal.
     if (const QString seen = f.program.toLower() + u' ' + QLatin1StringView(name(verdict)); !m_adminTapLogged.contains(seen)) {
@@ -9652,6 +10090,39 @@ void App::logLauncherLostFront(HWND front)
     }
     qWarning().noquote() << "Launcher: lost the front" << m_launcherShown.elapsed() << "ms after it was asked for, to"
                          << what << (input ? "- input since" : "- no input since") << typed << "- it goes";
+    // What its own window was at that moment: a launcher that comes and has
+    // the front taken back at once, again and again (website feedback
+    // 913dc470, after the displays changed five times in a minute: "it comes
+    // but nothing answers the mouse"), is there to be seen or is not, on a
+    // screen or off them all, under the pointer that clicked or not. The log
+    // line above says none of it.
+    const auto hwnd = reinterpret_cast<HWND>(m_window->winId());
+    RECT rect {};
+    ::GetWindowRect(hwnd, &rect);
+    POINT pointer {};
+    ::GetCursorPos(&pointer);
+    DWORD cloaked = 0;
+    ::DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, &cloaked, sizeof cloaked);
+    wchar_t under[128] {};
+    ::GetClassNameW(::GetAncestor(::WindowFromPoint(pointer), GA_ROOT), under, 128);
+    const bool button = (::GetAsyncKeyState(VK_LBUTTON) | ::GetAsyncKeyState(VK_RBUTTON) | ::GetAsyncKeyState(VK_MBUTTON)) & 0x8000;
+    diagnostics::record(u"launcher-lost-front"_s,
+        {{u"after_ms"_s, m_launcherShown.elapsed()},
+            {u"to"_s, what},
+            {u"input_since"_s, input},
+            {u"button_down"_s, button},
+            {u"window_visible"_s, ::IsWindowVisible(hwnd) != FALSE},
+            {u"window_enabled"_s, ::IsWindowEnabled(hwnd) != FALSE},
+            {u"window_minimized"_s, ::IsIconic(hwnd) != FALSE},
+            {u"window_cloaked"_s, static_cast<int>(cloaked)},
+            {u"window_on_a_screen"_s, ::MonitorFromRect(&rect, MONITOR_DEFAULTTONULL) != nullptr},
+            {u"window_size"_s, u"%1x%2"_s.arg(rect.right - rect.left).arg(rect.bottom - rect.top)},
+            {u"handle_as_shown"_s, hwnd == m_launcherShownHandle},
+            {u"qt_visible"_s, m_window->isVisible()},
+            {u"qt_exposed"_s, m_window->isExposed()},
+            {u"pointer_in_window"_s, ::PtInRect(&rect, pointer) != FALSE},
+            {u"window_under_pointer"_s, QString::fromWCharArray(under)},
+            {u"screens"_s, static_cast<int>(QGuiApplication::screens().size())}});
 }
 
 void App::hideLauncher()
@@ -9991,6 +10462,7 @@ void App::showTrayMenu()
         {RebuildCommand, tr("重建索引")},
         shell::MenuItem::separator(),
         {AutostartCommand, tr("开机自动启动"), autostart::isEnabled()},
+        {GuideCommand, tr("功能一览…")},
         {SettingsCommand, tr("设置…")},
         {CheckUpdateCommand, tr("检查更新…") + u'\t' + QCoreApplication::applicationVersion()},
         shell::MenuItem::separator(),
@@ -10041,7 +10513,8 @@ void App::showTrayMenu()
                     const QJsonObject o = v.toObject();
                     const QString title = o.value(u"title"_s).toString();
                     if (title.isEmpty()) {
-                        if (!out.empty() && out.back().id != 0)
+                        // Not first, and not two together. By its words: a submenu's entry has no id either.
+                        if (!out.empty() && !out.back().text.isEmpty())
                             out.push_back(shell::MenuItem::separator());
                         continue;
                     }
@@ -10092,6 +10565,7 @@ void App::showTrayMenu()
         case AccessInfo: glyph = 0xE7BA; break;
         case RebuildCommand: glyph = 0xE895; break;
         case AutostartCommand: glyph = 0xE7E8; break;
+        case GuideCommand: glyph = 0xEA80; break;
         case SettingsCommand: glyph = 0xE713; break;
         case CheckUpdateCommand: case UpdateCommand: case PluginUpdatesCommand: glyph = 0xE896; break;
         case KeepAwakeCommand: glyph = 0xE823; break;
@@ -10139,6 +10613,9 @@ void App::showTrayMenu()
         break;
     case AutostartCommand:
         setAutostart(!autostart::isEnabled());
+        break;
+    case GuideCommand:
+        showSettingsAt(winshunuri::parse(u"winshun:settings/guide"_s));
         break;
     case SettingsCommand:
         showSettings();
@@ -10375,6 +10852,7 @@ void App::probeService()
     // Not on the GUI thread: connecting waits for an instance of the pipe
     // (2 s at most) when every one is taken.
     m_serviceProbe = std::jthread([this] {
+        ntfs::ServiceVolumeAccess::start(); // stopped meanwhile (updated, or by hand)
         auto service = std::make_shared<ntfs::ServiceVolumeAccess>();
         const ntfs::ServiceState state = ntfs::ServiceVolumeAccess::state(); // looked at each time: it may be installed or started meanwhile
         const bool reached = !serviceAbsent(state) && service->probe();
@@ -10715,7 +11193,7 @@ void App::installIndexService(bool install)
     m_serviceBusy = true;
     // Over an existing service, --install upgrades, repairs, re-enables and
     // starts it in place (stops it, copies the executable into the protected
-    // folder if needed, sets SERVICE_AUTO_START, and starts it).
+    // folder if needed, sets it to start on demand, and starts it).
     switch (action) {
     case ServiceAction::Update:
         m_serviceMessage = tr("正在更新索引服务…");
@@ -11188,6 +11666,8 @@ void App::createPluginHost()
     m_pluginKeyRelay = std::make_unique<PluginHotkeys>([this](const QString& owner, const QString& key) {
         if (owner == kCommandKeysOwner)
             commandHotkey(key);
+        else if (owner == kFavoriteKeysOwner)
+            favoriteHotkey(key);
         else
             m_pluginHost->notify(owner, u"hotkey"_s, {{u"key"_s, key}}, true);
     });
@@ -11620,6 +12100,7 @@ void App::pluginsChanged()
     FileIconProvider::setPluginFolders(std::move(folders));
     pluginPicturesChanged(); // one installed or taken away
     applyCommandHotkeys(); // its commands' shortcuts with it
+    applyFavoriteHotkeys(); // after them: a favorite's keys are not a command's
     const bool update = localSendNeedsUpdate(m_pluginHost->catalog());
     if (m_clipboard)
         m_clipboard->setLanSendAvailable(m_pluginHost->catalog().enabled(u"winshun.localsend"_s) && !update, update);
@@ -11704,6 +12185,8 @@ void App::applyPlugins()
     applyScreenshots(); // and 截图历史
     restorePrintScreen();
     applyCommandHotkeys(); // the keywords in place: what the shortcuts type
+    // The favorites' too: read at the start, before the rest of the app was there to register them and say why not.
+    applyFavoriteHotkeys();
 }
 
 void App::refreshMcpStatus()

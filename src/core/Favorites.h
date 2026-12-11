@@ -61,6 +61,11 @@ struct Favorite {
     QString pluginAction;
     // Optional single-level group (FavoriteGroup::id); empty: ungrouped.
     QString group;
+    // A shortcut of its own that works anywhere ("Ctrl+Alt+D", GitHub #619):
+    // a folder opens in the search box, the newest in it first; anything
+    // else is opened as Enter on its row opens it. Empty: none. Never for a
+    // favorite that presses keys itself (pressesKeys).
+    QString hotkey;
 
     bool isFileOrFolder() const noexcept { return kind == Kind::Folder || kind == Kind::File; }
     bool isPortableApp() const noexcept; // an app kept by its program file path rather than shell:AppsFolder
@@ -186,7 +191,8 @@ FavoriteSort favoriteSortNamed(QStringView name); // None for any other
 // favorites.json in the data folder, also used for export. Version 1 for
 // ordinary favorites, 2 for commands, 3 for commands with embedded icons,
 // 4 for commands run silently or as administrator, 5 for plugin favorites,
-// 6 for portable/program-file apps, 7 for single-level favorite groups.
+// 6 for portable/program-file apps, 7 for single-level favorite groups,
+// 8 for favorites with a shortcut of their own.
 // Older builds keep newer files read-only rather than dropping their data.
 
 // How they were put in order (the store's own file only, never an export):
@@ -289,6 +295,15 @@ public:
     bool sortDescending() const noexcept { return m_order.descending; }
     bool hasManualOrder() const noexcept { return !m_order.manual.isEmpty(); }
 
+    // All of it, and all of it replaced, for settings sync (多台电脑同步).
+    FavoritesFile contents() const { return {m_items, m_order, m_groups}; }
+    void replaceAll(const FavoritesFile& file);
+    // A newer Win顺's file, shown as none and left alone.
+    bool readOnly() const noexcept { return m_readOnly; }
+    // load() could not read the file and set it aside: what is listed since
+    // is not what its user had, and no one removed the rest.
+    bool lostFile() const noexcept { return m_lostFile; }
+
 signals:
     void changed();
 
@@ -303,6 +318,7 @@ private:
     FavoriteGroupList m_groups;
     FavoritesOrder m_order;
     bool m_readOnly = false; // a newer Win顺's file
+    bool m_lostFile = false; // see lostFile()
 };
 
 } // namespace ws

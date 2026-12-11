@@ -162,6 +162,7 @@ private:
     void editPin(capture::PinWindow* pin);
     void showSettings();
     void persistPinGroups();
+    void applyPinKeep();
     capture::PinGroupStore effectivePinGroups() const;
     void cyclePinGroup();
     void promptNewPinGroup(capture::PinWindow* moveTarget = nullptr);
@@ -251,10 +252,13 @@ private:
     QString m_groupPromptRenameId;
     capture::PinWindow* m_groupPromptMovePin = nullptr;
     bool m_persistingPinGroups = false;
+    std::optional<bool> m_pinKeepLooked; // applyPinKeep: the folder was looked at for this setting
     std::unique_ptr<RawClicks> m_clicks; // while a recording shows the clicks
     QStringList m_reportedHotkeys; // what Win顺 was told it holds (applyHotkeys)
     bool m_hostHotkeys = false;
     quint64 m_hotkeyRevision = 0;
+    QTimer m_guardWatch; // 不响应: whether a game is in front, while that is the choice (applyHotkeys)
+    bool m_keysLetGo = false; // the capture hotkeys are not held now: the game in front gets those keys
     std::unique_ptr<RegistryWatch> m_printScreenWatch; // while PrtScn is wanted; gone before the value is put back
     printscreen::RetakeLimit m_retakes;
     bool m_retakesStopped = false; // another program keeps putting the value back: until the next apply()

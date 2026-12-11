@@ -412,6 +412,8 @@ public:
         RunAsUser, // 以普通权限运行: a row whose Enter runs as administrator (adminRemembered); Open from then on
         CopyText, // 复制文字: a plugin's text (`copy`) for its row that stands for a file, whose Ctrl+C copies that (#448)
         SetAlias, // 设置别名: an app's row (F2 too), or a program file's, named anew in Win顺 only (#505; Main.qml's box)
+        CutItem, // 剪切: a file's or folder's row, or the rows picked (Ctrl+X): moved to where they are pasted
+        PasteInto, // 粘贴: the files on the clipboard into a folder's row, by Windows' own paste
         PluginAction = 100,
         PluginFileAction = 200
     };
@@ -505,6 +507,15 @@ public:
     // that puts words in the box (a command kept): not done, the words
     // returned for the window to be shown with.
     QString performPluginFavorite(const SearchResult& row);
+    // A favorite opened by its own shortcut (GitHub #619), the window
+    // perhaps away: as openMenuFavorite, and what goes wrong said by a
+    // notification then (unseenNotice), not in a status line nobody sees.
+    void openFavoriteAway(const QString& path);
+    // A favorite folder by its own shortcut: the box in that folder (its
+    // path typed), what is newest in it first for as long as the box stays
+    // in it. The order its user chose is not changed (chosenSort), and
+    // choosing one meanwhile sets this aside, as a quick filter's.
+    void browseNewest(const QString& folder);
     // A plugin row's "winshun:plugin/<id>/<command>/<item>" (kPluginCommandLink):
     // that row of another plugin's command done as its Enter is. The plugin
     // not there or off: its card in the settings, or the plugin library at
@@ -858,6 +869,7 @@ public:
     // and the user's history in it, left be).
     quint64 serverChecksStarted() const { return m_serverChecksStarted; }
     void setFileCopier(std::function<void(const QStringList& files)> copier) { m_fileCopier = std::move(copier); }
+    void setFileCutter(std::function<void(const QStringList& files)> cutter) { m_fileCutter = std::move(cutter); }
     void setTextCopier(std::function<void(const QString& text)> copier) { m_textCopier = std::move(copier); }
     void setFileRecycler(std::function<void(const QStringList& files, std::function<void(bool)> done)> recycler)
     {
@@ -901,6 +913,14 @@ public:
     Q_INVOKABLE void toggleSelected(int row);
     Q_INVOKABLE void selectRange(int from, int to, bool add);
     Q_INVOKABLE void clearSelection();
+    // Ctrl+A in the list (website feedback ff46a6f0: every .xls under a folder
+    // found, and no way to take them all): every row, those not listed yet
+    // too, a page after another as they come (up to what loadMore lists at
+    // all; said when there are more). Any other choice of rows, another
+    // search or the window going ends it.
+    Q_INVOKABLE void selectAllRows();
+    // Whether Ctrl+X has a file or folder to cut in this row (else it is the box's own).
+    Q_INVOKABLE bool canCutRow(int row) const;
     // Context menu (ContextMenu.qml): its entries for a row, the usable
     // screen area around a point, and the native styling of its window.
     Q_INVOKABLE QVariantList menuItems(int row) const;
@@ -958,6 +978,13 @@ public:
     int thumbnailSize() const { return m_thumbnailSize; }
     void setThumbnailSize(int size);
     Q_INVOKABLE void toggleFileType(int type);
+    // A chip clicked (the strip under the box, the panel's kinds): that kind
+    // alone, whatever was chosen before, since what is looked for is mostly
+    // of one kind (website feedback 342db54d, 51bd44d5: to go from 文档 to
+    // 视频, 文档 had to be clicked off first). Clicked again, the only one
+    // chosen: back to any kind. `add` (Ctrl held): another kind with those
+    // chosen, or one of them off (toggleFileType). 不限 and 文件夹 as chooseFileType.
+    Q_INVOKABLE void pickFileType(int type, bool add);
     QVariantList fileTypes() const;
     QVariantList fileTypeCounts() const { return m_fileTypeCounts; }
     void setTypeCounts(bool on); // Settings::typeCounts
@@ -1198,6 +1225,9 @@ signals:
     void settingsPlaceRequested(const QString& command);
     // The place "以管理员身份重新启动 Win顺" (GitHub #288).
     void elevatedRestartRequested();
+    // The place "剪贴板历史": the box goes, and the clipboard comes up over
+    // the window the box was opened over.
+    void clipboardRequested();
     void currentRowChanged();
     void pointedRowChanged();
     void keyHintsChanged();
@@ -1412,6 +1442,11 @@ private:
     // down), the same files join it, the answer going to the newest.
     void checkServersThen(const QStringList& paths, std::function<void(const ServerFound&)> then);
     void copyFiles(const QStringList& files); // m_fileCopier, else shell::copyFiles
+    void cutFiles(const QStringList& files); // m_fileCutter, else shell::cutFiles
+    // 粘贴 on a folder's row: the files on the clipboard into it, as Explorer
+    // pastes them there (copied, or moved when they were cut; its own
+    // progress, questions and Ctrl+Z). From the event loop.
+    void pasteInto(const SearchResult& folder);
     void copyText(const QString& text); // m_textCopier, else shell::copyText
     void recycleFiles(const QStringList& files, std::function<void(bool)> done); // m_fileRecycler, else shell::recycle
     navigation::TabAction tabAction(int row) const;
@@ -1626,6 +1661,7 @@ private:
     QHash<QString, ServerCheck> m_serverChecks;
     quint64 m_serverChecksStarted = 0;
     std::function<void(const QStringList& files)> m_fileCopier; // setFileCopier
+    std::function<void(const QStringList& files)> m_fileCutter; // setFileCutter
     std::function<void(const QString& text)> m_textCopier; // setTextCopier
     std::function<void(const QStringList& files, std::function<void(bool)> done)> m_fileRecycler; // setFileRecycler
     qint64 m_totalMatches = 0;
@@ -1638,6 +1674,8 @@ private:
     // Pages of rows asked for (kPage each): back to 1 for a new list.
     int m_pages = 1;
     bool m_loadingMore = false; // the current search is loadMore()'s: its new rows go at the end
+    bool m_selectingAll = false; // selectAllRows() is taking the pages still to come
+    void continueSelectAll();
     bool m_moreNames = false; // the last name search (or files written last) filled its page
     bool m_moreContent = false; // the last content scan stopped at its limit
     // What the search behind the rows passed over (leftOutHints): the content
@@ -1819,6 +1857,7 @@ private:
     void followFilterSort();
     std::optional<Sort> m_filterSort;
     QString m_filterSortFrom;
+    QString m_newestIn; // browseNewest: the folder's path as typed ("D:\\下载\\"); empty: none
     SortOrder m_panelSortBeforeFilter;
 
     bool m_recordHistory = true;

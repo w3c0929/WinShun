@@ -13,6 +13,7 @@
 
 #include "ClipBackupFiles.h"
 #include "ClipImport.h"
+#include "CopyQFiles.h"
 #include "CliSetup.h"
 #include "ScoopInstall.h"
 #include "CommandLine.h"
@@ -1074,6 +1075,61 @@ void SettingsEditor::setDoubleTapBinding(const QString& key, bool enabled, const
     refreshDoubleCtrlClash();
 }
 
+void SettingsEditor::setClipboardDoubleTap(const QString& key)
+{
+    if (m_settings.clipboardDoubleTap == key || (!key.isEmpty() && !tapkey::valid(key)))
+        return;
+    m_settings.clipboardDoubleTap = key;
+    commit();
+}
+
+QString SettingsEditor::tapKeyName(const QString& key)
+{
+    const QStringView pair = tapkey::family(key);
+    if (pair.isEmpty()) {
+        return key == u"capslock"     ? u"Caps Lock"_s
+            : key == u"insert"        ? u"Insert"_s
+            : key == u"scrolllock"    ? u"Scroll Lock"_s
+                                      : key.toUpper(); // F8; empty stays empty
+    }
+    const QString cap = pair == u"ctrl" ? u"Ctrl"_s : pair == u"alt" ? u"Alt"_s : u"Shift"_s;
+    const char16_t side = tapkey::side(key);
+    return side == u'l' ? tr("左 %1").arg(cap) : side == u'r' ? tr("右 %1").arg(cap) : cap;
+}
+
+QString SettingsEditor::recordClipboardDoubleTap(int key, int scanCode)
+{
+    if (key == Qt::Key_Meta)
+        return tr("单按 Win 键会打开开始菜单，换一个");
+    const QString tapped = tapkey::fromPress(key, static_cast<std::uint32_t>(scanCode));
+    if (tapped.isEmpty())
+        return tr("这个键按下去会打字或移动光标，换一个");
+    const QString name = tapKeyName(tapped);
+    const auto takenBy = [this, &tapped](bool on, QStringView key, const QString& side) {
+        return on && tapkey::overlaps(tapped, key, side);
+    };
+    if (takenBy(m_settings.doubleTapCtrl, QStringView(u"ctrl"), m_settings.doubleTapCtrlSide)
+        || takenBy(m_settings.doubleTapAlt, QStringView(u"alt"), m_settings.doubleTapAltSide)
+        || takenBy(m_settings.doubleTapShift, QStringView(u"shift"), m_settings.doubleTapShiftSide)) {
+        return tr("双击 %1 已经在“快捷键”里用掉了（那里可以改成只认一边，或换一个）").arg(name);
+    }
+    // A shortcut of its own (a screenshot's F1) never reaches the double tap.
+    // Win顺's are let go while a key is recorded; other programs' (and the
+    // plugins') are seen by trying to take it.
+    if (const std::uint32_t vk = tapkey::virtualKey(tapped)) {
+        bool taken = m_settings.globalHotkeys().contains(name, Qt::CaseInsensitive);
+        constexpr int kTry = 0x5754;
+        if (!taken && ::RegisterHotKey(nullptr, kTry, MOD_NOREPEAT, vk))
+            ::UnregisterHotKey(nullptr, kTry);
+        else if (!taken)
+            taken = ::GetLastError() == ERROR_HOTKEY_ALREADY_REGISTERED;
+        if (taken)
+            return tr("%1 已经是别处的快捷键，双击会没反应，换一个").arg(name);
+    }
+    setClipboardDoubleTap(tapped);
+    return {};
+}
+
 QVariantList SettingsEditor::doubleTapActions() const
 {
     QVariantList actions {
@@ -1133,6 +1189,23 @@ QString findMyMouseCtrl()
 }
 
 } // namespace
+
+QString SettingsEditor::clipboardDoubleTapProblem() const
+{
+    const QString key = m_settings.clipboardDoubleTap;
+    if (key.isEmpty())
+        return {};
+    if (m_settings.clipboardTapKey().isEmpty())
+        return tr("现在不起作用：这个键已经在“快捷键”里用掉了，换一个");
+    // PowerToys' Find My Mouse comes on a double tap of one of the Ctrls.
+    if (tapkey::family(key) == u"ctrl") {
+        const QString clash = findMyMouseCtrl();
+        const char16_t side = tapkey::side(key);
+        if (!clash.isEmpty() && (side == 0 || (side == u'l') == (clash == u"left")))
+            return tr("PowerToys 的“查找鼠标”也是双击这个键，两边会一起出来");
+    }
+    return {};
+}
 
 void SettingsEditor::refreshDoubleCtrlClash()
 {
@@ -1298,8 +1371,9 @@ void SettingsEditor::setRecordingHotkey(bool recording)
                 QMetaObject::invokeMethod(this, [this, key] {
                     if (!m_recordingHotkey || !m_window)
                         return; // the recording ended meanwhile
+                    // With the scan code: which Ctrl of the two, for the double tap's key.
                     QKeyEvent event(key.press ? QEvent::KeyPress : QEvent::KeyRelease, key.key, key.modifiers,
-                        QString(), key.autoRepeat);
+                        key.scanCode, 0, 0, QString(), key.autoRepeat);
                     QCoreApplication::sendEvent(m_window, &event);
                 }, Qt::QueuedConnection);
             });
@@ -2094,6 +2168,14 @@ void SettingsEditor::setDesktopTyping(bool on)
     commit();
 }
 
+void SettingsEditor::setSpacePreview(bool on)
+{
+    if (m_settings.spacePreview == on)
+        return;
+    m_settings.spacePreview = on;
+    commit();
+}
+
 void SettingsEditor::setOpusTyping(bool on)
 {
     if (m_settings.opusTyping == on)
@@ -2459,6 +2541,14 @@ void SettingsEditor::setUsageReport(bool on)
     commit();
 }
 
+void SettingsEditor::setSettingsSync(bool on)
+{
+    if (m_settings.settingsSync == on)
+        return;
+    m_settings.settingsSync = on;
+    commit();
+}
+
 void SettingsEditor::setClipboard(bool on)
 {
     if (m_settings.clipboard == on)
@@ -2723,11 +2813,11 @@ void SettingsEditor::setClipboardMissingFiles(const QString& mode)
     commit();
 }
 
-void SettingsEditor::setClipboardClickToPaste(bool on)
+void SettingsEditor::setClipboardClickAction(const QString& action)
 {
-    if (m_settings.clipboardClickToPaste == on)
+    if (m_settings.clipboardClickAction == action || (action != u"select" && action != u"copy" && action != u"paste"))
         return;
-    m_settings.clipboardClickToPaste = on;
+    m_settings.clipboardClickAction = action;
     commit();
 }
 
@@ -2918,6 +3008,14 @@ QString SettingsEditor::clipboardKeyConflict(QKeyCombination key, bool askSystem
             if (!hk.isEmpty() && hotkeys::normalized(hk) == normal)
                 return tr("和剪贴板单条内容的快捷键相同，按下时会先被它用掉");
         }
+    }
+    // A key without Ctrl or Alt is the open panel's before any global hotkey
+    // hears it (KeyRouter::heldAsHotkey), so a plugin's or another program's
+    // takes only one with them first. F3 both here and as the screenshot
+    // plugin's 贴图 works: the row while the panel is open, else the plugin.
+    if (!ctrl && !alt)
+        return {};
+    if (!normal.isEmpty()) {
         for (const Settings::CommandHotkey& cmd : m_settings.commandHotkeys()) {
             if (!cmd.keys.isEmpty() && hotkeys::normalized(cmd.keys) == normal)
                 return tr("和插件的全局快捷键相同，按下时会先被它用掉");
@@ -3082,8 +3180,8 @@ QString SettingsEditor::pickClipboardImportFile()
         return {};
     const HWND owner = m_window ? reinterpret_cast<HWND>(m_window->winId()) : nullptr;
     const QString path = shell::pickFile(owner, tr("导入剪贴板历史"),
-        {{tr("支持的文件"), u"*.db;*.txt;*.csv"_s}, {tr("Ditto 数据库"), u"*.db"_s}, {tr("文本"), u"*.txt"_s},
-            {tr("表格"), u"*.csv"_s}, {tr("所有文件"), u"*.*"_s}});
+        {{tr("支持的文件"), u"*.cpq;*.db;*.txt;*.csv"_s}, {tr("CopyQ 导出的文件"), u"*.cpq"_s}, {tr("Ditto 数据库"), u"*.db"_s},
+            {tr("文本"), u"*.txt"_s}, {tr("表格"), u"*.csv"_s}, {tr("所有文件"), u"*.*"_s}});
     return QDir::toNativeSeparators(path);
 }
 
@@ -3099,6 +3197,11 @@ QString SettingsEditor::dittoDatabase() const
         return {};
     const QString path = appData + u"/Ditto/Ditto.db"_s;
     return QFileInfo::exists(path) ? QDir::toNativeSeparators(path) : QString();
+}
+
+QString SettingsEditor::copyqData() const
+{
+    return copyq::dataFolder();
 }
 
 void SettingsEditor::importClipboard(const QString& path, int split)
@@ -3138,6 +3241,12 @@ void SettingsEditor::setClipboardImportDone(const clipimport::Report& report, co
         case Error::CannotCopy:
             why = tr("复制不了 Ditto 的数据库（磁盘空间不够，或被占用）");
             break;
+        case Error::NotCopyQ:
+            why = tr("读不出 CopyQ 的内容，文件可能已损坏");
+            break;
+        case Error::CopyQPassword:
+            why = tr("这个导出文件设了密码；在 CopyQ 里不勾选加密，重新导出一份");
+            break;
         case Error::NoHistory:
             why = tr("剪贴板历史没有打开");
             break;
@@ -3163,6 +3272,12 @@ void SettingsEditor::setClipboardImportDone(const clipimport::Report& report, co
             m_clipboardImportMessage += report.ownGroupUsed && !group.isEmpty()
                 ? tr("。放在分组“%1”里，不会被自动删除").arg(group)
                 : tr("。放在分组里，不会被自动删除");
+        if (!report.encrypted.isEmpty())
+            m_clipboardImportMessage += tr("。加密的内容没导入：%1").arg(report.encrypted.join(tr("、")));
+        if (!report.unread.isEmpty())
+            m_clipboardImportMessage += tr("。这些分组没读全：%1").arg(report.unread.join(tr("、")));
+        if (report.stale)
+            m_clipboardImportMessage += tr("。CopyQ 开着，最近几分钟的内容可能没带过来：退出 CopyQ 后再导一次，不会重复");
     }
     emit clipboardImportChanged();
 }
@@ -4841,6 +4956,7 @@ bool SettingsEditor::isDefault() const
 {
     Settings defaults = Settings::defaults();
     defaults.backupFolder = m_settings.backupFolder; // kept by restoreDefaults()
+    defaults.settingsSync = m_settings.settingsSync; // no change of a preference; restoreDefaults() turns it off
     // The known folders taken for good (Settings::chooseDefaultIndexFolders) are still the defaults.
     defaults.indexFoldersChosen = m_settings.indexFoldersChosen;
     return m_settings == defaults;
@@ -5010,6 +5126,14 @@ void SettingsEditor::restoreDefaults()
 void SettingsEditor::openDataFolder()
 {
     shell::open(Settings::dataDir());
+}
+
+void SettingsEditor::cleanUpAndQuit()
+{
+    // A process of its own: it asks this one to quit first, so that nothing
+    // is written again behind it.
+    if (!QProcess::startDetached(QCoreApplication::applicationFilePath(), {u"--uninstall-cleanup"_s, u"--show-result"_s}))
+        qWarning() << "Cleanup: could not start";
 }
 
 void SettingsEditor::exportDiagnostics()

@@ -1132,6 +1132,9 @@ private slots:
         QVERIFY(!rig.session.hasSelection());
         QVERIFY(rig.screen.dimmed()); // back to hover: outside the prospective selection stays dim
         QCOMPARE(finished.count(), 0);
+        // With a maximized window under the pointer this screen looks as before
+        // the capture, another monitor still dark: said that it goes on.
+        QCOMPARE(rig.screen.notice(), u"已取消选区 · 再点一次右键退出截图"_s);
         rig.session.pointerPress(0, {50, 50}, Qt::RightButton);
         QCOMPARE(finished.count(), 1);
         QCOMPARE(finished[0][0].value<CaptureSession::Action>(), CaptureSession::Action::Cancel);
@@ -1725,6 +1728,54 @@ private slots:
             rig.session.key(Qt::Key_Escape, Qt::NoModifier);
             QCOMPARE(finished.count(), 1);
             QCOMPARE(actionOf(finished[0]), Action::Cancel);
+        }
+    }
+
+    // 录屏 and 长截图 by name (the search box, the tray): the region picked goes
+    // straight on, with no toolbar. One too small for either is said so, and
+    // picked again: the picking has nothing else to go on with.
+    void recordAndLongOnlyCaptures()
+    {
+        using Action = CaptureSession::Action;
+        using QuickMode = CaptureSession::QuickMode;
+        const auto actionOf = [](const QList<QVariant>& call) { return call[0].value<Action>(); };
+        for (const auto& [mode, action] : {std::pair {QuickMode::Record, Action::Record}, std::pair {QuickMode::Long, Action::Long}}) {
+            {
+                Rig rig;
+                rig.session.setQuickMode(mode);
+                rig.begin();
+                QVERIFY(rig.session.quickPicking());
+                QCOMPARE(rig.session.keyHintRows(), (QStringList {u"wheel"_s, u"tab"_s, u"wasd"_s, u"quit"_s}));
+                QSignalSpy finished(&rig.session, &CaptureSession::finished);
+                rig.drag({100, 100}, {399, 299});
+                QCOMPARE(finished.count(), 1);
+                QCOMPARE(actionOf(finished[0]), action);
+                QCOMPARE(finished[0][2].toRect(), QRect(100, 100, 300, 200));
+            }
+            {
+                Rig rig;
+                rig.session.setQuickMode(mode);
+                rig.begin();
+                QSignalSpy finished(&rig.session, &CaptureSession::finished);
+                const int tooShort = CaptureSession::kLongMinimum - 8;
+                rig.drag({100, 100}, {100 + tooShort, 100 + tooShort});
+                QCOMPARE(finished.count(), 0);
+                QVERIFY(!rig.session.hasSelection());
+                QVERIFY(rig.session.quickPicking());
+                rig.drag({100, 100}, {399, 299}); // again, large enough
+                QCOMPARE(finished.count(), 1);
+                QCOMPARE(actionOf(finished[0]), action);
+            }
+            {
+                Rig rig;
+                rig.session.setQuickMode(mode);
+                rig.begin();
+                QSignalSpy finished(&rig.session, &CaptureSession::finished);
+                rig.session.pointerMove(0, {200, 200});
+                rig.session.key(Qt::Key_Escape, Qt::NoModifier);
+                QCOMPARE(finished.count(), 1);
+                QCOMPARE(actionOf(finished[0]), Action::Cancel);
+            }
         }
     }
 
@@ -2529,6 +2580,76 @@ private slots:
         s.lockRatio(4, 3);
         rig.begin();
         QVERIFY(!s.ratioLocked());
+    }
+
+    // Shift held while the selection is drawn: a square from the corner
+    // pressed; while an edge or corner is dragged: the shape it had. Pressed
+    // or let go of with the mouse still, the shape follows at once; let go
+    // of, the drag is free again. Such a Shift is not the "Shift alone" that
+    // changes the colour's format, and a shape held by the lock stays that one.
+    void shiftHoldsTheShapeWhileDragging()
+    {
+        Rig rig;
+        CaptureSession& s = rig.session;
+        rig.begin();
+        const ColorFormat format = s.colorFormat();
+        s.pointerMove(0, {100, 100});
+        s.pointerPress(0, {100, 100}, Qt::LeftButton);
+        s.pointerMove(0, {300, 160});
+        QCOMPARE(s.selectionRect(), QRect(100, 100, 201, 61)); // free
+        s.pointerMove(0, {399, 160}, Qt::ShiftModifier);
+        QCOMPARE(s.selectionRect(), QRect(100, 100, 300, 300)); // the side dragged further leads
+        s.pointerMove(0, {399, 160});
+        QCOMPARE(s.selectionRect(), QRect(100, 100, 300, 61));
+        s.key(Qt::Key_Shift, Qt::ShiftModifier); // the mouse still: a square at once
+        QCOMPARE(s.selectionRect(), QRect(100, 100, 300, 300));
+        s.keyReleased(Qt::Key_Shift);
+        QCOMPARE(s.selectionRect(), QRect(100, 100, 300, 61));
+        s.pointerMove(0, {20, 60}, Qt::ShiftModifier); // up and left of the press: the corner pressed stays
+        QCOMPARE(s.selectionRect(), QRect(20, 20, 81, 81));
+        s.pointerMove(0, {959, 700}, Qt::ShiftModifier); // no larger than the screen has room for
+        QCOMPARE(s.selectionRect(), QRect(100, 100, 700, 700));
+        s.pointerMove(0, {419, 279}, Qt::ShiftModifier);
+        s.pointerMove(0, {419, 279});
+        s.pointerRelease(0, {419, 279}, Qt::LeftButton);
+        QCOMPARE(s.selectionRect(), QRect(100, 100, 320, 180));
+        QVERIFY(!s.ratioLocked()); // held for the drag only
+        QCOMPARE(s.colorFormat(), format);
+
+        // The bottom right corner: free without Shift, 16 : 9 as it was with it.
+        s.pointerMove(0, {420, 280});
+        s.pointerPress(0, {420, 280}, Qt::LeftButton);
+        s.pointerMove(0, {580, 290});
+        QCOMPARE(s.selectionRect(), QRect(100, 100, 480, 190));
+        s.key(Qt::Key_Shift, Qt::ShiftModifier);
+        QCOMPARE(s.selectionRect(), QRect(100, 100, 480, 270));
+        s.keyReleased(Qt::Key_Shift);
+        QCOMPARE(s.selectionRect(), QRect(100, 100, 480, 190));
+        s.pointerMove(0, {580, 290}, Qt::ShiftModifier);
+        s.pointerRelease(0, {580, 290}, Qt::LeftButton);
+        QCOMPARE(s.selectionRect(), QRect(100, 100, 480, 270));
+        QCOMPARE(s.colorFormat(), format);
+        // An edge: it leads, the other side grows about its middle.
+        s.pointerMove(0, {580, 235});
+        s.pointerPress(0, {580, 235}, Qt::LeftButton); // the right edge
+        s.pointerMove(0, {740, 235}, Qt::ShiftModifier);
+        s.pointerRelease(0, {740, 235}, Qt::LeftButton);
+        QCOMPARE(s.selectionRect(), QRect(100, 55, 640, 360));
+        // Moved with Shift: moved, the size as it is.
+        s.pointerMove(0, {400, 200});
+        s.pointerPress(0, {400, 200}, Qt::LeftButton);
+        s.pointerMove(0, {410, 230}, Qt::ShiftModifier);
+        s.pointerRelease(0, {410, 230}, Qt::LeftButton);
+        QCOMPARE(s.selectionRect(), QRect(110, 85, 640, 360));
+
+        // A shape held by the lock is the one kept, Shift or not.
+        s.lockRatio(4, 3);
+        s.pointerPress(0, {400, 200}, Qt::RightButton); // back to picking
+        s.pointerMove(0, {100, 100});
+        s.pointerPress(0, {100, 100}, Qt::LeftButton);
+        s.pointerMove(0, {499, 150}, Qt::ShiftModifier);
+        s.pointerRelease(0, {499, 150}, Qt::LeftButton);
+        QCOMPARE(s.selectionRect(), QRect(100, 100, 400, 300));
     }
 
     void sizePresetsApplyAndAreKept()
@@ -3695,6 +3816,50 @@ private slots:
         QVERIFY(asked.isEmpty());
         rig.session.refreshHover(); // and refreshing then changes nothing
         QCOMPARE(rig.session.selectionRect(), QRect(300, 300, 100, 100));
+    }
+
+    // What the picture shows inside a window (a browser's, which cannot be
+    // asked for its controls) is picked like a control: the innermost first,
+    // the wheel out from it to the window. Not with whole windows only.
+    void elementsSeenInThePictureAreHovered()
+    {
+        Rig rig;
+        const QRect window(100, 100, 600, 500);
+        const QRect card(150, 200, 300, 200);
+        const QRect picture(170, 220, 120, 90);
+        QList<QRect> areas;
+        std::vector<QRect> seen; // nothing until the picture has been read
+        CaptureSession::Windows windows;
+        windows.tops = {window};
+        windows.elements = [&](const QRect& area, QPoint) {
+            areas.append(area);
+            return seen;
+        };
+        rig.session.begin({&rig.screen}, std::move(windows));
+        rig.session.pointerMove(0, {200, 250});
+        QCOMPARE(rig.screen.hover(), window);
+        QCOMPARE(areas.constLast(), window); // asked about the window's part of the picture
+        seen = {picture, card};
+        rig.session.refreshHover();
+        QCOMPARE(rig.screen.hover(), picture);
+        rig.session.wheel(0, {200, 250}, 1);
+        QCOMPARE(rig.screen.hover(), card);
+        rig.session.wheel(0, {200, 250}, 1);
+        QCOMPARE(rig.screen.hover(), window);
+        QVERIFY(rig.session.keyPressed(Qt::Key_Tab, Qt::NoModifier));
+        areas.clear();
+        rig.session.pointerMove(0, {201, 251});
+        QCOMPARE(rig.screen.hover(), window);
+        QVERIFY(areas.isEmpty()); // the picture is not read then
+        QVERIFY(rig.session.keyPressed(Qt::Key_Tab, Qt::NoModifier));
+        QCOMPARE(rig.screen.hover(), picture);
+        // Off every window, the monitor's picture is asked about.
+        seen = {};
+        rig.session.pointerMove(0, {900, 700});
+        QCOMPARE(areas.constLast(), QRect(0, 0, 1000, 800));
+        seen = {picture, card};
+        rig.click({201, 251});
+        QCOMPARE(rig.session.selectionRect(), picture);
     }
 
     void hoverDimsEveryMonitorWithoutMakingASelection()

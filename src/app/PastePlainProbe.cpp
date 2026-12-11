@@ -49,6 +49,7 @@
 #include <windows.h>
 #include <imm.h>
 #include <shellapi.h>
+#include <shlobj.h>
 #include <uiautomation.h>
 #include <wrl/client.h>
 
@@ -773,6 +774,8 @@ struct CommandHotkeyProbe {
     static QString typed(App& app) { return app.m_launcher->query(); }
     static Launcher& launcher(App& app) { return *app.m_launcher; }
     static qsizetype registered(App& app) { return app.m_commandHotkeys.size(); }
+    static qsizetype favoritesRegistered(App& app) { return app.m_favoriteHotkeys.size(); }
+    static QString favoriteError(App& app, const QString& path) { return app.m_favoriteHotkeyErrors.value(path.toCaseFolded()); }
     static QString error(App& app, const QString& command) { return app.m_commandHotkeyErrors.value(kCommandPlugin + u'/' + command); }
 };
 
@@ -913,6 +916,139 @@ bool checkCommandHotkey(App& app, const QStringList& args, const QDir& output)
         const bool gone = waitFor([&] { return !window->isVisible(); }, 5000);
         report.insert(u"closed_by_second_press"_s, gone);
         check(gone, "pressed again with its keyword typed, the launcher stayed");
+    }
+    if (window->isVisible())
+        app.hideLauncher();
+    return finish();
+}
+
+namespace {
+constexpr UINT kFavoriteHotkeyKey = VK_F15;
+QString favoriteHotkeyFolder(const QDir& output) { return QDir::toNativeSeparators(output.filePath(u"hotkey-folder"_s)); }
+} // namespace
+
+bool favoriteHotkeyChordFree()
+{
+    return chordFree(kFavoriteHotkeyKey);
+}
+
+bool seedFavoriteHotkey(const QString& dataDir, const QDir& output)
+{
+    // Files of the probe's own, in its output folder: none of the user's.
+    const QString folder = favoriteHotkeyFolder(output);
+    const QString other = folder + u"\\别的"_s;
+    if (!QDir().mkpath(other))
+        return false;
+    const QDateTime now = QDateTime::currentDateTime();
+    // Written oldest name last, so that neither the names nor the order made says which is newest.
+    const std::pair<QString, int> files[] {{u"b 最新.txt"_s, 0}, {u"a 最旧.txt"_s, -30}, {u"c 中间.txt"_s, -10}};
+    for (const auto& [name, days] : files) {
+        QFile file(folder + u'\\' + name);
+        if (!file.open(QIODevice::ReadWrite) || file.write("x\n") != 2 || !file.setFileTime(now.addDays(days), QFileDevice::FileModificationTime))
+            return false;
+    }
+    Favorite keyed;
+    keyed.kind = Favorite::Kind::Folder;
+    keyed.path = folder;
+    keyed.name = u"快捷键文件夹"_s;
+    keyed.hotkey = QString(kFavoriteHotkeyProbeChord);
+    Favorite same = keyed; // the same keys, spelled otherwise: said to be the first one's
+    same.path = other;
+    same.name = u"别的"_s;
+    same.hotkey = u"ctrl+alt+shift+f15"_s;
+    QFile file(dataDir + u"/favorites.json"_s);
+    const QByteArray json = writeFavoritesFile({keyed, same});
+    return QDir().mkpath(dataDir) && file.open(QIODevice::WriteOnly) && file.write(json) == json.size();
+}
+
+// --probe-runtime <folder> --favorite-hotkey-check
+// The production App beside the Win顺 that runs, with two folder favorites
+// (seedFavoriteHotkey): the first has the shortcut Ctrl+Alt+Shift+F15 (free
+// before the App started), the second the same keys spelled otherwise.
+// Passed: only the first's keys are registered and the second says whose
+// they are; the chord pressed for real (SendInput, once the keyboard has
+// been quiet) brings the launcher up, in front, in that folder, its newest
+// file first while the order its user chose is as it was; out of the folder
+// the chosen order is back; pressed again in the folder, the launcher goes.
+// Into favorite-hotkey.json.
+bool checkFavoriteHotkey(App& app, const QStringList&, const QDir& output)
+{
+    QJsonObject report;
+    bool ok = true;
+    const auto check = [&](bool condition, const char* what) {
+        if (!condition) {
+            ok = false;
+            std::fprintf(stderr, "favorite hotkey: FAILED: %s\n", what);
+        }
+    };
+    const auto finish = [&] {
+        report.insert(u"passed"_s, ok);
+        QFile file(output.filePath(u"favorite-hotkey.json"_s));
+        const bool saved = file.open(QIODevice::WriteOnly) && file.write(QJsonDocument(report).toJson()) > 0;
+        std::fprintf(stderr, "favorite hotkey: %s\n", ok ? "passed" : "FAILED");
+        return ok && saved;
+    };
+    const auto waitFor = [](const auto& done, int ms) {
+        QElapsedTimer limit;
+        limit.start();
+        while (!done() && limit.elapsed() < ms)
+            pump(50);
+        return done();
+    };
+    const QString folder = favoriteHotkeyFolder(output);
+    QQuickWindow* window = CommandHotkeyProbe::window(app);
+    Launcher& launcher = CommandHotkeyProbe::launcher(app);
+    waitFor([&] { return chordOurs(kFavoriteHotkeyKey); }, 15'000);
+    const QString sameNote = CommandHotkeyProbe::favoriteError(app, folder + u"\\别的"_s);
+    report.insert(u"hotkey_registered"_s, chordOurs(kFavoriteHotkeyKey));
+    report.insert(u"registered_count"_s, CommandHotkeyProbe::favoritesRegistered(app));
+    report.insert(u"same_keys_note"_s, sameNote);
+    check(chordOurs(kFavoriteHotkeyKey), "the favorite's hotkey is not registered");
+    check(CommandHotkeyProbe::favoritesRegistered(app) == 1, "not exactly one favorite's keys are registered");
+    check(CommandHotkeyProbe::favoriteError(app, folder).isEmpty(), "the favorite whose keys work has a note");
+    check(sameNote.contains(u"快捷键文件夹"_s), "the favorite with the same keys does not name who has them");
+    check(window && !window->isVisible(), "the launcher is up before any key");
+    if (!ok)
+        return finish();
+
+    const Launcher::Sort chosen = launcher.chosenSort();
+    waitForQuietInput();
+    pressChord(kFavoriteHotkeyKey);
+    const bool shown = waitFor([&] { return window->isVisible() && window->isActive(); }, 5000);
+    // The folder is not in the probe's index: walked on the disk, its rows come in a moment.
+    waitFor([&] { return launcher.results()->count() >= 4; }, 8000);
+    pump(400);
+    QStringList rows;
+    for (int row = 0; row < launcher.results()->count() && row < 6; ++row)
+        rows.append(launcher.results()->at(row)->name);
+    report.insert(u"launcher_shown"_s, window->isVisible());
+    report.insert(u"launcher_active"_s, window->isActive());
+    report.insert(u"typed"_s, launcher.query());
+    report.insert(u"rows"_s, QJsonArray::fromStringList(rows));
+    report.insert(u"sort_in_folder"_s, int(launcher.sort()));
+    report.insert(u"sort_chosen"_s, int(launcher.chosenSort()));
+    check(shown, "the launcher did not come to the front on the chord");
+    check(launcher.query().compare(folder + u'\\', Qt::CaseInsensitive) == 0, "the box is not in the favorite's folder");
+    check(launcher.sort() == Launcher::NewestFirst, "the folder is not listed newest first");
+    check(launcher.chosenSort() == chosen, "the order its user chose was changed");
+    const qsizetype newest = rows.indexOf(u"b 最新.txt"_s), middle = rows.indexOf(u"c 中间.txt"_s), oldest = rows.indexOf(u"a 最旧.txt"_s);
+    check(newest >= 0 && newest < middle && middle < oldest, "the files are not listed newest first");
+    std::fprintf(stderr, "favorite hotkey: launcher shown %d active %d, typed \"%s\", rows: %s\n", window->isVisible(),
+        window->isActive(), qPrintable(launcher.query()), qPrintable(rows.join(u" | "_s)));
+    if (ok && window->isActive()) { // only into our own window
+        // Typed on inside the folder: still its order. Out of it: the chosen one again.
+        launcher.setQuery(folder + u"\\最"_s);
+        check(launcher.sort() == Launcher::NewestFirst, "typing inside the folder lost its order");
+        launcher.setQuery(u"zqxwvj"_s);
+        check(launcher.sort() == chosen, "out of the folder the chosen order did not come back");
+        pressChord(kFavoriteHotkeyKey);
+        waitFor([&] { return launcher.query().compare(folder + u'\\', Qt::CaseInsensitive) == 0; }, 3000);
+        check(window->isVisible() && launcher.sort() == Launcher::NewestFirst, "pressed with other words typed, it did not go into the folder again");
+        pump(700);
+        pressChord(kFavoriteHotkeyKey);
+        const bool gone = waitFor([&] { return !window->isVisible(); }, 5000);
+        report.insert(u"closed_by_second_press"_s, gone);
+        check(gone, "pressed again in its folder, the launcher stayed");
     }
     if (window->isVisible())
         app.hideLauncher();
@@ -1114,6 +1250,31 @@ bool clickAt(HWND window, POINT at)
 }
 
 } // namespace
+
+bool withFilesOnClipboard(const QStringList& files, const std::function<void()>& during)
+{
+    bool saved = false;
+    const std::vector<Item> before = saveClipboard(saved);
+    if (!saved)
+        return false;
+    // As Explorer copies files: their names (CF_HDROP), to be copied where they are pasted.
+    QByteArray drop(sizeof(DROPFILES), '\0');
+    auto* header = reinterpret_cast<DROPFILES*>(drop.data());
+    header->pFiles = sizeof(DROPFILES);
+    header->fWide = TRUE;
+    for (const QString& file : files) {
+        const QString native = QDir::toNativeSeparators(file);
+        drop.append(reinterpret_cast<const char*>(native.utf16()), (native.size() + 1) * static_cast<qsizetype>(sizeof(char16_t)));
+    }
+    drop.append(2, '\0');
+    const DWORD copy = DROPEFFECT_COPY;
+    const bool put = putOnClipboard({{CF_HDROP, drop},
+        {::RegisterClipboardFormatW(CFSTR_PREFERREDDROPEFFECT), QByteArray(reinterpret_cast<const char*>(&copy), sizeof copy)}});
+    if (put)
+        during();
+    const bool restored = putOnClipboard(before) || putOnClipboard(before);
+    return put && restored;
+}
 
 bool seedFieldFocus(const QString& clipboardFolder)
 {
@@ -1447,6 +1608,168 @@ bool checkPinnedEscLive(App&, const QStringList&, const QDir& output)
     }
     if (window && window->isVisible() && clipboard)
         clipboard->close(); // failed on the way: not left up
+    return finish();
+}
+
+// --probe-runtime <folder> --pin-typing-check --renderer d3d11
+// The production App beside the Win顺 that runs, its clipboard's hotkey
+// Ctrl+Alt+Shift+F21 and two entries in its history (seedFieldFocus). A text
+// box of another process is brought to the front and the chord pressed for
+// real: the clipboard opens over it, not pinned, its keys routed. Ctrl+T,
+// pressed for real, pins it, and the keys stay: a letter typed next is its
+// search (website feedback d1704914: pinning gave the keys back, and nothing
+// typed reached the search until it was unpinned). Then its keys given back
+// as a paste gives them (Clipboard::dismiss) and its search field clicked for
+// real: the keys are its own again, and a letter typed is its search, in
+// place of the last one. The box keeps the front throughout; every key is sent only while it has it.
+// Nothing is pasted, nothing copied. Into pin-typing.json.
+bool checkPinTyping(App&, const QStringList&, const QDir& output)
+{
+    QJsonObject report;
+    bool ok = true;
+    const auto check = [&](bool condition, const char* what) {
+        if (!condition) {
+            ok = false;
+            std::fprintf(stderr, "pin typing: FAILED: %s\n", what);
+        }
+    };
+    const auto finish = [&] {
+        report.insert(u"passed"_s, ok);
+        QFile file(output.filePath(u"pin-typing.json"_s));
+        const bool saved = file.open(QIODevice::WriteOnly) && file.write(QJsonDocument(report).toJson()) > 0;
+        std::fprintf(stderr, "pin typing: %s\n", ok ? "passed" : "FAILED");
+        return ok && saved;
+    };
+    const auto waitFor = [](const auto& done, int ms) {
+        QElapsedTimer limit;
+        limit.start();
+        while (!done() && limit.elapsed() < ms)
+            pump(50);
+        return done();
+    };
+    pump(1500); // started, its hotkeys registered
+    const bool ours = chordOurs(kActivationKey);
+    report.insert(u"hotkey_registered"_s, ours);
+    check(ours, "the clipboard's hotkey is not registered");
+    if (!ok)
+        return finish();
+
+    const QString scriptPath = output.filePath(u"target.ps1"_s);
+    {
+        QFile script(scriptPath);
+        check(script.open(QIODevice::WriteOnly) && script.write(kTargetScript) > 0, "the target's script not written");
+    }
+    const auto scriptGone = qScopeGuard([&] { QFile::remove(scriptPath); });
+    qint64 pid = 0;
+    const bool started = ok && QProcess::startDetached(u"powershell.exe"_s,
+        {u"-NoProfile"_s, u"-STA"_s, u"-ExecutionPolicy"_s, u"Bypass"_s, u"-File"_s, QDir::toNativeSeparators(scriptPath),
+            QDir::toNativeSeparators(output.filePath(u"target.json"_s))}, {}, &pid);
+    check(started, "the target did not start");
+    const auto targetGone = qScopeGuard([&] {
+        if (pid <= 0)
+            return;
+        if (const HANDLE process = ::OpenProcess(PROCESS_TERMINATE, FALSE, static_cast<DWORD>(pid))) {
+            ::TerminateProcess(process, 0);
+            ::CloseHandle(process);
+        }
+    });
+    HWND target = nullptr;
+    QElapsedTimer limit;
+    limit.start();
+    while (started && !(target = findTarget(pid)) && limit.elapsed() < 20'000)
+        pump(100);
+    check(target, "the target's window never came");
+    if (!ok)
+        return finish();
+
+    waitForQuietInput();
+    bringToFront(target);
+    pump(600);
+    QQuickWindow* window = nullptr;
+    Clipboard* clipboard = nullptr;
+    const auto shown = [&] {
+        for (QWindow* candidate : QGuiApplication::topLevelWindows()) {
+            if (candidate->isVisible() && QByteArray(candidate->metaObject()->className()).startsWith("ClipboardWindow_"))
+                window = qobject_cast<QQuickWindow*>(candidate);
+        }
+        clipboard = window ? qobject_cast<Clipboard*>(window->property("clipboard").value<QObject*>()) : nullptr;
+        return window && window->isVisible() && clipboard;
+    };
+    // A key only while the box is in front: it goes to nothing else.
+    const auto press = [&](const auto& send, const char* what) {
+        check(inFront(target), what);
+        if (ok)
+            send();
+        return ok;
+    };
+
+    if (press([] { pressChord(kActivationKey); }, "the target lost the front (no chord sent)")) {
+        check(waitFor([&] { return shown() && clipboard->keysRouted(); }, 4000), "the clipboard did not open with its keys routed");
+        pump(900); // there to be seen
+    }
+    if (ok) {
+        report.insert(u"opened_pinned"_s, clipboard->pinned());
+        check(!clipboard->pinned(), "the clipboard opened pinned (the profile's 打开时钉住 is off)");
+    }
+    // Pinned by its key: the keys stay, and typing is the search.
+    if (ok && press([] { pressCtrl('T'); }, "the target lost the front (no Ctrl+T sent)")) {
+        const bool pinned = waitFor([&] { return clipboard->pinned(); }, 3000);
+        pump(400); // what pinning does to the keys, done
+        report.insert(u"pinned_by_key"_s, pinned);
+        report.insert(u"keys_routed_after_pin"_s, clipboard->keysRouted());
+        check(pinned, "Ctrl+T did not pin the clipboard");
+        check(clipboard->keysRouted() && inFront(target), "pinning took the keys from the clipboard, or the front from the box");
+    }
+    if (ok && press([] { pressKey('W'); }, "the target lost the front (no letter sent)")) {
+        const bool searched = waitFor([&] { return clipboard->query() == u"w"; }, 3000);
+        report.insert(u"query_after_pin"_s, clipboard->query());
+        check(searched, "a letter typed after pinning is not the search");
+        window->grabWindow().save(output.filePath(u"pin-typed.png"_s));
+    }
+    // Its keys given back as a paste gives them: up still, pinned; a click on
+    // the search field takes them again.
+    if (ok) {
+        clipboard->dismiss();
+        const bool released = waitFor([&] { return !clipboard->keysRouted(); }, 3000);
+        report.insert(u"keys_given_back"_s, released);
+        check(released && window->isVisible() && clipboard->pinned() && inFront(target),
+            "giving the keys back did not leave it up, pinned, the box in front");
+        pump(400);
+    }
+    if (ok) {
+        auto* field = window->findChild<QQuickItem*>(u"clipboardSearchField"_s);
+        check(field, "the clipboard has no search field");
+        if (ok) {
+            const auto hwnd = reinterpret_cast<HWND>(window->winId());
+            const QPointF middle = field->mapToScene(QPointF(field->width() / 2, field->height() / 2)) * window->devicePixelRatio();
+            POINT at {qRound(middle.x()), qRound(middle.y())};
+            ::ClientToScreen(hwnd, &at);
+            {
+                // Should the click not be made: the window found there instead. The target's, under the software
+                // renderer, which leaves the pinned window's backdrop see-through to the pointer (pitfalls, "Mica
+                // 启用条件"): run with --renderer d3d11.
+                wchar_t name[128] {};
+                ::GetClassNameW(::GetAncestor(::WindowFromPoint(at), GA_ROOT), name, 128);
+                report.insert(u"window_at_field"_s, QString::fromWCharArray(name));
+            }
+            check(clickAt(hwnd, at), "the search field is not under the pointer (no click made)");
+            const bool taken = waitFor([&] { return clipboard->keysRouted() || ::GetForegroundWindow() == hwnd; }, 3000);
+            report.insert(u"keys_routed_after_click"_s, clipboard->keysRouted());
+            report.insert(u"window_in_front_after_click"_s, ::GetForegroundWindow() == hwnd);
+            check(taken, "a click on the search field of the pinned clipboard did not take the keys");
+            pump(300);
+            // To the box while it has the front (the keys routed from it), or to the clipboard's own window: nothing else.
+            if (ok && (inFront(target) || ::GetForegroundWindow() == hwnd)) {
+                pressKey('S');
+                // Its keys back: what is typed replaces the last search (ClipboardPage, onKeysRoutedChanged).
+                const bool searched = waitFor([&] { return clipboard->query() == u"s"; }, 3000);
+                report.insert(u"query_after_click"_s, clipboard->query());
+                check(searched, "a letter typed after the click is not the search");
+            }
+        }
+    }
+    if (window && window->isVisible() && clipboard)
+        clipboard->close(); // pinned: not left up
     return finish();
 }
 

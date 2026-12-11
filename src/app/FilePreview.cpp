@@ -300,6 +300,7 @@ struct FilePreview::Loaded {
     int rows = 0; // Text: lines as shown, long ones wrapped (about)
     QString message;
     QUuid handler; // Handler: the preview handler's CLSID
+    Plain plain = Formatted;
 };
 
 // A file is read on its thread, one after another. `since` and `step` say
@@ -527,10 +528,13 @@ void FilePreview::show(const Item& item)
 
 void FilePreview::setSelection(int fromRow, int fromPos, int toRow, int toPos)
 {
+    const bool had = hasSelection();
     m_selFromRow = fromRow;
     m_selFromPos = fromPos;
     m_selToRow = toRow;
     m_selToPos = toPos;
+    if (hasSelection() != had)
+        emit selectionChanged();
 }
 
 QString FilePreview::selectedText() const
@@ -572,6 +576,7 @@ void FilePreview::follow(const std::optional<Item>& item)
         m_shown = {};
         m_reading = false;
         m_kind = Message;
+        m_plain = Formatted;
         m_message = tr("这一行没有可预览的文件");
         m_summary.clear();
         m_slowTimer.stop();
@@ -597,6 +602,8 @@ void FilePreview::close()
         return;
     m_open = false;
     m_side = PreviewSide::None;
+    m_draggedTo.reset(); // the next one opens in the middle again
+    m_placed = {};
     ++m_generation;
     m_slowTimer.stop();
     m_externalCheck.stop();
@@ -612,6 +619,7 @@ void FilePreview::close()
     m_shown = {};
     m_reading = false;
     m_kind = Loading;
+    m_plain = Formatted;
     m_summary.clear();
     m_facts.clear();
     m_message.clear();
@@ -695,8 +703,11 @@ void FilePreview::placeAgain()
 
 void FilePreview::openFile() // the file in the header, which is the one drawn
 {
-    if (!m_shown.path.isEmpty())
-        emit openRequested(m_shown.path);
+    // A copy: who opens it closes the preview first (QuickLook), which empties
+    // m_shown. By reference, the path was gone before it was used, and 打开 in
+    // 空格预览 closed the window and opened nothing.
+    if (const QString path = m_shown.path; !path.isEmpty())
+        emit openRequested(path);
 }
 
 void FilePreview::setWaiting(bool slow, bool stalled)
@@ -937,6 +948,16 @@ void FilePreview::load(const Item& item, bool followed)
                     done = true;
                 }
             }
+            // Not drawn by a handler, though it has one or is a document that
+            // should: why, said under it.
+            if (!done && !isDir && !cloudOnly) {
+                if (noHandler || PreviewHost::gaveUpOn(item.path))
+                    loaded->plain = HandlerFailed;
+                else if (const bool has = PreviewHost::handlerFor(item.path).has_value(); has && fromInternet)
+                    loaded->plain = FromInternet;
+                else if (!has && isDocumentPath(native))
+                    loaded->plain = NoHandler;
+            }
             // A document nothing here shows (no Office, only WPS; its handler
             // failed; or it came from the internet): its text, read in the
             // document reader's locked-down process.
@@ -968,13 +989,7 @@ void FilePreview::load(const Item& item, bool followed)
                 fact(QCoreApplication::translate("ws::FilePreview", "位置"), QFileInfo(item.path).absolutePath().replace(u'/', u'\\'));
                 if (cloudOnly)
                     fact(QCoreApplication::translate("ws::FilePreview", "状态"), QCoreApplication::translate("ws::FilePreview", "仅在云端，未下载到这台电脑"));
-                else if (noHandler)
-                    fact(QCoreApplication::translate("ws::FilePreview", "说明"),
-                        QCoreApplication::translate("ws::FilePreview", "预览程序没能显示这个文件"));
-                else if (fromInternet && PreviewHost::handlerFor(item.path))
-                    fact(QCoreApplication::translate("ws::FilePreview", "说明"),
-                        QCoreApplication::translate("ws::FilePreview", "从网上下载的文件，为安全起见不预览内容（资源管理器也是这样）"));
-                else if (!stale()) {
+                else if (loaded->plain == Formatted && !stale()) {
                     step("its thumbnail (the shell)");
                     loaded->image = FileIconProvider::largeImage(item.path, kThumbnailPx);
                 }
@@ -998,6 +1013,7 @@ void FilePreview::apply(quint64 generation, std::shared_ptr<Loaded> loaded)
     m_reading = false;
     m_shown = m_item;
     m_kind = loaded->kind;
+    m_plain = loaded->plain;
     m_summary = loaded->summary;
     m_facts = loaded->facts;
     m_message = loaded->message;
@@ -1031,6 +1047,7 @@ void FilePreview::showReading()
 {
     m_shown = m_item;
     m_kind = Loading;
+    m_plain = Formatted;
     m_message.clear();
     m_summary.clear();
     m_facts.clear();
@@ -1054,9 +1071,11 @@ void FilePreview::showWindow(QSize wanted)
         connect(m_window, &QWindow::xChanged, this, &FilePreview::placeHandler);
         connect(m_window, &QWindow::yChanged, this, &FilePreview::placeHandler);
     }
-    const QRect place = placeBeside(wanted);
+    const QRect place = m_standalone ? placeCentred(wanted) : placeBeside(wanted);
     if (place.isValid() && m_window->geometry() != place)
         m_window->setGeometry(place);
+    if (m_standalone)
+        m_placed = m_window->geometry();
     if (!m_window->isVisible()) {
         // Not activated: the launcher keeps the focus (and so stays open).
         m_window->setProperty("_q_showWithoutActivating", true);
@@ -1163,6 +1182,70 @@ QRect FilePreview::placeBeside(QSize wanted)
     return placed(placePreview(area, launcher, m_side, document, fit));
 }
 
+void FilePreview::setStandalone(QScreen* screen)
+{
+    m_standalone = true;
+    m_builtInOnly = true;
+    if (m_screen != screen) { // another monitor: its middle, not where it was dragged on the last
+        m_draggedTo.reset();
+        m_placed = {};
+    }
+    m_screen = screen;
+}
+
+// 空格预览's window: in the middle of the screen the folder is on (where its
+// user dragged it, once they have), as large as the file is worth looking at.
+QRect FilePreview::placeCentred(QSize wanted)
+{
+    QScreen* screen = m_screen ? m_screen.data() : QGuiApplication::primaryScreen();
+    if (!screen)
+        return {};
+    const QRect area = screen->availableGeometry();
+    if (m_window && m_window->isVisible() && m_placed.isValid() && m_window->geometry() != m_placed)
+        m_draggedTo = m_window->geometry().center();
+    if (m_enlarged)
+        return enlargedPreview(area, {});
+    using previewplacement::kGap;
+    const int chrome = 64 + m_footerHeight; // the header row, and what is under the content
+    constexpr int kPad = 32;
+    const QSize most(area.width() * 80 / 100, area.height() - 2 * kGap - area.height() / 20);
+    if (!m_userSize.isEmpty())
+        return centredPreview(area, chosenPreview(m_userSize, area.size()), m_draggedTo);
+    const qreal dpr = screen->devicePixelRatio();
+    QSize want(640, 480); // a folder, a file's facts, a reason there is nothing
+    switch (m_kind) {
+    case Picture:
+    case Video: {
+        // Its own size, scaled down to fit; a small one is not blown up. A
+        // video no larger than 1280 × 800 (a 4K one is not a wall).
+        QSizeF content = wanted.isEmpty() ? QSizeF(960, 540) : QSizeF(wanted) / dpr;
+        QSizeF room(most.width() - kPad, most.height() - kPad - chrome);
+        if (m_kind == Video)
+            room = room.boundedTo(QSizeF(1280, 800));
+        const qreal scale = std::min({1.0, room.width() / content.width(), room.height() / content.height()});
+        content *= scale;
+        want = QSize(std::max(480, qCeil(content.width()) + kPad), std::max(360, qCeil(content.height()) + kPad + chrome));
+        break;
+    }
+    case Text: {
+        const int step = uisize::fontStep(uisize::parse(SystemTheme::uiSize()));
+        const int line = step == 0 ? 18 : step == 2 ? 22 : 20;
+        want = QSize(960, std::clamp(chrome + kPad + m_textRows * line, 360, most.height()));
+        break;
+    }
+    case Handler:
+        want = QSize(1040, most.height());
+        break;
+    case Loading:
+        if (m_window && m_window->isVisible())
+            return m_window->geometry(); // as it is until it is known what comes
+        break;
+    default:
+        break;
+    }
+    return centredPreview(area, want.boundedTo(most), m_draggedTo);
+}
+
 bool FilePreview::screenRect(QQuickItem* item, int* left, int* top, int* right, int* bottom) const
 {
     QQuickWindow* window = item ? item->window() : nullptr; // ours, or the page's that holds it (embedded)
@@ -1244,6 +1327,29 @@ void FilePreview::handlerFailed(quint64 generation)
     if (generation != m_generation.load() || !m_open || m_external)
         return;
     m_noHandlerFor = m_item.path;
+    load(m_item);
+}
+
+void FilePreview::showFormatted()
+{
+    if (!m_open || m_external || m_reading)
+        return;
+    if (m_plain == FromInternet) {
+        // As 解除锁定 in the file's properties does: its mark of the web goes.
+        // (Office's handlers refuse a marked file whoever asks.)
+        const std::wstring mark = QString(m_item.path).replace(u'/', u'\\').toStdWString() + L":Zone.Identifier";
+        if (!::DeleteFileW(mark.c_str())) {
+            m_plain = StaysLocked;
+            emit contentChanged();
+            return;
+        }
+    } else if (m_plain == HandlerFailed) {
+        m_noHandlerFor.clear();
+        PreviewHost::tryAgain(m_item.path);
+    } else {
+        return;
+    }
+    m_handlerNotBefore = {};
     load(m_item);
 }
 

@@ -1085,6 +1085,87 @@ int runOcr(const QStringList& args)
         }
         return finish(window, all);
     }
+    // --selection-copy: 复制 beside what is selected in the words. None with
+    // nothing selected or while the selection still moves; under the cursor's
+    // line after a selection made forwards, over it after one made backwards,
+    // under it again where there is no line above; inside the words; a click
+    // copies what is selected and says so. ocr-selection-copy[-done].png.
+    if (args.contains(u"--selection-copy"_s)) {
+        bool all = true;
+        const auto check = [&](bool passed, const QString& what) {
+            say(u"%1: %2"_s.arg(passed ? u"PASS"_s : u"FAIL"_s, what));
+            all = passed && all;
+        };
+        QString copied;
+        QObject::connect(&reader, &capture::CaptureOcr::copyRequested, &reader, [&](const QString& text) { copied = text; });
+        showOffScreen(window);
+        reader.showText(u"第一行：识别出的文字可以选中一部分\nSecond line: select a part of it and copy\n第三行在最下面，用来看按钮放在哪里"_s);
+        settle(window);
+        auto* words = window->findChild<QQuickItem*>(u"ocrWords"_s);
+        auto* chip = window->findChild<QQuickItem*>(u"copySelectedWords"_s);
+        if (!words || !chip) {
+            say(u"FAIL: the window's parts are missing"_s);
+            return finish(window, false);
+        }
+        const auto select = [&](const QString& part, bool backwards) {
+            const int from = static_cast<int>(words->property("text").toString().indexOf(part));
+            const int to = from + static_cast<int>(part.size());
+            QMetaObject::invokeMethod(words, "select", Q_ARG(int, backwards ? to : from), Q_ARG(int, backwards ? from : to));
+        };
+        const auto cursor = [&] { return words->property("cursorRectangle").toRectF(); };
+        // The button in the words' own coordinates (it stands beside their view, not in it).
+        const auto place = [&] { return QRectF(words->mapFromItem(chip, QPointF(0, 0)), chip->size()); };
+        // Beside the words, never wider than they are, and all of it in the window.
+        const auto inside = [&] {
+            const QRectF inWindow(chip->mapToScene(QPointF(0, 0)), chip->size());
+            return place().left() >= -0.01 && place().right() <= words->width() + 0.01
+                && QRectF(0, 0, window->width(), window->height()).contains(inWindow);
+        };
+        // What is selected, in the words: the button must leave all of it in sight.
+        const auto clearOfSelection = [&] {
+            const int from = words->property("selectionStart").toInt();
+            const int to = words->property("selectionEnd").toInt();
+            QRectF first, last;
+            QMetaObject::invokeMethod(words, "positionToRectangle", Q_RETURN_ARG(QRectF, first), Q_ARG(int, from));
+            QMetaObject::invokeMethod(words, "positionToRectangle", Q_RETURN_ARG(QRectF, last), Q_ARG(int, to));
+            return !place().intersects(first.united(last));
+        };
+        const auto send = [&](QEvent::Type type, QPointF at, Qt::MouseButton button, Qt::MouseButtons buttons) {
+            QMouseEvent event(type, at, window->mapToGlobal(at), button, buttons, Qt::NoModifier);
+            QCoreApplication::sendEvent(window, &event);
+            pump(20);
+        };
+        check(!chip->isVisible(), u"nothing selected: no button"_s);
+        select(u"select a part"_s, false);
+        pump(60);
+        check(!chip->isVisible(), u"the selection just made: not yet"_s);
+        settle(window);
+        check(chip->isVisible() && place().top() >= cursor().bottom() && inside() && clearOfSelection(),
+            u"selected forwards: under the cursor's line (button %1,%2 %3x%4, cursor bottom %5)"_s.arg(place().x()).arg(place().y())
+                .arg(chip->width()).arg(chip->height()).arg(cursor().bottom()));
+        all = saveGrab(window, out.filePath(u"ocr-selection-copy.png"_s)) && all;
+        const QPointF at = chip->mapToScene(QPointF(chip->width() / 2, chip->height() / 2));
+        send(QEvent::MouseMove, at, Qt::NoButton, Qt::NoButton);
+        send(QEvent::MouseButtonPress, at, Qt::LeftButton, Qt::LeftButton);
+        send(QEvent::MouseButtonRelease, at, Qt::LeftButton, Qt::NoButton);
+        settle(window, 1);
+        check(copied == u"select a part" && chip->property("text").toString() == QCoreApplication::translate("OcrPanel", "已复制")
+                && chip->isVisible() && words->property("selectedText").toString() == u"select a part" && inside(),
+            u"a click copies what is selected, says so, and the selection stays (copied \"%1\")"_s.arg(copied));
+        all = saveGrab(window, out.filePath(u"ocr-selection-copy-done.png"_s)) && all;
+        select(u"select a part"_s, true);
+        settle(window);
+        check(chip->isVisible() && place().bottom() <= cursor().top() && inside() && clearOfSelection()
+                && chip->property("text").toString() == QCoreApplication::translate("OcrPanel", "复制"),
+            u"selected backwards: over the cursor's line, 复制 again"_s);
+        select(u"识别出的文字"_s, true);
+        settle(window);
+        check(chip->isVisible() && place().top() >= cursor().bottom() && inside() && clearOfSelection(), u"backwards in the first line: no room over it, under"_s);
+        QMetaObject::invokeMethod(words, "deselect");
+        pump(60);
+        check(!chip->isVisible(), u"the selection gone: the button too"_s);
+        return finish(window, all);
+    }
     // --picture: the picture beside its words, read for real. What is
     // selected in the words is marked where it stands in the picture; a drag,
     // a double click and Shift+click on the picture select the words there;
@@ -3920,8 +4001,66 @@ int runSpan(const QStringList& args)
     return ok ? std::min(g_warnings, 100) : 1;
 }
 
+// --elements "x,y;x,y…": one real capture of the screens as they are, the
+// pointer taken to each point (physical pixels of the virtual desktop) and
+// what is framed there printed, the innermost first and then each level the
+// wheel gives, with a picture of the overlay (elements-<n>.png). Nothing is
+// copied or saved. For looking at what is found in a real program's window.
+int runElements(const QStringList& args)
+{
+    using namespace capture;
+    const QDir out(valueAfter(args, kCaptureToolsFlag));
+    QDir().mkpath(out.path());
+    QQmlApplicationEngine engine;
+    engine.addImportPath(QDir(valueAfter(args, u"--app-dir")).filePath(u"qml"_s));
+    Capture capture(&engine, {});
+    capture.trigger();
+    pump(1500);
+    const QStringList points = valueAfter(args, u"--elements").split(u';', Qt::SkipEmptyParts);
+    CaptureSession* session = nullptr;
+    int found = 0;
+    for (qsizetype n = 0; n < points.size(); ++n) {
+        const QPoint point(points[n].section(u',', 0, 0).toInt(), points[n].section(u',', 1, 1).toInt());
+        QQuickWindow* overlay = nullptr;
+        CaptureScreen* screen = nullptr;
+        for (QWindow* window : QGuiApplication::topLevelWindows()) {
+            auto* model = window->property("screenModel").value<CaptureScreen*>();
+            if (model && model->rect().contains(point)) {
+                overlay = qobject_cast<QQuickWindow*>(window);
+                screen = model;
+                session = window->property("session").value<CaptureSession*>();
+            }
+        }
+        if (!overlay || !session || !session->active()) {
+            say(u"no capture overlay at %1"_s.arg(points[n]));
+            return 3;
+        }
+        const QPoint at = point - screen->origin();
+        session->pointerMove(screen->index(), at);
+        pump(600); // UI Automation answers, the picture is read
+        session->pointerMove(screen->index(), at);
+        pump(100);
+        saveGrab(overlay, out.filePath(u"elements-%1.png"_s.arg(n + 1)));
+        QStringList levels;
+        for (QRect last; session->hoverRect() != last; session->wheel(screen->index(), at, 1)) {
+            last = session->hoverRect();
+            const QRect r = last.translated(screen->origin());
+            levels.append(u"[%1,%2 %3x%4]"_s.arg(r.x()).arg(r.y()).arg(r.width()).arg(r.height()));
+        }
+        say(u"at %1: %2"_s.arg(points[n], levels.join(u' ')));
+        session->wheel(screen->index(), at, -static_cast<int>(levels.size())); // the wheel's level would stay
+        found += levels.size() > 1; // something inside the screen
+    }
+    if (session)
+        session->keyPressed(Qt::Key_Escape, Qt::NoModifier);
+    pump(500);
+    return found == points.size() && found > 0 ? 0 : 1;
+}
+
 int runCaptureTools(const QStringList& args)
 {
+    if (args.contains(u"--elements"_s))
+        return runElements(args);
     if (args.contains(u"--span"_s))
         return runSpan(args);
     if (args.contains(u"--edit-window"_s) && args.contains(u"--pin"_s))
@@ -4092,6 +4231,12 @@ int runCaptureTools(const QStringList& args)
     model.setPanel({{u"markerMode"_s, u"rectangle"_s}, {u"color"_s, u"#FFFF00"_s}});
     drag({36, 75}, {755, 108});
     grab(u"marker-rectangle");
+    model.escape(false); // nothing selected: the panel sets the next rectangle
+    model.setPanel({{u"cornerRadius"_s, 12}});
+    drag({36, 130}, {420, 180});
+    grab(u"marker-rounded");
+    model.escape(false);
+    model.setPanel({{u"cornerRadius"_s, 0}});
     model.setPanel({{u"markerMode"_s, u"line"_s}});
     drag({410, 330}, {760, 330});
     grab(u"marker-line");
@@ -4264,8 +4409,22 @@ int runRecording(const QStringList& args)
     }
     // Resolve the current QML item each time: this exercises its hit area and
     // binding, including the pause button's change to Resume, not just slots.
-    const auto click = [&](const char* name) {
+    // By the items on the screen too: a Repeater's are not QObject children of the window.
+    const std::function<QQuickItem*(QQuickItem*, const QString&)> inItems = [&](QQuickItem* from, const QString& name) -> QQuickItem* {
+        if (from->objectName() == name)
+            return from;
+        for (QQuickItem* child : from->childItems()) {
+            if (QQuickItem* found = inItems(child, name))
+                return found;
+        }
+        return nullptr;
+    };
+    const auto named = [&](const char* name) {
         auto* item = panel->findChild<QQuickItem*>(QString::fromLatin1(name));
+        return item ? item : inItems(panel->contentItem(), QString::fromLatin1(name));
+    };
+    const auto click = [&](const char* name) {
+        auto* item = named(name);
         if (!item || !item->isVisible() || !item->isEnabled()) {
             say(u"recording button unavailable: %1"_s.arg(QString::fromLatin1(name)));
             saved = false;
@@ -4498,6 +4657,41 @@ int runRecording(const QStringList& args)
     saved = saveGrab(panel, out.filePath(u"options-all-keys.png"_s)) && saved;
     click("recordingKeysShortcuts");
     saved = recorder->keys() == Recorder::KeysShortcuts && saved;
+    {
+        // Where the keys show (GitHub #628): the small frame is there while
+        // keys or buttons are shown, each of its six places can be chosen and
+        // is remembered, and showing or hiding it moves no column.
+        const auto* picker = panel->findChild<QQuickItem*>(u"recordingKeysPlace"_s);
+        const auto* content = panel->findChild<QQuickItem*>(u"recordingOptionsContent"_s);
+        bool places = picker && content && picker->isVisible();
+        const bool wide = content && content->property("wide").toBool();
+        const Recorder::KeyPlace original = recorder->keysPlace();
+        const std::pair<const char*, Recorder::KeyPlace> cells[] {
+            {"recordingKeysPlaceBottomLeft", Recorder::KeysBottomLeft}, {"recordingKeysPlaceBottomCenter", Recorder::KeysBottomCenter},
+            {"recordingKeysPlaceBottomRight", Recorder::KeysBottomRight}, {"recordingKeysPlaceTopRight", Recorder::KeysTopRight},
+            {"recordingKeysPlaceTopCenter", Recorder::KeysTopCenter}, {"recordingKeysPlaceTopLeft", Recorder::KeysTopLeft}};
+        for (const auto& [name, place] : cells) {
+            click(name);
+            const auto* cell = named(name);
+            places = places && recorder->keysPlace() == place && preferences.keysPlace == place && cell
+                && cell->property("checked").toBool();
+        }
+        settle(panel);
+        places = saveGrab(panel, out.filePath(u"options-keys-place.png"_s)) && places;
+        click(cells[original == Recorder::KeysBottomLeft ? 0 : original == Recorder::KeysBottomCenter ? 1
+            : original == Recorder::KeysBottomRight ? 2 : original == Recorder::KeysTopRight ? 3
+            : original == Recorder::KeysTopCenter ? 4 : 5].first);
+        places = places && recorder->keysPlace() == original;
+        click("recordingKeysOff");
+        settle(panel);
+        places = places && picker && !picker->isVisible() && content->property("wide").toBool() == wide;
+        click("recordingMouseButtons"); // buttons alone show there too
+        settle(panel);
+        places = places && picker && picker->isVisible();
+        click("recordingMouseButtons");
+        say(u"keys' place: chosen, remembered, hidden with nothing to show: %1"_s.arg(places));
+        saved = places && saved;
+    }
     click("recordingKeysOff");
     saved = recorder->clickHighlights() != originalClicks && saved;
     click("recordingClicks");

@@ -38,6 +38,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <stop_token>
 #include <string>
@@ -76,6 +77,7 @@ class DialogJump;
 class DialogRuleStore;
 class Favorites;
 class FilePreview;
+class QuickLook;
 class DropPie;
 class DropPieHelper;
 class FolderMenu;
@@ -116,6 +118,7 @@ class BackgroundStatus;
 class HealthMonitor;
 class PluginUpdates;
 class Backup;
+class SettingsSync;
 class VolumeNotifier;
 class WindowFrame;
 namespace win {
@@ -297,6 +300,9 @@ private:
     bool createWindow();
     bool createClipWindow();
     QQuickWindow* createPreviewWindow(); // FilePreview's, the first time it is wanted
+    QQuickWindow* createQuickLookWindow(); // 空格预览's, likewise
+    QQuickWindow* makePreviewWindow(
+        FilePreview& preview, QuickLook* quickLook, std::unique_ptr<WindowFrame>& frame, const QString& sizeGroup);
     bool openWebSearch(const QString& query); // false when the optional provider is unavailable
     const WebShortcuts& activeWebShortcuts() const;
     void applyWebSearch();
@@ -488,6 +494,17 @@ private:
     void applyPluginHotkeysSuspended();
     void applyCommandHotkeys();
     void commandHotkey(const QString& keys);
+    // The favorites' own shortcuts (Favorite::hotkey, GitHub #619), through
+    // the same registrar: those whose keys are nobody else's (Win顺's own, an
+    // entry's, a command's, a favorite's before it); why the others do not
+    // work goes under the favorite in the settings
+    // (FavoritesSettings::setHotkeyErrors), and to a notification when that
+    // is new and the settings are not up. favoriteHotkey: one was pressed. A
+    // folder: the launcher in it, the newest first; pressed again with the
+    // box still in it, it closes. Anything else: opened as Enter on its row.
+    void applyFavoriteHotkeys();
+    void favoriteHotkey(const QString& keys);
+    void openPluginFavorite(const QString& path); // as Enter on its row, the launcher shown for one that types words
     // The settings' list of them (SettingsEditor::clipboardEntryHotkeys):
     // [{id, title, detail, hotkey, error}], the one 设置快捷键 is for first
     // listed too while it has no keys yet.
@@ -505,6 +522,9 @@ private:
     void toggleAtTaskbar(bool clicked);
     void startScreenClip(); // Win+Shift+S, which Explorer gives up with Win+S
     void applyTypeToSearch(); // typing in the Start menu, in Explorer, Ctrl+V there (TypeToSearch), as the settings say
+    void applyQuickLook(); // 空格预览, as the settings say (applyTypeToSearch)
+    void tellTypingPreview(); // the hook: whether 空格预览 is up
+    void turnOffSpacePreview(); // asked under a preview
     void startMenuTyped(); // typed in the Start menu (TypeToSearch): the launcher over the taskbar
     // Ctrl+V taken in the Explorer tab or on the desktop `view` (TypeToSearch):
     // WinShunSearch.exe pastes the clipboard there as a file.
@@ -599,6 +619,7 @@ private:
     // ... where a winshun://settings link says, or a place of Win顺's own (GitHub #601): a plugin's
     // card, an option's row, a page; none of them, the window as it is.
     void showSettingsAt(const winshunuri::Request& request);
+    void tryFeature(const QString& what); // 功能一览's 试一下 (SettingsEditor::tryFeature)
     void applyHotkey();
     void applyDialogs(); // Ctrl+G, the bar and going by themselves in file dialogs
     void applyFolderMenu(); // the menu on a double click in File Explorer (GitHub #22)
@@ -839,6 +860,8 @@ private:
     std::unique_ptr<MissingFiles> m_missingFiles; // its entries of files that are gone (GitHub #54)
     std::unique_ptr<FilePreview> m_preview; // Alt+P on a result
     std::unique_ptr<WindowFrame> m_previewFrame;
+    std::unique_ptr<QuickLook> m_quickLook; // Space on a file in Explorer; while the setting is on
+    std::unique_ptr<WindowFrame> m_quickLookFrame;
     // Destroyed before the two above: its thread calls back into the app, and
     // the page waits on its writes.
     std::unique_ptr<ClipboardWatcher> m_clipWatcher;
@@ -896,6 +919,7 @@ private:
     bool m_strandedPress = false; // a button down, seen already
     std::uint32_t m_launcherFrontTick = 0;
     int m_launcherLostFrontLogged = 0;
+    HWND m_launcherShownHandle = nullptr; // its native window when last asked for: the same one still? (logLauncherLostFront)
     // When the launcher, and the clipboard, last came on the screen
     // (revealLauncher, uncloakClipboard; GetTickCount64), until hidden: a
     // press of their key before that moment did not see them (seenBy).
@@ -1020,6 +1044,7 @@ private:
     std::unique_ptr<PluginCommands> m_pluginCommands; // ws plugin; goes before the updates and the host
     std::unique_ptr<PluginUiManager> m_pluginUi; // host-rendered plugin windows; closes before m_qml/m_pluginHost
     std::unique_ptr<Backup> m_backup; // of the settings, into a folder chosen
+    std::unique_ptr<SettingsSync> m_sync; // 多台电脑同步; after m_backup, whose settings page it tells
     bool m_clipRestoreTold = false; // a clipboard backup put in place at start: said in the settings once
     std::unique_ptr<VolumeNotifier> m_volumeNotifier; // after m_messages, whose window it uses
     std::unique_ptr<NetworkNotifier> m_network; // after m_index, whose shares it tells
@@ -1060,6 +1085,9 @@ private:
     std::unique_ptr<BackgroundStatus> m_background; // what runs in the background, in words (after m_index, m_updater)
     std::unique_ptr<HealthMonitor> m_health; // the 运行状况 page's readings (after m_background, m_idleTrim)
     std::vector<std::wstring> m_sharesBuilding; // being read for the first time: told when done
+    // 双击键's excluded programs, for the listener's thread (keepLoneAltFrom); before m_keyListener.
+    std::mutex m_tapExceptionsMutex;
+    QStringList m_tapExceptions;
     std::unique_ptr<KeyListener> m_keyListener; // double Ctrl, double clicks for the folder menu
     std::unique_ptr<ServiceKeyListener> m_serviceKeyListener; // destroyed before its target KeyListener
     int m_keyListenerMode = 0; // 1 double Ctrl, 2 double clicks, 4 drop pie, 16 plain hotkeys relayed; -1 shutting down
@@ -1194,6 +1222,12 @@ private:
     std::vector<EntryHotkey> m_entryHotkeys; // registered (applyEntryHotkeys)
     QList<Settings::CommandHotkey> m_commandHotkeys; // registered (applyCommandHotkeys)
     QHash<QString, QString> m_commandHotkeyErrors; // "plugin/command" -> why its keys do not work
+    struct FavoriteHotkey {
+        QString path; // the favorite's
+        QString keys;
+    };
+    QList<FavoriteHotkey> m_favoriteHotkeys; // registered (applyFavoriteHotkeys)
+    QHash<QString, QString> m_favoriteHotkeyErrors; // the favorite's path, case folded -> why its keys do not work
     // "plugin/key" (normalized) -> why a key a plugin asked for itself
     // (register_hotkeys) does not work; shown under its setting (GitHub #518).
     QHash<QString, QString> m_settingHotkeyErrors;
