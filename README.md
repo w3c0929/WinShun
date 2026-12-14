@@ -204,6 +204,12 @@ winget install LingCore.WinShun
 
 ### 最近更新
 
+**0.94.2**（自用构建）
+
+- 🖱️ **对话框旁单击文件夹直接进入**：在“打开”“另存为”对话框旁的列表里，单击（或回车）文件夹就进入它，`Ctrl+单击`/`Ctrl+Enter` 才是定位到它所在的文件夹。其余同 0.94.1。
+
+详见 [0.94.2 发布说明](docs/release-notes/v0.94.2.md)。
+
 **0.94.1**（自用构建）
 
 - ⌨️ **双击三键各自配置**（上一版新增，本版保留）：Ctrl、Alt、Shift 各设动作（搜索框/剪贴板/插件动作）、目标标签（跟随上次/全部/文件/内容/应用）与只认哪边；与剪贴板页的**独立双击键**共存，冲突自动避让。🗑️ 文件夹菜单里**右键直接移除收藏**（上游新功能，适配底部图标行）。
@@ -536,6 +542,12 @@ Standard and portable packages install enhanced text recognition on demand. Open
 </details>
 
 ### What's new
+
+**0.94.2** (a personal build)
+
+- 🖱️ **A click on a folder beside a dialog goes into it**: in the list beside an Open or Save As dialog, a click (or Enter) on a folder takes the dialog into it; `Ctrl+click`/`Ctrl+Enter` shows it in its parent. The rest is 0.94.1.
+
+See the [0.94.2 release notes](docs/release-notes/v0.94.2.md).
 
 **0.94.1** (a personal build)
 
