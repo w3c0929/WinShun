@@ -122,6 +122,7 @@ Item {
     // height, which never counts it.
     readonly property bool simple: clipboard.simple
     readonly property bool footerShown: !simple || selectedCount > 0 || clipboard.flashing || !clipboard.recording || holdNote.shown
+                                        || clipboard.spotOffered
     // Everything but the rows.
     readonly property int chromeHeight: header.height + tabs.implicitHeight + 1 + 8 + (simple ? 0 : footer.implicitHeight)
 
@@ -184,6 +185,7 @@ Item {
     // the rows from the anchor (where the range started) to here.
     property int selectionAnchor: -1
     readonly property int selectedCount: clipboard.items.selectedCount
+    readonly property int keptLeft: clipboard.items.keptLeft // what a second Ctrl+A adds
     function moveSelection(delta) {
         pointerKeys.keysMoved() // the keys are for this row now, not one under a pointer left where it was
         if (list.count > 0)
@@ -456,6 +458,8 @@ Item {
     // The list and keyboard selection never move under the pointer (#174).
     property int hoverIndex: -1 // -1: the current row
     property int hoverCandidate: -1
+    readonly property bool hoverEnabled: previewOpen || (clipboard.hoverPreview ?? true)
+    onHoverEnabledChanged: if (!hoverEnabled) clearHover()
     property bool hoverShown: false
     property rect hoverRect: Qt.rect(0, 0, 0, 0)
     property point hoverPos: Qt.point(-1, -1) // the last real mouse move, global
@@ -470,7 +474,7 @@ Item {
     }
     function hoverRow(index: int, globalPos: point) {
         // A wheel moving rows under a still mouse sends the same position.
-        if (globalPos.x === hoverPos.x && globalPos.y === hoverPos.y)
+        if (!hoverEnabled || (globalPos.x === hoverPos.x && globalPos.y === hoverPos.y))
             return
         hoverPos = globalPos
         hoverLeaveTimer.stop()
@@ -1037,7 +1041,9 @@ Item {
             id: header
             y: page.placed(page.headerFrom, height)
             width: parent.width
-            height: page.metrics.headerHeight
+            // With nothing to show, leave a drag strip inside the resize edge (#704).
+            readonly property bool dragOnly: page.simple && !page.fieldShown && !icon.visible && !pausedTag.visible
+            height: dragOnly ? Math.ceil(tabs.edge) + 10 : page.metrics.headerHeight
 
             // The pointer over the header: Windows takes its drag area as a
             // title bar, so QML hears of the pointer there only from the frame.
@@ -1058,6 +1064,7 @@ Item {
             // less above and below in a low row (密集, GitHub #480).
             Hook {
                 id: fieldPart
+                visible: !header.dragOnly
                 anchors.fill: parent
                 anchors.margins: Theme.fieldInset
                 anchors.topMargin: Theme.fieldInsetYIn(header.height)
@@ -1096,6 +1103,8 @@ Item {
                 anchors.rightMargin: pausedTag.visible ? 16 : page.simple ? Math.max(14, Theme.fieldInset + 6) : 8
                 anchors.verticalCenter: parent.verticalCenter
                 focus: true
+                // Keep receiving keys, but give the entire strip to native dragging.
+                height: header.dragOnly ? 0 : implicitHeight
                 // The letters showing: the keys are letters, not an input method's words.
                 readOnly: numberHints.jumping || !page.fieldShown
                 opacity: page.fieldShown ? 1 : 0
@@ -1459,6 +1468,7 @@ Item {
                         clickAction: page.clipboard.clickAction
                         pictureSize: page.clipboard.pictureSize
                         simple: page.simple
+                        rowButtons: page.clipboard.rowButtons ?? true
                         searching: page.clipboard.query.length > 0
                         metrics: page.metrics
                         dpr: page.dpr
@@ -1768,6 +1778,7 @@ Item {
             Component.onCompleted: {
                 page.frame.addDragArea(footer)
                 page.frame.addControl(separatorChip)
+                page.frame.addControl(spotKey)
                 page.frame.addControl(clearKey)
             }
 
@@ -1784,9 +1795,10 @@ Item {
                 anchors.left: parent.left
                 anchors.leftMargin: 18
                 anchors.right: holdNote.visible ? holdNote.left
+                             : spotKey.visible ? spotKey.left
                              : pinyinNote.visible ? pinyinNote.left
                              : hints.shown ? hints.left : infoButton.left
-                anchors.rightMargin: (holdNote.visible || pinyinNote.visible || hints.shown ? 12 : 8) + clearKey.room
+                anchors.rightMargin: (holdNote.visible || spotKey.visible || pinyinNote.visible || hints.shown ? 12 : 8) + clearKey.room
                 anchors.verticalCenter: parent.verticalCenter
                 // Beside the hold's note only if it fits whole: the note says what letting go does.
                 visible: page.selectedCount === 0
@@ -1858,14 +1870,18 @@ Item {
 
                 Text { // the order they go in: on the rows
                     anchors.verticalCenter: parent.verticalCenter
-                    text: page.selectedCount === 1 ? qsTr("已选 1 条，Esc 取消选择")
+                    // Ctrl+A took the history's only: the kept ones, a second press (GitHub #682).
+                    width: page.keptLeft > 0 ? Math.min(implicitWidth, infoButton.x - 18 - 8) : implicitWidth
+                    elide: Text.ElideRight
+                    text: page.keptLeft > 0 ? qsTr("已选 %1 条，再按 Ctrl+A 加上固定和分组里的 %2 条").arg(page.selectedCount).arg(page.keptLeft)
+                        : page.selectedCount === 1 ? qsTr("已选 1 条，Esc 取消选择")
                                                    : qsTr("已选 %Ln 条，合在一起，用", "", page.selectedCount)
                     color: Theme.subtext
                     font.pixelSize: page.metrics.uiBody
                 }
                 Item {
                     id: separatorChip
-                    visible: page.selectedCount >= 2
+                    visible: page.selectedCount >= 2 && page.keptLeft === 0
                     anchors.verticalCenter: parent.verticalCenter
                     width: separatorText.implicitWidth + 20
                     height: 26
@@ -1899,7 +1915,7 @@ Item {
                     }
                 }
                 Text {
-                    visible: page.selectedCount >= 2
+                    visible: separatorChip.visible
                     anchors.verticalCenter: parent.verticalCenter
                     text: qsTr("隔开")
                     color: Theme.subtext
@@ -1926,9 +1942,11 @@ Item {
                 readonly property bool shown: !page.simple // simple: shown for what it has to say, not for the keys
                                               && !(page.clipboard.pinned && !page.clipboard.keysRouted && !page.Window.active)
                                               && page.editingId === 0 // the keys are the editor's, which says its own
+                                              && page.keptLeft === 0 // what Ctrl+A left out has the line
                                               && (page.selectedCount > 0
                                                   || statusLabel.implicitWidth <= footer.width - reserved - implicitWidth)
-                opacity: shown && !pinyinNote.visible && !holdNote.visible ? 1 : 0 // still laid out: its width tells when it fits again
+                // Still laid out when unseen: its width tells when it fits again.
+                opacity: shown && !pinyinNote.visible && !holdNote.visible && !spotKey.visible ? 1 : 0
 
                 // The ones always there, and their gaps; then Tab's and →'s
                 // where there is room beside them and the status (beside the
@@ -1962,7 +1980,7 @@ Item {
                 id: pinyinNote
                 objectName: "clipboardInputMethodNote"
                 readonly property bool shown: pinyinHintTimer.running && page.selectedCount === 0
-                                              && page.clipboard.keysRouted && !holdNote.shown
+                                              && page.clipboard.keysRouted && !holdNote.shown && !page.clipboard.spotOffered
                 anchors.right: infoButton.left
                 anchors.rightMargin: 8
                 anchors.verticalCenter: parent.verticalCenter
@@ -1975,6 +1993,49 @@ Item {
                 color: Theme.faint
                 font.pixelSize: page.metrics.uiBody
                 elide: Text.ElideRight
+            }
+
+            // In the key hints' place after the window was dragged while it
+            // opens elsewhere next time: one press keeps it here (GitHub #682).
+            Item {
+                id: spotKey
+                objectName: "clipSpotKey"
+                visible: page.clipboard.spotOffered && page.selectedCount === 0 && !holdNote.shown
+                anchors.right: infoButton.left
+                anchors.rightMargin: 8
+                anchors.verticalCenter: parent.verticalCenter
+                width: spotText.implicitWidth + 20
+                height: 26
+                Accessible.role: Accessible.Button
+                Accessible.name: spotText.text
+                Accessible.onPressAction: page.clipboard.keepSpot()
+
+                Hook {
+                    id: spotSurface
+                    anchors.fill: parent
+                    part: Theme.keySurface
+                    hovered: spotArea.containsMouse
+                    pressed: spotArea.pressed
+                    flat: false
+                    corner: Theme.pillRadius(spotKey.height)
+                    role: "footer"
+                    dpr: page.dpr
+                }
+                Text {
+                    id: spotText
+                    anchors.centerIn: parent
+                    anchors.verticalCenterOffset: spotSurface.out("contentOffsetY", 0)
+                    text: qsTr("记住这个位置")
+                    color: spotSurface.out("foreground", Theme.text)
+                    font.pixelSize: page.metrics.uiCaption
+                }
+                MouseArea {
+                    id: spotArea
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: page.clipboard.keepSpot()
+                }
             }
 
             // In the key hints' place while letting go of the hotkey pastes the
@@ -2026,6 +2087,11 @@ Item {
     HoverTip {
         target: separatorArea.containsMouse ? separatorChip : null
         text: qsTr("点一下换一种：换行、空格、逗号、Tab、不分隔")
+    }
+
+    HoverTip {
+        target: spotArea.containsMouse ? spotKey : null
+        text: qsTr("以后剪贴板都开在这里；设置 › 剪贴板里可以改回")
     }
 
     HoverTip {

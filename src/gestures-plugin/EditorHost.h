@@ -6,7 +6,7 @@
 //                      "trail":true, "fullScreen":false, "paused":false, "taken":["key:Ctrl+Alt+T"], "appearance":{…}}
 //                     {"type":"appearance", "appearance":{…}}   {"type":"show"}   {"type":"quit"}
 //                     ("taken": the rules' shortcuts another program holds)
-//   window -> plugin  {"type":"save", "rules":"…"} / {"buttons":"…"} / {"exclude":"…"} / {"trail":true} / {"fullScreen":false}
+//   window -> plugin  {"type":"save", "rules":"…"} / {"buttons":"…"} / {"exclude":"…"} / {"trail":true} / {"fullScreen":false} / {"bar":true}
 //                     (any of them in one line, EditorWire.h)   {"type":"pause", "paused":true}
 //                     {"type":"recording", "recording":true}: a key is being recorded (the shortcuts let go)
 // The window saves each change at once; there is no OK or Cancel. Its
@@ -25,7 +25,7 @@ namespace gestures {
 class EditorHost {
 public:
     struct Hooks {
-        // Declared settings changed in the window: any of rules, buttons, exclude, trail, fullScreen. Called on the reader thread.
+        // Declared settings changed in the window: the keys EditorWire.h lists. Called on the reader thread.
         std::function<void(winshun::Json values)> save;
         // 暂停鼠标手势 turned on or off in the window. Called on the reader thread.
         std::function<void(bool paused)> pause;

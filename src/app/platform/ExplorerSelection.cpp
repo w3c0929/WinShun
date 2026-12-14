@@ -3,6 +3,7 @@
 #include "ComCallLimit.h"
 #include "FileManagers.h"
 #include "FolderViewHit.h"
+#include "JumpTargets.h"
 
 #include <ole2.h> // before exdisp.h: WIN32_LEAN_AND_MEAN keeps it out of windows.h
 
@@ -11,6 +12,7 @@
 #include <shobjidl.h>
 #include <wrl/client.h>
 
+#include <QFileInfo>
 #include <QtLogging>
 
 #include <chrono>
@@ -25,6 +27,14 @@ namespace {
 // Explorer answers in a few milliseconds; one that is busy (a network folder,
 // a slow extension) is not waited for.
 constexpr auto kAnswerLimit = std::chrono::milliseconds(500);
+
+// GetFileAttributesW of a path a file manager names: a drive letter this
+// process does not have (run as administrator, without the user's network
+// drives) is asked by its share (GitHub #702).
+DWORD attributesOf(const std::wstring& path)
+{
+    return ::GetFileAttributesW(jumptargets::destination(path, false).c_str());
+}
 
 ComPtr<IShellBrowser> browserIn(IDispatch* window)
 {
@@ -106,12 +116,71 @@ ComPtr<IShellItem> chosenIn(IFolderView2* view)
 
 } // namespace
 
+std::optional<std::vector<std::wstring>> selectedFiles(HWND front)
+{
+    if (!front)
+        return std::nullopt;
+    const auto onDisk = [](const QStringList& paths) {
+        std::vector<std::wstring> files;
+        for (const QString& path : paths) {
+            std::wstring one = path.toStdWString();
+            if (attributesOf(one) != INVALID_FILE_ATTRIBUTES)
+                files.push_back(std::move(one));
+        }
+        return files;
+    };
+    if (folderview::isOpusLister(front)) {
+        const HWND view = folderview::opusTypingView(front);
+        const auto selected = view ? filemanager::opusSelection(view) : std::nullopt;
+        if (!selected)
+            return std::nullopt;
+        QStringList paths;
+        for (const pathtext::OpusItem& item : *selected)
+            paths.append(item.path);
+        return onDisk(paths);
+    }
+    if (filemanager::kindOf(front) == filemanager::Kind::Arke) {
+        const std::optional<QStringList> selected = filemanager::arkeSelection(front);
+        return selected ? std::optional(onDisk(*selected)) : std::nullopt;
+    }
+    HWND tab = nullptr; // the desktop
+    if (folderview::desktopHostOf(front) != folderview::DesktopHost::Shell) {
+        wchar_t name[32] {};
+        ::GetClassNameW(front, name, static_cast<int>(std::size(name)));
+        if (std::wstring_view(name) != L"CabinetWClass")
+            return std::nullopt;
+        tab = ::FindWindowExW(front, nullptr, L"ShellTabWindowClass", nullptr);
+        if (!tab)
+            return std::nullopt;
+    }
+    const ComCallLimit limit(std::chrono::seconds(3)); // once, at a key press: many files may be selected
+    const ComPtr<IShellBrowser> browser = browserOf(tab, limit);
+    ComPtr<IShellView> shellView;
+    ComPtr<IFolderView2> view;
+    if (!browser || FAILED(browser->QueryActiveShellView(&shellView)) || !shellView || FAILED(shellView.As(&view)))
+        return std::nullopt;
+    std::vector<std::wstring> files;
+    ComPtr<IShellItemArray> selected;
+    DWORD count = 0;
+    if (view->GetSelection(FALSE, &selected) == S_OK && selected && SUCCEEDED(selected->GetCount(&count))) {
+        for (DWORD i = 0; i < count && !limit.passed(); ++i) {
+            ComPtr<IShellItem> item;
+            if (FAILED(selected->GetItemAt(i, &item)))
+                continue;
+            if (std::wstring path = nameOf(item.Get(), SIGDN_FILESYSPATH); !path.empty())
+                files.push_back(std::move(path));
+        }
+    }
+    return files;
+}
+
 struct Reader::Found {
     HWND tab = nullptr;
     ComPtr<IShellBrowser> browser;
-    // Opus: what was selected the last time it was asked, and the one shown.
+    // Opus and Arke: what was selected the last time it was asked, and the one shown.
     QSet<QString> opusSelected;
     QString opusShown;
+    Item arkeItem; // ... as it was read, while it stays the one
 };
 
 Reader::Reader() : m_found(std::make_unique<Found>()) {}
@@ -140,17 +209,45 @@ std::optional<Item> Reader::readOpus(HWND view)
     // Inside a zip, on a phone, on an FTP site Opus names what the disk does
     // not have. A zip file itself is a file, as it is on the disk.
     const std::wstring path = m_found->opusShown.toStdWString();
-    if (const DWORD attributes = ::GetFileAttributesW(path.c_str()); attributes != INVALID_FILE_ATTRIBUTES) {
+    if (const DWORD attributes = attributesOf(path); attributes != INVALID_FILE_ATTRIBUTES) {
         item.path = path;
         item.folder = (attributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
     }
     return item;
 }
 
+void Reader::startAt(const std::wstring& path)
+{
+    m_found->opusSelected.clear();
+    m_found->opusShown = QString::fromStdWString(path);
+}
+
+// Arke: asked by a message, answered at once; no window of its own to hold.
+std::optional<Item> Reader::readArke(HWND window)
+{
+    const std::optional<QStringList> selected = filemanager::arkeSelection(window);
+    if (!selected)
+        return std::nullopt;
+    const qsizetype at = pathtext::pickSelected(*selected, m_found->opusSelected, m_found->opusShown);
+    m_found->opusSelected = QSet<QString>(selected->begin(), selected->end());
+    if (at < 0)
+        return std::nullopt;
+    m_found->opusShown = selected->at(at);
+    const std::wstring path = m_found->opusShown.toStdWString();
+    if (m_found->arkeItem.path != path) { // the disk asked only for another one
+        const DWORD attributes = attributesOf(path);
+        m_found->arkeItem = {path, QFileInfo(m_found->opusShown).fileName().toStdWString(),
+            attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_DIRECTORY) != 0};
+    }
+    return m_found->arkeItem;
+}
+
 std::optional<Item> Reader::read(HWND tab)
 {
     if (tab && folderview::isOpusFileDisplay(::GetAncestor(tab, GA_ROOT), tab))
         return readOpus(tab);
+    if (tab && filemanager::kindOf(tab) == filemanager::Kind::Arke)
+        return readArke(tab);
     const ComCallLimit limit(kAnswerLimit);
     if (!m_found->browser || m_found->tab != tab)
         *m_found = {tab, browserOf(tab, limit), {}, {}};

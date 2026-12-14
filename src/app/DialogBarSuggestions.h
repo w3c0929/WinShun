@@ -1,9 +1,11 @@
 #pragma once
 
 #include "AppCatalog.h"
+#include "PathText.h"
 #include "Query.h"
 #include "SearchTypes.h"
 
+#include <QSet>
 #include <QString>
 #include <QStringList>
 #include <QStringView>
@@ -22,7 +24,7 @@ struct SuggestionSources {
     bool open = true; // folders currently open in file managers
     bool clipboard = true; // a file or folder path on the clipboard
     bool favorites = true; // favorite folders (and files outside folder pickers)
-    bool recent = true; // recently used folders
+    bool recent = true; // folders used lately, and (in 最近 alone) files where the dialog opens files
 
     [[nodiscard]] constexpr bool any() const noexcept { return open || clipboard || favorites || recent; }
     constexpr bool operator==(const SuggestionSources&) const = default;
@@ -45,7 +47,11 @@ struct SuggestionInputs {
     QString clipboardTag;
     SearchResults favorites;
     QStringList favoriteTags;
-    QStringList recent;
+    QStringList recent; // folders used lately, newest first
+    // Where the dialog opens files: the files used lately, newest first, listed
+    // in place of the folders in the Recent view while `showRecentFiles`.
+    QStringList recentFiles;
+    bool showRecentFiles = false;
     QString recentTag;
     bool foldersOnly = false;
     qsizetype maxExplorer = 5;
@@ -93,30 +99,43 @@ struct SuggestionList {
     return requested;
 }
 
-// Keep a newly visited folder at the top of the cached recent list immediately
-// (before the background refresh completes), deduplicating case-insensitively
-// and normalizing trailing backslashes outside drive roots ("C:\").
+// The same folder may arrive from Explorer, favorites and history with
+// different separators. Keep drive roots intact and let pathKey handle WSL.
+inline QString suggestionPath(QString path)
+{
+    path.replace(u'/', u'\\');
+    while (path.size() > 3 && path.endsWith(u'\\'))
+        path.chop(1);
+    return path;
+}
+
+// Whether a file's name (or path) ends in one of the dialog's extensions
+// (without the dot).
+inline bool hasExtension(const QString& name, const QStringList& extensions)
+{
+    return std::ranges::any_of(extensions, [&](const QString& extension) {
+        return name.size() > extension.size() && name[name.size() - extension.size() - 1] == u'.'
+            && name.endsWith(extension, Qt::CaseInsensitive);
+    });
+}
+
+// Keep a newly visited folder (or file) at the top before the background
+// refresh completes.
 inline void prependRecent(QStringList& recent, QString folder, qsizetype max)
 {
     if (max <= 0)
         return;
-    while (folder.size() > 3 && (folder.endsWith(u'\\') || folder.endsWith(u'/')))
-        folder.chop(1);
+    folder = suggestionPath(std::move(folder));
     if (folder.isEmpty())
         return;
-    recent.removeIf([&](const QString& existing) {
-        QString norm = existing;
-        while (norm.size() > 3 && (norm.endsWith(u'\\') || norm.endsWith(u'/')))
-            norm.chop(1);
-        return norm.compare(folder, Qt::CaseInsensitive) == 0;
-    });
+    recent.removeIf([&](const QString& existing) { return pathtext::samePath(suggestionPath(existing), folder); });
     recent.prepend(folder);
     while (recent.size() > max)
         recent.removeLast();
 }
 
 // Assemble the empty-query suggestions according to `sources` and `view`,
-// deduplicating paths case-insensitively in priority order: open file
+// deduplicating paths in priority order: open file
 // managers, clipboard, favorites, recent folders.
 [[nodiscard]] inline SuggestionList buildSuggestions(const SuggestionInputs& in, SuggestionSources sources,
     const std::function<QString(const QString&)>& nameOf, QuickView view = QuickView::All)
@@ -125,12 +144,13 @@ inline void prependRecent(QStringList& recent, QString folder, qsizetype max)
     SuggestionList out;
     if (!active.any())
         return out;
-    QStringList seen;
+    QSet<QString> seen;
     const auto add = [&](const QString& path, bool isDir, const QString& tag, bool recent = false,
                          const QString& name = {}) -> bool {
-        if (path.isEmpty() || seen.contains(path, Qt::CaseInsensitive))
+        const QString key = pathtext::pathKey(suggestionPath(path));
+        if (key.isEmpty() || seen.contains(key))
             return false;
-        seen.append(path);
+        seen.insert(key);
         SearchResult row;
         row.path = path;
         row.name = name.isEmpty() ? (nameOf ? nameOf(path) : path) : name;
@@ -141,8 +161,7 @@ inline void prependRecent(QStringList& recent, QString folder, qsizetype max)
         return true;
     };
     if (active.open) {
-        const qsizetype count = std::min<qsizetype>(in.explorer.size(), std::max<qsizetype>(0, in.maxExplorer));
-        for (qsizetype i = 0; i < count; ++i)
+        for (qsizetype i = 0; i < in.explorer.size() && out.rows.size() < in.maxExplorer; ++i)
             add(in.explorer[i], true, in.explorerTags.value(i));
     }
     if (active.clipboard && !in.clipboard.isEmpty())
@@ -155,12 +174,14 @@ inline void prependRecent(QStringList& recent, QString folder, qsizetype max)
         }
     }
     if (active.recent) {
-        const qsizetype limit = view == QuickView::Recent ? in.recent.size() : std::max<qsizetype>(0, in.maxAllRecent);
+        const bool files = view == QuickView::Recent && in.showRecentFiles && !in.foldersOnly;
+        const QStringList& entries = files ? in.recentFiles : in.recent;
+        const qsizetype limit = view == QuickView::Recent ? entries.size() : std::max<qsizetype>(0, in.maxAllRecent);
         qsizetype added = 0;
-        for (const QString& folder : in.recent) {
+        for (const QString& entry : entries) {
             if (added >= limit)
                 break;
-            if (add(folder, true, in.recentTag, true))
+            if (add(entry, !files, in.recentTag, true))
                 ++added;
         }
     }
@@ -301,13 +322,17 @@ struct AppPrograms {
     SearchResults rows;
     QStringList names;
 };
-inline AppPrograms appPrograms(const AppList& apps, const QString& words, const QStringList& extensions, FuzzyMode fuzzy, int most)
+inline AppPrograms appPrograms(const AppList& apps, const QString& words, const QStringList& extensions, FuzzyMode fuzzy, int most,
+    const QString& onlyIn = {})
 {
     AppPrograms found;
     if (words.trimmed().isEmpty() || extensions.isEmpty() || most <= 0)
         return found;
     const ParsedQuery query = parseQuery(words);
     const NameMatcher matcher(query);
+    QString scope = pathtext::pathKey(suggestionPath(onlyIn));
+    if (!scope.isEmpty() && !scope.endsWith(u'\\'))
+        scope += u'\\';
     for (const AppHit& hit : searchApps(apps, query, matcher, {}, {}, fuzzy)) { // best first
         const AppInfo& app = apps[hit.index];
         const qsizetype slash = std::max(app.target.lastIndexOf(u'\\'), app.target.lastIndexOf(u'/'));
@@ -317,7 +342,9 @@ inline AppPrograms appPrograms(const AppList& apps, const QString& words, const 
             continue;
         QString path = app.target;
         path.replace(u'/', u'\\');
-        if (std::ranges::any_of(found.rows, [&](const SearchResult& r) { return r.path.compare(path, Qt::CaseInsensitive) == 0; }))
+        if (!scope.isEmpty() && !pathtext::pathKey(path).startsWith(scope))
+            continue;
+        if (std::ranges::any_of(found.rows, [&](const SearchResult& r) { return pathtext::samePath(r.path, path); }))
             continue; // two shortcuts to one program
         SearchResult row;
         row.name = path.mid(slash + 1);

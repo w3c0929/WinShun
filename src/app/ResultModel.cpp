@@ -236,6 +236,8 @@ QString appOrigin(const SearchResult& r)
             return ResultModel::tr("复制过的文字、图片和文件");
         if (r.target == ws::kGuideCommand)
             return ResultModel::tr("能做什么、怎么做，点一下就试");
+        if (r.target == ws::kEmptyRecycleBinCommand)
+            return ResultModel::tr("永久删除回收站里的东西 · Windows 会先问一次");
         if (ws::isPowerCommand(r.target)) { // Win顺's own power/session actions (GitHub #428)
             const QStringView action = ws::powerCommandAction(r.target);
             if (action == u"shutdown")
@@ -593,7 +595,7 @@ QVariant ResultModel::data(const QModelIndex& index, int role) const
         return !r->isApp() || r->hasCopyableTarget() || !plugin::fileOf(*r).isEmpty();
     case SettingsActionRole:
         return r->isSettings() || (r->isPlace() && (r->target == ws::kRestartElevatedCommand || r->target == ws::kClipboardCommand
-            || ws::isPowerCommand(r->target)));
+            || ws::comesWithSwitches(r->target)));
     case SelectedRole:
         return m_selected.contains(r->path);
     case ModifiedRole:
@@ -605,8 +607,14 @@ QVariant ResultModel::data(const QModelIndex& index, int role) const
             return QString();
         return QDateTime::fromSecsSinceEpoch(r->modified).toLocalTime().toString(u"yyyy-MM-dd HH:mm"_s);
     case SizeRole:
-        if (r->isDir && !r->offline && !r->missing && m_folderSizesEnabled && m_folderSizes)
-            return m_folderSizes->text(r->path);
+        // A folder's: as the sort by size found it (GitHub #701), else worked
+        // out for the panel's rows.
+        if (r->isDir && !r->offline && !r->missing) {
+            if (r->size >= 0)
+                return FolderSizes::estimateText(static_cast<std::uint64_t>(r->size));
+            if (m_folderSizesEnabled && m_folderSizes)
+                return m_folderSizes->text(r->path);
+        }
         return (r->isApp() && !r->isPlugin()) || r->isDir || r->size < 0 ? QString() : sizeText(static_cast<std::uint64_t>(r->size));
     case OfflineRole:
         return r->offline;
@@ -614,6 +622,10 @@ QVariant ResultModel::data(const QModelIndex& index, int role) const
         return r->isPlugin();
     case SourceRole:
         return resultSource(*r);
+    case PartOfSpeechRole:
+        return r->isPlugin() && r->plugin ? r->plugin->partOfSpeech : QString();
+    case PresentationRole:
+        return r->isPlugin() && r->plugin ? r->plugin->presentation : QString();
     case CreatedDateRole:
         return knownTime(r->created) == 0 ? QString()
             : QDateTime::fromSecsSinceEpoch(r->created).toLocalTime().toString(u"yyyy-MM-dd HH:mm"_s);
@@ -728,6 +740,8 @@ QHash<int, QByteArray> ResultModel::roleNames() const
         {PluginRole, "plugin"},
         {PluginFileRole, "pluginFile"},
         {SourceRole, "source"},
+        {PartOfSpeechRole, "partOfSpeech"},
+        {PresentationRole, "presentation"},
         {WindowResultRole, "windowResult"},
         {TrayAppRole, "trayApp"},
         {FavoriteRole, "favorite"},
@@ -789,7 +803,7 @@ QString ResultModel::elidedHtml(
 }
 void ResultModel::assign(SearchResults items, QStringList highlights, QStringList fuzzyHighlights)
 {
-    if (m_folderSizes) m_folderSizes->reset();
+    if (m_folderSizes && !m_sizesKept) m_folderSizes->reset();
     const int oldCount = count();
     const int newCount = static_cast<int>(items.size());
     const int common = std::min(oldCount, newCount);

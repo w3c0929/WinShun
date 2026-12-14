@@ -31,8 +31,14 @@ class GestureEditor : public QObject {
     Q_PROPERTY(int revision READ revision NOTIFY revisionChanged)
     Q_PROPERTY(bool trail READ trail WRITE setTrail NOTIFY trailChanged)
     Q_PROPERTY(bool fullScreen READ fullScreen WRITE setFullScreen NOTIFY fullScreenChanged)
+    Q_PROPERTY(bool bar READ bar WRITE setBar NOTIFY barChanged) // the toolbar by words selected
+    Q_PROPERTY(bool barOnly READ barOnly WRITE setBarOnly NOTIFY barOnlyChanged)
     Q_PROPERTY(bool paused READ paused WRITE setPaused NOTIFY pausedChanged)
     Q_PROPERTY(int brightnessStep READ brightnessStep WRITE setBrightnessStep NOTIFY brightnessStepChanged)
+    // The corners and edges work in the programs left alone too (GitHub #651).
+    Q_PROPERTY(bool cornersInExcluded READ cornersInExcluded WRITE setCornersInExcluded NOTIFY cornersInExcludedChanged)
+    // How long the pointer stays in a corner before its rule is done, ms.
+    Q_PROPERTY(int cornerDelay READ cornerDelay WRITE setCornerDelay NOTIFY cornerDelayChanged)
     // Enabled trigger mouse buttons ("right", "middle", "x1", "x2"), at least one.
     Q_PROPERTY(QStringList buttons READ buttons NOTIFY buttonsChanged)
     Q_PROPERTY(QStringList excluded READ excluded NOTIFY excludedChanged)
@@ -53,8 +59,19 @@ public:
     int revision() const { return m_revision; }
     bool trail() const { return m_trail; }
     bool fullScreen() const { return m_fullScreen; }
+    bool bar() const { return m_bar; }
+    bool barOnly() const { return m_barOnly; }
+    void setBarOnly(bool on);
+    void setBar(bool on); // turned on with no buttons yet, it gets the usual four
+    // A new button at the end, its row: kept once it is given an action (discardProvisional
+    // otherwise). -1 when the bar is full.
+    Q_INVOKABLE int addBarButton();
+    Q_INVOKABLE void moveBarButton(int row, int by); // -1 to the left, 1 to the right
+    Q_INVOKABLE void removeBarButton(int row);
     bool paused() const { return m_paused; }
     int brightnessStep() const { return m_brightnessStep; }
+    bool cornersInExcluded() const { return m_cornersInExcluded; }
+    int cornerDelay() const { return m_cornerDelay; }
     QStringList buttons() const;
     QStringList excluded() const { return m_excluded; }
     QVariantList programs() const { return m_programs; }
@@ -66,6 +83,8 @@ public:
     void setFullScreen(bool on);
     void setPaused(bool on);
     void setBrightnessStep(int step);
+    void setCornersInExcluded(bool on);
+    void setCornerDelay(int ms);
     void setChinese(bool chinese);
     void setWindow(QWindow* window) { m_window = window; }
 
@@ -122,8 +141,12 @@ signals:
     void revisionChanged();
     void trailChanged();
     void fullScreenChanged();
+    void barChanged();
+    void barOnlyChanged();
     void pausedChanged();
     void brightnessStepChanged();
+    void cornersInExcludedChanged();
+    void cornerDelayChanged();
     void buttonsChanged();
     void excludedChanged();
     void programsChanged();
@@ -151,8 +174,16 @@ private:
     int m_revision = 0;
     bool m_trail = true;
     bool m_fullScreen = false;
+    bool m_bar = false;
+    QStringList m_pendingBar;
+    QString m_heardBar;
+    bool m_barOnly = false;
+    QStringList m_pendingBarOnly;
+    QString m_heardBarOnly;
     bool m_paused = false;
     int m_brightnessStep = 5;
+    bool m_cornersInExcluded = false;
+    int m_cornerDelay = gestures::kDefaultCornerDwellMs;
     std::vector<gestures::MouseButton> m_buttons = gestures::defaultTriggerButtons();
     QStringList m_excluded;
     QStringList m_added; // programs added here that have no rule yet
@@ -169,6 +200,8 @@ private:
     QStringList m_pendingFullScreen;
     QStringList m_pendingPaused;
     QStringList m_pendingBrightnessStep;
+    QStringList m_pendingCornersInExcluded;
+    QStringList m_pendingCornerDelay;
     // What the plugin said last, per setting: an answer that still says that carries a change of
     // another setting (the answers are of everything), not a change of this one.
     QString m_heardRules;
@@ -178,6 +211,8 @@ private:
     QString m_heardFullScreen;
     QString m_heardPaused;
     QString m_heardBrightnessStep;
+    QString m_heardCornersInExcluded;
+    QString m_heardCornerDelay;
 };
 
 } // namespace ws::gestureseditor

@@ -257,6 +257,74 @@ void GestureEditor::setFullScreen(bool on)
     emit saveRequested({{u"fullScreen"_s, on}});
 }
 
+void GestureEditor::setBar(bool on)
+{
+    if (m_bar == on)
+        return;
+    m_bar = on;
+    remember(m_pendingBar, onOff(on));
+    const bool none = std::ranges::none_of(m_rules.saved(), [](const gestures::Rule& r) { return gestures::barNumber(r.on) != 0; });
+    if (on && none) {
+        for (gestures::Rule& rule : gestures::defaultBarRules())
+            m_rules.add(std::move(rule), false);
+        m_saveLater.stop();
+        saveRules();
+    }
+    emit barChanged();
+    emit saveRequested({{u"bar"_s, on}});
+}
+
+void GestureEditor::setBarOnly(bool on)
+{
+    if (m_barOnly == on)
+        return;
+    if (on)
+        setBar(true); // also create the usual buttons on first use
+    m_barOnly = on;
+    remember(m_pendingBarOnly, onOff(on));
+    emit barOnlyChanged();
+    emit saveRequested({{u"barOnly"_s, on}});
+}
+
+int GestureEditor::addBarButton()
+{
+    m_rules.discardProvisional();
+    const auto count = std::ranges::count_if(m_rules.rules(), [](const gestures::Rule& r) { return gestures::barNumber(r.on) != 0; });
+    if (count >= gestures::kMaxBarButtons)
+        return -1;
+    m_rules.renumberBar();
+    gestures::Rule rule;
+    rule.on = gestures::barTrigger(static_cast<int>(count) + 1);
+    return m_rules.add(std::move(rule), true);
+}
+
+void GestureEditor::moveBarButton(int row, int by)
+{
+    const auto& rules = m_rules.rules();
+    std::vector<int> rows; // the bar's, in order
+    for (std::size_t i = 0; i < rules.size(); ++i) {
+        if (gestures::barNumber(rules[i].on) && static_cast<int>(i) != m_rules.provisionalRow())
+            rows.push_back(static_cast<int>(i));
+    }
+    const auto at = std::ranges::find(rows, row);
+    if (at == rows.end())
+        return;
+    const auto to = (at - rows.begin()) + by;
+    if (to < 0 || to >= static_cast<std::ptrdiff_t>(rows.size()))
+        return;
+    const int other = rows[static_cast<std::size_t>(to)];
+    const gestures::Rule mine = rules[static_cast<std::size_t>(row)];
+    const gestures::Rule theirs = rules[static_cast<std::size_t>(other)];
+    m_rules.setAction(row, theirs.action, theirs.name);
+    m_rules.setAction(other, mine.action, mine.name);
+}
+
+void GestureEditor::removeBarButton(int row)
+{
+    m_rules.removeAt(row);
+    m_rules.renumberBar();
+}
+
 void GestureEditor::setPaused(bool on)
 {
     if (m_paused == on)
@@ -276,6 +344,27 @@ void GestureEditor::setBrightnessStep(int step)
     remember(m_pendingBrightnessStep, QString::number(clamped));
     emit brightnessStepChanged();
     emit saveRequested({{u"brightnessStep"_s, clamped}});
+}
+
+void GestureEditor::setCornersInExcluded(bool on)
+{
+    if (m_cornersInExcluded == on)
+        return;
+    m_cornersInExcluded = on;
+    remember(m_pendingCornersInExcluded, onOff(on));
+    emit cornersInExcludedChanged();
+    emit saveRequested({{u"cornersInExcluded"_s, on}});
+}
+
+void GestureEditor::setCornerDelay(int ms)
+{
+    const int clamped = gestures::clampCornerDwell(ms);
+    if (m_cornerDelay == clamped)
+        return;
+    m_cornerDelay = clamped;
+    remember(m_pendingCornerDelay, QString::number(clamped));
+    emit cornerDelayChanged();
+    emit saveRequested({{u"cornerDelay"_s, clamped}});
 }
 
 // An answer to what was saved, or a change from elsewhere? `incoming` that is what this window
@@ -357,7 +446,24 @@ void GestureEditor::applyState(const QJsonObject& state, bool first)
     };
     flag("trail", m_trail, m_pendingTrail, m_heardTrail, &GestureEditor::trailChanged);
     flag("fullScreen", m_fullScreen, m_pendingFullScreen, m_heardFullScreen, &GestureEditor::fullScreenChanged);
+    flag("bar", m_bar, m_pendingBar, m_heardBar, &GestureEditor::barChanged);
+    flag("barOnly", m_barOnly, m_pendingBarOnly, m_heardBarOnly, &GestureEditor::barOnlyChanged);
     flag("paused", m_paused, m_pendingPaused, m_heardPaused, &GestureEditor::pausedChanged);
+    flag("cornersInExcluded", m_cornersInExcluded, m_pendingCornersInExcluded, m_heardCornersInExcluded,
+        &GestureEditor::cornersInExcludedChanged);
+    if (state.value(u"cornerDelay"_s).isDouble()) {
+        const int incoming = gestures::clampCornerDwell(state.value(u"cornerDelay"_s).toInt(gestures::kDefaultCornerDwellMs));
+        const QString text = QString::number(incoming);
+        if (first) {
+            m_pendingCornerDelay.clear();
+            m_heardCornerDelay = text;
+        }
+        if ((first || accept(m_pendingCornerDelay, m_heardCornerDelay, text, QString::number(m_cornerDelay)))
+            && m_cornerDelay != incoming) {
+            m_cornerDelay = incoming;
+            emit cornerDelayChanged();
+        }
+    }
     if (state.value(u"brightnessStep"_s).isDouble()) {
         const int incoming = std::clamp(state.value(u"brightnessStep"_s).toInt(5), 1, 25);
         const QString text = QString::number(incoming);
@@ -428,6 +534,10 @@ void GestureEditor::useSample()
         rule.action = gestures::builtinAction(builtin);
         rules.push_back(std::move(rule));
     }
+    for (gestures::Rule& rule : gestures::defaultBarRules())
+        rules.push_back(std::move(rule));
+    m_bar = true;
+    emit barChanged();
     m_taken = {u"key:Ctrl+Alt+G"_s}; // as if another program held it
     emit takenChanged();
     m_buttons = {gestures::MouseButton::Right, gestures::MouseButton::X1};
@@ -786,7 +896,12 @@ void GestureEditor::removeExcluded(const QString& program)
 
 void GestureEditor::restoreDefaults()
 {
-    m_rules.setRules(gestures::defaultRules());
+    std::vector<gestures::Rule> rules = gestures::defaultRules();
+    if (m_bar) { // on, it has its usual buttons
+        for (gestures::Rule& rule : gestures::defaultBarRules())
+            rules.push_back(std::move(rule));
+    }
+    m_rules.setRules(std::move(rules));
     m_added.clear();
     ++m_revision;
     emit revisionChanged();

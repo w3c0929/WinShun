@@ -133,7 +133,7 @@ enum class Builtin {
     // 标签页
     NewTab, CloseTab, ReopenTab, PrevTab, NextTab,
     // 窗口
-    Close, Minimize, Maximize, Topmost, Desktop, TaskView, LastWindow,
+    Close, Minimize, Maximize, Topmost, Desktop, TaskView, LastWindow, ExcludeProgram,
     // 文字
     Copy, Cut, Paste, Undo, Redo, SelectAll, WebSearch, FindInWinShun, Translate, QrCode,
     // Win顺
@@ -343,8 +343,9 @@ std::string formatWheelTrigger(MouseButton trigger, bool up);
 // along an edge ("edge:top" …), the wheel turned with the pointer pushed
 // against an edge ("edgewheel:left:up" …, GitHub #570), the wheel turned with
 // a trigger button held ("wheel:up" / "wheel:down" or "<btn>:wheel:up|down"),
-// or a shortcut pressed ("key:Ctrl+Alt+T").
-enum class TriggerKind { Gesture, Corner, Edge, EdgeWheel, Wheel, Key, Unknown };
+// a shortcut pressed ("key:Ctrl+Alt+T"), or a button of the bar that comes up
+// by words just selected ("bar:1" …, in the order of their numbers).
+enum class TriggerKind { Gesture, Corner, Edge, EdgeWheel, Wheel, Key, Bar, Unknown };
 TriggerKind triggerKind(std::string_view on);
 inline constexpr std::string_view kCorners[] = {"corner:tl", "corner:tr", "corner:bl", "corner:br"};
 inline constexpr std::string_view kEdges[] = {"edge:top", "edge:bottom", "edge:left", "edge:right"};
@@ -365,6 +366,10 @@ std::optional<ParsedEdgeWheel> parseEdgeWheelTrigger(std::string_view on);
 inline constexpr std::string_view kWheelUp = "wheel:up";
 inline constexpr std::string_view kWheelDown = "wheel:down";
 inline constexpr std::string_view kKeyPrefix = "key:";
+inline constexpr std::string_view kBarPrefix = "bar:";
+inline constexpr int kMaxBarButtons = 8;
+std::string barTrigger(int number); // 3 -> "bar:3"
+int barNumber(std::string_view on); // "bar:3" -> 3; 0 when it is no button of the bar
 // "↓→", "↓+左", "左上角", "上边", "贴着左边向上滚", "按住手势键向上滚", "Ctrl+Alt+T" …: the trigger as the hint and the settings name it.
 std::wstring triggerTitle(std::string_view on, bool chinese);
 // A shortcut as a trigger: "ctrl + alt+t" -> "key:Ctrl+Alt+T" (the modifiers
@@ -476,14 +481,41 @@ std::string rulesJson(const std::vector<Rule>& rules);
 std::optional<std::vector<Rule>> parseRules(std::string_view json);
 std::vector<Rule> defaultRules();
 
+// The bar's buttons that do something, in their order.
+std::vector<Rule> barButtons(const std::vector<Rule>& rules);
+// What the bar holds when it is first turned on: 复制, 网页搜索, 翻译, 二维码.
+std::vector<Rule> defaultBarRules();
+
+// How long the pointer stays in a corner before its rule is done, ms: the
+// default (GitHub #651: too soon for some hands, who meant 还原 and got 关闭
+// at the same corner) and what the settings allow.
+inline constexpr int kDefaultCornerDwellMs = 150;
+inline constexpr int kMinCornerDwellMs = 100;
+inline constexpr int kMaxCornerDwellMs = 2000;
+constexpr int clampCornerDwell(int ms) noexcept
+{
+    return ms < kMinCornerDwellMs ? kMinCornerDwellMs : ms > kMaxCornerDwellMs ? kMaxCornerDwellMs : ms;
+}
+
 struct Settings {
     std::vector<Rule> rules;
     std::vector<std::wstring> excluded; // programs whose windows keep trigger buttons
+    // The corners and edges work in those programs too (they take nothing of
+    // the program's: Photoshop's right button is its own, the volume at the
+    // screen's edge is not). Off: left alone there as the gestures are.
+    bool cornersInExcluded = false;
+    int cornerDwellMs = kDefaultCornerDwellMs; // clampCornerDwell()
     std::vector<MouseButton> buttons = defaultTriggerButtons(); // enabled trigger buttons
     bool trail = true; // draw the trail and the hint
     bool fullScreen = false; // gestures, corners and edges over a full-screen window too
     int brightnessStep = 5; // percent per BrightnessUp / BrightnessDown action (1..25)
+    bool bar = false; // the bar of buttons by words just selected (划词工具条)
+    bool barOnly = false;
 };
+
+// Only the engine and the launcher's status list see this copy. Keep every
+// configured rule and trigger button in the editor and in storage.
+Settings activeSettings(Settings settings);
 
 // ---- mouse button & chord state machine (hook thread) ----
 
@@ -552,6 +584,11 @@ private:
 std::vector<std::wstring> programList(std::wstring_view text);
 // Whether `exe` (a file name or a path) is in the list.
 bool listed(const std::vector<std::wstring>& list, std::wstring_view exe);
+// The list as the setting keeps it: "a.exe;b.exe".
+std::wstring programText(const std::vector<std::wstring>& list);
+// The text of `list` with `exe` (a file name or a path) added; empty when it
+// is in the list already or is no program name (nothing to keep).
+std::wstring programTextWith(const std::vector<std::wstring>& list, std::wstring_view exe);
 
 // ---- 1.0's settings ----
 
@@ -606,16 +643,18 @@ struct Screen {
 // a fifth of its width and height.
 Zone zoneAt(int x, int y, const Rect& screen);
 
-// The pointer pushed into a corner: in it (2 pixels) for kDwellMs. Once
-// done, it waits for the pointer to go kRearm logical pixels away.
+// The pointer pushed into a corner: in it (2 pixels) for the dwell time (the
+// setting, 150 ms to begin with). Once done, it waits for the pointer to go
+// kRearm logical pixels away.
 class CornerWatch {
 public:
-    static constexpr int kDwellMs = 150;
+    static constexpr int kDwellMs = kDefaultCornerDwellMs;
     static constexpr int kRearm = 50;
-    // A move. True when it just came into a corner: ask due() after kDwellMs.
+    // A move. True when it just came into a corner: ask due() after the dwell time.
     bool move(int x, int y, const Screen& screen, std::int64_t ms);
-    // The corner ("corner:tl" …) whose time has come, empty for none.
-    std::string_view due(std::int64_t ms);
+    // The corner ("corner:tl" …) whose time has come (it has been in it for
+    // `dwellMs`), empty for none.
+    std::string_view due(std::int64_t ms, int dwellMs = kDwellMs);
     void reset();
 
 private:
@@ -663,6 +702,40 @@ int edgeTouched(int x, int y, const Screen& screen);
 // screen's last pixels there, centred on the pointer along the edge and kept
 // within the screen. Screen pixels; `edge` an index into kEdges.
 Rect edgeMarkRect(int edge, int x, int y, const Screen& screen);
+
+// Whether the left button just selected words, as far as can be told without
+// asking the program: dragged some way, double-clicked, or Shift+clicked,
+// with the pointer for text (the I-beam) at one end of it. The bar of buttons
+// comes up then. Nothing is read to find this out: asked for their selection,
+// browsers would turn their accessibility on (docs/pitfalls.md).
+class SelectWatch {
+public:
+    struct Limits {
+        int drag = 6; // pixels moved for a drag
+        int doubleX = 4; // how far apart the two presses of a double click may be
+        int doubleY = 4;
+        std::int64_t doubleMs = 500;
+    };
+    struct Span {
+        int fromX = 0; // where the button went down
+        int fromY = 0;
+        int toX = 0; // and came up
+        int toY = 0;
+    };
+    void down(int x, int y, std::int64_t ms, bool textPointer, bool shift, const Limits& limits);
+    // The button let go: the span selected over, when it looks like one was.
+    std::optional<Span> up(int x, int y, bool textPointer, const Limits& limits);
+    void reset();
+
+private:
+    bool m_pressed = false;
+    bool m_text = false; // the I-beam when it went down
+    bool m_again = false; // a second press of a double click, or one with Shift
+    bool m_before = false; // there was a press before, for a double click
+    int m_x = 0;
+    int m_y = 0;
+    std::int64_t m_ms = 0;
+};
 
 // Whole notches of a wheel that may turn in parts (a touchpad, a wheel
 // without steps): add() gives those reached with this turn, positive up.

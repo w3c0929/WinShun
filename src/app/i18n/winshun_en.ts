@@ -435,6 +435,18 @@
 <context>
     <name>AiSettings</name>
     <message>
+        <source>悬停预览</source>
+        <translation>Preview on hover</translation>
+    </message>
+    <message>
+        <source>显示行内按钮</source>
+        <translation>Show row buttons</translation>
+    </message>
+    <message>
+        <source>对选中的文件弹出收藏圆盘</source>
+        <translation>Favorites pie for the selected files</translation>
+    </message>
+    <message>
         <source>按空格预览文件</source>
         <translation>Preview a file with Space</translation>
     </message>
@@ -477,10 +489,6 @@
     <message>
         <source>触发位置</source>
         <translation>Trigger location</translation>
-    </message>
-    <message>
-        <source>在资源管理器或桌面弹出文件夹快捷菜单</source>
-        <translation>Folder quick menu in File Explorer or on the desktop</translation>
     </message>
     <message>
         <source>触发方式</source>
@@ -959,6 +967,10 @@
         <translation>Standard</translation>
     </message>
     <message>
+        <source>在 Arke 里直接打字搜索</source>
+        <translation>Type to search in Arke</translation>
+    </message>
+    <message>
         <source>在 OneCommander 里直接打字搜索</source>
         <translation>Type to search in OneCommander</translation>
     </message>
@@ -1167,6 +1179,10 @@
         <translation>Show file sizes</translation>
     </message>
     <message>
+        <source>窗口开着时自动刷新结果</source>
+        <translation>Refresh results automatically while the window is open</translation>
+    </message>
+    <message>
         <source>显示图片缩略图</source>
         <translation>Show thumbnails</translation>
     </message>
@@ -1333,6 +1349,10 @@
     <message>
         <source>记录图片</source>
         <translation>Keep pictures</translation>
+    </message>
+    <message>
+        <source>复制提示音</source>
+        <translation>Copy sound</translation>
     </message>
     <message>
         <source>记录截图</source>
@@ -1840,6 +1860,34 @@
     <message>
         <source>右 Shift</source>
         <translation>Right Shift</translation>
+    </message>
+    <message>
+        <source>在 Arke 的空白处双击</source>
+        <translation>Double-click on blank space in Arke</translation>
+    </message>
+    <message>
+        <source>鼠标停在对话框旁的搜索框上就展开列表</source>
+        <translation>Open the dialog search bar’s list on hover</translation>
+    </message>
+    <message>
+        <source>鼠标停上去就展开列表</source>
+        <translation>Open the list when the pointer rests on the bar</translation>
+    </message>
+    <message>
+        <source>在打开和另存为窗口里直接打字搜索</source>
+        <translation>Type to search in Open and Save dialogs</translation>
+    </message>
+    <message>
+        <source>在文件列表里直接打字搜索</source>
+        <translation>Type to search in the file list</translation>
+    </message>
+    <message>
+        <source>在空白处弹出文件夹快捷菜单</source>
+        <translation>Folder quick menu on blank space</translation>
+    </message>
+    <message>
+        <source>鼠标停在历史按钮上就展开</source>
+        <translation>Open search history when the pointer rests on its button</translation>
     </message>
 </context>
 <context>
@@ -2368,7 +2416,7 @@
     </message>
     <message>
         <source>输入分组名，回车进入</source>
-        <translation>Find a group, Enter to open</translation>
+        <translation>Group name, then Enter</translation>
     </message>
     <message>
         <source>在“%1”中搜索</source>
@@ -2393,6 +2441,18 @@
     <message>
         <source>来源</source>
         <translation>Source</translation>
+    </message>
+    <message>
+        <source>已选 %1 条，再按 Ctrl+A 加上固定和分组里的 %2 条</source>
+        <translation>%1 picked · Ctrl+A again adds %2 pinned or grouped</translation>
+    </message>
+    <message>
+        <source>记住这个位置</source>
+        <translation>Keep it here</translation>
+    </message>
+    <message>
+        <source>以后剪贴板都开在这里；设置 › 剪贴板里可以改回</source>
+        <translation>The clipboard will open here from now on; change it back in Settings › Clipboard</translation>
     </message>
 </context>
 <context>
@@ -3160,6 +3220,22 @@
 <context>
     <name>FavoritesSection</name>
     <message>
+        <source>清除</source>
+        <translation>Clear</translation>
+    </message>
+    <message>
+        <source>圆盘;收藏;快捷键;热键;手势;鼠标手势;移动;复制;gesture;pie;hotkey;shortcut;favorite</source>
+        <translation>pie;favorite;shortcut;hotkey;gesture;mouse gesture;move;copy;圆盘;收藏</translation>
+    </message>
+    <message>
+        <source>在资源管理器或桌面选中文件后按它，点文件夹就移过去（按住 Ctrl 复制）。鼠标手势软件里把手势设成发送这个键就行</source>
+        <translation>Select files in Explorer or on the desktop, press it, then click a folder to move them there (hold Ctrl to copy). In a mouse gesture tool, set a gesture to send this key</translation>
+    </message>
+    <message>
+        <source>对选中的文件弹出圆盘</source>
+        <translation>Pie for the selected files</translation>
+    </message>
+    <message>
         <source>什么都不输入时，收藏排在最前（可切换为图标平铺）；只输入关键词再按 Enter 就打开。支持应用、文件、文件夹、命令、系统位置和单层分组，也可以把文件或文件夹拖到这里。</source>
         <translation>Favorites come first when nothing is typed (can switch to icon tiles). Type a keyword and press Enter to open it. Supports apps, files, folders, commands, system locations and lightweight single-level groups, or drop files and folders here.</translation>
     </message>
@@ -3882,6 +3958,10 @@
         <translation>Join our QQ group</translation>
     </message>
     <message>
+        <source>新</source>
+        <translation>New</translation>
+    </message>
+    <message>
         <source>开源</source>
         <translation>Open source</translation>
     </message>
@@ -4020,6 +4100,18 @@
     <message>
         <source>打开某个系统设置</source>
         <translation>Open a Windows setting</translation>
+    </message>
+    <message>
+        <source>用关键词启动程序，还能带上文字</source>
+        <translation>Start a program with a keyword, and hand it your text</translation>
+    </message>
+    <message>
+        <source>比如设关键词 ev，打“ev 年度报告”，就让 Everything 去搜“年度报告”</source>
+        <translation>For example, set the keyword ev and type “ev annual report”: Everything searches for “annual report”</translation>
+    </message>
+    <message>
+        <source>添加命令</source>
+        <translation>Add command</translation>
     </message>
     <message>
         <source>打“蓝牙”“网络”“卸载程序”，回车直接到那一页</source>
@@ -4874,8 +4966,8 @@
         <translation>Search is ready. You can install capture later.</translation>
     </message>
     <message>
-        <source>之后都能在设置里改。</source>
-        <translation>Change anytime in Settings.</translation>
+        <source>之后都能在设置里改：点搜索框左上角的 Logo 打开。</source>
+        <translation>Change anytime in Settings: click the logo at the top left of the search box.</translation>
     </message>
     <message>
         <source>稍后安装</source>
@@ -5933,6 +6025,10 @@ Installing first renames it to %2, left beside the plugin; no file is deleted.</
 <context>
     <name>PluginUiWindow</name>
     <message>
+        <source>取消置顶</source>
+        <translation>Stop keeping on top</translation>
+    </message>
+    <message>
         <source>插件 · %1</source>
         <translation>Plugin · %1</translation>
     </message>
@@ -6100,6 +6196,18 @@ Installing first renames it to %2, left beside the plugin; no file is deleted.</
     <message>
         <source>直接打字;type to search</source>
         <translation>just type;type to search</translation>
+    </message>
+    <message>
+        <source>Arke 里打字搜索</source>
+        <translation>Type to search in Arke</translation>
+    </message>
+    <message>
+        <source>Arke;直接打字;双栏;type to search</source>
+        <translation>Arke;typing;dual pane;type to search</translation>
+    </message>
+    <message>
+        <source>在 Arke 文件列表中输入字母或数字，搜索当前分栏的文件夹</source>
+        <translation>Type letters or digits in an Arke file list to search the active pane’s folder.</translation>
     </message>
     <message>
         <source>OneCommander 里打字搜索</source>
@@ -6370,6 +6478,18 @@ Installing first renames it to %2, left beside the plugin; no file is deleted.</
         <source>还原</source>
         <translation>Restore</translation>
     </message>
+    <message>
+        <source>复制选中的文字</source>
+        <translation>Copy the selected text</translation>
+    </message>
+    <message>
+        <source>取消固定</source>
+        <translation>Unpin</translation>
+    </message>
+    <message>
+        <source>固定在旁边，切到别的窗口也不关</source>
+        <translation>Pin beside the folder; stays open over other windows</translation>
+    </message>
 </context>
 <context>
     <name>QCoreApplication::App</name>
@@ -6412,6 +6532,14 @@ Send suggestions and problems on our website</translation>
     <message>
         <source>还没有搜索记录</source>
         <translation>No search history yet</translation>
+    </message>
+    <message>
+        <source>清除全部搜索记录</source>
+        <translation>Clear all search history</translation>
+    </message>
+    <message>
+        <source>确认清除</source>
+        <translation>Clear</translation>
     </message>
 </context>
 <context>
@@ -6542,6 +6670,8 @@ Send suggestions and problems on our website</translation>
     <message>
         <source>运行</source>
         <translation>Running</translation>
+        <source>打开时启动 WSL</source>
+        <translation>Starts WSL on open</translation>
     </message>
     <message>
         <source>打开设置</source>
@@ -6596,12 +6726,12 @@ Send suggestions and problems on our website</translation>
         <translation>Favorite</translation>
     </message>
     <message>
-        <source>已打开</source>
-        <translation>Opened</translation>
+        <source>打开过</source>
+        <translation>Opened before</translation>
     </message>
     <message>
-        <source>已打开 · %1</source>
-        <translation>Opened · %1</translation>
+        <source>打开过 · %1</source>
+        <translation>Opened before · %1</translation>
     </message>
     <message>
         <source>空文件夹</source>
@@ -6682,6 +6812,10 @@ Send suggestions and problems on our website</translation>
 </context>
 <context>
     <name>ResultTile</name>
+    <message>
+        <source>打开时启动 WSL</source>
+        <translation>Starts WSL on open</translation>
+    </message>
     <message>
         <source>离线</source>
         <translation>Offline</translation>
@@ -7268,6 +7402,22 @@ Double-click grip: expand/collapse search panel</translation>
 <context>
     <name>SettingsWindow</name>
     <message>
+        <source>悬停预览</source>
+        <translation>Preview on hover</translation>
+    </message>
+    <message>
+        <source>显示行内按钮</source>
+        <translation>Show row buttons</translation>
+    </message>
+    <message>
+        <source>鼠标停在一条记录上时弹出预览。关掉后仍可用中键或快捷键打开侧边预览</source>
+        <translation>Hover over an entry for a preview. You can still open the side preview with a middle click or a shortcut.</translation>
+    </message>
+    <message>
+        <source>在选中或指向的记录上显示操作按钮。关掉后仍可用右键菜单和快捷键</source>
+        <translation>Show buttons on the selected entry and the one under the pointer. The context menu and shortcuts still work.</translation>
+    </message>
+    <message>
         <source>空格</source>
         <translation>Space</translation>
     </message>
@@ -7276,16 +7426,16 @@ Double-click grip: expand/collapse search panel</translation>
         <translation>Preview a file with Space</translation>
     </message>
     <message>
-        <source>空格;预览;快速预览;看一眼;资源管理器;桌面;Directory Opus;DOpus;QuickLook;Seer;Quick Look;preview;space;peek</source>
-        <translation>space;preview;quick look;peek;QuickLook;Seer;explorer;desktop;Directory Opus;DOpus</translation>
+        <source>空格;预览;快速预览;预览窗格;固定;看一眼;资源管理器;桌面;Directory Opus;DOpus;QuickLook;Seer;Quick Look;preview;space;peek</source>
+        <translation>space;preview;preview pane;pin;quick look;peek;QuickLook;Seer;explorer;desktop;Directory Opus;DOpus</translation>
     </message>
     <message>
         <source>在资源管理器、Directory Opus 或桌面选中文件按空格，不打开就能看内容</source>
         <translation>Select a file in File Explorer, Directory Opus or on the desktop and press Space to see it without opening it</translation>
     </message>
     <message>
-        <source>再按空格或 Esc 关闭，方向键换下一个；按住空格看，松开就关。重命名、地址栏、打字定位文件时空格照常；开着 QuickLook 或 Seer 时由它们来预览</source>
-        <translation>Space or Esc closes it, the arrows go to the next file; hold Space to peek and let go to close. Space types as usual while renaming, in the address bar and while typing a name to jump to it. With QuickLook or Seer running, they preview instead</translation>
+        <source>再按空格或 Esc 关闭，方向键换下一个；按住空格看，松开就关。点标题栏的图钉，它固定在文件夹窗口旁边。重命名、地址栏、打字定位文件时空格照常；开着 QuickLook 或 Seer 时由它们来预览</source>
+        <translation>Space or Esc closes it, the arrows go to the next file; hold Space to peek and let go to close. The pin in its title bar keeps it beside the folder window. Space types as usual while renaming, in the address bar and while typing a name to jump to it. With QuickLook or Seer running, they preview instead</translation>
     </message>
     <message>
         <source>在资源管理器里按空格预览</source>
@@ -7650,6 +7800,24 @@ Double-click grip: expand/collapse search panel</translation>
             <numerusform>%n plugins have newer versions</numerusform>
         </translation>
     </message>
+    <message>
+        <source>新</source>
+        <translation>New</translation>
+    </message>
+    <message numerus="yes">
+        <source>有 %n 个新作品，点击查看</source>
+        <translation>
+            <numerusform>%n new work, click to view</numerusform>
+            <numerusform>%n new works, click to view</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>有 %n 个新作品</source>
+        <translation>
+            <numerusform>%n new work</numerusform>
+            <numerusform>%n new works</numerusform>
+        </translation>
+    </message>
     <message numerus="yes">
         <source>%n 个插件有新版本，点击查看</source>
         <translation>
@@ -7776,6 +7944,10 @@ Double-click grip: expand/collapse search panel</translation>
     <message>
         <source>收藏夹</source>
         <translation>Favorites</translation>
+    </message>
+    <message>
+        <source>收藏夹和命令</source>
+        <translation>Favs &amp; commands</translation>
     </message>
     <message>
         <source>AI 助手</source>
@@ -7974,8 +8146,8 @@ Double-click grip: expand/collapse search panel</translation>
         <translation>The taskbar is hidden; it goes on once the taskbar shows</translation>
     </message>
     <message>
-        <source>任务栏在屏幕侧边，放不下搜索框</source>
-        <translation>The taskbar is at a side of the screen; the box doesn’t fit there</translation>
+        <source>任务栏在屏幕侧边，放不下搜索框；可以改用“固定图标”</source>
+        <translation>The taskbar is at a side of the screen; the box doesn’t fit there. Use “Pinned icon” instead</translation>
     </message>
     <message>
         <source>正在放到任务栏上…</source>
@@ -8144,10 +8316,6 @@ Double-click grip: expand/collapse search panel</translation>
     <message>
         <source>winshun://search/合同 打开搜索框并填好“合同”；winshun://settings 打开设置。链接只会打字或打开设置，不会打开或运行文件</source>
         <translation>winshun://search/report opens the search box with “report” typed; winshun://settings opens the settings. A link only types words or shows the settings; it never opens or runs files</translation>
-    </message>
-    <message>
-        <source>在资源管理器或桌面弹出文件夹快捷菜单</source>
-        <translation>Folder quick menu in File Explorer or on the desktop</translation>
     </message>
     <message>
         <source>双击;空白;空白处;收藏;收藏夹;最近;文件夹菜单;文件夹快捷菜单;资源管理器;桌面;Listary;double-click;folder menu</source>
@@ -8362,16 +8530,16 @@ Double-click grip: expand/collapse search panel</translation>
         <translation>Card clarity</translation>
     </message>
     <message>
-        <source>越高，窗口背后的颜色越明显；文字和按钮保持清晰</source>
-        <translation>Higher reveals more background colour; text and buttons stay clear</translation>
+        <source>越高越通透，搜索栏、状态栏和结果一起变</source>
+        <translation>Higher is more see-through: search bar, status bar and results together</translation>
     </message>
     <message>
-        <source>越高，卡片和工具栏的底色越实，更容易阅读</source>
-        <translation>Higher makes cards and toolbars more opaque and easier to read</translation>
+        <source>越高，卡片的底色越实，更容易阅读</source>
+        <translation>Higher makes cards more opaque and easier to read</translation>
     </message>
     <message>
-        <source>透明度;通透;玻璃;opacity;transparency;glass</source>
-        <translation>opacity;transparency;glass;透明度;玻璃</translation>
+        <source>透明度;通透;玻璃;搜索栏;状态栏;顶栏;底栏;白色;opacity;transparency;glass</source>
+        <translation>opacity;transparency;glass;search bar;status bar;white;透明度;玻璃</translation>
     </message>
     <message>
         <source>清晰度;卡片;玻璃;clarity;surface;glass</source>
@@ -8448,6 +8616,10 @@ Double-click grip: expand/collapse search panel</translation>
     <message>
         <source>这些文件夹里的内容都不出现在结果里，支持手动输入和 %TEMP% 等环境变量</source>
         <translation>Nothing in these folders appears in results; manual input and environment variables like %TEMP% are supported</translation>
+    </message>
+    <message>
+        <source>Win顺 自己的数据文件夹本来就不收录；要找里面的文件，在搜索框里输入它的路径，临时搜一次</source>
+        <translation>WinShun&apos;s own data folder is not indexed either; to find a file in it, type its path in the search box and search it once</translation>
     </message>
     <message>
         <source>选择不需要搜索的文件夹</source>
@@ -8742,6 +8914,18 @@ Double-click grip: expand/collapse search panel</translation>
         <translation>Show file sizes in search results without expanding the window; always shown when sorting by size. Folder sizes are not calculated.</translation>
     </message>
     <message>
+        <source>窗口开着时自动刷新结果</source>
+        <translation>Refresh results automatically while the window is open</translation>
+    </message>
+    <message>
+        <source>刷新;实时;自动更新;新文件;新增;最新;监视;不重新打开;live;refresh;realtime;Everything;watch</source>
+        <translation>refresh;real-time;auto update;new files;added;newest;watch;without reopening;live;realtime;Everything</translation>
+    </message>
+    <message>
+        <source>窗口开着时，文件有新增、改名或删除，列表自己重新搜一遍，选中的那一行不动。不用再重新打开窗口；“内容”页不刷新</source>
+        <translation>While the window is open, when files are added, renamed or deleted, the list searches again by itself and the selected row stays put. No need to reopen the window; the Content tab is not refreshed</translation>
+    </message>
+    <message>
         <source>显示图片缩略图</source>
         <translation>Show thumbnails</translation>
     </message>
@@ -8840,6 +9024,22 @@ Double-click grip: expand/collapse search panel</translation>
     <message>
         <source>记录图片</source>
         <translation>Keep pictures</translation>
+    </message>
+    <message>
+        <source>复制提示音</source>
+        <translation>Copy sound</translation>
+    </message>
+    <message>
+        <source>声音;音效;提示音;复制音;响一声;sound;beep</source>
+        <translation>sound;audio;beep;copy sound;tick</translation>
+    </message>
+    <message>
+        <source>记下一次复制时轻响一声，按了 Ctrl+C 不用再猜有没有复制上</source>
+        <translation>A soft pop as a copy is taken, so after Ctrl+C there is no guessing whether it worked</translation>
+    </message>
+    <message>
+        <source>打开时先响一声。密码管理器等不记录的复制不响；音量跟着 Windows 的“系统声音”</source>
+        <translation>You hear it once as you turn it on. Copies that are not recorded (password managers and the like) stay silent; it follows the volume of Windows’ System sounds</translation>
     </message>
     <message>
         <source>记录截图</source>
@@ -10195,8 +10395,8 @@ Double-click grip: expand/collapse search panel</translation>
         <translation>“Auto” puts it below the dialog, or beside it when there is no room</translation>
     </message>
     <message>
-        <source>“跟随系统”时按 Windows 的语言显示中文或英文</source>
-        <translation>“System” shows Chinese or English according to the language of Windows</translation>
+        <source>跟随 Windows 显示语言，暂不支持的语言使用英文</source>
+        <translation>Follow the Windows display language. Use English for unsupported languages.</translation>
     </message>
     <message>
         <source>不想换掉 Win+V 时用，例如 Win+Alt+V</source>
@@ -11188,6 +11388,18 @@ Double-click grip: expand/collapse search panel</translation>
         <translation>letter jump;letters;digits;order;left hand;one hand</translation>
     </message>
     <message>
+        <source>在 Arke 里直接打字搜索</source>
+        <translation>Type to search in Arke</translation>
+    </message>
+    <message>
+        <source>Arke;直接打字;输入;当前文件夹;双栏;type to search</source>
+        <translation>Arke;typing;input;current folder;dual pane;type to search</translation>
+    </message>
+    <message>
+        <source>仅在 Arke 能识别当前文件夹和列表焦点时生效，重命名、地址栏和侧栏保留原有输入方式</source>
+        <translation>Requires a known folder and a focused file list. Renaming, the address bar and the sidebar keep their usual behavior.</translation>
+    </message>
+    <message>
         <source>在 OneCommander 里直接打字搜索</source>
         <translation>Type to search in OneCommander</translation>
     </message>
@@ -11395,8 +11607,8 @@ Double-click grip: expand/collapse search panel</translation>
         <translation>Network and WSL folders</translation>
     </message>
     <message>
-        <source>添加整台服务器（如 \\192.168.1.10）、共享文件夹或 WSL 目录，和本机文件一起搜索</source>
-        <translation>Add a whole server (such as \\192.168.1.10), a shared folder, or a WSL folder to search alongside local files</translation>
+        <source>添加整台服务器（如 %1）、共享文件夹或 WSL 目录，和本机文件一起搜索</source>
+        <translation>Add a whole server (such as %1), a shared folder, or a WSL folder to search alongside local files</translation>
     </message>
     <message>
         <source>粘贴服务器、共享路径、WebDAV 或 WSL 路径</source>
@@ -11839,10 +12051,6 @@ Double-click grip: expand/collapse search panel</translation>
         <translation>Double-click or middle-click blank space to show a menu of your usual folders; picking one opens it in the current window</translation>
     </message>
     <message>
-        <source>Listary 正在运行时会自动交给 Listary 处理，避免弹出两个菜单</source>
-        <translation>Automatically left to Listary while it runs to avoid showing two menus</translation>
-    </message>
-    <message>
         <source>触发方式</source>
         <translation>Trigger method</translation>
     </message>
@@ -11895,8 +12103,8 @@ Double-click grip: expand/collapse search panel</translation>
         <translation>Favorite</translation>
     </message>
     <message>
-        <source>收藏夹中包含收藏的文件夹、文件、应用和自定义命令</source>
-        <translation>Favorites includes pinned folders, files, apps and custom commands</translation>
+        <source>收藏夹中包含收藏的文件夹、文件、应用和自定义命令。最近文件夹取自 Windows 的“最近使用”记录和 Win顺 自己的历史（打开的是文件就算它所在的文件夹），新的在前，不含网络盘；关掉“记住搜索和打开过的项目”后不列</source>
+        <translation>Favorites includes pinned folders, files, apps and custom commands. Recent folders come from Windows’ recent items and WinShun’s own history (a file counts as its folder), newest first, without network drives; none are listed while “Remember searches and opened items” is off</translation>
     </message>
     <message>
         <source>双击;文件夹菜单;收藏;收藏夹;自定义命令;最近;最近打开;其他窗口;别的窗口;已打开</source>
@@ -12221,6 +12429,18 @@ Double-click grip: expand/collapse search panel</translation>
     <message>
         <source>连按两下 %1，执行下方选择的动作</source>
         <translation>Tap %1 twice to perform the action selected below</translation>
+    </message>
+    <message>
+        <source>管理员窗口里双击没反应</source>
+        <translation>Double tap does nothing over administrator windows</translation>
+    </message>
+    <message>
+        <source>管理员;任务管理器;注册表;没反应;提权;索引服务;admin;task manager;registry</source>
+        <translation>administrator;task manager;registry;no response;elevated;index service;管理员;任务管理器</translation>
+    </message>
+    <message>
+        <source>查看索引服务</source>
+        <translation>Show the index service</translation>
     </message>
     <message>
         <source>双击后做什么</source>
@@ -12574,6 +12794,142 @@ Double-click grip: expand/collapse search panel</translation>
         <source>点击设置按键</source>
         <translation>Click to set a key</translation>
     </message>
+    <message>
+        <source>打开终端的快捷键</source>
+        <translation>Open in terminal shortcut</translation>
+    </message>
+    <message>
+        <source>选中文件时在它所在的文件夹打开，选中文件夹时直接在里面打开</source>
+        <translation>Open a terminal in the selected folder or in the folder containing the selected file</translation>
+    </message>
+    <message>
+        <source>用指定程序打开</source>
+        <translation>Open with a program</translation>
+    </message>
+    <message>
+        <source>在搜索结果上按快捷键或点右键，把文件或文件夹交给指定程序。系统默认打开方式不变</source>
+        <translation>Use a shortcut or the right-click menu to open a file or folder in a chosen program. Your default app stays the same.</translation>
+    </message>
+    <message>
+        <source>自定义操作;快捷键;编辑器;打开方式;action;open with</source>
+        <translation>custom action;shortcut;editor;open with</translation>
+    </message>
+    <message>
+        <source>添加程序…</source>
+        <translation>Add program…</translation>
+    </message>
+    <message>
+        <source>Arke 空格预览</source>
+        <translation>Space preview in Arke</translation>
+    </message>
+    <message>
+        <source>Arke;空格预览;空格;预览;快速预览;预览窗格;固定;preview;space;Quick Look</source>
+        <translation>Arke;space preview;space;preview;quick preview;preview pane;pin;Quick Look</translation>
+    </message>
+    <message>
+        <source>已连接。在 Arke 按空格预览，点图钉可固定在窗口旁</source>
+        <translation>Connected. Press Space in Arke to preview. Pin the preview to keep it beside Arke.</translation>
+    </message>
+    <message>
+        <source>在 Arke 设置的“集成”里，粘贴到“空格键用的预览程序”并按回车。此项独立生效</source>
+        <translation>In Arke settings, open Integration. Paste the command into “Preview program for Space” and press Enter. This works independently of the WinShun Space shortcut.</translation>
+    </message>
+    <message>
+        <source>预览跟随当前 Arke 窗口的选中项。固定后切到其他软件也能看，回到 Arke 按空格或 Esc 关闭。清空预览程序一栏可恢复 Arke 自带预览</source>
+        <translation>The preview follows the selection in this Arke window. Pin it to keep it visible in other apps. Press Space or Esc in Arke to close it. Clear the preview program field to restore Arke’s own preview.</translation>
+    </message>
+    <message>
+        <source>重新复制</source>
+        <translation>Copy again</translation>
+    </message>
+    <message>
+        <source>复制并打开 Arke 设置</source>
+        <translation>Copy and open Arke settings</translation>
+    </message>
+    <message>
+        <source>收藏也同步</source>
+        <translation>Sync favorites too</translation>
+    </message>
+    <message>
+        <source>收藏夹独立;两台电脑收藏不一样;favorites sync</source>
+        <translation>separate favorites;different favorites on two PCs;favorites sync</translation>
+    </message>
+    <message>
+        <source>几台电脑的收藏和分组保持一致：这台删掉一项，别的电脑上也删掉</source>
+        <translation>The same favorites and groups on all your PCs: one removed here is removed there too</translation>
+    </message>
+    <message>
+        <source>这台电脑的收藏和分组自己管：不发给别的电脑，也不收它们的</source>
+        <translation>This PC keeps its own favorites and groups: none sent to other PCs, none taken from them</translation>
+    </message>
+    <message>
+        <source>打开搜索框</source>
+        <translation>Open the search bar</translation>
+    </message>
+    <message>
+        <source>在文件列表里直接打字搜索</source>
+        <translation>Type to search in the file list</translation>
+    </message>
+    <message>
+        <source>打字;直接打字;输入;对话框;文件列表;当前文件夹;Listary;type to search</source>
+        <translation>typing;type to search;input;dialog;file list;current folder;Listary</translation>
+    </message>
+    <message>
+        <source>点到文件列表里打字，直接进搜索框</source>
+        <translation>Typing in the file list goes straight into the search box</translation>
+    </message>
+    <message>
+        <source>当前文件夹里的结果排在前面；按 Esc 回到文件列表。改名、文件名框、地址栏里的输入不受影响；以管理员身份运行的程序的窗口里不生效</source>
+        <translation>Results in the current folder come first; Esc returns to the file list. Renaming, the file name box and the address bar are not affected; not in windows of programs run as administrator</translation>
+    </message>
+    <message>
+        <source>鼠标停上去就展开列表</source>
+        <translation>Open the list when the pointer rests on the bar</translation>
+    </message>
+    <message>
+        <source>悬停;鼠标;停留;自动展开;收藏;最近;对话框;hover</source>
+        <translation>hover;mouse;rest;auto open;favorites;recent;dialog</translation>
+    </message>
+    <message>
+        <source>停在搜索框或收藏、最近按钮上展开，移开就收起</source>
+        <translation>Resting on the box, Favorites or Recent opens it; moving away closes it</translation>
+    </message>
+    <message>
+        <source>展开时不抢对话框的输入；停在搜索框上展开的是常用位置，需要上面的“点进来就列出常用位置”开着</source>
+        <translation>The dialog keeps the keyboard. Resting on the box lists common places, which needs “List common places on click” above</translation>
+    </message>
+    <message>
+        <source>“最近使用”取自 Windows 的“最近使用”记录和 Win顺 自己的历史，新的在前，不含网络盘；关掉“记住搜索和打开过的项目”后不列。打开文件的窗口里列最近打开过的文件（只列它能打开的类型），别的窗口里列文件夹</source>
+        <translation>“Recent” comes from Windows’ recent items and WinShun’s own history, newest first, without network drives; none are listed while “Remember searches and opened items” is off. A window that opens files lists the files opened lately (only those it can open), any other window lists folders</translation>
+    </message>
+    <message>
+        <source>在空白处弹出文件夹快捷菜单</source>
+        <translation>Folder quick menu on blank space</translation>
+    </message>
+    <message>
+        <source>至少保留一项；Directory Opus 见下一行</source>
+        <translation>Keep at least one; Directory Opus: next row</translation>
+    </message>
+    <message>
+        <source>Listary 正在运行时会自动交给 Listary 处理，避免弹出两个菜单。Total Commander 等别的文件管理器里认不出空白处，用下面的快捷键弹出</source>
+        <translation>Automatically left to Listary while it runs to avoid showing two menus. In other file managers such as Total Commander blank space cannot be told apart: use the hotkey below</translation>
+    </message>
+    <message>
+        <source>节能模式开着，Windows 可能暂时不画透明效果，关掉节能模式后恢复</source>
+        <translation>Energy saver is on: Windows may not draw transparency meanwhile; it comes back once energy saver is off</translation>
+    </message>
+    <message>
+        <source>鼠标停在历史按钮上就展开</source>
+        <translation>Open when the pointer rests on the history button</translation>
+    </message>
+    <message>
+        <source>悬停;鼠标;停留;自动展开;历史;history;hover</source>
+        <translation>hover;mouse;pointer;rest;history</translation>
+    </message>
+    <message>
+        <source>停在搜索框右上角的时钟图标上列出搜索历史，移开就收起；点一下图标则一直开着</source>
+        <translation>Rest the pointer on the clock icon at the top right of the search box to list your search history; move away and it closes. Click the icon to keep it open.</translation>
+    </message>
 </context>
 <context>
     <name>ShareCard</name>
@@ -12745,6 +13101,10 @@ Double-click grip: expand/collapse search panel</translation>
 </context>
 <context>
     <name>Shortcuts</name>
+    <message>
+        <source>对选中的文件弹出收藏圆盘</source>
+        <translation>Favorites pie for the selected files</translation>
+    </message>
     <message>
         <source>在资源管理器、桌面里预览选中的文件</source>
         <translation>Preview the selected file in File Explorer or on the desktop</translation>
@@ -13008,6 +13368,18 @@ Double-click grip: expand/collapse search panel</translation>
     <message>
         <source>遮住或显示内容</source>
         <translation>Mask or reveal content</translation>
+    </message>
+    <message>
+        <source>全选；固定和分组里的，再按一次加上</source>
+        <translation>Select all; press again to add the pinned and grouped</translation>
+    </message>
+    <message>
+        <source>拖动顶部</source>
+        <translation>Drag the top</translation>
+    </message>
+    <message>
+        <source>移动窗口；要每次都开在那里，选“上次的位置”</source>
+        <translation>Move the window; to open there every time, choose “Where it was last”</translation>
     </message>
 </context>
 <context>
@@ -13559,6 +13931,18 @@ Double-click grip: expand/collapse search panel</translation>
 </context>
 <context>
     <name>ws::App</name>
+    <message>
+        <source>先在资源管理器、桌面或 Directory Opus 里选中要放的文件，再按这个快捷键。</source>
+        <translation>Select the files in Explorer, on the desktop or in Directory Opus first, then press the shortcut.</translation>
+    </message>
+    <message>
+        <source>收藏圆盘还没准备好，请稍后再按一次。</source>
+        <translation>The favorites pie is not ready yet; press the shortcut again in a moment.</translation>
+    </message>
+    <message>
+        <source>收藏圆盘</source>
+        <translation>Favorites pie</translation>
+    </message>
     <message>
         <source>空格预览已关掉</source>
         <translation>Preview with Space is off</translation>
@@ -14254,6 +14638,34 @@ Double-click grip: expand/collapse search panel</translation>
         <translation>The index service is updated.</translation>
     </message>
     <message>
+        <source>这个账户装不了索引服务（需要管理员权限）。</source>
+        <translation>This account cannot install the index service (it takes administrator rights). </translation>
+    </message>
+    <message>
+        <source>这份 Win顺 是“只为我安装”的，不带索引服务。</source>
+        <translation>This WinShun was installed for you only, which has no index service. </translation>
+    </message>
+    <message>
+        <source>还没装索引服务，装上就好。</source>
+        <translation>The index service is not installed; installing it fixes this. </translation>
+    </message>
+    <message>
+        <source>索引服务没有在运行（可能被优化或安全软件停用了）。</source>
+        <translation>The index service is not running (an optimizer or security program may have disabled it). </translation>
+    </message>
+    <message>
+        <source>索引服务的版本太旧。</source>
+        <translation>The index service is too old. </translation>
+    </message>
+    <message>
+        <source>索引服务在运行，但没有接上按键监听。可以在“常规 › 诊断日志”导出诊断日志发给作者。</source>
+        <translation>The index service runs but its key listener did not connect. Export the diagnostics under General › Diagnostic logs and send them to the author. </translation>
+    </message>
+    <message>
+        <source>任务管理器、注册表编辑器这类管理员窗口在前面时，Windows 不让普通程序听到按键：%1组合键在那些窗口里照常能用。</source>
+        <translation>Over administrator windows such as Task Manager or Registry Editor, Windows lets no ordinary program hear the keys. %1A key combination still works there.</translation>
+    </message>
+    <message>
         <source>索引服务可以更新了</source>
         <translation>The index service can be updated</translation>
     </message>
@@ -14616,6 +15028,10 @@ Double-click grip: expand/collapse search panel</translation>
         <translation>Now: the whole disks are indexed. While the index service is installed and not disabled they always are, even when it is not running for the moment</translation>
     </message>
     <message>
+        <source>要只索引选中的文件夹：把“磁盘”页的“索引方式”改为“遍历”</source>
+        <translation>To index only the chosen folders: on the Drives tab, set Index access to Walk folders</translation>
+    </message>
+    <message>
         <source>双击 Ctrl 打开搜索。还没有要索引的文件夹，点这里在设置里添加；放在服务器上的文件夹，请加到“网络共享”里。</source>
         <translation>Press Ctrl twice to search. There are no folders to index yet: click here to add some in the settings. Folders kept on a server go under Network shares.</translation>
     </message>
@@ -14727,6 +15143,10 @@ Double-click grip: expand/collapse search panel</translation>
         <source>蓝牙</source>
         <comment>an example typed in the search box</comment>
         <translation>bluetooth</translation>
+    </message>
+    <message>
+        <source>以后都开在这里，设置 › 剪贴板里可以改回</source>
+        <translation>It opens here from now on; change it back in Settings › Clipboard</translation>
     </message>
 </context>
 <context>
@@ -15637,6 +16057,14 @@ Double-click grip: expand/collapse search panel</translation>
         <source>只看从“%1”复制的</source>
         <translation>Only what was copied from “%1”</translation>
     </message>
+    <message>
+        <source>隐藏“%1”</source>
+        <translation>Hide “%1”</translation>
+    </message>
+    <message>
+        <source>显示“%1”</source>
+        <translation>Show “%1”</translation>
+    </message>
 </context>
 <context>
     <name>ws::ClipboardKeys</name>
@@ -16156,6 +16584,22 @@ Content index: %5</translation>
         <source>未分组</source>
         <translation>Ungrouped</translation>
     </message>
+    <message>
+        <source>鼠标停上去时不展开</source>
+        <translation>Don’t open the list on hover</translation>
+    </message>
+    <message>
+        <source>鼠标停上去就展开</source>
+        <translation>Open the list on hover</translation>
+    </message>
+    <message>
+        <source>文件夹</source>
+        <translation>Folders</translation>
+    </message>
+    <message>
+        <source>文件</source>
+        <translation>Files</translation>
+    </message>
 </context>
 <context>
     <name>ws::DialogRuleStore</name>
@@ -16186,6 +16630,18 @@ Content index: %5</translation>
 </context>
 <context>
     <name>ws::DropPie</name>
+    <message>
+        <source>点中间或按 Esc 取消</source>
+        <translation>Click the middle or press Esc to cancel</translation>
+    </message>
+    <message>
+        <source>指向文件夹，点一下放进去</source>
+        <translation>Point at a folder and click to put them there</translation>
+    </message>
+    <message>
+        <source>点“收藏”把选中的文件夹加进来</source>
+        <translation>Click Favorite to add the selected folders</translation>
+    </message>
     <message>
         <source>没能移动到“%1”</source>
         <translation>Could not move to “%1”</translation>
@@ -16674,6 +17130,10 @@ Content index: %5</translation>
 <context>
     <name>ws::FilePreview</name>
     <message>
+        <source>%1 文件</source>
+        <translation>%1 File</translation>
+    </message>
+    <message>
         <source>这一行没有可预览的文件</source>
         <translation>Nothing to preview on this row</translation>
     </message>
@@ -16692,6 +17152,16 @@ Content index: %5</translation>
     <message>
         <source>找不到这个文件，可能已被移动或删除</source>
         <translation>The file is not there; it may have been moved or deleted</translation>
+    </message>
+    <message>
+        <source>看不到 %1 盘：Win顺 正以管理员身份运行
+改用普通权限运行就能预览</source>
+        <translation>WinShun is running as administrator, so it cannot see drive %1.
+Run it with normal rights to preview this file</translation>
+    </message>
+    <message>
+        <source>读不到这个文件（错误 %1）</source>
+        <translation>This file cannot be read (error %1)</translation>
     </message>
     <message>
         <source>空文件夹</source>
@@ -17137,6 +17607,34 @@ Content index: %5</translation>
 <context>
     <name>ws::Launcher</name>
     <message>
+        <source>正在统计 Win顺 数据目录…</source>
+        <translation>Counting WinShun data…</translation>
+    </message>
+    <message>
+        <source>未统计 Win顺 数据目录</source>
+        <translation>WinShun data excluded</translation>
+    </message>
+    <message>
+        <source>这次也统计</source>
+        <translation>Include this time</translation>
+    </message>
+    <message>
+        <source> · 数据目录未查完</source>
+        <translation> · Data scan incomplete</translation>
+    </message>
+    <message>
+        <source> · 数据目录另有 %1 项计入但未列出</source>
+        <translation> · WinShun data included (%1 not shown)</translation>
+    </message>
+    <message>
+        <source> · 含 Win顺 数据目录</source>
+        <translation> · Includes WinShun data</translation>
+    </message>
+    <message>
+        <source>清空</source>
+        <translation>Empty</translation>
+    </message>
+    <message>
         <source>这一项暂不可用，请稍后重试</source>
         <translation>This item is temporarily unavailable. Try again later.</translation>
     </message>
@@ -17491,6 +17989,14 @@ Content index: %5</translation>
     <message>
         <source>这个文件夹在排除目录里，未建索引</source>
         <translation>This folder is excluded from the index</translation>
+    </message>
+    <message>
+        <source>Win顺 自己的数据文件夹没搜</source>
+        <translation>WinShun&apos;s own data folder was not searched</translation>
+    </message>
+    <message>
+        <source>这是 Win顺 自己的文件夹，未建索引</source>
+        <translation>WinShun&apos;s own folder, not indexed</translation>
     </message>
     <message>
         <source>这个磁盘不在索引范围内</source>
@@ -18594,6 +19100,34 @@ Content index: %5</translation>
     <message>
         <source>运行</source>
         <translation>Run</translation>
+    </message>
+    <message>
+        <source>用 %1 打开</source>
+        <translation>Open with %1</translation>
+    </message>
+    <message>
+        <source>设置全局快捷键…</source>
+        <translation>Set global hotkey…</translation>
+    </message>
+    <message>
+        <source>给“%1”设全局快捷键：按下就生效，Esc 取消</source>
+        <translation>Press keys for “%1” · Esc cancels</translation>
+    </message>
+    <message>
+        <source>给“%1”设全局快捷键：按下就生效并加入收藏夹，Esc 取消</source>
+        <translation>Press keys for “%1” (to favorites) · Esc</translation>
+    </message>
+    <message>
+        <source>已去掉“%1”的快捷键</source>
+        <translation>Removed the hotkey of “%1”</translation>
+    </message>
+    <message>
+        <source>按 %1 打开“%2”（已加入收藏夹）</source>
+        <translation>%1 now opens “%2” (added to favorites)</translation>
+    </message>
+    <message>
+        <source>按 %1 打开“%2”</source>
+        <translation>%1 now opens “%2”</translation>
     </message>
 </context>
 <context>
@@ -19761,6 +20295,10 @@ Content index: %5</translation>
 <context>
     <name>ws::ResultModel</name>
     <message>
+        <source>永久删除回收站里的东西 · Windows 会先问一次</source>
+        <translation>Deletes what is in the Recycle Bin for good · Windows asks first</translation>
+    </message>
+    <message>
         <source>关闭电脑 · 需二次确认</source>
         <translation>Shut down computer · press twice to confirm</translation>
     </message>
@@ -20110,6 +20648,18 @@ Content index: %5</translation>
 </context>
 <context>
     <name>ws::SettingsEditor</name>
+    <message>
+        <source>没能复制命令，请重试</source>
+        <translation>Couldn’t copy the command. Try again.</translation>
+    </message>
+    <message>
+        <source>命令已复制，请手动打开 Arke 设置，在“集成”里粘贴到“空格键用的预览程序”</source>
+        <translation>Command copied. Open Arke settings manually and paste it under Integration › Preview program for Space.</translation>
+    </message>
+    <message>
+        <source>对选中的文件弹出收藏圆盘</source>
+        <translation>Favorites pie for the selected files</translation>
+    </message>
     <message>
         <source>备份剪贴板历史</source>
         <translation>Back up clipboard history</translation>
@@ -20900,6 +21450,10 @@ Content index: %5</translation>
         <translation>In the excluded folders: not indexed</translation>
     </message>
     <message>
+        <source>Win顺 自己的文件夹，不会索引；在搜索框里输入它的路径可以临时搜</source>
+        <translation>WinShun&apos;s own folder, never indexed; type its path in the search box to search it once</translation>
+    </message>
+    <message>
         <source>所在的磁盘现在不在，接上后再索引</source>
         <translation>Its disk is not there now: indexed once it is connected</translation>
     </message>
@@ -21214,6 +21768,22 @@ Content index: %5</translation>
         <source>%1 已经是别处的快捷键，双击会没反应，换一个</source>
         <translation>%1 is already a shortcut, so a double tap of it would do nothing. Pick another.</translation>
     </message>
+    <message>
+        <source>选择程序</source>
+        <translation>Choose a program</translation>
+    </message>
+    <message>
+        <source>请选择 .exe 程序</source>
+        <translation>Choose an .exe file</translation>
+    </message>
+    <message>
+        <source>这个程序已添加</source>
+        <translation>This program is already in the list</translation>
+    </message>
+    <message>
+        <source>这个快捷键已用于其他文件操作，请换一个</source>
+        <translation>This shortcut is already used for another file action. Choose another one.</translation>
+    </message>
 </context>
 <context>
     <name>ws::SwitchAudio</name>
@@ -21324,6 +21894,22 @@ Content index: %5</translation>
     <message>
         <source>没能保持唤醒：Windows 没有接受请求</source>
         <translation>Couldn&apos;t keep awake: Windows refused the request</translation>
+    </message>
+    <message>
+        <source>电脑不睡眠，屏幕照常熄灭</source>
+        <translation>The PC stays awake; the screen turns off as usual</translation>
+    </message>
+    <message>
+        <source>电脑不睡眠，屏幕照常熄灭，合盖也不睡眠</source>
+        <translation>The PC stays awake, with the lid closed too; the screen turns off as usual</translation>
+    </message>
+    <message>
+        <source>电脑不睡眠，屏幕照常熄灭；合盖仍会睡眠</source>
+        <translation>The PC stays awake; the screen turns off as usual, and closing the lid still sleeps</translation>
+    </message>
+    <message>
+        <source>用电池时，熄屏一阵后这台电脑仍会睡眠</source>
+        <translation>On battery, this PC still sleeps a while after the screen turns off</translation>
     </message>
 </context>
 <context>
@@ -21878,6 +22464,28 @@ Content index: %5</translation>
     <message>
         <source>“%1”不是电脑上的文件，没法预览</source>
         <translation>“%1” is not a file on this PC, so it cannot be previewed</translation>
+    </message>
+</context>
+<context>
+    <name>RowHotkeyBox</name>
+    <message>
+        <source>按新的组合键，退格键去掉</source>
+        <translation>Press new keys; Backspace removes</translation>
+    </message>
+    <message>
+        <source>请按下组合键…</source>
+        <translation>Press a key combination…</translation>
+    </message>
+</context>
+<context>
+    <name>ws::shell</name>
+    <message>
+        <source>Windows 没能清空回收站</source>
+        <translation>Windows could not empty the Recycle Bin</translation>
+    </message>
+    <message>
+        <source>回收站是空的</source>
+        <translation>The Recycle Bin is empty</translation>
     </message>
 </context>
 </TS>

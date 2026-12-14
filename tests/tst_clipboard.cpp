@@ -1,3 +1,4 @@
+#include "../src/app/CopySound.h"
 #include "ClipMisread.h"
 #include "ClipStore.h"
 #include "LinkPage.h"
@@ -72,6 +73,20 @@ class ClipboardTest : public QObject {
     Q_OBJECT
 
 private slots:
+    // 复制提示音: heard for a copy the user just made, once for one written
+    // twice, never for a program writing the clipboard with nobody there.
+    void copySoundIsForTheUsersOwnCopies()
+    {
+        using namespace std::chrono_literals;
+        ws::CopySound sound;
+        const ws::CopySound::Clock::time_point start = ws::CopySound::Clock::now();
+        QVERIFY(sound.due(20ms, start));
+        QVERIFY(!sound.due(20ms, start + 100ms)); // the same copy written again
+        QVERIFY(sound.due(20ms, start + 400ms));
+        QVERIFY(!sound.due(6s, start + 10s)); // nobody at the keyboard or mouse
+        QVERIFY(sound.due(4s, start + 10s)); // and it did not count as heard
+    }
+
     void closedHistoryReleasesMemoryAndKeepsPendingWrites()
     {
         QTemporaryDir dir;
@@ -595,6 +610,25 @@ private slots:
         QCOMPARE(ids(Category::Files), (QList<qint64> {hidden, folder, mixed, two, one}));
         QVERIFY(store.clip(one)->picturesOnly());
         QVERIFY(!store.clip(mixed)->picturesOnly());
+    }
+
+    void selectedSourceIsNotASubstring()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        ClipStore store(dir.path());
+        QVERIFY(store.open(kStart));
+        store.add(text(u"私人消息"_s, u"微信"_s), kStart);
+        store.add(text(u"工作消息"_s, u"企业微信"_s), kStart + 1);
+        store.add(text(u"代码"_s, u"Visual　Studio Code"_s), kStart + 2);
+        const auto findBy = [&](const QString& query) {
+            return texts(store, store.find({ClipFilter::Category::All, 0, query}));
+        };
+        QCOMPARE(findBy(clipSourceWord(u"微信") + u" 消息"_s), QStringList {u"私人消息"_s});
+        QVERIFY(findBy(u"@微信 工作"_s).isEmpty());
+        QCOMPARE(findBy(u"@wx"_s).size(), 2);
+        QCOMPARE(findBy(u"@微"_s).size(), 2);
+        QCOMPARE(findBy(clipSourceWord(u"Visual　Studio Code")), QStringList {u"代码"_s});
     }
 
     void find()
@@ -1781,6 +1815,38 @@ private slots:
         QVERIFY(!store.clip(edited)->formats);
         QVERIFY(store.payload(edited).formats.isEmpty());
         QCOMPARE(store.payload(edited).text, u"a+b+c"_s);
+    }
+
+    // A web editor keeps what its page cannot say in words in a format of its
+    // own (GitHub #698), and reads that before the HTML. So those formats go
+    // with the copy that brought them: a later copy of the same words with its
+    // own HTML drops them, the words alone (from a plain editor) keep them.
+    void ownFormatsGoWithTheirHtml()
+    {
+        const QByteArray packed = packClipFormats({{u"Chromium Web Custom MIME Data Format"_s, QByteArray("chips")}});
+        const auto copied = [](const QByteArray& html, const QByteArray& formats) {
+            ClipCapture c = text(u"words   "_s, u"Chrome"_s);
+            c.html = html;
+            c.formats = formats;
+            return c;
+        };
+        QTemporaryDir dir;
+        qint64 id = 0;
+        {
+            ClipStore store(dir.path());
+            QVERIFY(store.open(kStart));
+            id = store.add(copied("<p>words</p>", packed), kStart);
+            QCOMPARE(store.add(copied({}, {}), kStart + 1), id);
+            QVERIFY(store.clip(id)->formats);
+            QCOMPARE(store.payload(id).formats, packed);
+            QCOMPARE(store.add(copied("<b>words</b>", {}), kStart + 2), id);
+            QVERIFY(!store.clip(id)->formats);
+            QVERIFY(store.payload(id).formats.isEmpty());
+        }
+        ClipStore store(dir.path()); // the disk says the same
+        QVERIFY(store.open(kStart + 3));
+        QVERIFY(!store.clip(id)->formats);
+        QVERIFY(store.payload(id).formats.isEmpty());
     }
 
     // A history from before projects (and kept formats): the columns are

@@ -1777,6 +1777,11 @@ private slots:
         QCOMPARE(item.title, u"notepad.exe"_s);
         QCOMPARE(item.subtitle, u"PID 1"_s);
         QCOMPARE(item.subtitleAway, u"Up, then Enter"_s);
+        const Item dictionaryItem = parseItem(parseObject(R"({"title":"word","partOfSpeech":"n."})"));
+        QCOMPARE(dictionaryItem.partOfSpeech, u"n."_s);
+        QCOMPARE(itemToJson(dictionaryItem).value(u"partOfSpeech"_s).toString(), u"n."_s);
+        const Item heading = parseItem(parseObject(R"({"title":"Dictionary","presentation":"heading"})"));
+        QCOMPARE(itemToJson(heading).value(u"presentation"_s).toString(), u"heading"_s);
         QCOMPARE(item.icon.kind, IconSpec::Kind::File);
         QCOMPARE(item.icon.value, u"C:\\Windows\\notepad.exe"_s);
         QCOMPARE(item.score, 100); // clamped
@@ -2576,7 +2581,7 @@ private slots:
         const plugin::Entry* entry = f.host->catalog().find(u"test.row"_s);
         QVERIFY(entry && entry->manifest);
         const Command& command = entry->manifest->commands.first();
-        Item item = parseItem(parseObject(R"({"title": "notepad", "subtitle": "PID 12", "subtitleAway": "Up, then Enter", "copy": "12", "autocomplete": "fk note",
+        Item item = parseItem(parseObject(R"({"title": "notepad", "subtitle": "PID 12", "partOfSpeech":"n.", "presentation":"definition", "subtitleAway": "Up, then Enter", "copy": "12", "autocomplete": "fk note",
             "open": {"path": "C:\\a.exe", "args": "-x"}, "valid": false, "data": {"pid": 12}})"));
         SearchResult row = toRow(*entry, command, item, 4, u"en"_s);
         QVERIFY(row.isPlugin());
@@ -2589,6 +2594,8 @@ private slots:
         QCOMPARE(row.plugin->itemId, u"#4"_s);
         QCOMPARE(row.plugin->source, u"Fake"_s); // the plugin's name in the interface's language
         QCOMPARE(row.plugin->subtitle, u"PID 12"_s);
+        QCOMPARE(row.plugin->partOfSpeech, u"n."_s);
+        QCOMPARE(row.plugin->presentation, u"definition"_s);
         QCOMPARE(row.plugin->subtitleAway, u"Up, then Enter"_s); // the line while the keyboard is elsewhere
         QCOMPARE(row.plugin->icon, u"glyph:U+E711"_s); // the command's, the item having none
         QCOMPARE(row.plugin->copy, u"12"_s);
@@ -7232,6 +7239,26 @@ private slots:
         QVERIFY(f.host->query(u"fk y"_s, Scope::All, 2));
         QVERIFY(f.waitFinal(2));
         QCOMPARE(f.startedPids.size(), 2u);
+    }
+
+    // A plugin with a window of its own on screen (the JSON window, the models
+    // one: its own Qt, not the host's) is being used: idle seconds must not
+    // close what is open, unsaved edits with it.
+    void idleExitWaitsForItsOwnWindow()
+    {
+        Fixture f;
+        Spec spec;
+        spec.runtimeExtra = {{u"idleExitSec"_s, 1}};
+        QVERIFY(!f.install(spec).isEmpty());
+        QVERIFY(f.host->query(u"fk x"_s, Scope::All, 1));
+        QVERIFY(f.waitFinal(1));
+        bool shown = true;
+        f.host->setOwnWindowQuery([&shown](quint32) { return shown; });
+        QTest::qWait(2500); // more than two idle timeouts
+        QVERIFY(f.exitCodes.empty());
+        QCOMPARE(f.host->state(u"test.fake"_s).status, Host::State::Status::Running);
+        shown = false; // the window closed: the next timeout lets it go
+        QVERIFY(QTest::qWaitFor([&] { return f.exitCodes.size() == 1; }, 5000));
     }
 
     void residentCap()

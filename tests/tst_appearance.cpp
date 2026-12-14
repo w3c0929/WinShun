@@ -71,6 +71,22 @@ void popupTypes()
     Q_UNUSED(registered)
 }
 
+// SoundClip as a component that makes no sound (AuthorAvatar's).
+class SilentClip : public QObject {
+    Q_OBJECT
+    Q_PROPERTY(QString source MEMBER source)
+    Q_PROPERTY(bool playing READ no CONSTANT)
+    Q_PROPERTY(bool available READ no CONSTANT)
+
+public:
+    QString source;
+    bool no() const { return false; }
+    Q_INVOKABLE void prepare() {}
+    Q_INVOKABLE void play() {}
+    Q_INVOKABLE void stop() {}
+    Q_INVOKABLE double level() const { return 0; }
+};
+
 // What the system icon font draws of a Glyph (GlyphFont.qml, made by the
 // Glyph where PhosphorGlyph.fontDrawn); empty when there is no such part, or
 // the font has no such glyph.
@@ -150,6 +166,29 @@ class AppearanceTest : public QObject {
     Q_OBJECT
 
 private slots:
+    // What a Hook was given before its part was made reaches the part: a
+    // part's own "property var segments: []" comes to life as it completes,
+    // and used to take the place of what had been written (page tabs placed
+    // before their style's part lost the mark under the current one).
+    void hookStateSetBeforeItsPart()
+    {
+        qmlFolder();
+        QQmlEngine engine;
+        QQmlComponent component(&engine);
+        component.setData("import QtQuick\nimport WinShun\n"
+                          "StyleHook { width: 100; height: 40; currentIndex: 1\n"
+                          "    segments: [{ x: 0, width: 40 }, { x: 40, width: 40 }]\n"
+                          "    part: Component { Item { property var segments: []; property int currentIndex: -1 } } }\n",
+            QUrl());
+        std::unique_ptr<QObject> made(component.create());
+        QVERIFY2(made, qPrintable(component.errorString()));
+        QQuickItem* part = made->property("item").value<QQuickItem*>();
+        QVERIFY(part);
+        QCOMPARE(part->property("currentIndex").toInt(), 1);
+        const QVariant segments = part->property("segments");
+        QCOMPARE((segments.canConvert<QJSValue>() ? segments.value<QJSValue>().toVariant() : segments).toList().size(), qsizetype(2));
+    }
+
     void inactiveBackdrop()
     {
         if (!win::backdropSupported()) QSKIP("Native backdrop needs Windows 11 22H2");
@@ -393,6 +432,91 @@ private slots:
         QVERIFY(!up());
     }
 
+    // GitHub #688: a tip with no room in a short window (the dialog bar with
+    // its list closed) is a window of its own; with the window grown (the list
+    // open) it is drawn inside again, and that window must not stay up, empty.
+    void hoverTipWindowGoesWithItsBubble()
+    {
+        SystemTheme::setHoverTips(true);
+        popupTypes();
+        QQmlEngine engine;
+        QQmlComponent component(&engine);
+        component.setData(
+            "import QtQuick\n"
+            "import WinShun\n"
+            "Window {\n"
+            "    x: 12000; y: 12000; width: 320; height: 44; visible: true\n" // off the screen
+            "    property alias tip: hoverTip\n"
+            "    property Item button: target\n"
+            "    QtObject {\n"
+            "        id: stubHost\n"
+            "        function screenArea(at) { return Qt.rect(12000, 12000, 900, 700) }\n"
+            "        function prepareMenuWindow(window) {}\n"
+            "    }\n"
+            "    Rectangle { id: target; x: 260; y: 6; width: 32; height: 32 }\n"
+            "    HoverTip { id: hoverTip; host: stubHost; delay: 20; linger: 20; text: \"recent\" }\n"
+            "}\n",
+            qmlFolder().resolved(QUrl(u"HoverTipHostTest.qml"_s)));
+        std::unique_ptr<QObject> window(component.create());
+        QVERIFY2(window, qPrintable(component.errorString()));
+        QObject* tip = window->property("tip").value<QObject*>();
+        QVERIFY(tip);
+        tip->setProperty("target", window->property("button"));
+        QTRY_VERIFY_WITH_TIMEOUT(tip->property("shown").toBool(), 2000);
+        QVERIFY(tip->property("detached").toBool());
+        auto* popup = tip->findChild<QQuickWindow*>(u"hoverTipWindow"_s);
+        QVERIFY(popup);
+        QTRY_VERIFY(popup->isVisible());
+        window->setProperty("height", 300);
+        QTRY_VERIFY_WITH_TIMEOUT(!tip->property("detached").toBool() && tip->property("shown").toBool(), 2000);
+        QVERIFY(!popup->isVisible());
+        window->setProperty("height", 44);
+        QTRY_VERIFY_WITH_TIMEOUT(tip->property("detached").toBool() && popup->isVisible(), 2000);
+    }
+
+    // The 拾穗计划 page's avatar sways for as long as the page is open. It drew
+    // the whole settings window at the display's rate, 240 times a second on a
+    // laptop, in front or not (GitHub #690's diagnostics): now at the sky's
+    // rate, and not at all while its window is not the one in front.
+    void swayingAvatarIsCheap()
+    {
+        popupTypes();
+        static const int stub = qmlRegisterType<SilentClip>("WinShun", 1, 0, "SoundClip");
+        static const int clock = qmlRegisterSingletonType(
+            qmlFolder().resolved(QUrl(u"AuthorClock.qml"_s)), "WinShun", 1, 0, "AuthorClock");
+        Q_UNUSED(stub)
+        Q_UNUSED(clock)
+        if (!SystemTheme().animations())
+            QSKIP("Windows' animation effects are off: the avatar stays still");
+        QQmlEngine engine;
+        QQmlComponent component(&engine);
+        component.setData(
+            "import QtQuick\n"
+            "import WinShun\n"
+            "Window {\n"
+            "    x: 12000; y: 12000; width: 120; height: 120; visible: true\n" // off the screen
+            "    property alias avatar: author\n"
+            "    AuthorAvatar { id: author }\n"
+            "}\n",
+            qmlFolder().resolved(QUrl(u"AuthorAvatarTest.qml"_s)));
+        std::unique_ptr<QObject> window(component.create());
+        QVERIFY2(window, qPrintable(component.errorString()));
+        QObject* avatar = window->property("avatar").value<QObject*>();
+        QVERIFY(avatar);
+        avatar->setProperty("awake", true); // as if its window were the one in front
+        QTRY_VERIFY_WITH_TIMEOUT(avatar->property("swayAmount").toDouble() == 1, 3000);
+
+        QSignalSpy moved(avatar, SIGNAL(swayPhaseChanged()));
+        QTest::qWait(1000);
+        QVERIFY2(moved.count() >= 15 && moved.count() <= 40, qPrintable(u"%1 a second"_s.arg(moved.count())));
+
+        QVERIFY(avatar->setProperty("awake", false)); // another window came in front
+        QTRY_VERIFY_WITH_TIMEOUT(avatar->property("swayAmount").toDouble() == 0, 2000);
+        moved.clear();
+        QTest::qWait(300);
+        QCOMPARE(moved.count(), 0);
+    }
+
     // A chord shown beside a menu's entry does what the entry does while the
     // menu is up, for the menu's row (website feedback d2e51511: Ctrl+C there
     // only closed the menu). Ctrl going down for it leaves the menu up; a
@@ -572,6 +696,17 @@ private slots:
         SystemTheme::setGlassAppearance(100, 100);
         QCOMPARE(look->property("cardFill").value<QColor>(), solid);
         QCOMPARE(solid.alphaF(), 1.0);
+        // The search row, the status bar and a view beside the rows are the
+        // window's own glass at every setting, never a slab of their own
+        // (卡片清晰度 up used to turn the two bars solid white).
+        QVERIFY(look->property("paneClear").toBool());
+        for (const bool backdrop : {true, false}) {
+            SystemTheme::setBackdropOn(backdrop);
+            for (const int level : {0, 50, 100}) {
+                SystemTheme::setGlassAppearance(level, level);
+                QCOMPARE(look->property("layer").value<QColor>().alphaF(), 0.0);
+            }
+        }
     }
 
     void styleRoundTrip()

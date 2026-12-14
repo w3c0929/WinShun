@@ -14,6 +14,11 @@ Item {
     property string iconSource
     property string iconGlyph
     property real iconX: 16
+    // Set: the icon is a key, this drawn under it (the settings' logo: a TitleNavButton, to
+    // the search box). A Component, not that type named here: plugins' windows build this
+    // file in without it (src/*-plugin/CMakeLists.txt).
+    property Component iconKeyComponent
+    readonly property Item iconKey: keyLoader.item
     property color foreground: Theme.text
     // The close button asks (closeRequested) instead of closing the window, for a window that
     // empties itself first (EditWindow). Not by refusing the window's closing: that also stops
@@ -29,6 +34,8 @@ Item {
     // Placed at `leadingToolsX` when > 0, otherwise immediately after the title.
     property alias leadingTools: leadingToolRow.data
     property real leadingToolsX: 0
+    // Controls immediately after the title need space even when it elides.
+    readonly property real titleSpace: Math.max(0, toolRow.x - titleText.x - 24)
 
     signal closeRequested()
 
@@ -41,10 +48,18 @@ Item {
     Component.onCompleted: {
         frame.addDragArea(bar)
         frame.addControl(buttons)
+        frame.addControl(keyLoader)
         frame.addControl(toolRow)
         frame.addControl(leadingToolRow)
-        if (maximizable)
-            frame.setMaximizeButton(maximize)
+        frame.setMaximizeButton(maximize)
+    }
+
+    Loader { // under the icon, when the icon is a key
+        id: keyLoader
+        active: bar.labelled && bar.iconKeyComponent !== null
+        sourceComponent: bar.iconKeyComponent
+        x: bar.iconX + 8 - width / 2
+        anchors.verticalCenter: parent.verticalCenter
     }
 
     Image {
@@ -57,7 +72,7 @@ Item {
         readonly property int pixels: Math.round(16 * dpr)
 
         x: bar.iconX
-        y: Math.round((bar.height - 16) / 2)
+        y: Theme.snap((bar.height - 16) / 2 + (keyLoader.item?.contentOffsetY ?? 0), dpr)
         width: pixels / dpr
         height: pixels / dpr
         source: bar.iconGlyph.length > 0 ? "" : (bar.iconSource.length > 0 ? bar.iconSource : bar.frame.icon)
@@ -82,10 +97,11 @@ Item {
         anchors.left: icon.right
         anchors.leftMargin: 16
         anchors.right: leadingToolRow.width > 0 && bar.leadingToolsX > 0 ? leadingToolRow.left : toolRow.left
-        anchors.rightMargin: 12
+        anchors.rightMargin: leadingToolRow.width > 0 && bar.leadingToolsX <= 0 ? leadingToolRow.width + 24 : 12
         anchors.verticalCenter: parent.verticalCenter
         visible: bar.labelled
         text: bar.title
+        textFormat: Text.PlainText
         color: bar.ink
         font.pixelSize: Theme.fontCaption
         elide: Text.ElideRight
@@ -163,6 +179,7 @@ Item {
         }
         CaptionButton {
             glyph: "" // ChromeClose
+            objectName: "titleBarClose"
             closes: true
             onClicked: bar.closeIntercepted ? bar.closeRequested() : bar.Window.window.close()
         }

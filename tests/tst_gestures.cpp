@@ -620,6 +620,32 @@ private slots:
         QVERIFY(!listed(list, L""));
     }
 
+    // GitHub #651: 这个程序里不用手势 adds the program in front to the list as
+    // the setting keeps it.
+    void programAddedToTheLeftAlone()
+    {
+        const std::vector<std::wstring> list {L"mstsc.exe"};
+        QCOMPARE(programText(list), std::wstring(L"mstsc.exe"));
+        QCOMPARE(programText({}), std::wstring());
+        QCOMPARE(programTextWith(list, L"Photoshop.exe"), std::wstring(L"mstsc.exe;photoshop.exe"));
+        QCOMPARE(programTextWith({}, L"C:\\Adobe\\PHOTOSHOP.EXE"), std::wstring(L"photoshop.exe"));
+        QCOMPARE(programList(programTextWith(list, L"vmware")), (std::vector<std::wstring> {L"mstsc.exe", L"vmware.exe"}));
+        QVERIFY(programTextWith(list, L"MSTSC.EXE").empty()); // there already: nothing to keep
+        QVERIFY(programTextWith(list, L"").empty()); // no program (a window of a higher right's)
+        QVERIFY(programTextWith(list, L"a.exe;b.exe").empty()); // not one program
+
+        // The action is one a rule can have, drawn, in a corner or by a key.
+        QVERIFY(builtinById("excludeprogram").has_value());
+        QCOMPARE(*builtinById("excludeprogram"), Builtin::ExcludeProgram);
+        const auto read = parseRules(R"({"version": 2, "rules": [{"on": "corner:tr", "do": "excludeprogram"}]})");
+        QVERIFY(read && read->size() == 1u);
+        QCOMPARE((*read)[0].action, builtinAction(Builtin::ExcludeProgram));
+        QVERIFY(parseRules(rulesJson(*read)).value() == *read);
+        QVERIFY(!takesSelection(Builtin::ExcludeProgram) && !asksFirst(Builtin::ExcludeProgram));
+        QVERIFY(!actionTitle(builtinAction(Builtin::ExcludeProgram), true).empty());
+        QVERIFY(!actionTitle(builtinAction(Builtin::ExcludeProgram), false).empty());
+    }
+
     void circles()
     {
         // Round from the top, clockwise on the screen (y down), and the
@@ -916,6 +942,42 @@ private slots:
         QCOMPARE(zoneAt(1900, 1070, {0, 0, 1920, 1080}), Zone::BottomRight);
         QCOMPARE(zoneAt(1900, 500, {0, 0, 1920, 1080}), Zone::Anywhere);
         QCOMPARE(zoneAt(3500, 100, {1920, 0, 3840, 1080}), Zone::TopRight);
+    }
+
+    // GitHub #651: how long the pointer must stay is the setting's.
+    void cornerWaitsForItsDelay()
+    {
+        Screen screen;
+        screen.bounds = {0, 0, 1920, 1080};
+        screen.hardLeft = screen.hardTop = screen.hardRight = screen.hardBottom = true;
+        CornerWatch w;
+        QVERIFY(w.move(1919, 0, screen, 1000));
+        QVERIFY(w.due(1400, 500).empty()); // 400 ms in: not yet
+        QVERIFY(w.due(1499, 500).empty());
+        QCOMPARE(w.due(1500, 500), std::string_view("corner:tr"));
+        QVERIFY(w.due(1600, 500).empty()); // once
+
+        // Slipped through and out again before the time: nothing, and the clock starts anew.
+        QVERIFY(w.move(1900, 500, screen, 2000) == false); // away from where it was: ready again
+        QVERIFY(w.move(1919, 0, screen, 3000));
+        QVERIFY(!w.move(1800, 100, screen, 3300));
+        QVERIFY(w.due(3600, 500).empty());
+        QVERIFY(w.move(1919, 1, screen, 4000));
+        QVERIFY(w.due(4300, 500).empty());
+        QCOMPARE(w.due(4500, 500), std::string_view("corner:tr"));
+
+        // The default is the one it had.
+        QCOMPARE(CornerWatch::kDwellMs, 150);
+        CornerWatch fast;
+        QVERIFY(fast.move(0, 0, screen, 0));
+        QCOMPARE(fast.due(150), std::string_view("corner:tl"));
+
+        QCOMPARE(clampCornerDwell(0), kMinCornerDwellMs);
+        QCOMPARE(clampCornerDwell(-5), kMinCornerDwellMs);
+        QCOMPARE(clampCornerDwell(300), 300);
+        QCOMPARE(clampCornerDwell(100000), kMaxCornerDwellMs);
+        QCOMPARE(Settings {}.cornerDwellMs, kDefaultCornerDwellMs);
+        QVERIFY(!Settings {}.cornersInExcluded); // as it was: the programs left alone have no corners either
     }
 
     void edgesRubbed()
@@ -1805,6 +1867,116 @@ private slots:
         QTest::qWait(static_cast<int>(BlackScreen::kWordsMs) + 300);
         QVERIFY(black.window());
         QCOMPARE(litPixels(printed(black.window())), 0);
+    }
+
+    // The selection bar comes up after a drag, a double click or a Shift+click
+    // with the pointer for text, and after nothing else.
+    void selectingIsToldByDragOrDoubleClickOverText()
+    {
+        const SelectWatch::Limits limits;
+        SelectWatch watch;
+        const auto press = [&](int x, int y, std::int64_t ms, bool text, bool shift = false) { watch.down(x, y, ms, text, shift, limits); };
+
+        press(100, 100, 1000, true);
+        const auto drag = watch.up(180, 102, true, limits);
+        QVERIFY(drag.has_value());
+        QCOMPARE(drag->fromX, 100);
+        QCOMPARE(drag->toX, 180);
+
+        // A plain click, and a hand that trembles.
+        press(100, 100, 5000, true);
+        QVERIFY(!watch.up(100, 100, true, limits));
+        press(300, 100, 9000, true);
+        QVERIFY(!watch.up(303, 101, true, limits));
+
+        // A window dragged by its title, a rubber band on the desktop: the arrow.
+        press(100, 100, 13000, false);
+        QVERIFY(!watch.up(300, 200, false, limits));
+        // Begun in a margin (the arrow), ended on words.
+        press(10, 100, 15000, false);
+        QVERIFY(watch.up(200, 100, true, limits).has_value());
+
+        // A double click: the second release.
+        press(50, 50, 20000, true);
+        QVERIFY(!watch.up(50, 50, true, limits));
+        press(51, 50, 20200, true);
+        QVERIFY(watch.up(51, 50, true, limits).has_value());
+        // Too late, or too far away, to be one.
+        press(50, 50, 30000, true);
+        QVERIFY(!watch.up(50, 50, true, limits));
+        press(50, 50, 30900, true);
+        QVERIFY(!watch.up(50, 50, true, limits));
+        press(90, 50, 31000, true);
+        QVERIFY(!watch.up(90, 50, true, limits));
+        // A click right after a drag is no double click.
+        press(200, 200, 40000, true);
+        QVERIFY(watch.up(260, 200, true, limits).has_value());
+        press(200, 200, 40100, true);
+        QVERIFY(!watch.up(200, 200, true, limits));
+
+        // Shift+click carries the selection on.
+        press(400, 100, 50000, true, true);
+        QVERIFY(watch.up(400, 100, true, limits).has_value());
+        // A release whose press was not seen.
+        watch.reset();
+        QVERIFY(!watch.up(500, 100, true, limits));
+    }
+
+    void onlyTheSelectionBarKeepsOtherTriggersOut()
+    {
+        Settings saved;
+        saved.bar = true;
+        saved.rules = defaultRules();
+        for (auto& rule : defaultBarRules())
+            saved.rules.push_back(std::move(rule));
+        saved.buttons = {MouseButton::Right, MouseButton::Middle, MouseButton::X1};
+        saved.excluded = {L"editor.exe"};
+        const auto all = rulesJson(saved.rules);
+        QVERIFY(!saved.barOnly);
+        saved.barOnly = true;
+        const auto live = activeSettings(saved);
+        QVERIFY(live.buttons.empty());
+        QVERIFY(live.bar);
+        QCOMPARE(live.excluded, saved.excluded);
+        QCOMPARE(rulesJson(live.rules), rulesJson(barButtons(saved.rules)));
+        GestureSession session;
+        for (auto button : saved.buttons)
+            QVERIFY(!session.wantsTriggerCheck(button, live.buttons, false));
+        saved.barOnly = false;
+        QCOMPARE(rulesJson(activeSettings(saved).rules), all);
+        QCOMPARE(activeSettings(saved).buttons, saved.buttons);
+    }
+
+    void barButtonsAreRulesInTheirOrder()
+    {
+        QCOMPARE(triggerKind("bar:1"), TriggerKind::Bar);
+        QCOMPARE(triggerKind("bar:8"), TriggerKind::Bar);
+        for (const char* no : {"bar:0", "bar:9", "bar:", "bar:x", "bar:01"})
+            QCOMPARE(triggerKind(no), TriggerKind::Unknown);
+
+        const std::vector<Rule> usual = defaultBarRules();
+        QCOMPARE(usual.size(), 4u);
+        QCOMPARE(usual[3].on, std::string("bar:4"));
+        QVERIFY(usual[3].action == builtinAction(Builtin::QrCode));
+
+        // Kept with the other rules and read back; shown by their numbers, those that do nothing left out.
+        // (Not a raw string: moc takes the // of an address in one for a comment.)
+        const auto read = parseRules("{\"version\": 2, \"rules\": ["
+            "{\"on\": \"bar:3\", \"open\": \"https://example.com/?q={query}\", \"name\": \"查一下\"},"
+            "{\"on\": \"D\", \"do\": \"bottom\"}, {\"on\": \"bar:1\", \"do\": \"qrcode\"}, {\"on\": \"bar:2\"}]}");
+        QVERIFY(read.has_value());
+        QVERIFY(parseRules(rulesJson(*read)).value() == *read);
+        const std::vector<Rule> shown = barButtons(*read);
+        QCOMPARE(shown.size(), 2u);
+        QCOMPARE(shown[0].on, std::string("bar:1"));
+        QCOMPARE(shown[1].name, std::wstring(L"查一下"));
+        QVERIFY(needsWords(shown[1].action));
+
+        // A button is no gesture: nothing that is drawn means it.
+        QVERIFY(!match(*read, "D", Context {.selection = true})->on.starts_with("bar:"));
+        // Not there for who never turned it on.
+        QVERIFY(barButtons(defaultRules()).empty());
+        QVERIFY(!Settings {}.bar);
     }
 };
 

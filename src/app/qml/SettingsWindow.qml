@@ -20,7 +20,7 @@ Window {
     readonly property real dpr: Screen.devicePixelRatio
 
     readonly property var renderers: ["software", "d3d11"]
-    readonly property var languages: ["system", "zh", "en"]
+    readonly property var languages: ["system", "zh", "en", "ru"]
     readonly property var transparencies: ["off", "on"]
     readonly property var dialogBarPlaces: ["auto", "below", "left", "right"]
     // The categories, in the order listed. Each one's place is its index
@@ -34,7 +34,7 @@ Window {
         { id: "scope", title: qsTr("搜索范围"), glyph: "", group: true }, // Folder
         { id: "results", title: qsTr("结果列表"), glyph: "\uE8FD" }, // BulletedList
         { id: "integration", title: qsTr("系统整合"), glyph: "ph:app-window", group: true }, // the taskbar, file managers, file dialogs
-        { id: "favorites", title: qsTr("收藏夹"), glyph: "\uE734" }, // FavoriteStar
+        { id: "favorites", title: qsTr("收藏夹和命令"), glyph: "\uE734" }, // FavoriteStar
         { id: "clipboard", title: qsTr("剪贴板"), glyph: "\uE77F" }, // Paste
         { id: "plugins", title: qsTr("插件"), glyph: "" }, // Puzzle
         { id: "ai", title: qsTr("AI 助手"), glyph: "" }, // Robot
@@ -105,6 +105,7 @@ Window {
             folderMenuHotkey: window.editor.folderMenuHotkey,
             panelHotkey: window.editor.panelHotkey,
             settingsHotkey: window.editor.settingsHotkey,
+            dropPieHotkey: window.editor.dropPie ? window.editor.dropPieHotkey : "",
             pastePlainHotkey: window.editor.pastePlainHotkey,
             previewKey: window.editor.previewHotkey,
             openKey: window.editor.openHotkey,
@@ -1472,6 +1473,10 @@ Window {
         showPage(favoritesPage)
         part(favoritesPage, "favoritesSection").edit(path)
     }
+    function showNewCommand() { // GuidePage's row: the 收藏夹和命令 page, the 添加命令 form open
+        showPage(favoritesPage)
+        part(favoritesPage, "favoritesSection").newCommand()
+    }
     // The 插件 page, scrolled to the plugin's card, which is marked for a
     // moment (a plugin's row opening "winshun:settings": Launcher.pluginSettingsRequested).
     function showPluginPage(pluginId) {
@@ -1678,6 +1683,10 @@ Window {
             now = new Date()
             if (warm)
                 AuthorClock.play()
+            // The first opening: the works on the 拾穗计划 page now are not new
+            // (a new install, or an update to this release); only those added later are.
+            if (editor.gleaningSeenWorks.length === 0)
+                Qt.callLater(() => editor.markGleaningSeen(Gleaning.works.map(w => w.id)))
         } else {
             resetForReopen()
         }
@@ -1729,6 +1738,19 @@ Window {
         frame: window.frame
         title: window.title + " - " + Qt.application.displayName
         iconX: navList.x + 16 // over the categories' icons, the title over their names
+        iconKeyComponent: TitleNavButton { // the logo: to the search box
+            objectName: "titleBarIconKey"
+            implicitWidth: 28
+            menu: false
+            warm: window.warm
+            dpr: window.dpr
+            accessibleName: qsTr("打开搜索框")
+            onClicked: {
+                titleKeyTip.dismiss()
+                window.close()
+                window.editor.tryFeature("search")
+            }
+        }
         foreground: window.warm ? WarmPalette.ink : Theme.text
         leadingToolsX: nav.width // icon ink sits at nav.width + 8, lined up with the page title and cards below
         leadingTools: [
@@ -1788,13 +1810,16 @@ Window {
         }
     }
 
-    HoverTip { // shared gliding tooltip for the title bar's Back / Forward keys
+    HoverTip { // shared gliding tooltip for the title bar's logo and Back / Forward keys
+        id: titleKeyTip
         target: historyMenu.open ? null
+                : titleBar.iconKey?.hovered ? titleBar.iconKey
                 : backButton.hovered ? backButton
                 : forwardButton.hovered ? forwardButton
                 : null
-        text: backButton.hovered ? backButton.accessibleName : forwardButton.accessibleName
-        shortcut: backButton.hovered ? "Alt+←" : "Alt+→"
+        text: titleBar.iconKey?.hovered ? titleBar.iconKey.accessibleName
+              : backButton.hovered ? backButton.accessibleName : forwardButton.accessibleName
+        shortcut: titleBar.iconKey?.hovered ? window.openKeys : backButton.hovered ? "Alt+←" : "Alt+→"
         dpr: window.dpr
     }
 
@@ -1837,6 +1862,10 @@ Window {
             readonly property bool gleaning: modelData.gleaning === true
             // 插件: how many plugins have a newer version waiting (not while searching, which shows the counts)
             readonly property int updates: index === window.pluginsPage && !window.searching ? window.editor.plugins.gallery.updateCount : 0
+            // 拾穗计划: how many works it has not shown yet. Not before the first opening of the settings
+            // has put the works then there into the seen ones (Settings::gleaningSeenWorks).
+            readonly property int fresh: gleaning && !window.searching && window.editor.gleaningSeenWorks.length > 0
+                ? Gleaning.unseen(window.editor.gleaningSeenWorks).length : 0
             readonly property color foreground: window.warm ? (selected ? Theme.accentText : WarmPalette.ink)
                                               : navArea.pressed ? Theme.subtext : Theme.text
 
@@ -1845,6 +1874,7 @@ Window {
                 window.navItemAt(to).forceActiveFocus()
             }
 
+            objectName: "navItem_" + modelData.id
             width: navList.width
             height: navList.itemHeight
             radius: Theme.controlRadius
@@ -1951,14 +1981,16 @@ Window {
                 onContainsMouseChanged: window.hoverNav(navItem.index, containsMouse)
             }
 
-            HoverTip { // 插件: what the number is
-                target: navItem.updates > 0 && navArea.containsMouse ? navItem : null
-                text: qsTr("%n 个插件有新版本，点击查看", "", navItem.updates)
+            HoverTip { // what the badge says
+                target: (navItem.updates > 0 || navItem.fresh > 0) && navArea.containsMouse ? navItem : null
+                text: navItem.fresh > 0 ? qsTr("有 %n 个新作品，点击查看", "", navItem.fresh)
+                                        : qsTr("%n 个插件有新版本，点击查看", "", navItem.updates)
             }
 
-            Rectangle { // 插件: the updates waiting; a click leads to them
+            Rectangle { // 插件: the updates waiting, a click leads to them; 拾穗计划: 新, for works it has not shown yet
                 id: badge
-                visible: navItem.updates > 0
+                objectName: "navBadge"
+                visible: navItem.updates > 0 || navItem.fresh > 0
                 anchors.right: parent.right
                 anchors.rightMargin: 12
                 anchors.verticalCenter: parent.verticalCenter
@@ -1967,12 +1999,13 @@ Window {
                 radius: Theme.pillRadius(height)
                 color: Theme.accentFill
                 Accessible.role: Accessible.Button
-                Accessible.name: qsTr("%n 个插件有新版本", "", navItem.updates)
+                Accessible.name: navItem.fresh > 0 ? qsTr("有 %n 个新作品", "", navItem.fresh)
+                                                   : qsTr("%n 个插件有新版本", "", navItem.updates)
 
                 Text {
                     id: badgeText
                     anchors.centerIn: parent
-                    text: navItem.updates
+                    text: navItem.fresh > 0 ? qsTr("新") : navItem.updates
                     color: Theme.accentText
                     font.pixelSize: Theme.fontCaption
                 }
@@ -1981,7 +2014,10 @@ Window {
                     cursorShape: Qt.PointingHandCursor
                     onClicked: {
                         window.clearFocus()
-                        window.showPluginUpdates()
+                        if (navItem.fresh > 0)
+                            window.navigate(navItem.index)
+                        else
+                            window.showPluginUpdates()
                     }
                 }
             }
@@ -2204,6 +2240,7 @@ Window {
             }
 
             PageTabs { // while searching, the rows that fit are shown from all of them
+                width: Math.min(implicitWidth, parent.width) // narrower than them: more lines
                 visible: !window.searching && labels.length > 0
                 labels: window.pageTabs[window.currentPage] ?? []
                 current: window.currentTab
@@ -2638,6 +2675,24 @@ Window {
                             if (!on || syncRow.sync.place || window.editor.chooseBackupFolder())
                                 window.editor.settingsSync = on
                         }
+                    }
+                }
+
+                SettingRow {
+                    objectName: "settingsSyncFavoritesRow"
+                    sub: true
+                    shown: window.editor.settingsSync
+                    title: qsTr("收藏也同步")
+                    keywords: qsTr("收藏夹独立;两台电脑收藏不一样;favorites sync").split(";")
+                    description: window.editor.settingsSyncFavorites
+                        ? qsTr("几台电脑的收藏和分组保持一致：这台删掉一项，别的电脑上也删掉")
+                        : qsTr("这台电脑的收藏和分组自己管：不发给别的电脑，也不收它们的")
+
+                    ToggleSwitch {
+                        objectName: "settingsSyncFavoritesSwitch"
+                        dpr: window.dpr
+                        checked: window.editor.settingsSyncFavorites
+                        onToggled: (on) => window.editor.settingsSyncFavorites = on
                     }
                 }
 
@@ -3193,6 +3248,22 @@ Window {
                     tip: qsTr("管理员或部分输入法窗口中需要 Win顺 服务支持。“双击 Shift”在输入法用 Shift 切换中英文时会切换两次并回到原状态")
                 }
 
+                SettingRow { // GitHub #695: said only while it is so
+                    id: doubleTapNoteRow
+                    objectName: "doubleTapNoteRow"
+                    sub: true
+                    shown: window.editor.doubleTapNote.length > 0
+                    title: qsTr("管理员窗口里双击没反应")
+                    description: window.editor.doubleTapNote
+                    keywords: qsTr("管理员;任务管理器;注册表;没反应;提权;索引服务;admin;task manager;registry").split(";")
+
+                    FlatButton {
+                        dpr: window.dpr
+                        text: qsTr("查看索引服务")
+                        onClicked: window.showPlace("indexService")
+                    }
+                }
+
                 Repeater {
                     model: window.editor.doubleTapBindings
 
@@ -3742,6 +3813,8 @@ Window {
                                  ? qsTr("需要把“常规”里的界面绘制方式设为“显卡加速”")
                                  : !SystemTheme.materials
                                  ? qsTr("要先打开 Windows 设置里的“透明效果”")
+                                 : SystemTheme.energySaver // #690
+                                 ? qsTr("节能模式开着，Windows 可能暂时不画透明效果，关掉节能模式后恢复")
                                  : Theme.style === "liquid"
                                  ? qsTr("使用系统亚克力模糊窗口背后的内容；关闭后保留实色玻璃质感")
                                  : qsTr("窗口背景透出桌面壁纸的颜色（云母效果）")
@@ -3776,8 +3849,8 @@ Window {
                     sub: true
                     shown: SystemTheme.backdropSystem && window.editor.uiStyle === "liquid" && window.editor.transparency === "on"
                     title: qsTr("透明程度")
-                    description: qsTr("越高，窗口背后的颜色越明显；文字和按钮保持清晰")
-                    keywords: qsTr("透明度;通透;玻璃;opacity;transparency;glass").split(";")
+                    description: qsTr("越高越通透，搜索栏、状态栏和结果一起变")
+                    keywords: qsTr("透明度;通透;玻璃;搜索栏;状态栏;顶栏;底栏;白色;opacity;transparency;glass").split(";")
                     SettingSlider {
                         objectName: "glassTransparencyControl"
                         label: glassTransparencyRow.title
@@ -3794,7 +3867,7 @@ Window {
                     sub: true
                     shown: glassTransparencyRow.shown
                     title: qsTr("卡片清晰度")
-                    description: qsTr("越高，卡片和工具栏的底色越实，更容易阅读")
+                    description: qsTr("越高，卡片的底色越实，更容易阅读")
                     keywords: qsTr("清晰度;卡片;玻璃;clarity;surface;glass").split(";")
                     SettingSlider {
                         objectName: "glassClarityControl"
@@ -4120,11 +4193,11 @@ Window {
 
                 SettingRow {
                     title: qsTr("语言")
-                    keywords: qsTr("中文;英文;简体;language").split(";")
-                    description: qsTr("“跟随系统”时按 Windows 的语言显示中文或英文")
+                    keywords: qsTr("中文;英文;简体;language").split(";").concat(["俄文", "俄语", "Russian", "Русский"])
+                    description: qsTr("跟随 Windows 显示语言，暂不支持的语言使用英文")
 
                     ScopeTabs { // each language in its own words
-                        labels: [qsTr("跟随系统"), "简体中文", "English"]
+                        labels: [qsTr("跟随系统"), "简体中文", "English", "Русский"]
                         current: Math.max(0, window.languages.indexOf(window.editor.language))
                         onActivated: (index) => {
                             if (index !== current)
@@ -4409,6 +4482,7 @@ Window {
 
                     title: qsTr("不搜索的文件夹")
                     keywords: qsTr("排除;忽略;隐藏;黑名单;手动输入;环境变量;exclude").split(";")
+                    tip: qsTr("Win顺 自己的数据文件夹本来就不收录；要找里面的文件，在搜索框里输入它的路径，临时搜一次")
                     values: window.editor.excludedPaths
                     // GitHub #351: indexed all the same for the programs asking over the Everything interface.
                     description: window.editor.everythingCompat
@@ -5211,7 +5285,7 @@ Window {
                     title: qsTr("网络与 WSL 文件夹")
                     keywords: qsTr("网络;共享;局域网;内网;NAS;服务器;SMB;映射;网络驱动器;WSL;Linux;Ubuntu;子系统;WebDAV;内容;全文;搜索文件内容;扫描;时段;时间;层数;深度;network;share;content;schedule;depth").split(";")
                     values: window.editor.shares.map(share => share.path + " " + share.name)
-                    description: qsTr("添加整台服务器（如 \\\\192.168.1.10）、共享文件夹或 WSL 目录，和本机文件一起搜索")
+                    description: qsTr("添加整台服务器（如 %1）、共享文件夹或 WSL 目录，和本机文件一起搜索").arg("\\\\192.168.1.10")
 
                     // The shares of the server typed ("\\192.168.1.10"), once asked for.
                     property string listedServer
@@ -5806,9 +5880,12 @@ Window {
                         queryHistoryKeysRow: queryHistoryKeysRow
                     })
                     recordingHotkey: previewHotkeyRecorder.recording || openHotkeyRecorder.recording
+                                     || terminalRecorder.recording || programsRow.activeRecorder !== null
                     onResetForReopen: {
                         previewHotkeyRecorder.stop()
                         openHotkeyRecorder.stop()
+                        terminalRecorder.stop()
+                        programsRow.activeRecorder?.stop()
                         fileTypesSection.resetForReopen()
                         quickFiltersSection.resetForReopen()
                         clearHistoryButton.confirming = false
@@ -6356,6 +6433,20 @@ Window {
                         onActivated: (index) => window.editor.tabEntersFavoriteFolder = index === 1
                     }
                 }
+
+                SettingRow {
+                    objectName: "liveRefreshRow"
+                    title: qsTr("窗口开着时自动刷新结果")
+                    keywords: qsTr("刷新;实时;自动更新;新文件;新增;最新;监视;不重新打开;live;refresh;realtime;Everything;watch").split(";")
+                    description: qsTr("窗口开着时，文件有新增、改名或删除，列表自己重新搜一遍，选中的那一行不动。不用再重新打开窗口；“内容”页不刷新")
+
+                    ToggleSwitch {
+                        objectName: "liveRefreshToggle"
+                        dpr: window.dpr
+                        checked: window.editor.liveRefresh
+                        onToggled: (on) => window.editor.liveRefresh = on
+                    }
+                }
             }
 
             SettingsSection {
@@ -6596,6 +6687,7 @@ Window {
                     // What a folder's or file's 在终端中打开 starts (GitHub #386):
                     // only what is found here, then a command of the user's own.
                     id: terminalRow
+                    objectName: "terminalRow"
                     readonly property bool custom: window.editor.terminal === "custom"
                     title: qsTr("在终端中打开")
                     keywords: qsTr("终端;命令行;命令提示符;PowerShell;pwsh;Windows Terminal;Git Bash;WSL;MSYS2;bash;shell;terminal").split(";")
@@ -6641,6 +6733,101 @@ Window {
                             width: parent.width
                             text: qsTr("在那个文件夹里运行；要把文件夹路径当参数时写 {query}。没填命令时开命令提示符")
                             color: Theme.subtext
+                            font.pixelSize: Theme.fontCaption
+                            wrapMode: Text.Wrap
+                        }
+                    ]
+                }
+
+                SettingRow {
+                    title: qsTr("打开终端的快捷键")
+                    keywords: ["terminal", "hotkey"]
+                    values: [window.editor.terminalHotkey]
+                    description: qsTr("选中文件时在它所在的文件夹打开，选中文件夹时直接在里面打开")
+                    HotkeyRecorder {
+                        id: terminalRecorder
+                        objectName: "terminalRecorder"
+                        hotkey: window.editor.terminalHotkey
+                        previewShortcut: true
+                        placeholder: qsTr("未设置")
+                        onRecorded: key => window.editor.setFileActionKey(-1, key)
+                    }
+                }
+
+                SettingRow {
+                    id: programsRow
+                    property HotkeyRecorder activeRecorder: null
+                    readonly property var programs: window.editor.resultPrograms
+                    title: qsTr("用指定程序打开")
+                    description: qsTr("在搜索结果上按快捷键或点右键，把文件或文件夹交给指定程序。系统默认打开方式不变")
+                    keywords: qsTr("自定义操作;快捷键;编辑器;打开方式;action;open with").split(";")
+                    values: programs.map(p => p.name + " " + p.hotkey)
+                    FlatButton {
+                        dpr: window.dpr
+                        text: qsTr("添加程序…")
+                        glyph: "ph:plus"
+                        onClicked: window.editor.addResultProgram()
+                    }
+                    bodyShown: programs.length > 0 || window.editor.fileActionError.length > 0
+                    body: [
+                        Repeater {
+                            model: programsRow.programs.length
+                            delegate: Row {
+                                id: programRow
+                                required property int index
+                                readonly property var program: programsRow.programs[index]
+                                width: parent.width
+                                spacing: 8
+                                Column {
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    width: Math.max(0, parent.width - programRecorder.width - removeButton.width - 16)
+                                    Text {
+                                        width: parent.width
+                                        text: programRow.program?.name ?? ""
+                                        elide: Text.ElideRight
+                                        color: Theme.text
+                                        font.pixelSize: Theme.fontBody
+                                    }
+                                    Text {
+                                        width: parent.width
+                                        text: programRow.program?.path ?? ""
+                                        elide: Text.ElideMiddle
+                                        color: Theme.subtext
+                                        font.pixelSize: Theme.fontCaption
+                                    }
+                                }
+                                HotkeyRecorder {
+                                    id: programRecorder
+                                    objectName: "programRecorder"
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    hotkey: programRow.program?.hotkey ?? ""
+                                    previewShortcut: true
+                                    placeholder: qsTr("未设置")
+                                    onRecorded: key => window.editor.setFileActionKey(programRow.index, key)
+                                    onRecordingChanged: {
+                                        if (recording)
+                                            programsRow.activeRecorder = programRecorder
+                                        else if (programsRow.activeRecorder === programRecorder)
+                                            programsRow.activeRecorder = null
+                                    }
+                                }
+                                FlatButton {
+                                    id: removeButton
+                                    dpr: window.dpr
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    flat: true
+                                    glyph: "ph:trash"
+                                    Accessible.name: qsTr("移除 %1").arg(programRow.program?.name ?? "")
+                                    onClicked: window.editor.removeResultProgram(programRow.index)
+                                }
+                            }
+                        },
+                        Text {
+                            id: errorText
+                            width: parent.width
+                            visible: text.length > 0
+                            text: window.editor.fileActionError
+                            color: Theme.danger
                             font.pixelSize: Theme.fontCaption
                             wrapMode: Text.Wrap
                         }
@@ -6901,6 +7088,22 @@ Window {
                     }
                 }
 
+                SettingRow { // GitHub #686
+                    sub: true
+                    title: qsTr("鼠标停在历史按钮上就展开")
+                    keywords: qsTr("悬停;鼠标;停留;自动展开;历史;history;hover").split(";")
+                    description: qsTr("停在搜索框右上角的时钟图标上列出搜索历史，移开就收起；点一下图标则一直开着")
+
+                    ToggleSwitch {
+                        objectName: "queryHistoryHoverToggle"
+                        dpr: window.dpr
+                        enabled: window.editor.recordHistory
+                        checked: window.editor.queryHistoryHover
+                        Accessible.name: qsTr("鼠标停在历史按钮上就展开")
+                        onToggled: (on) => window.editor.queryHistoryHover = on
+                    }
+                }
+
                 SettingRow {
                     title: qsTr("清除搜索和最近使用记录")
                     keywords: qsTr("历史;最近;删除;清空;history").split(";")
@@ -6966,6 +7169,7 @@ Window {
                         explorerTypingRow: explorerTypingRow,
                         opusTypingRow: opusTypingRow,
                         oneCommanderTypingRow: oneCommanderTypingRow,
+                        arkeTypingRow: arkeTypingRow,
                         folderMenuRow: folderMenuRow,
                         folderMenuGroupsRow: folderMenuGroupsRow,
                         folderMenuFavoriteKindsRow: folderMenuFavoriteKindsRow,
@@ -7046,7 +7250,7 @@ Window {
                         case "offscreen":
                             return qsTr("任务栏收起来了，显示出来时就会放上")
                         case "vertical":
-                            return qsTr("任务栏在屏幕侧边，放不下搜索框")
+                            return qsTr("任务栏在屏幕侧边，放不下搜索框；可以改用“固定图标”")
                         default:
                             return qsTr("正在放到任务栏上…")
                         }
@@ -7485,9 +7689,9 @@ Window {
                 SettingRow { // GitHub #637
                     id: spacePreviewRow
                     title: qsTr("按空格预览文件")
-                    keywords: qsTr("空格;预览;快速预览;看一眼;资源管理器;桌面;Directory Opus;DOpus;QuickLook;Seer;Quick Look;preview;space;peek").split(";")
+                    keywords: qsTr("空格;预览;快速预览;预览窗格;固定;看一眼;资源管理器;桌面;Directory Opus;DOpus;QuickLook;Seer;Quick Look;preview;space;peek").split(";")
                     description: qsTr("在资源管理器、Directory Opus 或桌面选中文件按空格，不打开就能看内容")
-                    tip: qsTr("再按空格或 Esc 关闭，方向键换下一个；按住空格看，松开就关。重命名、地址栏、打字定位文件时空格照常；开着 QuickLook 或 Seer 时由它们来预览")
+                    tip: qsTr("再按空格或 Esc 关闭，方向键换下一个；按住空格看，松开就关。点标题栏的图钉，它固定在文件夹窗口旁边。重命名、地址栏、打字定位文件时空格照常；开着 QuickLook 或 Seer 时由它们来预览")
 
                     ToggleSwitch {
                         dpr: window.dpr
@@ -7495,6 +7699,30 @@ Window {
                         checked: window.editor.spacePreview
                         Accessible.name: qsTr("按空格预览文件")
                         onToggled: (on) => window.editor.spacePreview = on
+                    }
+                }
+
+                SettingRow { // GitHub #669
+                    id: arkePreviewRow
+                    objectName: "arkePreviewRow"
+                    property bool connected: window.editor.arkePreviewConnected
+                    property string problem
+                    onConnectedChanged: problem = ""
+                    shown: window.editor.fileManagers.indexOf("arke") >= 0
+                    title: qsTr("Arke 空格预览")
+                    stackControl: width - 52 - arkePreviewButton.implicitWidth < 260
+                    keywords: qsTr("Arke;空格预览;空格;预览;快速预览;预览窗格;固定;preview;space;Quick Look").split(";")
+                    description: problem || (connected
+                        ? qsTr("已连接。在 Arke 按空格预览，点图钉可固定在窗口旁")
+                        : qsTr("在 Arke 设置的“集成”里，粘贴到“空格键用的预览程序”并按回车。此项独立生效"))
+                    tip: qsTr("预览跟随当前 Arke 窗口的选中项。固定后切到其他软件也能看，回到 Arke 按空格或 Esc 关闭。清空预览程序一栏可恢复 Arke 自带预览")
+
+                    FlatButton {
+                        id: arkePreviewButton
+                        objectName: "arkePreviewButton"
+                        dpr: window.dpr
+                        text: arkePreviewRow.connected ? qsTr("重新复制") : qsTr("复制并打开 Arke 设置")
+                        onClicked: arkePreviewRow.problem = window.editor.connectArkePreview()
                     }
                 }
 
@@ -7580,6 +7808,23 @@ Window {
                     }
                 }
 
+                SettingRow {
+                    id: arkeTypingRow
+                    title: qsTr("在 Arke 里直接打字搜索")
+                    keywords: qsTr("Arke;直接打字;输入;当前文件夹;双栏;type to search").split(";")
+                    description: qsTr("文件列表有焦点时，输入字母或数字即可搜索当前文件夹")
+                    tip: qsTr("仅在 Arke 能识别当前文件夹和列表焦点时生效，重命名、地址栏和侧栏保留原有输入方式")
+                    unlocks: [folderTypingRow]
+
+                    ToggleSwitch {
+                        dpr: window.dpr
+                        objectName: "arkeTypingToggle"
+                        checked: window.editor.arkeTyping
+                        Accessible.name: qsTr("在 Arke 里直接打字搜索")
+                        onToggled: (on) => window.editor.arkeTyping = on
+                    }
+                }
+
                 SettingRow { // GitHub #82
                     id: opusScopeRow
                     sub: true
@@ -7599,7 +7844,7 @@ Window {
                 SettingRow { // GitHub #110
                     id: folderTypingRow
                     sub: true
-                    shown: window.editor.explorerTyping || window.editor.opusTyping || window.editor.oneCommanderTyping
+                    shown: window.editor.explorerTyping || window.editor.opusTyping || window.editor.oneCommanderTyping || window.editor.arkeTyping
                     title: qsTr("在文件夹里打字时")
                     keywords: qsTr("打字;当前文件夹;优先;只搜;其他位置;子文件夹;Listary;Ctrl+Shift+D;current folder;type to search").split(";")
                     description: qsTr("搜索时可按 Ctrl+Shift+D 临时切换范围")
@@ -7637,7 +7882,7 @@ Window {
 
                 SettingRow {
                     id: folderMenuRow
-                    title: qsTr("在资源管理器或桌面弹出文件夹快捷菜单")
+                    title: qsTr("在空白处弹出文件夹快捷菜单")
                     keywords: qsTr("双击;空白;空白处;收藏;收藏夹;最近;文件夹菜单;文件夹快捷菜单;资源管理器;桌面;Listary;double-click;folder menu").split(";")
                     // Off: its rows go, as under every other switch (GitHub #493).
                     unlocks: {
@@ -7648,7 +7893,7 @@ Window {
                         return rows
                     }
                     description: qsTr("在空白处双击或按中键弹出常用文件夹菜单，选中后直接在当前窗口打开")
-                    tip: qsTr("Listary 正在运行时会自动交给 Listary 处理，避免弹出两个菜单")
+                    tip: qsTr("Listary 正在运行时会自动交给 Listary 处理，避免弹出两个菜单。Total Commander 等别的文件管理器里认不出空白处，用下面的快捷键弹出")
 
                     ToggleSwitch {
                         dpr: window.dpr
@@ -7686,22 +7931,154 @@ Window {
                     sub: true
                     shown: window.editor.folderMenu
                     title: qsTr("触发位置")
-                    description: qsTr("至少保留一项")
+                    // Opus shows nothing of its rows from outside: it runs the
+                    // menu itself once set up, in the row right below (#685).
+                    description: opusMenuRow.shown ? qsTr("至少保留一项；Directory Opus 见下一行") : qsTr("至少保留一项")
                     keywords: qsTr("空白;文件夹菜单;资源管理器;桌面;位置;Listary").split(";")
 
                     ScopeTabs {
+                        readonly property bool arke: window.editor.fileManagers.indexOf("arke") >= 0
                         multiSelect: true
-                        labels: [qsTr("资源管理器"), qsTr("桌面")]
+                        labels: arke ? [qsTr("资源管理器"), qsTr("桌面"), "Arke"] : [qsTr("资源管理器"), qsTr("桌面")]
                         checkedIndices: {
                             const list = []
                             if (window.editor.folderMenuExplorer) list.push(0)
                             if (window.editor.folderMenuDesktop) list.push(1)
+                            if (arke && window.editor.folderMenuArke) list.push(2)
                             return list
                         }
                         onToggled: (index, on) => {
                             if (index === 0) window.editor.folderMenuExplorer = on
                             else if (index === 1) window.editor.folderMenuDesktop = on
+                            else if (index === 2) window.editor.folderMenuArke = on
                         }
+                    }
+                }
+
+                SettingRow {
+                    id: opusMenuRow
+                    sub: true
+                    // on | stale | off | taken | manual | busy (SettingsEditor::opusFolderMenu)
+                    readonly property string setup: window.editor.opusFolderMenu
+                    property bool copied: false
+                    property bool confirming: false // Opus runs: it restarts after a second click
+                    shown: window.editor.folderMenu && window.editor.fileManagers.indexOf("dopus") >= 0
+                    title: qsTr("在 Directory Opus 的空白处也弹出")
+                    keywords: qsTr("双击;中键;空白;此电脑;文件夹菜单;Directory Opus;Opus;dopus").split(";")
+                    description: {
+                        let text
+                        switch (setup) {
+                        case "on":
+                            text = qsTr("已在 Opus 的设置里加好，按“触发方式”弹出")
+                            break
+                        case "stale":
+                            text = qsTr("Opus 里设的是别处或旧版 Win顺 的命令（旧版的不支持中键，在“此电脑”里也不弹），更新一下就好")
+                            break
+                        case "off":
+                            text = qsTr("要在 Opus 的设置里加一条命令，Win顺 可以替你加")
+                            break
+                        case "taken":
+                            text = qsTr("Opus 里双击空白处已设成“%1”；换成 Win顺 的菜单后，点“取消设置”能换回来")
+                                .arg(window.editor.opusFolderMenuTaken)
+                            break
+                        case "busy":
+                            text = qsTr("正在设置 Opus…")
+                            break
+                        default:
+                            text = qsTr("Opus 还没有设置文件（运行一次 Opus 就有了），或 Win顺 认不出它：照下面的步骤在 Opus 里设一次")
+                        }
+                        const problem = window.editor.opusFolderMenuProblem
+                        return problem ? text + "\n" + problem : text
+                    }
+                    // By hand: when Win顺 cannot do it, or could not this time.
+                    readonly property bool byHand: setup === "manual"
+                        || (setup !== "busy" && window.editor.opusFolderMenuProblem !== "")
+                    bodyShown: byHand
+
+                    FlatButton {
+                        dpr: window.dpr
+                        visible: opusMenuRow.setup !== "manual"
+                        enabled: opusMenuRow.setup !== "busy"
+                        flat: opusMenuRow.setup === "on" && !opusMenuRow.confirming
+                        text: opusMenuRow.confirming ? qsTr("会重启 Opus，再点一次")
+                            : opusMenuRow.setup === "on" ? qsTr("取消设置")
+                            : opusMenuRow.setup === "stale" ? qsTr("更新", "动词：把 Opus 里的命令换成这一份 Win顺 的")
+                            : opusMenuRow.setup === "taken" ? qsTr("换成 Win顺 的菜单")
+                            : opusMenuRow.setup === "busy" ? qsTr("正在设置…")
+                            : qsTr("自动设置")
+                        onClicked: {
+                            window.editor.refreshOpusFolderMenu()
+                            if (window.editor.opusRunning && !opusMenuRow.confirming) {
+                                opusMenuRow.confirming = true
+                                opusConfirmReset.restart()
+                                return
+                            }
+                            opusMenuRow.confirming = false
+                            window.editor.setOpusFolderMenu(opusMenuRow.setup !== "on")
+                        }
+                    }
+                    FlatButton { // one button on the right: after a failed try it goes under the steps
+                        dpr: window.dpr
+                        visible: opusMenuRow.setup === "manual"
+                        flat: true
+                        text: qsTr("打开 Opus 设置")
+                        onClicked: window.editor.openOpusPreferences()
+                    }
+
+                    Timer {
+                        id: opusConfirmReset
+                        interval: 4000
+                        onTriggered: opusMenuRow.confirming = false
+                    }
+
+                    body: Column {
+                        width: parent.width
+                        spacing: 8
+
+                        Text {
+                            width: parent.width
+                            text: qsTr("1. 打开 Opus 的“首选项 › 文件显示栏 › 鼠标 › 背景事件”（英文版：Preferences › File Displays › Mouse › Background Events），勾上“左键双击”下的“默认”\n2. 把它右边的命令（预填的 Go UP BACK 是回上一级）换成下面这条，点“确定”")
+                            color: Theme.subtext
+                            font.pixelSize: Theme.fontCaption
+                            lineHeight: 1.3
+                            wrapMode: Text.Wrap
+                        }
+                        Row {
+                            width: parent.width
+                            spacing: 8
+
+                            InputBox {
+                                dpr: window.dpr
+                                id: opusCommand
+                                width: parent.width - copyOpusCommand.width - parent.spacing
+                                    - (openOpusPrefs.visible ? openOpusPrefs.width + parent.spacing : 0)
+                                text: window.editor.opusFolderMenuCommand()
+                                readOnly: true
+                            }
+                            FlatButton {
+                                dpr: window.dpr
+                                id: copyOpusCommand
+                                text: opusMenuRow.copied ? qsTr("已复制") : qsTr("复制")
+                                onClicked: {
+                                    window.editor.copyText(opusCommand.text)
+                                    opusMenuRow.copied = true
+                                    copiedReset.restart()
+                                }
+                            }
+                            FlatButton {
+                                dpr: window.dpr
+                                id: openOpusPrefs
+                                visible: opusMenuRow.setup !== "manual" // there it is on the right
+                                text: qsTr("打开 Opus 设置")
+                                onClicked: window.editor.openOpusPreferences()
+                            }
+                        }
+                    }
+
+                    Timer {
+                        id: copiedReset
+                        interval: 2000
+                        onTriggered: opusMenuRow.copied = false
                     }
                 }
 
@@ -7718,7 +8095,7 @@ Window {
                     }
                     title: qsTr("菜单里列出的内容")
                     description: qsTr("至少保留一项")
-                    tip: qsTr("收藏夹中包含收藏的文件夹、文件、应用和自定义命令")
+                    tip: qsTr("收藏夹中包含收藏的文件夹、文件、应用和自定义命令。最近文件夹取自 Windows 的“最近使用”记录和 Win顺 自己的历史（打开的是文件就算它所在的文件夹），新的在前，不含网络盘；关掉“记住搜索和打开过的项目”后不列")
                     keywords: qsTr("双击;文件夹菜单;收藏;收藏夹;自定义命令;最近;最近打开;其他窗口;别的窗口;已打开").split(";")
 
                     ScopeTabs {
@@ -7888,132 +8265,6 @@ Window {
                         }
                     }
                 }
-                SettingRow {
-                    id: opusMenuRow
-                    sub: true
-                    // on | stale | off | taken | manual | busy (SettingsEditor::opusFolderMenu)
-                    readonly property string setup: window.editor.opusFolderMenu
-                    property bool copied: false
-                    property bool confirming: false // Opus runs: it restarts after a second click
-                    shown: window.editor.folderMenu && window.editor.fileManagers.indexOf("dopus") >= 0
-                    title: qsTr("在 Directory Opus 的空白处也弹出")
-                    keywords: qsTr("双击;中键;空白;此电脑;文件夹菜单;Directory Opus;Opus;dopus").split(";")
-                    description: {
-                        let text
-                        switch (setup) {
-                        case "on":
-                            text = qsTr("已在 Opus 的设置里加好，按“触发方式”弹出")
-                            break
-                        case "stale":
-                            text = qsTr("Opus 里设的是别处或旧版 Win顺 的命令（旧版的不支持中键，在“此电脑”里也不弹），更新一下就好")
-                            break
-                        case "off":
-                            text = qsTr("要在 Opus 的设置里加一条命令，Win顺 可以替你加")
-                            break
-                        case "taken":
-                            text = qsTr("Opus 里双击空白处已设成“%1”；换成 Win顺 的菜单后，点“取消设置”能换回来")
-                                .arg(window.editor.opusFolderMenuTaken)
-                            break
-                        case "busy":
-                            text = qsTr("正在设置 Opus…")
-                            break
-                        default:
-                            text = qsTr("Opus 还没有设置文件（运行一次 Opus 就有了），或 Win顺 认不出它：照下面的步骤在 Opus 里设一次")
-                        }
-                        const problem = window.editor.opusFolderMenuProblem
-                        return problem ? text + "\n" + problem : text
-                    }
-                    // By hand: when Win顺 cannot do it, or could not this time.
-                    readonly property bool byHand: setup === "manual"
-                        || (setup !== "busy" && window.editor.opusFolderMenuProblem !== "")
-                    bodyShown: byHand
-
-                    FlatButton {
-                        dpr: window.dpr
-                        visible: opusMenuRow.setup !== "manual"
-                        enabled: opusMenuRow.setup !== "busy"
-                        flat: opusMenuRow.setup === "on" && !opusMenuRow.confirming
-                        text: opusMenuRow.confirming ? qsTr("会重启 Opus，再点一次")
-                            : opusMenuRow.setup === "on" ? qsTr("取消设置")
-                            : opusMenuRow.setup === "stale" ? qsTr("更新", "动词：把 Opus 里的命令换成这一份 Win顺 的")
-                            : opusMenuRow.setup === "taken" ? qsTr("换成 Win顺 的菜单")
-                            : opusMenuRow.setup === "busy" ? qsTr("正在设置…")
-                            : qsTr("自动设置")
-                        onClicked: {
-                            window.editor.refreshOpusFolderMenu()
-                            if (window.editor.opusRunning && !opusMenuRow.confirming) {
-                                opusMenuRow.confirming = true
-                                opusConfirmReset.restart()
-                                return
-                            }
-                            opusMenuRow.confirming = false
-                            window.editor.setOpusFolderMenu(opusMenuRow.setup !== "on")
-                        }
-                    }
-                    FlatButton { // one button on the right: after a failed try it goes under the steps
-                        dpr: window.dpr
-                        visible: opusMenuRow.setup === "manual"
-                        flat: true
-                        text: qsTr("打开 Opus 设置")
-                        onClicked: window.editor.openOpusPreferences()
-                    }
-
-                    Timer {
-                        id: opusConfirmReset
-                        interval: 4000
-                        onTriggered: opusMenuRow.confirming = false
-                    }
-
-                    body: Column {
-                        width: parent.width
-                        spacing: 8
-
-                        Text {
-                            width: parent.width
-                            text: qsTr("1. 打开 Opus 的“首选项 › 文件显示栏 › 鼠标 › 背景事件”（英文版：Preferences › File Displays › Mouse › Background Events），勾上“左键双击”下的“默认”\n2. 把它右边的命令（预填的 Go UP BACK 是回上一级）换成下面这条，点“确定”")
-                            color: Theme.subtext
-                            font.pixelSize: Theme.fontCaption
-                            lineHeight: 1.3
-                            wrapMode: Text.Wrap
-                        }
-                        Row {
-                            width: parent.width
-                            spacing: 8
-
-                            InputBox {
-                                dpr: window.dpr
-                                id: opusCommand
-                                width: parent.width - copyOpusCommand.width - parent.spacing
-                                    - (openOpusPrefs.visible ? openOpusPrefs.width + parent.spacing : 0)
-                                text: window.editor.opusFolderMenuCommand()
-                                readOnly: true
-                            }
-                            FlatButton {
-                                dpr: window.dpr
-                                id: copyOpusCommand
-                                text: opusMenuRow.copied ? qsTr("已复制") : qsTr("复制")
-                                onClicked: {
-                                    window.editor.copyText(opusCommand.text)
-                                    opusMenuRow.copied = true
-                                    copiedReset.restart()
-                                }
-                            }
-                            FlatButton {
-                                dpr: window.dpr
-                                id: openOpusPrefs
-                                visible: opusMenuRow.setup !== "manual" // there it is on the right
-                                text: qsTr("打开 Opus 设置")
-                                onClicked: window.editor.openOpusPreferences()
-                            }
-                        }
-                    }
-
-                    Timer {
-                        id: copiedReset
-                        interval: 2000
-                        onTriggered: opusMenuRow.copied = false
-                    }
-                }
 
                 SettingRow {
                     id: folderMenuHotkeyRow
@@ -8072,13 +8323,32 @@ Window {
                     id: dialogBarRow
                     title: qsTr("对话框旁的搜索框")
                     keywords: qsTr("对话框;另存为;打开文件;保存").split(";")
-                    unlocks: [dialogBarPlaceRow, dialogBarScopeRow, dialogBarSuggestionsRow, dialogBarSuggestionSourcesRow]
+                    unlocks: [dialogTypingRow, dialogBarPlaceRow, dialogBarScopeRow, dialogBarSuggestionsRow, dialogBarHoverRow,
+                              dialogBarSuggestionSourcesRow]
                     description: qsTr("在“打开”“另存为”旁搜文件夹和文件，选中后直接转过去")
 
                     ToggleSwitch {
                         dpr: window.dpr
                         checked: window.editor.dialogBar
                         onToggled: (on) => window.editor.dialogBar = on
+                    }
+                }
+
+                SettingRow { // GitHub #686
+                    id: dialogTypingRow
+                    sub: true
+                    shown: window.editor.dialogBar
+                    title: qsTr("在文件列表里直接打字搜索")
+                    keywords: qsTr("打字;直接打字;输入;对话框;文件列表;当前文件夹;Listary;type to search").split(";")
+                    description: qsTr("点到文件列表里打字，直接进搜索框")
+                    tip: qsTr("当前文件夹里的结果排在前面；按 Esc 回到文件列表。改名、文件名框、地址栏里的输入不受影响；以管理员身份运行的程序的窗口里不生效")
+
+                    ToggleSwitch {
+                        objectName: "dialogTypingToggle"
+                        dpr: window.dpr
+                        checked: window.editor.dialogTyping
+                        Accessible.name: qsTr("在文件列表里直接打字搜索")
+                        onToggled: (on) => window.editor.dialogTyping = on
                     }
                 }
 
@@ -8139,6 +8409,24 @@ Window {
                     }
                 }
 
+                SettingRow { // GitHub #686
+                    id: dialogBarHoverRow
+                    sub: true
+                    shown: window.editor.dialogBar
+                    title: qsTr("鼠标停上去就展开列表")
+                    keywords: qsTr("悬停;鼠标;停留;自动展开;收藏;最近;对话框;hover").split(";")
+                    description: qsTr("停在搜索框或收藏、最近按钮上展开，移开就收起")
+                    tip: qsTr("展开时不抢对话框的输入；停在搜索框上展开的是常用位置，需要上面的“点进来就列出常用位置”开着")
+
+                    ToggleSwitch {
+                        objectName: "dialogBarHoverToggle"
+                        dpr: window.dpr
+                        checked: window.editor.dialogBarHover
+                        Accessible.name: qsTr("鼠标停上去就展开列表")
+                        onToggled: (on) => window.editor.dialogBarHover = on
+                    }
+                }
+
                 SettingRow {
                     id: dialogBarSuggestionSourcesRow
                     sub: true
@@ -8147,6 +8435,7 @@ Window {
                     title: qsTr("常用位置里列出的内容")
                     keywords: qsTr("常用位置;弹出;已打开;目录;文件夹;剪贴板;收藏夹;最近;隐私;对话框;open;clipboard;favorites;recent;privacy").split(";")
                     description: qsTr("未勾选的不会列出，按 ↓ 也不会显示，不影响搜索；全部取消则只保留搜索")
+                    tip: qsTr("“最近使用”取自 Windows 的“最近使用”记录和 Win顺 自己的历史，新的在前，不含网络盘；关掉“记住搜索和打开过的项目”后不列。打开文件的窗口里列最近打开过的文件（只列它能打开的类型），别的窗口里列文件夹")
 
                     ScopeTabs {
                         objectName: "dialogBarSuggestionSourcesTabs"
@@ -8259,7 +8548,8 @@ Window {
                 index: window.favoritesPage
                 content: Component { SettingsPage {
                     host: settingsContext
-                    parts: ({ favoritesSection: favoritesSection, dropPieRow: favoritesSection.dropPieRow })
+                    parts: ({ favoritesSection: favoritesSection, dropPieRow: favoritesSection.dropPieRow,
+                              dropPieHotkeyRow: favoritesSection.dropPieHotkeyRow })
                     recordingHotkey: favoritesSection.recordingKeys // a favorite shortcut's keys
             // <page favorites>
             FavoritesSection {
@@ -8285,6 +8575,7 @@ Window {
                     parts: ({
                         captureKeywordError: captureKeywordError, // the probe's (--settings-reopen-check)
                         clipboardUiSizeRow: clipboardUiSizeRow,
+                        clipboardOpenAtRow: clipboardOpenAtRow,
                         clipboardWinVRow: clipboardWinVRow,
                         clipboardHotkeyRow: clipboardHotkeyRow,
                         pastePlainHotkeyRow: pastePlainHotkeyRow,
@@ -8333,6 +8624,22 @@ Window {
                         dpr: window.dpr
                         checked: window.editor.clipboard
                         onToggled: (on) => window.editor.clipboard = on
+                    }
+                }
+
+                SettingRow {
+                    objectName: "clipboardCopySoundRow"
+                    sub: true
+                    shown: window.editor.clipboard
+                    title: qsTr("复制提示音")
+                    keywords: qsTr("声音;音效;提示音;复制音;响一声;sound;beep").split(";")
+                    description: qsTr("记下一次复制时轻响一声，按了 Ctrl+C 不用再猜有没有复制上")
+                    tip: qsTr("打开时先响一声。密码管理器等不记录的复制不响；音量跟着 Windows 的“系统声音”")
+
+                    ToggleSwitch {
+                        dpr: window.dpr
+                        checked: window.editor.clipboardCopySound
+                        onToggled: (on) => window.editor.clipboardCopySound = on
                     }
                 }
 
@@ -8668,12 +8975,38 @@ Window {
                 }
 
                 SettingRow {
+                    title: qsTr("悬停预览")
+                    description: qsTr("鼠标停在一条记录上时弹出预览。关掉后仍可用中键或快捷键打开侧边预览")
+
+                    ToggleSwitch {
+                        objectName: "clipboardHoverPreviewSwitch"
+                        dpr: window.dpr
+                        checked: window.editor.clipboardHoverPreview
+                        onToggled: (on) => window.editor.clipboardHoverPreview = on
+                    }
+                }
+
+                SettingRow {
+                    title: qsTr("显示行内按钮")
+                    description: qsTr("在选中或指向的记录上显示操作按钮。关掉后仍可用右键菜单和快捷键")
+
+                    ToggleSwitch {
+                        objectName: "clipboardRowButtonsSwitch"
+                        dpr: window.dpr
+                        checked: window.editor.clipboardRowButtons
+                        onToggled: (on) => window.editor.clipboardRowButtons = on
+                    }
+                }
+
+                SettingRow {
                     id: clipboardUiSizeRow
                     title: qsTr("剪贴板大小")
                     keywords: qsTr("字体;字号;文字大小;行高;密集;紧凑;宽松;ditto;Ctrl++;Ctrl+-;Ctrl+0;zoom;font size;dense").split(";")
                     description: qsTr("剪贴板文字和行高，可以和搜索框不同；在剪贴板里按 Ctrl++ / Ctrl+- 可快速调整，Ctrl+0 恢复跟随。密集是每条一行的小字")
 
-                    ScopeTabs {
+                    body: PageTabs {
+                        objectName: "clipboardSizeChoices"
+                        width: parent.width
                         readonly property var sizes: ["follow", "dense", "compact", "standard", "roomy"]
                         labels: [qsTr("跟随界面大小"), qsTr("密集"), qsTr("紧凑"), qsTr("标准"), qsTr("宽松")]
                         current: Math.max(0, sizes.indexOf(window.editor.clipboardUiSize))
@@ -9643,6 +9976,7 @@ Window {
                                         : which === "dialogBar" ? "dialogBarRow"
                                         : which === "opusTyping" ? "opusTypingRow"
                                         : which === "oneCommanderTyping" ? "oneCommanderTypingRow"
+                                        : which === "arkeTyping" ? "arkeTypingRow"
                                         : "explorerTypingRow")
                 }
             }
@@ -9723,6 +10057,7 @@ Window {
                     searchKeys: window.openKeys
                     clipboardKeys: window.clipboardOpenKeys
                     onCaptureCardRequested: window.showCaptureCard()
+                    onNewCommandRequested: window.showNewCommand()
                 } }
             }
 

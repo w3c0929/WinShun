@@ -126,7 +126,11 @@ private slots:
     void rendersWireframe();
     void eachTabKeepsItsView();
     void aFileMendedIsReadAgain();
-    void fbxOpensHereOnlyWhenAsked();
+    void loadsObj();
+    void loadsObjWrittenTheOldWay();
+    void objNamesWithSpaces();
+    void objSaysWhatIsWrong();
+    void opensHereOnlyWhenAsked();
     void windowOpensAndDrawsTheModel();
     void manifestIsTaken();
 };
@@ -414,8 +418,110 @@ void ModelViewTest::aFileMendedIsReadAgain()
     QCOMPARE(tool.tabs().size(), 1);
 }
 
+// A cube as OBJ exporters write it: quads, a .mtl beside it, its texture too.
+void ModelViewTest::loadsObj()
+{
+    QTemporaryDir dir;
+    const QString obj = dir.filePath(QStringLiteral("cube.obj"));
+    QVERIFY(writeFile(obj,
+        "mtllib cube.mtl\n"
+        "o cube\n"
+        "v -1 -1 -1\nv 1 -1 -1\nv 1 1 -1\nv -1 1 -1\n"
+        "v -1 -1 1\nv 1 -1 1\nv 1 1 1\nv -1 1 1\n"
+        "vt 0 0\nvt 1 0\nvt 1 1\nvt 0 1\n"
+        "usemtl skin\n"
+        "f 5/1 6/2 7/3 8/4 # a comment after the face\n"
+        "f 1/1 4/2 3/3 2/4\n"
+        "f 2/1 3/2 7/3 6/4\n"
+        "f 1/1 5/2 8/3 4/4\n"
+        "f 4/1 8/2 7/3 3/4\n"
+        "f 1/1 2/2 6/3 5/4\n"));
+    QVERIFY(writeFile(dir.filePath(QStringLiteral("cube.mtl")),
+        "newmtl skin\nKd 0.65 0.65 0.65\nd 1\nmap_Kd -s 1 1 1 -bm 0.5 skin.tga\n"));
+    QVERIFY(writeFile(dir.filePath(QStringLiteral("skin.tga")), tga(200, 40, 10)));
+    const LoadResult result = loadModel(obj);
+    QVERIFY2(result.scene, qPrintable(result.error));
+    const ModelScene& scene = *result.scene;
+    QCOMPARE(scene.stats.meshes, 1);
+    QCOMPARE(scene.stats.triangles, 12);
+    QCOMPARE(scene.stats.vertices, 8); // the v lines, as the file has them
+    QCOMPARE(scene.stats.materials, 1);
+    QCOMPARE(scene.stats.textures, 1);
+    QCOMPARE(scene.stats.missingTextures, 0);
+    QCOMPARE(scene.materials.front().opacity, 1.0f);
+    QVERIFY(qAbs(scene.materials.front().baseColor.x() - 0.65f) < 1e-3f);
+    QCOMPARE(scene.textures.front().pixelColor(1, 1), QColor(200, 40, 10));
+    QVERIFY(qAbs(scene.boundsMin.x() + 1.0f) < 1e-3f);
+    QVERIFY(qAbs(scene.boundsMax.z() - 1.0f) < 1e-3f);
+    // No normals in the file: each face has its own, facing out.
+    QCOMPARE(trianglesFacingIn(scene), 0);
+}
+
+// Faces counted back from the end, no normals, no uvs, nothing beside it.
+void ModelViewTest::loadsObjWrittenTheOldWay()
+{
+    QTemporaryDir dir;
+    const QString obj = dir.filePath(QStringLiteral("quad.obj"));
+    QVERIFY(writeFile(obj, "v 0 0 0\nv 1 0 0\nv 1 1 0\nv 0 1 0\nf -4 -3 -2 -1\n"));
+    const LoadResult result = loadModel(obj);
+    QVERIFY2(result.scene, qPrintable(result.error));
+    const ModelScene& scene = *result.scene;
+    QCOMPARE(scene.stats.triangles, 2);
+    QCOMPARE(scene.stats.vertices, 4);
+    QCOMPARE(scene.stats.meshes, 1);
+    QCOMPARE(scene.stats.textures, 0);
+    QVERIFY(qAbs(scene.boundsMax.x() - 1.0f) < 1e-3f);
+    QVERIFY(qAbs(scene.boundsMax.y() - 1.0f) < 1e-3f);
+    for (const MeshPart& part : scene.parts) {
+        for (const Vertex& vertex : part.vertices)
+            QVERIFY(qAbs(vertex.normal.z() - 1.0f) < 1e-3f);
+    }
+}
+
+// 3ds Max names materials "01 - Default", and a file may be saved as
+// "my model.mtl": the whole of each is the name.
+void ModelViewTest::objNamesWithSpaces()
+{
+    QTemporaryDir dir;
+    const QString obj = dir.filePath(QStringLiteral("two.obj"));
+    QVERIFY(writeFile(obj,
+        "mtllib my model.mtl\n"
+        "v 0 0 0\nv 1 0 0\nv 1 1 0\nv 0 1 0\n"
+        "usemtl 01 - Default\nf 1 2 3\n"
+        "usemtl 02 - Default\nf 1 3 4\n"));
+    QVERIFY(writeFile(dir.filePath(QStringLiteral("my model.mtl")),
+        "newmtl 01 - Default\nKd 1 0 0\nnewmtl 02 - Default\nKd 0 1 0\n"));
+    const LoadResult result = loadModel(obj);
+    QVERIFY2(result.scene, qPrintable(result.error));
+    QCOMPARE(result.scene->stats.materials, 2);
+    QCOMPARE(result.scene->materials.at(0).baseColor, QVector3D(1, 0, 0));
+    QCOMPARE(result.scene->materials.at(1).baseColor, QVector3D(0, 1, 0));
+}
+
+void ModelViewTest::objSaysWhatIsWrong()
+{
+    QTemporaryDir dir;
+    const QString empty = dir.filePath(QStringLiteral("empty.obj"));
+    QVERIFY(writeFile(empty, QByteArray()));
+    const LoadResult blank = loadModel(empty);
+    QVERIFY(!blank.scene);
+    QVERIFY(!blank.error.isEmpty());
+
+    const QString words = dir.filePath(QStringLiteral("words.obj"));
+    QVERIFY(writeFile(words, "this is not a model"));
+    const LoadResult wrong = loadModel(words);
+    QVERIFY(!wrong.scene);
+    QVERIFY(!wrong.error.isEmpty());
+
+    const QString noFaces = dir.filePath(QStringLiteral("points.obj"));
+    QVERIFY(writeFile(noFaces, "v 0 0 0\nv 1 0 0\nv 1 1 0\n"));
+    const LoadResult points = loadModel(noFaces);
+    QVERIFY(!points.scene);
+    QVERIFY(!points.error.isEmpty());
+}
+
 // In a registry key of the test's own, never the user's file types.
-void ModelViewTest::fbxOpensHereOnlyWhenAsked()
+void ModelViewTest::opensHereOnlyWhenAsked()
 {
     const QString parent = QStringLiteral("Software\\WinShunTests");
     const QString own = parent + QStringLiteral("\\modelview-%1").arg(QCoreApplication::applicationPid());
@@ -423,34 +529,99 @@ void ModelViewTest::fbxOpensHereOnlyWhenAsked()
         ::RegDeleteTreeW(HKEY_CURRENT_USER, reinterpret_cast<LPCWSTR>(own.utf16()));
         ::RegDeleteKeyW(HKEY_CURRENT_USER, reinterpret_cast<LPCWSTR>(parent.utf16())); // only when empty
     });
+    const auto text = [](const QString& key, const QString& name = QString()) {
+        wchar_t buffer[4096] = {};
+        DWORD bytes = sizeof(buffer);
+        if (::RegGetValueW(HKEY_CURRENT_USER, reinterpret_cast<LPCWSTR>(key.utf16()),
+                name.isEmpty() ? nullptr : reinterpret_cast<LPCWSTR>(name.utf16()), RRF_RT_REG_SZ, nullptr, buffer,
+                &bytes)
+            != ERROR_SUCCESS)
+            return QString();
+        return QString::fromWCharArray(buffer);
+    };
+    const auto missing = [](const QString& key) {
+        HKEY found = nullptr;
+        const LSTATUS opened = ::RegOpenKeyExW(HKEY_CURRENT_USER, reinterpret_cast<LPCWSTR>(key.utf16()), 0,
+            KEY_QUERY_VALUE, &found);
+        if (found)
+            ::RegCloseKey(found);
+        return opened == ERROR_FILE_NOT_FOUND;
+    };
     const QString classes = own + QStringLiteral("\\Classes");
+    const QString fileExts = own + QStringLiteral("\\FileExts");
+    const auto extension = [&](const QString& suffix) { return classes + QStringLiteral("\\.") + suffix; };
+    const auto verb = [&](const QString& suffix) {
+        return classes + QStringLiteral("\\SystemFileAssociations\\.") + suffix
+            + QStringLiteral("\\shell\\WinShun.PreviewModel");
+    };
+    const QStringList suffixes {QStringLiteral("fbx"), QStringLiteral("obj")};
     const QString arguments = QStringLiteral("--app-dir \"C:\\Program Files\\WinShun\"");
 
-    const Association here(QCoreApplication::applicationFilePath(), classes);
+    // Starting the plugin writes nothing: the switch in the window does.
+    const Association here(QCoreApplication::applicationFilePath(), classes, fileExts);
+    here.refresh(arguments);
     QVERIFY(!here.isSet());
-    here.refresh(arguments); // starting the plugin writes nothing
-    QVERIFY(!here.isSet());
+    for (const QString& suffix : suffixes) {
+        QVERIFY(missing(extension(suffix)));
+        QVERIFY(missing(verb(suffix)));
+    }
     QVERIFY(here.set(arguments));
     QVERIFY(here.isSet());
+    QCOMPARE(text(extension(QStringLiteral("fbx"))), QStringLiteral("WinShun.FbxModel"));
+    QCOMPARE(text(extension(QStringLiteral("obj"))), QStringLiteral("WinShun.ObjModel"));
+    for (const QString& suffix : suffixes) {
+        QVERIFY(!text(verb(suffix), QStringLiteral("MUIVerb")).isEmpty());
+        QCOMPARE(text(verb(suffix), QStringLiteral("MultiSelectModel")), QStringLiteral("Document"));
+        QVERIFY(text(verb(suffix) + QStringLiteral("\\command")).endsWith(QStringLiteral("\"%1\"")));
+    }
 
-    // Another copy that is still there does not take it over by starting.
-    const Association other(QStringLiteral("C:\\Windows\\notepad.exe"), classes);
+    // Switched on before .obj was taken (1.0.4): the next start adds it.
+    ::RegDeleteTreeW(HKEY_CURRENT_USER,
+        reinterpret_cast<LPCWSTR>((classes + QStringLiteral("\\WinShun.ObjModel")).utf16()));
+    QVERIFY(!here.isSet());
+    here.refresh(arguments);
+    QVERIFY(here.isSet());
+
+    // A default the user picked elsewhere is Windows' to keep: only the menu
+    // item comes in for that kind, not the default program.
+    here.clear();
+    QVERIFY(!here.isSet());
+    const QString choice = fileExts + QStringLiteral("\\.fbx\\UserChoice");
+    HKEY key = nullptr;
+    QCOMPARE(::RegCreateKeyExW(HKEY_CURRENT_USER, reinterpret_cast<LPCWSTR>(choice.utf16()), 0, nullptr, 0,
+                 KEY_SET_VALUE, nullptr, &key, nullptr),
+        LSTATUS(ERROR_SUCCESS));
+    ::RegCloseKey(key);
+    QVERIFY(here.set(arguments));
+    QVERIFY(here.isSet());
+    QVERIFY(text(extension(QStringLiteral("fbx"))).isEmpty());
+    QCOMPARE(text(extension(QStringLiteral("obj"))), QStringLiteral("WinShun.ObjModel"));
+    QVERIFY(!text(verb(QStringLiteral("fbx")), QStringLiteral("MUIVerb")).isEmpty());
+    ::RegDeleteTreeW(HKEY_CURRENT_USER, reinterpret_cast<LPCWSTR>(choice.utf16()));
+
+    // Another copy that is still there is not taken over by starting.
+    const Association other(QStringLiteral("C:\\Windows\\notepad.exe"), classes, fileExts);
     QVERIFY(!other.isSet());
     other.refresh(arguments);
     QVERIFY(here.isSet());
 
     // One whose program is gone is taken over.
-    const Association gone(QStringLiteral("C:\\no\\such\\WinShunModels.exe"), classes);
+    const Association gone(QStringLiteral("C:\\no\\such\\WinShunModels.exe"), classes, fileExts);
     QVERIFY(gone.set(arguments));
     here.refresh(arguments);
     QVERIFY(here.isSet());
 
+    // The switch takes back everything it wrote, and only that.
     here.clear();
     QVERIFY(!here.isSet());
-    const QString type = classes + QStringLiteral("\\WinShun.FbxModel");
-    QCOMPARE(::RegGetValueW(HKEY_CURRENT_USER, reinterpret_cast<LPCWSTR>(type.utf16()), nullptr, RRF_RT_ANY, nullptr,
-                 nullptr, nullptr),
-        LSTATUS(ERROR_FILE_NOT_FOUND));
+    for (const QString& suffix : suffixes) {
+        QVERIFY(missing(extension(suffix)));
+        QVERIFY(missing(verb(suffix)));
+    }
+    QVERIFY(missing(classes + QStringLiteral("\\WinShun.FbxModel")));
+    QVERIFY(missing(classes + QStringLiteral("\\WinShun.ObjModel")));
+    QVERIFY(missing(classes + QStringLiteral("\\SystemFileAssociations")));
+    QVERIFY(missing(classes + QStringLiteral("\\Applications")));
 }
 
 // The built plugin, as Win顺 would start it: a QML type or file missing from

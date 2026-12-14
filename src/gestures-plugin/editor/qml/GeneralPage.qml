@@ -149,7 +149,7 @@ Column {
         }
         SettingRow {
             title: qsTr("暂停鼠标手势")
-            description: qsTr("暂停后鼠标按键、角落和屏幕边都和平常一样；在 Win顺 里输入“手势”也能暂停和恢复")
+            description: qsTr("暂停后划词工具条也会关闭。在 Win顺 里输入“手势”可暂停或恢复")
 
             ToggleSwitch {
                 dpr: page.dpr
@@ -168,7 +168,7 @@ Column {
             id: leftAlone
 
             title: qsTr("这些程序里不用手势")
-            description: qsTr("这些程序里鼠标按键和平常一样，角落和屏幕边也不触发")
+            description: qsTr("这些程序里鼠标按键和平常一样，角落和屏幕边也不触发（想让角落和屏幕边照常用，打开下一项）。在要排除的程序里，用手势、角落或快捷键做“这个程序里不用手势”，也能直接加进来")
 
             FlatButton {
                 id: addExcluded
@@ -201,6 +201,18 @@ Column {
                     color: Theme.faint
                     font.pixelSize: Theme.fontCaption
                 }
+            }
+        }
+        SettingRow { // GitHub #651
+            objectName: "cornersInExcludedRow"
+            title: qsTr("排除的程序里，角落和屏幕边照常用")
+            description: qsTr("开着时，上面的程序只是鼠标按键不触发手势，推到角落、在屏幕边蹭或滚滚轮照常做事。比如 Photoshop 里右键留给它自己，贴着屏幕边调音量仍然可以")
+
+            ToggleSwitch {
+                objectName: "cornersInExcludedSwitch"
+                dpr: page.dpr
+                checked: page.editor.cornersInExcluded
+                onToggled: (on) => page.editor.cornersInExcluded = on
             }
         }
     }

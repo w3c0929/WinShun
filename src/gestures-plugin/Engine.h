@@ -81,6 +81,10 @@ struct EngineOptions {
     // "shutdown", "restart", "sleep": done by Win顺 (this plugin has no right
     // to). On a thread of its own; the error's words, empty when done.
     std::function<std::wstring(const std::string& what)> power;
+    // 这个程序里不用手势: the new list of programs left alone, as the setting
+    // keeps it ("a.exe;b.exe"), to be kept by Win顺 (it comes back through
+    // Engine::configure); on any thread.
+    std::function<void(const std::wstring& text)> saveExcluded;
     // A test's: input sent with this in dwExtraInfo is read as a hand's
     // (tests/tst_gestureclick.cpp). 0, as the plugin leaves it: none is.
     ULONG_PTR handInput = 0;
@@ -118,6 +122,7 @@ private:
         bool corners = false; // any rule for a corner, an edge: watched then
         bool edges = false;
         bool wheel = false;
+        bool bar = false; // the selection bar is on and has a button
         // The wheel at an edge: which of kEdgeWheels do something.
         bool edgeWheel = false;
         std::array<bool, 8> edgeWheelOn {};
@@ -141,6 +146,7 @@ private:
     void applySessionResult(const SessionResult& res, POINT at);
     void onHoldTimer();
     void onDwellTimer();
+    void watchSelect(bool down, const MSLLHOOKSTRUCT& info);
     void watchScreen(POINT pt);
     std::optional<Screen> screenAt(POINT pt);
     bool edgeWheeled(const Shared& s, POINT pt, int delta);
@@ -178,8 +184,10 @@ private:
     void readWords(const Rule& rule, const Target& target);
     void noWords(POINT at, bool readable);
     void performBuiltin(Builtin builtin, const Target& target);
+    void excludeProgram(const Target& target); // 这个程序里不用手势
     void textAction(Builtin builtin, const Target& target);
     void showQrCode(const Target& target);
+    void offerBar(); // the bar of buttons by words just selected (m_span)
     void screenOff(); // 关闭屏幕: the display off, or black where that would sleep the PC
     void askFirst(Builtin builtin, const Target& target);
     void triggered(std::string_view on, POINT at);
@@ -205,6 +213,7 @@ private:
     std::atomic_int m_performed {0};
     std::atomic<DWORD> m_ownProcess {0};
     std::atomic_bool m_bubbleShown {false}; // the hook tells the window thread of presses then
+    std::atomic_bool m_barShown {false}; // ... and so it does while the bar is up, and of the wheel
 
     std::thread m_hookThread;
     std::thread m_windowThread;
@@ -235,8 +244,11 @@ private:
     int m_touched = -1;
     POINT m_touchedAt {};
     WheelNotches m_edgeNotches;
+    SelectWatch m_select; // the left button's presses, while the bar is on
 
     // Window thread only.
+    SelectWatch::Span m_span; // what was last selected over, for offerBar
+    HWND m_barRoot = nullptr; // the window the bar is up for
     std::vector<std::string> m_shortcuts; // registered: hotkey id - 1 -> its trigger ("key:Ctrl+Alt+T")
     std::vector<std::string> m_shortcutsTaken; // told last (shortcutsRegistered)
     std::string m_shortcutHeld; // pressed, its Ctrl, Alt, Shift or Win not let go yet (shortcutLetGo)

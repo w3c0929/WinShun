@@ -53,7 +53,6 @@
 #include <QFont>
 #include <QJsonDocument>
 #include <QJsonObject>
-#include <QKeyEvent>
 #include <QLocale>
 #include <QQmlEngine>
 #include <QQmlIncubator>
@@ -259,7 +258,8 @@ void SettingsEditor::setSettings(const Settings& settings)
         || settings.clipboardNumberKeys != m_settings.clipboardNumberKeys
         || settings.clipboardHotkey != m_settings.clipboardHotkey
         || settings.folderMenuHotkey != m_settings.folderMenuHotkey
-        || settings.pastePlainHotkey != m_settings.pastePlainHotkey;
+        || settings.pastePlainHotkey != m_settings.pastePlainHotkey
+        || settings.dropPieHotkey != m_settings.dropPieHotkey;
     // The shares' cards say whether their contents are read, too (GitHub #114).
     const bool shares = settings.shares != m_settings.shares || settings.contentSearch != m_settings.contentSearch
         || settings.networkScanScheduled != m_settings.networkScanScheduled
@@ -269,6 +269,7 @@ void SettingsEditor::setSettings(const Settings& settings)
     m_settings = settings;
     m_previewHotkeyError.clear();
     m_openHotkeyError.clear();
+    m_fileActionError.clear();
     emit changed();
     emit doubleTapActionsChanged();
     emit trayActionsChanged();
@@ -325,6 +326,14 @@ void SettingsEditor::setShowFileSize(bool on)
     if (m_settings.showFileSize == on)
         return;
     m_settings.showFileSize = on;
+    commit();
+}
+
+void SettingsEditor::setLiveRefresh(bool on)
+{
+    if (m_settings.liveRefresh == on)
+        return;
+    m_settings.liveRefresh = on;
     commit();
 }
 
@@ -819,6 +828,19 @@ void SettingsEditor::setDonateOnGleaningPage(bool on)
     commit();
 }
 
+void SettingsEditor::markGleaningSeen(const QStringList& ids)
+{
+    bool added = false;
+    for (const QString& id : ids) {
+        if (!id.isEmpty() && !m_settings.gleaningSeenWorks.contains(id)) {
+            m_settings.gleaningSeenWorks.append(id);
+            added = true;
+        }
+    }
+    if (added)
+        commit();
+}
+
 void SettingsEditor::setHoverTips(bool on)
 {
     if (m_settings.hoverTips == on)
@@ -892,6 +914,8 @@ void SettingsEditor::setPreviewHotkey(const QString& shortcut)
         error = tr("这个快捷键已用于全局操作，请换一个");
     if (error.isEmpty() && !value.isEmpty() && value == m_settings.openHotkey)
         error = tr("这个快捷键已用来打开结果，请换一个");
+    if (m_settings.fileHotkeyTaken(value))
+        error = tr("这个快捷键已用于其他文件操作，请换一个");
     m_previewHotkeyError = error;
     if (!error.isEmpty() || value == m_settings.previewHotkey) {
         emit changed();
@@ -914,12 +938,77 @@ void SettingsEditor::setOpenHotkey(const QString& shortcut)
     } else if (!value.isEmpty() && value == m_settings.previewHotkey) {
         error = tr("这个快捷键已用于预览，请换一个");
     }
+    if (m_settings.fileHotkeyTaken(value))
+        error = tr("这个快捷键已用于其他文件操作，请换一个");
     m_openHotkeyError = error;
     if (!error.isEmpty() || value == m_settings.openHotkey) {
         emit changed();
         return;
     }
     m_settings.openHotkey = value;
+    commit();
+}
+
+QVariantList SettingsEditor::resultPrograms() const
+{
+    QVariantList result;
+    for (const auto& program : m_settings.resultPrograms)
+        result.append(QVariantMap {{u"name"_s, QFileInfo(program.path).completeBaseName()},
+            {u"path"_s, program.path}, {u"hotkey"_s, program.hotkey}});
+    return result;
+}
+
+void SettingsEditor::addResultProgram()
+{
+    const HWND owner = m_window ? reinterpret_cast<HWND>(m_window->winId()) : nullptr;
+    const QString path = QDir::toNativeSeparators(shell::pickFile(owner, tr("选择程序"), {{tr("程序"), u"*.exe"_s}}));
+    if (path.isEmpty())
+        return;
+    if (!path.endsWith(u".exe", Qt::CaseInsensitive)) {
+        m_fileActionError = tr("请选择 .exe 程序");
+        emit changed();
+        return;
+    }
+    for (const auto& program : std::as_const(m_settings.resultPrograms)) {
+        if (path.compare(program.path, Qt::CaseInsensitive) == 0) {
+            m_fileActionError = tr("这个程序已添加");
+            emit changed();
+            return;
+        }
+    }
+    m_fileActionError.clear();
+    m_settings.resultPrograms.append({path, {}});
+    commit();
+}
+
+void SettingsEditor::removeResultProgram(int index)
+{
+    if (index < 0 || index >= m_settings.resultPrograms.size())
+        return;
+    m_fileActionError.clear();
+    m_settings.resultPrograms.removeAt(index);
+    commit();
+}
+
+void SettingsEditor::setFileActionKey(int index, const QString& shortcut)
+{
+    if (index < -1 || index >= m_settings.resultPrograms.size())
+        return;
+    const QString value = previewkeys::normalizedOpen(shortcut);
+    m_fileActionError.clear();
+    if (!shortcut.isEmpty() && value.isEmpty())
+        m_fileActionError = tr("这个快捷键用于输入或其他操作，请换一个");
+    else if (previewkeys::usedGlobally(value, m_settings.globalHotkeys()))
+        m_fileActionError = tr("这个快捷键已用于全局操作，请换一个");
+    else if (!value.isEmpty() && (value == m_settings.openHotkey || value == m_settings.previewHotkey
+                 || m_settings.fileHotkeyTaken(value, index)))
+        m_fileActionError = tr("这个快捷键已用于其他文件操作，请换一个");
+    QString& key = index < 0 ? m_settings.terminalHotkey : m_settings.resultPrograms[index].hotkey;
+    if (!m_fileActionError.isEmpty() || value == key) {
+        emit changed();
+        return;
+    }
+    key = value;
     commit();
 }
 
@@ -1325,6 +1414,14 @@ void SettingsEditor::setQueryHistoryKeys(const QString& keys)
     commit();
 }
 
+void SettingsEditor::setQueryHistoryHover(bool on)
+{
+    if (m_settings.queryHistoryHover == on)
+        return;
+    m_settings.queryHistoryHover = on;
+    commit();
+}
+
 void SettingsEditor::setLogoRightClick(const QString& action)
 {
     if (m_settings.logoRightClick == action
@@ -1363,23 +1460,10 @@ void SettingsEditor::setRecordingHotkey(bool recording)
         return;
     m_recordingHotkey = recording;
     m_capture.reset();
-    if (recording && m_window) {
-        // The recorder gets its keys from the keyboard itself, ahead of Qt,
-        // Windows and other programs (see ShortcutCapture), as ordinary key events.
-        m_capture = std::make_unique<ShortcutCapture>(reinterpret_cast<HWND>(m_window->winId()),
-            [this](const ShortcutCapture::Key& key) {
-                QMetaObject::invokeMethod(this, [this, key] {
-                    if (!m_recordingHotkey || !m_window)
-                        return; // the recording ended meanwhile
-                    // With the scan code: which Ctrl of the two, for the double tap's key.
-                    QKeyEvent event(key.press ? QEvent::KeyPress : QEvent::KeyRelease, key.key, key.modifiers,
-                        key.scanCode, 0, 0, QString(), key.autoRepeat);
-                    QCoreApplication::sendEvent(m_window, &event);
-                }, Qt::QueuedConnection);
-            });
-        if (!m_capture->isActive())
-            m_capture.reset(); // Qt's own key events then, which lack Alt+Space
-    }
+    // The recorder gets its keys from the keyboard itself, ahead of Qt,
+    // Windows and other programs (see ShortcutCapture), as ordinary key events.
+    if (recording)
+        m_capture = captureForWindow(m_window, [editor = QPointer(this)] { return editor && editor->m_recordingHotkey; });
     emit recordingHotkeyChanged();
 }
 
@@ -1821,6 +1905,22 @@ void SettingsEditor::setDialogBarSuggestRecent(bool on)
     commit();
 }
 
+void SettingsEditor::setDialogBarHover(bool on)
+{
+    if (m_settings.dialogBarHover == on)
+        return;
+    m_settings.dialogBarHover = on;
+    commit();
+}
+
+void SettingsEditor::setDialogTyping(bool on)
+{
+    if (m_settings.dialogTyping == on)
+        return;
+    m_settings.dialogTyping = on;
+    commit();
+}
+
 void SettingsEditor::setDialogJump(bool on)
 {
     if (m_settings.dialogJump == on)
@@ -1891,6 +1991,39 @@ void SettingsEditor::refreshFileManagers()
         return;
     m_fileManagers = managers;
     emit fileManagersChanged();
+}
+
+namespace {
+
+// Arke's 空格键用的预览程序 naming this copy: its {file} is the item Space was
+// pressed on.
+QString arkePreviewProgram()
+{
+    return QDir::toNativeSeparators(QCoreApplication::applicationDirPath() + u"/WinShunSearch.exe"_s);
+}
+
+} // namespace
+
+void SettingsEditor::refreshArkePreview()
+{
+    const QString set = m_fileManagers.contains(u"arke"_s)
+        ? filemanager::arkeSettings().value(u"external_preview").toString()
+        : QString();
+    const bool connected = pathtext::arkePreviewMatches(set, arkePreviewProgram());
+    if (std::exchange(m_arkePreviewConnected, connected) != connected)
+        emit arkePreviewChanged();
+}
+
+QString SettingsEditor::connectArkePreview()
+{
+    const QString command = u'"' + arkePreviewProgram() + u"\" --preview {file}"_s;
+    shell::copyText(command);
+    const auto* clipboard = QGuiApplication::clipboard();
+    if (!clipboard->ownsClipboard() || clipboard->text() != command)
+        return tr("没能复制命令，请重试");
+    if (!filemanager::runInArke("open_settings"))
+        return tr("命令已复制，请手动打开 Arke 设置，在“集成”里粘贴到“空格键用的预览程序”");
+    return {};
 }
 
 void SettingsEditor::hurryIncubation(QObject* window, bool on)
@@ -2192,6 +2325,14 @@ void SettingsEditor::setOneCommanderTyping(bool on)
     commit();
 }
 
+void SettingsEditor::setArkeTyping(bool on)
+{
+    if (m_settings.arkeTyping == on)
+        return;
+    m_settings.arkeTyping = on;
+    commit();
+}
+
 void SettingsEditor::setEverythingCompat(bool on)
 {
     if (m_settings.everythingCompat == on)
@@ -2226,7 +2367,7 @@ void SettingsEditor::setFolderMenu(bool on)
 
 void SettingsEditor::setFolderMenuExplorer(bool on)
 {
-    if (m_settings.folderMenuExplorer == on || (!on && !m_settings.folderMenuDesktop))
+    if (m_settings.folderMenuExplorer == on || (!on && !m_settings.folderMenuDesktop && !arkePlace()))
         return; // the last one on stays on (#196)
     m_settings.folderMenuExplorer = on;
     commit();
@@ -2250,10 +2391,23 @@ void SettingsEditor::setFolderMenuMiddle(bool on)
 
 void SettingsEditor::setFolderMenuDesktop(bool on)
 {
-    if (m_settings.folderMenuDesktop == on || (!on && !m_settings.folderMenuExplorer))
+    if (m_settings.folderMenuDesktop == on || (!on && !m_settings.folderMenuExplorer && !arkePlace()))
         return; // the last one on stays on (#196)
     m_settings.folderMenuDesktop = on;
     commit();
+}
+
+void SettingsEditor::setFolderMenuArke(bool on)
+{
+    if (m_settings.folderMenuArke == on || (!on && !m_settings.folderMenuExplorer && !m_settings.folderMenuDesktop))
+        return; // the last one on stays on (#196)
+    m_settings.folderMenuArke = on;
+    commit();
+}
+
+bool SettingsEditor::arkePlace() const
+{
+    return m_settings.folderMenuArke && m_fileManagers.contains(u"arke"_s);
 }
 
 // The menu lists at least one group (GitHub #51): the last one on stays on,
@@ -2272,6 +2426,23 @@ void SettingsEditor::setDropPie(bool on)
         return;
     m_settings.dropPie = on;
     commit();
+}
+
+void SettingsEditor::setDropPieHotkey(const QString& hotkey)
+{
+    const QString value = hotkey.trimmed();
+    if (m_settings.dropPieHotkey == value)
+        return;
+    m_settings.dropPieHotkey = value;
+    commit();
+}
+
+void SettingsEditor::setDropPieHotkeyError(const QString& error)
+{
+    if (m_dropPieHotkeyError == error)
+        return;
+    m_dropPieHotkeyError = error;
+    emit hotkeyErrorChanged();
 }
 
 void SettingsEditor::setFolderMenuRecent(bool on)
@@ -2546,6 +2717,14 @@ void SettingsEditor::setSettingsSync(bool on)
     if (m_settings.settingsSync == on)
         return;
     m_settings.settingsSync = on;
+    commit();
+}
+
+void SettingsEditor::setSettingsSyncFavorites(bool on)
+{
+    if (m_settings.settingsSyncFavorites == on)
+        return;
+    m_settings.settingsSyncFavorites = on;
     commit();
 }
 
@@ -2997,6 +3176,7 @@ QString SettingsEditor::clipboardKeyConflict(QKeyCombination key, bool askSystem
             {m_settings.clipboardHotkey, tr("打开剪贴板")},
             {m_settings.folderMenuHotkey, tr("弹出文件夹快捷菜单")},
             {m_settings.pastePlainHotkey, tr("粘贴为纯文本")},
+            {m_settings.dropPieHotkey, tr("对选中的文件弹出收藏圆盘")},
         };
         for (const auto& [hotkey, name] : own) {
             if (!hotkey.isEmpty() && hotkeys::normalized(hotkey) == normal)
@@ -3150,12 +3330,38 @@ void SettingsEditor::setClipboardSimple(bool on)
     commit();
 }
 
+void SettingsEditor::setClipboardHoverPreview(bool on)
+{
+    if (m_settings.clipboardHoverPreview == on)
+        return;
+    m_settings.clipboardHoverPreview = on;
+    commit();
+}
+
+void SettingsEditor::setClipboardRowButtons(bool on)
+{
+    if (m_settings.clipboardRowButtons == on)
+        return;
+    m_settings.clipboardRowButtons = on;
+    commit();
+}
+
 void SettingsEditor::setClipboardImages(bool on)
 {
     if (m_settings.clipboardImages == on)
         return;
     m_settings.clipboardImages = on;
     commit();
+}
+
+void SettingsEditor::setClipboardCopySound(bool on)
+{
+    if (m_settings.clipboardCopySound == on)
+        return;
+    m_settings.clipboardCopySound = on;
+    commit();
+    if (on)
+        emit copySoundRequested();
 }
 
 void SettingsEditor::setClipboardScreenshots(const QString& mode)
@@ -4301,8 +4507,8 @@ void SettingsEditor::startWslShare(int index)
         return;
     const QString path = m_settings.shares[index].path;
     const std::wstring wide = path.toStdWString();
-    const auto distro = unc::wslDistribution(wide);
-    if (distro.empty() || m_wslStarting.contains(path))
+    const auto arguments = wsl::startArguments(wide, wsl::State::Stopped);
+    if (arguments.isEmpty() || m_wslStarting.contains(path))
         return;
     m_wslStarting.append(path);
     m_wslStartProblems.remove(path);
@@ -4333,8 +4539,7 @@ void SettingsEditor::startWslShare(int index)
         if (error == QProcess::FailedToStart)
             finish(false);
     });
-    process->start(wsl::executable(), {u"--distribution"_s, QString::fromStdWString(std::wstring(distro)),
-        u"--exec"_s, u"/bin/true"_s});
+    process->start(wsl::executable(), arguments);
     timeout->start(30'000);
 }
 
@@ -4660,6 +4865,7 @@ QVariantList SettingsEditor::folders() const
         return std::ranges::find_if(
             m_folderStatuses, [&](const IndexService::FolderStatus& s) { return win32::equalsIgnoreCase(s.path, key); });
     };
+    const OwnFolders own = m_settings.ownFolders();
     QVariantList list;
     for (qsizetype i = 0; i < m_settings.indexFolders.size(); ++i) {
         const QString path = rawDisplayPath(m_settings.indexFolders[i]);
@@ -4686,6 +4892,9 @@ QVariantList SettingsEditor::folders() const
             status = network          ? tr("这是网络或 WSL 位置，请在“网络与 WSL”里添加")
                 : hasEnvVar(path)     ? tr("环境变量未展开为完整路径，暂时不会索引")
                                       : tr("不是完整的文件夹路径，不会索引");
+        } else if (own.holds(key)) { // added by hand: said, not taken for indexed with the drive
+            tone = u"warn"_s;
+            status = tr("Win顺 自己的文件夹，不会索引；在搜索框里输入它的路径可以临时搜");
         } else if (m_settings.selectedDrives && !m_settings.selectedDrives->contains(QString::fromStdWString(key.substr(0, 2)))) {
             tone = u"warn"_s;
             status = tr("所在的磁盘未勾选，不会索引");
@@ -4957,6 +5166,7 @@ bool SettingsEditor::isDefault() const
     Settings defaults = Settings::defaults();
     defaults.backupFolder = m_settings.backupFolder; // kept by restoreDefaults()
     defaults.settingsSync = m_settings.settingsSync; // no change of a preference; restoreDefaults() turns it off
+    defaults.settingsSyncFavorites = m_settings.settingsSyncFavorites; // this computer's, kept
     // The known folders taken for good (Settings::chooseDefaultIndexFolders) are still the defaults.
     defaults.indexFoldersChosen = m_settings.indexFoldersChosen;
     return m_settings == defaults;
@@ -5113,11 +5323,13 @@ void SettingsEditor::restoreDefaults()
         return;
     // Backups go on: the settings before this are in them.
     const QString backupFolder = m_settings.backupFolder;
+    const bool syncFavorites = m_settings.settingsSyncFavorites; // this computer's, for when sync is on again
     const bool sharesChangedToo = !m_settings.shares.isEmpty() || m_settings.networkScanScheduled != Settings::defaults().networkScanScheduled
         || m_settings.networkScanFrom != Settings::defaults().networkScanFrom
         || m_settings.networkScanUntil != Settings::defaults().networkScanUntil;
     m_settings = Settings::defaults();
     m_settings.backupFolder = backupFolder;
+    m_settings.settingsSyncFavorites = syncFavorites;
     commit();
     if (sharesChangedToo)
         emit sharesChanged();
@@ -5360,6 +5572,7 @@ void SettingsEditor::refreshOnReturn()
 {
     refreshTaskbarState();
     refreshFileManagers();
+    refreshArkePreview(); // back from pasting it there
     refreshNumberKeys();
     refreshDoubleCtrlClash();
     refreshOpusFolderMenu();

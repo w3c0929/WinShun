@@ -2,6 +2,7 @@
 
 #include "AppCatalog.h"
 #include "ContentIndex.h"
+#include "Crawler.h"
 #include "Favorites.h"
 #include "LauncherNavigation.h"
 #include "ResultModel.h"
@@ -31,6 +32,7 @@
 #include <QtQml/qqmlregistration.h>
 
 #include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -41,10 +43,10 @@
 
 namespace ws {
 
-class Crawler;
 class FilePreview;
 class History;
 class IndexService;
+class ShortcutCapture;
 class Switches;
 class SystemCatalog;
 namespace plugin {
@@ -74,10 +76,17 @@ class Launcher : public QObject {
     Q_PROPERTY(QStringList queryHistory READ queryHistory NOTIFY queryHistoryChanged FINAL)
     Q_PROPERTY(bool queryHistoryEnabled READ queryHistoryEnabled NOTIFY historyChanged FINAL)
     Q_PROPERTY(QString historyKeys READ historyKeys NOTIFY historyChanged FINAL)
+    // Settings::queryHistoryHover (GitHub #686).
+    Q_PROPERTY(bool historyHover READ historyHover NOTIFY historyChanged FINAL)
     Q_PROPERTY(QString logoRightClick READ logoRightClick NOTIFY logoRightClickChanged FINAL)
     // The Logo at the search box's left end (Settings::searchLogo, GitHub #433).
     Q_PROPERTY(bool searchLogo READ searchLogo NOTIFY searchLogoChanged FINAL)
+    // A row's shortcut being recorded (beginHotkey).
+    Q_PROPERTY(bool recordingHotkey READ recordingHotkey WRITE setRecordingHotkey NOTIFY recordingHotkeyChanged FINAL)
     Q_PROPERTY(ws::ResultModel* results READ results CONSTANT FINAL)
+    // A menu is open on a row (Main.qml): the list is not refreshed by itself
+    // under it (自动刷新结果).
+    Q_PROPERTY(bool rowsHeld MEMBER m_rowsHeld FINAL)
     // Settings::favoriteTiles: with nothing typed in 全部, the favorites'
     // rows are the first tileRows rows, drawn as tiles over the list
     // (Main.qml), which leaves them out; favoriteTiles holds their copies.
@@ -414,6 +423,8 @@ public:
         SetAlias, // 设置别名: an app's row (F2 too), or a program file's, named anew in Win顺 only (#505; Main.qml's box)
         CutItem, // 剪切: a file's or folder's row, or the rows picked (Ctrl+X): moved to where they are pasted
         PasteInto, // 粘贴: the files on the clipboard into a folder's row, by Windows' own paste
+        OpenWithProgram,
+        SetHotkey, // 设置全局快捷键: its keys recorded over the row (GitHub #678; Main.qml's box, beginHotkey)
         PluginAction = 100,
         PluginFileAction = 200
     };
@@ -429,7 +440,7 @@ public:
     enum HomeApps { FrequentHome, FavoriteHome, NoHome }; // Settings::homeApps: frequent | favorites | none
     Q_ENUM(HomeApps)
     // What the menu of the row of apps offers (homeMenuItems, triggerHomeMenu).
-    enum HomeAction { HomeOpen, HomeHide,HomeUnfavorite, HomeShowFrequent, HomeShowFavorites, HomeShowNone, HomeSettings };
+    enum HomeAction { HomeOpen, HomeHide,HomeUnfavorite, HomeShowFrequent, HomeShowFavorites, HomeShowNone, HomeSettings, HomeHotkey };
     Q_ENUM(HomeAction)
 
     Launcher(IndexService* index, AppCatalog* apps, SystemCatalog* places, SearchEngine* engine, History* history,
@@ -600,10 +611,11 @@ public:
     // has them; `only`: set), for the notes about what lies outside them
     // (leftOutHints), and whether the user closed the general one for good.
     void setChosenFolders(bool only, const QStringList& folders, bool noteDismissed);
-    // Excluded folders/names and selected local drives from Settings: used to
-    // detect excluded typed paths and offer on-demand excluded-folder search.
+    // Excluded folders/names and selected local drives from Settings, and Win顺's
+    // own folders (never indexed, listed or not): used to detect excluded typed
+    // paths and offer on-demand excluded-folder search.
     void setExcludedFolders(const QStringList& paths, const QStringList& names, bool everythingCompat,
-        const std::optional<QStringList>& selectedDrives = std::nullopt);
+        const std::optional<QStringList>& selectedDrives = std::nullopt, const OwnFolders& own = {});
     // Explorer's "search here": the folder is typed; one not indexed is
     // walked at once for what is typed after it, as the user named it.
     void noteSearchHere(const QString& folder);
@@ -738,6 +750,8 @@ public:
         m_terminalCommand = command;
     }
     Q_INVOKABLE bool isOpenKey(int key, int modifiers) const;
+    void setFileActions(const QString& terminalKey, const QList<rowactions::Program>& programs);
+    Q_INVOKABLE int fileActionKey(int key, int modifiers) const;
     void setNumberHints(const QString& hints);
     bool letterJump() const { return m_letterJump; }
     bool letterJumpOnOpen() const { return m_letterJumpOnOpen; }
@@ -788,6 +802,13 @@ public:
     // again on Enter, its row saying 管理员, until run with normal rights
     // from its menu (RunAsUser).
     void setRememberAdmin(bool on);
+    // 自动刷新结果 (Settings::liveRefresh): with the window open, the list
+    // searches again by itself once files have been added, renamed, removed
+    // or rewritten.
+    void setLiveRefresh(bool on);
+    bool liveRefresh() const { return m_liveRefresh; }
+    // The longest a content scan may have taken to be run again as files change.
+    void setContentRescanLimit(std::chrono::milliseconds limit) { m_rescanLimit = limit; }
     bool mergeFileScope() const { return m_mergeFileScope; }
     void setMergeFileScope(bool merged);
     QStringList queryHistory() const { return m_recordHistory ? m_queryHistory.items() : QStringList(); }
@@ -795,6 +816,8 @@ public:
     int queryHistoryCount() const { return int(m_queryHistory.items().size()); }
     QString historyKeys() const { return m_historyKeys; }
     void setHistoryKeys(const QString& keys);
+    bool historyHover() const { return m_historyHover; }
+    void setHistoryHover(bool on);
     QString logoRightClick() const { return m_logoRightClick; }
     void setLogoRightClick(const QString& action);
     bool searchLogo() const { return m_searchLogo; }
@@ -951,10 +974,33 @@ public:
     Q_INVOKABLE bool beginRename(int row, bool alias = false);
     Q_INVOKABLE bool finishRename(const QString& name);
     Q_INVOKABLE void cancelRename() { m_renaming.reset(); }
+    // Where the row being renamed, or getting a shortcut, is now: `was` while
+    // it still shows it, else where a refresh took it; -1 when it is gone.
+    Q_INVOKABLE int renameRow(int was) const { return m_renaming ? rowShowing(m_renaming->path, was) : -1; }
+    Q_INVOKABLE int hotkeyRow(int was) const { return m_hotkeyFor ? rowShowing(m_hotkeyFor->path, was) : -1; }
     Q_INVOKABLE QString renameName() const { return m_renaming ? m_renaming->name : QString(); }
     Q_INVOKABLE int renameStem() const;
     Q_INVOKABLE bool renameAlias() const { return m_renaming && m_aliasing; }
     Q_INVOKABLE int renameMaxLength() const; // characters the box takes
+    // 设置全局快捷键 over a row, or over an app of the row on an empty box
+    // (GitHub #678): the favorite it stands for gets the keys pressed, kept
+    // first when it is none yet. beginHotkey: false when it can be none (a
+    // shortcut that presses keys takes none of its own). finishHotkey takes
+    // the keys ("": the shortcut taken away): false, with the reason flashed
+    // and nothing changed, when they cannot be used (the box stays).
+    Q_INVOKABLE bool beginHotkey(int row);
+    Q_INVOKABLE bool beginHomeHotkey(int index);
+    Q_INVOKABLE QString hotkeyNow() const { return m_hotkeyFor ? m_hotkeyFor->hotkey : QString(); }
+    Q_INVOKABLE bool finishHotkey(const QString& keys);
+    Q_INVOKABLE void cancelHotkey();
+    bool savingHotkey() const { return m_savingHotkey; } // finishHotkey says why keys are not taken
+    // Why the app could not register a favorite's shortcut (empty: it could),
+    // asked after the store changed.
+    void setHotkeyCheck(std::function<QString(const QString& path)> check) { m_hotkeyCheck = std::move(check); }
+    // The box records: the app lets go of its own shortcuts, and the keys come
+    // from the keyboard itself (ShortcutCapture), as in the settings.
+    bool recordingHotkey() const { return m_recordingHotkey; }
+    void setRecordingHotkey(bool recording);
     Q_INVOKABLE void showSystemMenu(int row, const QVariant& globalPos = {});
     bool systemMenuOpen() const { return m_systemMenuOpen; }
     // Open, or asked for a moment ago: the context-menu event the Menu
@@ -1163,7 +1209,7 @@ public:
     int panelSortChoice() const;
     // One of the footer's sorts for the panel (most opened: as ranked).
     Q_INVOKABLE void choosePanelSort(int sort);
-    int totalMatches() const { return static_cast<int>(std::min<qint64>(m_totalMatches, 1'000'000'000)); }
+    int totalMatches() const { return static_cast<int>(std::min<qint64>(m_totalMatches + m_extraNames, 1'000'000'000)); }
 
 signals:
     void queryChanged();
@@ -1213,6 +1259,7 @@ signals:
     void quickFilterSettingsRequested(const QString& draft); // ... at the quick filters, `draft` as a new one's query
     void fileChoiceChanged();
     void favoriteSettingsRequested(const QString& path); // ... on its 收藏夹 page, at this favorite
+    void recordingHotkeyChanged();
     void favoritesChanged();
     void favoriteGroupsChanged();
     void favoriteGroupChanged();
@@ -1360,11 +1407,13 @@ private:
         QStringList paths;
     };
     mutable std::vector<MenuFileCommand> m_menuFileCommands;
-    // After a keyword's list changed by itself (onPluginResults): the
+    // After a list changed by itself (onPluginResults, or files changed): the
     // keyboard kept on its row (currentRowMoved), and for a moment a click
     // or a number key on a row that changed, or Enter on one that went, does
-    // nothing. Forgotten when another list comes or the window hides.
-    void followCurrentRow(const QStringList& before, const QString& currentPath);
+    // nothing. `holdRow`: kept on the row number, not on the file (a list by
+    // time with no row chosen). Forgotten when another list comes or the
+    // window hides.
+    void followCurrentRow(const QStringList& before, const QString& currentPath, bool holdRow = false);
     bool rowJustChanged(int row) const;
     void forgetRowChanges();
     // A plugin has Win顺 carry out a declarative `open` (an item's default
@@ -1411,7 +1460,8 @@ private:
     void placeSuggestions();
     void dropSuggestions();
     enum class OpenSource { Search, FavoritesMenu };
-    void perform(const SearchResult& result, Action action, bool fileChecked = false, OpenSource source = OpenSource::Search);
+    void perform(const SearchResult& result, Action action, bool fileChecked = false,
+        OpenSource source = OpenSource::Search, QString program = {});
     void performApp(const SearchResult& app, Action action, bool fromSearch);
     void performPlace(const SearchResult& place, Action action, bool fromSearch);
     void openOwnPlace(const QString& command); // Win顺's settings, a plugin's, a page or an option of them (ws::isOwnCommand)
@@ -1512,16 +1562,17 @@ private:
     static QString pickKey(const SearchEngine::Request::ContentPick& pick); // for m_shownPick; empty: none
     void onLeftOutDrives(quint64 id, const LeftOutDrives& drives);
     void onDriveResults(quint64 id, const SearchResults& results);
-    void onDriveProgress(quint64 id, int seen, bool finished);
+    void onDriveProgress(quint64 id, int seen, bool finished, int unlisted, bool incomplete);
     // Whether the search behind the rows is done (a quiet refresh keeps them
     // as they are, so it counts as done): only then is what it passed over
     // known, and the hints shown.
     bool hintsSettled() const;
     // A typed path's folder when it is not covered by the index, on a local
-    // fixed disk that exists: excluded by rules, outside the chosen folders
-    // (#52), or on an unselected drive. Asked of the disk once per query.
+    // fixed disk that exists: excluded by rules, Win顺's own, outside the
+    // chosen folders (#52), or on an unselected drive. Asked of the disk once
+    // per query.
     struct OutsideTarget {
-        enum class Kind : std::uint8_t { None, NotChosen, Excluded, UnselectedDrive };
+        enum class Kind : std::uint8_t { None, NotChosen, Excluded, OwnFolder, UnselectedDrive };
         Kind kind = Kind::None;
         QString folder;
     };
@@ -1533,7 +1584,10 @@ private:
         QString raw;
         QString path;
         QString label;
-        int priority = 1; // 0: user-added / %TEMP%; 1: system folders; 2: WinSxS
+        int priority = 1; // 0: user-added / %TEMP%; 1: system folders; 2: WinSxS; kOwnPriority
+        // Win顺's data folder, walked last: not in the list in the settings.
+        static constexpr int kOwnPriority = 3;
+        bool own() const noexcept { return priority == kOwnPriority; }
     };
     std::vector<const ExcludedFolder*> applicableExcludedFolders() const;
     void walkHereSoon(); // noteSearchHere: its folder walked as soon as the search ends
@@ -1599,6 +1653,7 @@ private:
     bool m_queryRecorded = false;
     bool m_mergeFileScope = false;
     QString m_historyKeys = QStringLiteral("ctrl");
+    bool m_historyHover = false;
     QString m_logoRightClick = QStringLiteral("menu");
     bool m_searchLogo = true;
     ResultModel m_results;
@@ -1697,16 +1752,22 @@ private:
     QSet<QString> m_hintsTaken;
     QSet<QString> m_leftOutFound;
     int m_hintHits = 0; // rows the one running has brought
+    int m_extraNames = 0; // one-off name matches in addition to the index, retained across pages
+    bool m_countByType = false;
+    bool m_dataIncomplete = false;
+    int m_dataUnlisted = 0;
     bool m_webFallbackOnly = false; // the list holds only the fallback web search row
     // Only the chosen folders are indexed (setChosenFolders).
     bool m_foldersOnly = false;
     QStringList m_chosenFolders;
     bool m_folderNoteDismissed = false;
-    // Excluded folders/names and selected drives (setExcludedFolders).
+    // Excluded folders/names, selected drives and Win顺's own folders
+    // (setExcludedFolders).
     QStringList m_excludedPathsRaw;
     QStringList m_excludedNamesRaw;
     bool m_everythingCompat = false;
     std::optional<QStringList> m_selectedDrives;
+    OwnFolders m_ownFolders;
     std::unique_ptr<Crawler> m_excludedCrawler;
     std::vector<ExcludedFolder> m_excludedFolders;
     QString m_hereFolder; // "search here" named it (noteSearchHere)
@@ -1917,12 +1978,26 @@ private:
     QKeySequence m_previewSequence {QStringLiteral("Alt+P")};
     QString m_openHotkey;
     QKeySequence m_openSequence;
+    QString m_terminalHotkey;
+    QList<rowactions::Program> m_resultPrograms;
+    QHash<int, int> m_fileActionKeys;
     unsigned m_numberKeysLeft = 0;
     bool m_inTaskbarBox = false;
     bool m_keysRouted = false;
     bool m_systemMenuOpen = false; // the shell's menu is up (its loop runs inside runSystemMenu)
     std::optional<SearchResult> m_renaming; // the row whose name is being typed (beginRename)
     bool m_aliasing = false; // ... for Win顺 to call its app, not for the file (#505)
+    // The favorite of `of`: the one kept at its path, else `of`; none when it
+    // takes no shortcut of its own.
+    std::optional<Favorite> hotkeyFavorite(const std::optional<Favorite>& of) const;
+    std::optional<Favorite> homeFavorite(int index) const; // of an app of the home row
+    int rowShowing(const QString& path, int was) const; // renameRow, hotkeyRow
+    bool beginHotkeyFor(const std::optional<Favorite>& of);
+    std::optional<Favorite> m_hotkeyFor; // beginHotkey: the favorite getting the keys
+    std::function<QString(const QString& path)> m_hotkeyCheck; // setHotkeyCheck
+    bool m_savingHotkey = false; // finishHotkey is changing the favorites
+    bool m_recordingHotkey = false;
+    std::unique_ptr<ShortcutCapture> m_keyCapture; // while recording
     bool m_systemCommand = false; // see systemCommandRunning
     int m_shellOpsInFlight = 0; // active IFileOperation (recycle / rename) calls keeping the launcher up for shell dialogs
     QElapsedTimer m_systemMenuAsked; // since showSystemMenu was last called
@@ -2062,12 +2137,41 @@ private:
     // search under way, and at most once a second. A user's computer told of
     // index changes hundreds of times a second (2026-11-10): each one started
     // the typed query anew, and its rows stayed dimmed for seconds.
-    void searchFor(const char* why);
+    void searchFor(const char* why, bool filesChanged = false);
     void searchAgainNow();
     QTimer m_searchAgain;
     QElapsedTimer m_lastSearchAgain;
     const char* m_searchAgainWhy = nullptr;
+    bool m_filesAsked = false; // the search to come is for files changed (自动刷新结果) ...
+    bool m_otherAsked = false; // ... or for something else
     bool m_indexSettled = false; // ready and not refreshing, as last told
+
+    // 自动刷新结果: the file index counts the times it was written to
+    // (FileIndex::writeCount); while the window is up, a count that has moved
+    // since the last look means the rows may be out of date, and they are
+    // searched again (searchFor: in place, the selection kept, once a second
+    // at most). The index itself, not its address: a rebuilt one is another.
+    struct FileStamp {
+        const void* index = nullptr;
+        std::uint64_t writes = 0;
+        bool operator==(const FileStamp&) const = default;
+    };
+    FileStamp fileStamp() const;
+    void watchFiles();
+    bool newestOnTop() const; // the list is by time, the latest first
+    bool m_liveRefresh = false;
+    bool m_rowsHeld = false; // a row's menu is open (Main.qml): the rows stay as they are
+    FileStamp m_filesSeen;
+    // Why searchAgainNow calls search(): files changed, or that and no more.
+    enum class Refresh : std::uint8_t { No, Files, FilesOnly };
+    Refresh m_refreshFor = Refresh::No;
+    bool m_followFiles = false; // its rows are for files changed (onResults)
+    bool m_scanAgain = true;    // ... and whether their contents are read again
+    // How long the last whole content scan took: a quick one (an index) is run
+    // again as files change, a slow one (a disk read through) is not.
+    QElapsedTimer m_scanClock;
+    std::chrono::milliseconds m_lastScan = std::chrono::milliseconds::max();
+    std::chrono::milliseconds m_rescanLimit {100};
 
     // Plugins. The query ids are the launcher's own (keyword mode has no
     // engine request); the merge places their rows (plugin::Merge).

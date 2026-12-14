@@ -140,6 +140,8 @@ class Clipboard : public QObject {
     // tag, a picture without its name), the top row no buttons (their keys
     // stay), the footer only while it has something to say.
     Q_PROPERTY(bool simple READ simple NOTIFY layoutOptionsChanged FINAL)
+    Q_PROPERTY(bool hoverPreview READ hoverPreview NOTIFY layoutOptionsChanged FINAL)
+    Q_PROPERTY(bool rowButtons READ rowButtons NOTIFY layoutOptionsChanged FINAL)
     // The Logo at its search box's left end: as the launcher's (Settings::searchLogo, GitHub #547).
     Q_PROPERTY(bool searchLogo READ searchLogo NOTIFY layoutOptionsChanged FINAL)
     // Its hotkey held after it opened the window (GitHub #107, App,
@@ -173,6 +175,9 @@ class Clipboard : public QObject {
     Q_PROPERTY(bool flashing READ flashing NOTIFY statusChanged FINAL)
     Q_PROPERTY(QString separatorName READ separatorName NOTIFY separatorChanged FINAL)
     Q_PROPERTY(bool canUndo READ canUndo NOTIFY undoChanged FINAL)
+    // Just dragged, while it opens elsewhere next time: the footer offers to
+    // keep it there (GitHub #682: 剪贴板打开位置 was not found).
+    Q_PROPERTY(bool spotOffered READ spotOffered NOTIFY spotOfferedChanged FINAL)
     // Where Enter pastes, when it is a field of Win顺's own ("搜索框"); empty
     // for the program that was in front.
     Q_PROPERTY(QString fieldName READ fieldName NOTIFY fieldChanged FINAL)
@@ -269,6 +274,9 @@ public:
     void setLayoutOptions(bool flipAbove, bool searchFar, bool searchBox = true);
     bool simple() const { return m_simple; }
     void setSimple(bool on);
+    bool hoverPreview() const { return m_hoverPreview; }
+    bool rowButtons() const { return m_rowButtons; }
+    void setListOptions(bool hoverPreview, bool rowButtons);
     bool searchLogo() const { return m_searchLogo; }
     void setSearchLogo(bool on);
     bool holdToStep() const { return m_holdToStep; }
@@ -518,6 +526,9 @@ public:
     }
     Q_INVOKABLE void turnOn(); // the history, from the window's button
     Q_INVOKABLE void openShortcutSettings() { emit shortcutSettingsRequested(); } // the shortcut panel's last row
+    bool spotOffered() const { return m_spotOffered; }
+    void offerSpot(bool offer = true);
+    Q_INVOKABLE void keepSpot(); // the footer's button
     // Ctrl++ / Ctrl+- / Ctrl+0: step 剪贴板大小 (+1 larger, -1 smaller, 0 reset to follow).
     Q_INVOKABLE void adjustUiSize(int delta) { emit uiSizeStepRequested(delta); }
     void flash(const QString& message);
@@ -542,6 +553,8 @@ signals:
     void lanSendRequested(const QString& text, const QStringList& files);
     void lanSendSetupRequested(bool update);
     void shortcutSettingsRequested(); // the settings' overview of all shortcuts
+    void spotOfferedChanged();
+    void keepSpotRequested(); // App: where it stands is where it opens from now on
     void uiSizeStepRequested(int delta); // Ctrl++ / Ctrl+- / Ctrl+0 (App::stepClipboardUiSize)
     void quickPasteFailed(const QString& message); // no panel to show a failure in: App's notification
     void saveProblem(const QString& message); // saveAsFiles, the panel gone: App's notification
@@ -570,6 +583,7 @@ signals:
     // pin waits for the second (App: the screenshot plugin).
     void clipboardWriteStarted();
     void clipboardWritten(qint64 sequence);
+    void copied(); // something of Win顺's is on the clipboard to be pasted: a copy, not a paste
     // The window takes the focus after all (App), from the program that kept
     // it: before handing over to another program (a link opened), which may
     // come to the front only from the one in front.
@@ -778,11 +792,14 @@ private:
     bool m_searchFar = false;
     bool m_searchBox = true;
     bool m_simple = false;
+    bool m_hoverPreview = true;
+    bool m_rowButtons = true;
     bool m_searchLogo = true;
     bool m_holdToStep = false;
     bool m_pasteElevated = true;
     bool m_holding = false; // beginSteps .. endSteps
     bool m_holdHint = false;
+    bool m_spotOffered = false;
     bool m_holdPicked = false; // pickHeld: the rows picked (if any) are what letting go pastes
     bool m_heldOther = false; // picked with Shift: the other way of pasting
     QString m_holdKeys;

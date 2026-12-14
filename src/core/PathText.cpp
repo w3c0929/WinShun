@@ -6,12 +6,14 @@
 #include "Wtf8.h"
 
 #include <QCollator>
+#include <QDir>
 #include <QDirListing>
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QRegularExpression>
+#include <QSet>
 #include <QTimeZone>
 #include <QUrl>
 #include <QXmlStreamReader>
@@ -392,15 +394,15 @@ QList<OpusItem> opusSelection(const QByteArray& xml)
     return items;
 }
 
-qsizetype opusPick(const QList<OpusItem>& selected, const QSet<QString>& before, const QString& shown)
+qsizetype pickSelected(const QStringList& selected, const QSet<QString>& before, const QString& shown)
 {
     qsizetype added = -1, addedCount = 0, kept = -1;
     for (qsizetype i = 0; i < selected.size(); ++i) {
-        if (!before.isEmpty() && !before.contains(selected[i].path)) {
+        if (!before.isEmpty() && !before.contains(selected[i])) {
             added = i;
             ++addedCount;
         }
-        if (selected[i].path == shown)
+        if (selected[i] == shown)
             kept = i;
     }
     if (addedCount == 1)
@@ -408,6 +410,15 @@ qsizetype opusPick(const QList<OpusItem>& selected, const QSet<QString>& before,
     if (kept >= 0)
         return kept;
     return selected.isEmpty() ? -1 : 0;
+}
+
+qsizetype opusPick(const QList<OpusItem>& selected, const QSet<QString>& before, const QString& shown)
+{
+    QStringList paths;
+    paths.reserve(selected.size());
+    for (const OpusItem& one : selected)
+        paths.append(one.path);
+    return pickSelected(paths, before, shown);
 }
 
 namespace {
@@ -637,9 +648,37 @@ bool rustyfilesOff(const QByteArray& reply)
     return QJsonDocument::fromJson(reply).object().value(u"enabled") == QJsonValue(false);
 }
 
-QByteArray arkeStateRequest()
+QStringList arkeSelection(const QByteArray& reply, quintptr window)
 {
-    return QByteArrayLiteral(R"({"v":1,"cmd":"state","selection":false})");
+    const auto activeOf = [](const QJsonArray& list) {
+        for (const QJsonValue& value : list)
+            if (const QJsonObject object = value.toObject(); object.value(u"active").toBool())
+                return object;
+        return QJsonObject();
+    };
+    QStringList selected;
+    const QJsonArray windows = QJsonDocument::fromJson(reply).object().value(u"windows").toArray();
+    for (const QJsonValue& value : windows) {
+        const QJsonObject object = value.toObject();
+        if (static_cast<quintptr>(object.value(u"hwnd").toString().toULongLong(nullptr, 0)) != window)
+            continue;
+        const QJsonObject pane = activeOf(activeOf(object.value(u"tabs").toArray()).value(u"panes").toArray());
+        const QJsonArray items = pane.value(u"selection").toArray();
+        for (const QJsonValue& item : items) {
+            const QString path = item.toString();
+            // "D:\…" or "\\nas\…": a server's items are URLs (sftp://…).
+            if (path.size() > 2 && (path.at(1) == u':' || path.startsWith(uR"(\\)")))
+                selected.append(path);
+        }
+        break;
+    }
+    return selected;
+}
+
+QByteArray arkeStateRequest(bool selection)
+{
+    return selection ? QByteArrayLiteral(R"({"v":1,"cmd":"state","selection":true})")
+                     : QByteArrayLiteral(R"({"v":1,"cmd":"state","selection":false})");
 }
 
 QByteArray arkeOpenRequest(const QString& folder, bool newTab, const QStringList& select)
@@ -648,6 +687,20 @@ QByteArray arkeOpenRequest(const QString& folder, bool newTab, const QStringList
     if (!select.isEmpty())
         request.insert(u"select"_s, QJsonArray::fromStringList(select));
     return QJsonDocument(request).toJson(QJsonDocument::Compact);
+}
+
+bool arkePreviewMatches(const QString& command, const QString& program)
+{
+    // Arke ends an unquoted path at the first .exe followed by whitespace.
+    // With no path placeholder it appends {file} itself.
+    static const QRegularExpression split(uR"re(^(?:"([^"]+)"|(.+?\.[eE][xX][eE])(?=\s|$))\s*(.*)$)re"_s);
+    const auto match = split.match(command.trimmed());
+    if (!match.hasMatch())
+        return false;
+    const QString path = match.captured(1).isEmpty() ? match.captured(2) : match.captured(1).trimmed();
+    const QString args = match.captured(3).simplified();
+    return samePath(QDir::toNativeSeparators(path), program)
+        && (args == u"--preview" || args == u"--preview {file}");
 }
 
 bool arkeAccepted(const QByteArray& reply)

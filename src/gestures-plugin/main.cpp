@@ -102,8 +102,14 @@ gestures::Settings settingsFrom(const Json& s)
         out.trail = s["trail"].toBool();
     if (s["fullScreen"].isBool())
         out.fullScreen = s["fullScreen"].toBool();
+    if (s["cornersInExcluded"].isBool())
+        out.cornersInExcluded = s["cornersInExcluded"].toBool();
+    if (s["cornerDelay"].isNumber())
+        out.cornerDwellMs = gestures::clampCornerDwell(static_cast<int>(s["cornerDelay"].toInt()));
     if (s["brightnessStep"].isNumber())
         out.brightnessStep = gestures::clampBrightnessStep(static_cast<int>(s["brightnessStep"].toInt()));
+    out.barOnly = s["barOnly"].toBool();
+    out.bar = out.barOnly || s["bar"].toBool();
     return out;
 }
 
@@ -177,6 +183,8 @@ protected:
             if (m_editor && !m_ending)
                 m_editor->shortcutsTaken(std::move(list));
         };
+        // 这个程序里不用手势: kept like what the settings window changes; it comes back through settingsChanged().
+        o.saveExcluded = [this](const std::wstring& text) { updateSettings(Json::Object {{"exclude", winshun::utf8(text)}}); };
         o.power = [this](const std::string& what) -> std::wstring {
             const Json answer = tool("power", Json::Object {{"action", what}}, &m_stopping);
             if (!answer.has("error"))
@@ -252,13 +260,17 @@ protected:
         (void)q;
         const bool zh = chinese();
         const bool paused = m_engine && m_engine->paused();
-        const gestures::Settings s = settingsFrom(settings());
+        const gestures::Settings s = gestures::activeSettings(settingsFrom(settings()));
         Items items;
         Item status("status", "");
         if (paused) {
             status.title = zh ? "鼠标手势已暂停" : "Mouse gestures paused";
             status.subtitle = zh ? "Enter 恢复" : "Enter to resume";
             status.icon = kPlayIcon;
+        } else if (s.barOnly) {
+            status.title = zh ? "仅使用划词工具条" : "Selection toolbar only";
+            status.subtitle = zh ? "选中文字后使用 · Enter 暂停" : "Select text to use the toolbar · Enter to pause";
+            status.icon = kPauseIcon;
         } else {
             const std::string btns = triggerButtonNames(s.buttons, zh);
             status.title = zh ? "按住" + btns + "画出手势" : "Hold " + btns + " and draw";
@@ -322,7 +334,11 @@ private:
         state.set("exclude", s["exclude"].toString());
         state.set("trail", g.trail);
         state.set("fullScreen", g.fullScreen);
+        state.set("cornersInExcluded", g.cornersInExcluded);
+        state.set("cornerDelay", g.cornerDwellMs);
         state.set("brightnessStep", g.brightnessStep);
+        state.set("bar", g.bar);
+        state.set("barOnly", g.barOnly);
         state.set("paused", m_engine && m_engine->paused());
         state.set("appearance", appearance());
         {

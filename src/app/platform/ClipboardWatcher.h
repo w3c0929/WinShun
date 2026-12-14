@@ -61,7 +61,7 @@ struct ClipWrite {
 // Skipped: what password managers and Windows mark as not for clipboard
 // history or monitoring (ExcludeClipboardContentFromMonitorProcessing,
 // CanIncludeInClipboardHistory = 0, Clipboard Viewer Ignore), copies from
-// the excluded programs, what this class wrote itself (see
+// the excluded programs, what this class wrote itself on this computer (see
 // ClipWrite::id), and text a remote-desktop sync garbled into the ANSI bytes
 // read as UTF-16 right after a copy (ClipMisread.h, GitHub #181).
 //
@@ -96,6 +96,12 @@ public:
         bool record = false; // off: nothing is read (writing still works)
         bool images = true;
         QStringList excludedApps; // program file names, "KeePass.exe"
+        // Programs that copy their words together with a picture of how they
+        // looked (OneNote: a bitmap and a metafile, background and fonts as
+        // they were). The picture is kept with a short copy and pasted back
+        // with it, so a target that takes the picture (a pin, a chat) shows
+        // what was copied, not the words drawn again from the HTML.
+        QStringList copiesAsPicture {QStringLiteral("OneNote.exe")};
     };
     // Both run on the watcher's thread; post to the GUI thread from them.
     struct Callbacks {
@@ -136,6 +142,8 @@ private:
     };
     static LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam);
     void read();
+    // A copy was offered but its data not given: asked for again in a moment.
+    void askAgain(std::chrono::steady_clock::duration took, QJsonObject& diagnostic);
     void releaseHeld(bool record); // the held copy into the history, or dropped
     std::optional<DWORD> writeNow(const ClipWrite& data);
     bool openClipboard(DWORD* lastError = nullptr, int* attempts = nullptr);
@@ -160,6 +168,7 @@ private:
     DWORD m_lastSequence = 0;
     DWORD m_startSequence = 0; // the clipboard's when watching began: what was there already
     int m_readRetries = 0;
+    int m_asked = 0; // times the current copy's data was asked for again (askAgain)
     QString m_lastText; // the last text seen or written (empty if long), to tell a garbled copy of it
     std::chrono::steady_clock::time_point m_lastTextAt;
     std::unordered_map<std::wstring, QString> m_programNames;

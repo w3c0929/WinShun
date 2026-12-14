@@ -46,6 +46,22 @@ class SettingsTest : public QObject {
     Q_OBJECT
 
 private slots:
+    void russianLanguagePreference()
+    {
+        QTemporaryDir profile;
+        QVERIFY(profile.isValid());
+        ws::Settings::useProfile(profile.path());
+        ws::Settings settings;
+        settings.load();
+        settings.language = u"ru"_s;
+        QVERIFY(settings.saveChecked());
+        ws::Settings restored;
+        restored.load();
+        QCOMPARE(restored.language, u"ru"_s);
+        QCOMPARE(ws::Settings::resolveLanguage(restored.language), u"ru"_s);
+        QCOMPARE(ws::Settings::resolveLanguage(u"unknown"_s), ws::Settings::resolveLanguage(u"system"_s));
+    }
+
     void localContentFoldersPreference()
     {
         QTemporaryDir profile;
@@ -199,6 +215,8 @@ private slots:
         settings.appsTab = true;
         QCOMPARE(settings.rowActions, ws::rowactions::defaults()); // GitHub #316: delete among them unless taken out
         QVERIFY(!settings.scopeButton); // GitHub #185: the tabs side by side unless chosen
+        QVERIFY(settings.liveRefresh); // the list on screen follows the disk unless told not to
+        settings.liveRefresh = false;
         settings.scopeButton = true;
         settings.rowActions = {u"preview"_s, u"reveal"_s, u"copyName"_s};
         QCOMPARE(settings.queryHistoryKeys, u"ctrl"_s);
@@ -211,6 +229,7 @@ private slots:
         QVERIFY(restored.appsTab);
         QCOMPARE(restored.rowActions, (QStringList {u"preview"_s, u"reveal"_s, u"copyName"_s}));
         QVERIFY(restored.scopeButton);
+        QVERIFY(!restored.liveRefresh);
         QCOMPARE(restored.queryHistoryKeys, u"alt"_s);
         restored.queryHistoryKeys = u"off"_s;
         QVERIFY(restored.saveChecked());
@@ -1514,6 +1533,34 @@ private slots:
 
     // GitHub #293: a second key for Enter; none by default, never Space,
     // nor the preview's.
+    void fileActionHotkeys()
+    {
+        QTemporaryDir profile;
+        QVERIFY(profile.isValid());
+        ws::Settings::useProfile(profile.path());
+        ws::Settings s;
+        s.load();
+        QVERIFY(s.terminalHotkey.isEmpty());
+        s.terminalHotkey = u"alt+t"_s;
+        s.openHotkey = u"Alt+Q"_s;
+        s.resultPrograms = {{u"C:\\Program Files\\编辑器.exe"_s, u"alt+e"_s},
+            {u"D:\\other.exe"_s, u"Alt+T"_s}, {u"D:\\x.exe"_s, u"Alt+E"_s},
+            {u"C:\\y.exe"_s, u"Alt+P"_s}, {u"C:\\z.exe"_s, u"Alt+Q"_s}};
+        s.save();
+        ws::Settings restored;
+        restored.load();
+        QCOMPARE(restored.terminalHotkey, u"Alt+T"_s);
+        QCOMPARE(restored.resultPrograms.size(), 5);
+        QCOMPARE(restored.resultPrograms.first().path, s.resultPrograms.first().path);
+        QCOMPARE(restored.resultPrograms.first().hotkey, u"Alt+E"_s);
+        for (int i = 1; i < 5; ++i)
+            QVERIFY(restored.resultPrograms[i].hotkey.isEmpty());
+        restored.resultPrograms.clear();
+        restored.save();
+        s.load();
+        QVERIFY(s.resultPrograms.isEmpty());
+    }
+
     void openHotkey()
     {
         QTemporaryDir profile;
@@ -1614,6 +1661,20 @@ private slots:
         ws::Settings read;
         read.load();
         QVERIFY(!read.uriProtocol);
+    }
+
+    // GitHub #655: a restart or an elevated start names the data folder with
+    // --profile; the copy is still the portable one (清理并退出 stayed gone).
+    void portableProfileIsTheDataFolderBesideTheProgram()
+    {
+        const QString data = u"D:\\Tools\\WinShun\\data"_s;
+        QVERIFY(ws::Settings::isPortableProfile(data, data));
+        QVERIFY(ws::Settings::isPortableProfile(u"d:/tools/winshun/data/"_s, data)); // case, separators, a trailing one
+        QVERIFY(!ws::Settings::isPortableProfile(u"D:\\Tools\\WinShun\\data2"_s, data));
+        QVERIFY(!ws::Settings::isPortableProfile(u"D:\\Other\\data"_s, data)); // a test run's own profile
+        QVERIFY(!ws::Settings::isPortableProfile({}, data)); // an installed copy
+        QVERIFY(!ws::Settings::isPortableProfile(data, {})); // no data folder beside the program
+        QVERIFY(!ws::Settings::isPortableProfile({}, {}));
     }
 
     // GitHub #643: a portable copy is removed by deleting its folder, so a new
@@ -1807,6 +1868,52 @@ private slots:
         QVERIFY(ws::Crawler(settings.crawlRules()).keptFolders().empty());
     }
 
+    // GitHub #673: what the index leaves out of Win顺's own is told to the
+    // search box, so that a folder asked for by name is walked instead of
+    // coming up empty without a word.
+    void ownFoldersAreToldApart()
+    {
+        QTemporaryDir profile;
+        QVERIFY(profile.isValid());
+        ws::Settings::useProfile(profile.path());
+        ws::Settings settings;
+        settings.load();
+        const std::wstring data = QDir::toNativeSeparators(QDir(profile.path()).absolutePath()).toStdWString();
+
+        ws::OwnFolders own = settings.ownFolders();
+        QVERIFY(own.holds(data));
+        QVERIFY(own.holds(data + L"\\history.txt"));
+        QVERIFY(own.holds(data + L"\\clipboard\\images"));
+        QVERIFY(!own.holds(data + L"x")); // a sibling whose name starts alike
+        QVERIFY(!own.holds(data.substr(0, data.rfind(L'\\'))));
+        QVERIFY(!own.holds(data + L"\\plugins")); // indexed (GitHub #406)
+        QVERIFY(!own.holds(data + L"\\plugins\\crazy-zxx.yigengming\\main.ps1"));
+        QVERIFY(own.holds(data + L"\\plugins-old"));
+        // The very folders crawlRules() leaves out.
+        const auto leftOut = [&](const std::wstring& path) {
+            const std::vector<std::wstring> excluded = settings.crawlRules().excludedPaths;
+            return std::ranges::find(excluded, path) != excluded.end();
+        };
+        QVERIFY(leftOut(own.data));
+
+        // The index moved elsewhere is one of them too; moved "into" the data
+        // folder, it is the same one and the plugins stay indexed.
+        QTemporaryDir indexes;
+        settings.indexFolder = indexes.path();
+        const std::wstring moved = QDir::toNativeSeparators(indexes.path()).toStdWString();
+        own = settings.ownFolders();
+        QVERIFY(own.holds(moved + L"\\index.bin"));
+        QVERIFY(leftOut(own.index));
+        settings.indexFolder = profile.path();
+        own = settings.ownFolders();
+        QVERIFY(own.index.empty());
+        QVERIFY(!own.holds(data + L"\\plugins\\a.txt"));
+
+        // A drive's root is never left out (an empty drive for the index).
+        settings.indexFolder = u"Q:\\"_s;
+        QVERIFY(settings.ownFolders().index.empty());
+    }
+
     void opusTyping()
     {
         QTemporaryDir profile;
@@ -1843,6 +1950,25 @@ private slots:
         settings.load();
         QVERIFY(!settings.opusTyping);
         QVERIFY(settings.explorerTyping);
+    }
+
+    void arkeTyping()
+    {
+        QSettings ini(settled(ws::Settings::filePath()), QSettings::IniFormat);
+        ini.remove(u"Launcher/ArkeTyping"_s);
+        ini.sync();
+        ws::Settings settings;
+        settings.load();
+        QVERIFY(!settings.arkeTyping);
+        for (const bool arke : {true, false}) {
+            settings.arkeTyping = arke;
+            settings.oneCommanderTyping = !arke;
+            settings.save();
+            ws::Settings read;
+            read.load();
+            QCOMPARE(read.arkeTyping, arke);
+            QCOMPARE(read.oneCommanderTyping, !arke);
+        }
     }
 
     // GitHub #82: typed in Opus, that tab's folder (the default, for an older
@@ -2548,10 +2674,18 @@ private slots:
             ini.setValue(u"Launcher/FolderMenuMiddle"_s, false);
             ini.setValue(u"Launcher/FolderMenuExplorer"_s, false);
             ini.setValue(u"Launcher/FolderMenuDesktop"_s, false);
+            ini.setValue(u"Launcher/FolderMenuArke"_s, false);
         }
         ws::Settings none;
         none.load();
-        QVERIFY(none.folderMenuDouble && none.folderMenuExplorer && none.folderMenuDesktop);
+        QVERIFY(none.folderMenuDouble && none.folderMenuExplorer && none.folderMenuDesktop && none.folderMenuArke);
+
+        // Arke alone is a place (GitHub #669): on by default, and kept so.
+        none.folderMenuExplorer = none.folderMenuDesktop = false;
+        none.save();
+        ws::Settings arke;
+        arke.load();
+        QVERIFY(arke.folderMenuArke && !arke.folderMenuExplorer && !arke.folderMenuDesktop);
     }
 
     // The actions under the menu's lists (GitHub #200): all on as before, each
@@ -2595,6 +2729,8 @@ private slots:
         QVERIFY(!fresh.dialogBarFolderOnly && !fresh.dialogBarFolderFirst); // the whole PC (GitHub #507)
         QCOMPARE(fresh.folderMenu, u"auto"_s);
         QVERIFY(fresh.explorerTyping);
+        QVERIFY(fresh.dialogTyping); // GitHub #686: as in a folder's window
+        QVERIFY(!fresh.dialogBarHover); // its list on hover only once asked for
         QVERIFY(fresh.dialogJump);
         QVERIFY(!fresh.pasteFileEnabled);
         QVERIFY(fresh.pasteFileCtrlV && fresh.pasteFileMenu); // its ways, once it is on
@@ -2626,7 +2762,15 @@ private slots:
         QVERIFY(!upgraded.dialogBarFolderFirst); // 0.52.0 had it first with no key: the whole PC again
         QCOMPARE(upgraded.folderMenu, u"auto"_s);
         QVERIFY(!upgraded.explorerTyping); // an upgrade changes nothing
+        QVERIFY(!upgraded.dialogTyping); // ... as typing in a folder's window
         QVERIFY(!upgraded.pasteFileEnabled); // new: off, as 截图 is
+        upgraded.explorerTyping = true;
+        upgraded.dialogTyping = false;
+        upgraded.dialogBarHover = true;
+        upgraded.save();
+        ws::Settings chosen;
+        chosen.load();
+        QVERIFY(chosen.explorerTyping && !chosen.dialogTyping && chosen.dialogBarHover); // once written, its own
 
         {
             QSettings ini(settled(ws::Settings::filePath()), QSettings::IniFormat);
@@ -3208,6 +3352,28 @@ private slots:
         ws::Settings fallback;
         fallback.load();
         QCOMPARE(fallback.settingsEdgeScroll, u"standard"_s);
+    }
+
+    // 拾穗计划's works already shown: empty on a new profile (the settings
+    // window's first opening fills it), and a list of one comes back as a list
+    // of one (INI files write it as a bare string).
+    void gleaningSeenWorksRoundTrip()
+    {
+        QTemporaryDir profile;
+        QVERIFY(profile.isValid());
+        ws::Settings::useProfile(profile.path());
+
+        ws::Settings fresh;
+        fresh.load();
+        QVERIFY(fresh.gleaningSeenWorks.isEmpty());
+
+        for (const QStringList& seen : {QStringList {u"winshun"_s}, QStringList {u"winshun"_s, u"macshun"_s}}) {
+            fresh.gleaningSeenWorks = seen;
+            QVERIFY(fresh.saveChecked());
+            ws::Settings restored;
+            restored.load();
+            QCOMPARE(restored.gleaningSeenWorks, seen);
+        }
     }
 
     // GitHub #438: dialog bar empty-query sources default all on, persist

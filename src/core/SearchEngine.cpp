@@ -10,6 +10,7 @@
 #include "DocExtractor.h"
 #include "Documents.h"
 #include "IndexService.h"
+#include "FolderSize.h"
 #include "NameSearch.h"
 #include "PathText.h"
 #include "Query.h"
@@ -572,23 +573,31 @@ SearchResult fromIndex(const FileIndex& index, EntryId id)
     return r;
 }
 
-// The rows of `ids`, in their order, each with its own time (though a hit
-// was ordered as one not known when it was ahead). Many are made by the
-// pool's threads, a share each: ws's 50 000, and as many folders kept
-// apart, took 80 ms one after another. Caller holds index.readLock().
-SearchResults fromIndex(const FileIndex& index, const std::vector<EntryId>& ids, WorkerPool& pool)
+// The rows of `hits`, in their order, each with its own time (though a hit
+// was ordered as one not known when it was ahead) and, sorted by size, its
+// folder's size as the search found it. `insideFirst`: the ones outside the
+// folder typed in are marked. Many are made by the pool's threads, a share
+// each: ws's 50 000, and as many folders kept apart, took 80 ms one after
+// another. Caller holds index.readLock().
+SearchResults fromHits(const FileIndex& index, const std::vector<NameHit>& hits, bool insideFirst, WorkerPool& pool)
 {
     constexpr std::size_t kShare = 4096;
-    SearchResults rows(static_cast<qsizetype>(ids.size()));
+    SearchResults rows(static_cast<qsizetype>(hits.size()));
     SearchResult* const out = rows.data();
     const auto make = [&](std::size_t share) {
-        const std::size_t end = std::min(ids.size(), (share + 1) * kShare);
+        const std::size_t end = std::min(hits.size(), (share + 1) * kShare);
         for (std::size_t i = share * kShare; i < end; ++i) {
-            out[i] = fromIndex(index, ids[i]);
-            out[i].modified = knownTime(index.modified(ids[i]));
+            const NameHit& hit = hits[i];
+            SearchResult& row = out[i];
+            row = fromIndex(index, hit.id);
+            row.modified = knownTime(index.modified(hit.id));
+            row.elsewhere = insideFirst && !hit.inside;
+            row.fuzzy = hit.fuzzy;
+            if (row.isDir && hit.size != kUnknownSize)
+                row.size = static_cast<std::int64_t>(unpackSize(hit.size));
         }
     };
-    const std::size_t shares = (ids.size() + kShare - 1) / kShare;
+    const std::size_t shares = (hits.size() + kShare - 1) / kShare;
     if (shares > 1)
         pool.parallelFor(shares, make);
     else if (shares == 1)
@@ -1958,8 +1967,7 @@ void SearchEngine::runNameSearch(const Job& job)
             options.collectIds = plainSearch;
             if (scanNarrowed)
                 options.scanIds = &m_narrow->ids;
-            const NameSearchOutput out
-                = searchNames(*index, matcher, options, m_pool, [&] { return isStale(job.id); });
+            NameSearchOutput out = searchNames(*index, matcher, options, m_pool, [&] { return isStale(job.id); });
             if (plainSearch && !out.cancelled) {
                 if (out.idsTotal <= kMaxCollectedIds && out.ids.size() == out.idsTotal) {
                     Narrowing next;
@@ -2019,26 +2027,9 @@ void SearchEngine::runNameSearch(const Job& job)
             // present too. A folder absent from the index has only the disk
             // listing below, never a similarly named folder's hits (#49).
             UnderFolder under(*index, folder);
-            std::vector<EntryId> ids;
-            std::vector<char> elsewhere; // insideFirst: each hit's !inside
-            std::vector<char> fuzzyFlags;
-            ids.reserve(out.hits.size());
-            fuzzyFlags.reserve(out.hits.size());
-            for (const NameHit& hit : out.hits) {
-                if (!typedIn && !typedPath.folder.isEmpty() && !under(hit.id)) {
-                    --total;
-                    continue;
-                }
-                ids.push_back(hit.id);
-                fuzzyFlags.push_back(hit.fuzzy ? 1 : 0);
-                if (insideFirst)
-                    elsewhere.push_back(!hit.inside);
-            }
-            results = fromIndex(*index, ids, m_pool);
-            for (std::size_t i = 0; i < elsewhere.size(); ++i)
-                results[static_cast<qsizetype>(i)].elsewhere = elsewhere[i] != 0;
-            for (std::size_t i = 0; i < fuzzyFlags.size(); ++i)
-                results[static_cast<qsizetype>(i)].fuzzy = fuzzyFlags[i] != 0;
+            if (!typedIn && !typedPath.folder.isEmpty())
+                total -= static_cast<qint64>(std::erase_if(out.hits, [&](const NameHit& hit) { return !under(hit.id); }));
+            results = fromHits(*index, out.hits, insideFirst, m_pool);
         }
         phase = "putting recent items first";
         arrange(results, request, matcher, rankBy, *m_onDisk, typedPath.folder);
@@ -2098,11 +2089,18 @@ void SearchEngine::runNameSearch(const Job& job)
             listed.reserve(rows.size());
             {
                 const auto lock = index->readLock();
+                // By size, its folders go by what the index holds in them (GitHub #701).
+                const std::vector<FileSize> folderSizes
+                    = request.order.key == SortKey::Size && std::ranges::any_of(rows, &SearchResult::isDir)
+                    ? indexedFolderSizes(*index)
+                    : std::vector<FileSize>();
                 for (SearchResult& row : rows) {
                     listed.insert(pathtext::pathKey(row.path));
                     const EntryId id = index->findPath(row.path.toStdWString());
                     // Listed from the disk: empty as the index knows it (GitHub #391).
                     row.emptyFolder = id != kNoEntry && row.isDir && emptyInIndex(*index, id);
+                    if (row.isDir && id < folderSizes.size() && folderSizes[id] != kUnknownSize)
+                        row.size = static_cast<std::int64_t>(unpackSize(folderSizes[id]));
                     // The count includes every index match, even those past
                     // this page. Only disk rows not counted there are new.
                     // Subtracting duplicates just from the visible page made
@@ -2500,12 +2498,7 @@ void SearchEngine::runNameSearch(const Job& job)
                     hits.resize(static_cast<std::size_t>(request.limit));
                 {
                     const auto lock = index->readLock();
-                    for (const NameHit& hit : hits) {
-                        SearchResult r = fromIndex(*index, hit.id);
-                        r.modified = knownTime(index->modified(hit.id));
-                        r.elsewhere = insideFirst && !hit.inside;
-                        results.push_back(std::move(r));
-                    }
+                    results = fromHits(*index, hits, insideFirst, m_pool);
                 }
                 total = static_cast<qint64>(best.size());
                 arrange(results, request, NameMatcher(withTypes(readings.front(), types, hidden)), rankBy, *m_onDisk,
@@ -2542,17 +2535,7 @@ void SearchEngine::runNameSearch(const Job& job)
                 out = searchNames(*index, fuzzyMatcher, options, m_pool, [&] { return isStale(job.id); });
                 if (out.cancelled || isStale(job.id))
                     return;
-                std::vector<EntryId> ids;
-                std::vector<char> elsewhere;
-                ids.reserve(out.hits.size());
-                for (const NameHit& hit : out.hits) {
-                    ids.push_back(hit.id);
-                    if (insideFirst)
-                        elsewhere.push_back(!hit.inside);
-                }
-                results = fromIndex(*index, ids, m_pool);
-                for (std::size_t i = 0; i < elsewhere.size(); ++i)
-                    results[static_cast<qsizetype>(i)].elsewhere = elsewhere[i] != 0;
+                results = fromHits(*index, out.hits, insideFirst, m_pool);
             }
             total = static_cast<qint64>(out.totalMatches);
             arrange(results, request, fuzzyMatcher, rankBy, *m_onDisk, typedPath.folder);
@@ -2617,7 +2600,14 @@ void SearchEngine::runNameSearch(const Job& job)
         SearchResults windows = request.openWindows();
         windowsTime = Clock::now() - windowsBegan;
         total += windows.size();
-        placeWindows(results, std::move(windows));
+        // What the words name by its keyword, a command or a favorite, stays
+        // first, ahead of any window.
+        qsizetype named = typedCommandKeyword(request.favorites, request.text);
+        if (named < 0)
+            named = typedFavoriteKeyword(request.favorites, request.text);
+        const bool keyed = named >= 0 && !results.isEmpty()
+            && pathtext::samePath(results.first().path, request.favorites[named].path);
+        placeWindows(results, std::move(windows), keyed ? 1 : 0);
     }
 
     // The rows of the query before stay on screen (dimmed) until these come;
@@ -2654,18 +2644,20 @@ void SearchEngine::runNameSearch(const Job& job)
     }
 }
 
-void placeWindows(SearchResults& results, SearchResults windows)
+void placeWindows(SearchResults& results, SearchResults windows, qsizetype ahead)
 {
     // Stable: each group keeps the order it came in (best match first, then front to back).
     const auto byTitle = std::stable_partition(windows.begin(), windows.end(),
         [](const SearchResult& window) { return !window.windowByTitle; });
-    const auto programs = std::ranges::find_if_not(results, &SearchResult::isProgram) - results.begin();
+    const auto rest = results.begin() + std::clamp<qsizetype>(ahead, 0, results.size());
+    const auto programs = std::find_if_not(rest, results.end(), [](const SearchResult& r) { return r.isProgram(); });
     SearchResults placed;
     placed.reserve(windows.size() + results.size());
+    std::move(results.begin(), rest, std::back_inserter(placed));
     std::move(windows.begin(), byTitle, std::back_inserter(placed));
-    std::move(results.begin(), results.begin() + programs, std::back_inserter(placed));
+    std::move(rest, programs, std::back_inserter(placed));
     std::move(byTitle, windows.end(), std::back_inserter(placed));
-    std::move(results.begin() + programs, results.end(), std::back_inserter(placed));
+    std::move(programs, results.end(), std::back_inserter(placed));
     results = std::move(placed);
 }
 
@@ -2724,7 +2716,7 @@ LeftOutDrives SearchEngine::unindexedDrives()
 // zero-allocation nameMayMatch() pre-filter on every entry. USB sticks and
 // spinning disks are read one folder at a time (handles closed between folders
 // so a removable drive can eject); local SSDs walk in parallel on scanPool().
-// Stops at Request::limit rows: more would be a list nobody reads through.
+// Stops at Request::limit rows unless asked to count the rest as well.
 void SearchEngine::runDriveWalk(const Job& job)
 {
     const Request& request = job.request;
@@ -2781,6 +2773,8 @@ void SearchEngine::runDriveWalk(const Job& job)
         int score;
     };
     std::mutex emitMutex;
+    std::atomic<int> found {0};
+    std::atomic<bool> incomplete {false};
     const auto emitBatch = [&](std::vector<Hit>& batch, int totalSeen, bool finished) {
         std::lock_guard emitLock(emitMutex);
         if (stale())
@@ -2803,11 +2797,11 @@ void SearchEngine::runDriveWalk(const Job& job)
         batch.clear();
         if (!rows.isEmpty())
             emit driveResults(job.id, rows);
-        emit driveProgress(job.id, totalSeen, finished);
+        const int unlisted = finished && request.countWalk ? std::max(0, found.load() - request.limit) : 0;
+        emit driveProgress(job.id, totalSeen, finished, unlisted, incomplete.load());
     };
 
     std::atomic<int> seen {0};
-    std::atomic<int> found {0};
     std::atomic<bool> stopWalk {false};
     std::mutex batchMutex;
     std::vector<Hit> sharedBatch;
@@ -2859,11 +2853,9 @@ void SearchEngine::runDriveWalk(const Job& job)
         if (score < 0)
             return;
         const int prev = found.fetch_add(1, std::memory_order_relaxed);
-        if (prev >= request.limit) {
-            stopWalk.store(true, std::memory_order_relaxed);
+        if (prev >= request.limit)
             return;
-        }
-        if (prev + 1 >= request.limit)
+        if (prev + 1 >= request.limit && !request.countWalk)
             stopWalk.store(true, std::memory_order_relaxed);
         score -= std::min(depth + 1, 12); // as a name search ranks depth
         SearchResult r;
@@ -2957,6 +2949,9 @@ void SearchEngine::runDriveWalk(const Job& job)
                         if (name == L"." || name == L"..")
                             continue;
                         const bool isDir = (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
+                        if (isDir && !request.skipWalkTree.empty()
+                            && win32::equalsIgnoreCase(folder + L'\\' + std::wstring(name), request.skipWalkTree))
+                            continue;
                         // Windows' own folders at the root hold nothing of the user's.
                         if (isDir && driveRoot && depth == 0
                             && (name == L"System Volume Information" || name == L"$RECYCLE.BIN"))
@@ -2971,6 +2966,10 @@ void SearchEngine::runDriveWalk(const Job& job)
                         if (stopWalk.load(std::memory_order_relaxed))
                             break;
                     } while (::FindNextFileW(find.get(), &fd));
+                    if (request.countWalk && ::GetLastError() != ERROR_NO_MORE_FILES)
+                        incomplete.store(true);
+                } else if (request.countWalk && ::GetLastError() != ERROR_FILE_NOT_FOUND) {
+                    incomplete.store(true);
                 }
 
                 seen.fetch_add(localSeen, std::memory_order_relaxed);

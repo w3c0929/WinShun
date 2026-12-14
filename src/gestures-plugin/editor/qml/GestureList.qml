@@ -84,6 +84,92 @@ Column {
         }
     }
 
+    RulesFilter { // the selection bar's buttons, on the same page
+        id: barFilter
+        sourceModel: list.editor.rules
+        mode: 4
+    }
+
+    SettingsSection {
+        id: barSection
+        width: parent.width
+        visible: list.mode === 1
+        title: qsTr("划词工具条")
+        glyph: "ph:cursor-text"
+
+        SettingRow {
+            title: qsTr("选中文字后弹出工具条")
+            description: qsTr("拖选或双击一段文字，旁边弹出一排按钮，点一下就用这段字，浏览器里也能用。点别处或按任意键收起")
+
+            ToggleSwitch {
+                objectName: "barSwitch"
+                enabled: !list.editor.barOnly
+                dpr: list.dpr
+                checked: list.editor.bar
+                onToggled: (on) => list.editor.bar = on
+            }
+        }
+        SettingRow {
+            title: qsTr("仅使用划词工具条")
+            description: qsTr("开启后自动打开工具条，停用画手势、角落、屏幕边、滚轮和插件快捷键。原有规则会保留")
+
+            ToggleSwitch {
+                objectName: "barOnlySwitch"
+                dpr: list.dpr
+                checked: list.editor.barOnly
+                onToggled: (on) => list.editor.barOnly = on
+            }
+        }
+        Repeater {
+            id: barRows
+            model: list.editor.bar ? barFilter : null
+
+            delegate: BarRow {
+                editor: list.editor
+                picker: list.picker
+                count: barRows.count
+                dpr: list.dpr
+            }
+        }
+        Item {
+            width: parent.width
+            height: Theme.snap(48, list.dpr)
+            visible: list.editor.bar && barRows.count < 8
+
+            Hook {
+                x: Theme.edge(list.dpr)
+                width: parent.width - 2 * Theme.edge(list.dpr)
+                height: Theme.edge(list.dpr)
+                part: Theme.separator
+                extra: ({ card: true })
+                orientation: Qt.Horizontal
+                dpr: list.dpr
+            }
+            FlatButton {
+                objectName: "barAdd"
+                x: 18
+                anchors.verticalCenter: parent.verticalCenter
+                dpr: list.dpr
+                implicitHeight: 32
+                glyph: "ph:plus"
+                text: qsTr("添加按钮")
+                onClicked: {
+                    const added = list.editor.addBarButton()
+                    if (added < 0)
+                        return
+                    Qt.callLater(() => {
+                        barSection.layoutNow()
+                        const item = barRows.itemAt(barFilter.proxyRow(added))
+                        if (item) {
+                            list.scrollTo(item)
+                            item.askAction()
+                        }
+                    })
+                }
+            }
+        }
+    }
+
     SettingsSection {
         width: parent.width
         title: qsTr("画一个新手势")

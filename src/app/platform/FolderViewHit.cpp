@@ -342,6 +342,43 @@ Verdict automationVerdict(const Hit& hit, BlankTrace* trace)
     return className == L"UIItemsView" || className == L"UIGroupItem" ? Verdict::Blank : Verdict::NotBlank;
 }
 
+// Arke's accessibility tree (GPUI; measured on 0.12.3): the file list is a
+// List right under the window, each file a ListItem in it, and the sidebar,
+// the toolbar, the header and the status bar are of other types. Blank space
+// is where the List itself is at the point. The first question after Arke
+// starts may find only the window, its tree not yet built: asked again a
+// moment later.
+bool arkeBlank(const Hit& hit, BlankTrace* trace)
+{
+    const ComPtr<IUIAutomation> automation = automationClient();
+    ComPtr<IUIAutomationElement> root;
+    ComPtr<IUIAutomationTreeWalker> walker;
+    if (!automation || FAILED(automation->ElementFromHandle(hit.root, &root)) || !root
+        || FAILED(automation->get_ControlViewWalker(&walker)) || !walker)
+        return false;
+    for (int attempt = 0; attempt < 2; ++attempt) {
+        ComPtr<IUIAutomationElement> element;
+        const HRESULT hr = automation->ElementFromPoint(hit.pt, &element);
+        CONTROLTYPEID type = 0;
+        const bool told = SUCCEEDED(hr) && element && SUCCEEDED(element->get_CurrentControlType(&type));
+        if (trace) {
+            trace->uiaResult = hr;
+            trace->uiaControlType = type;
+        }
+        if (!told)
+            return false;
+        if (type == UIA_WindowControlTypeId) {
+            ::Sleep(150);
+            continue;
+        }
+        ComPtr<IUIAutomationElement> parent;
+        BOOL same = FALSE;
+        return type == UIA_ListControlTypeId && SUCCEEDED(walker->GetParentElement(element.Get(), &parent)) && parent
+            && SUCCEEDED(automation->CompareElements(parent.Get(), root.Get(), &same)) && same;
+    }
+    return false;
+}
+
 } // namespace
 
 namespace {
@@ -472,6 +509,15 @@ Hit classifyMenu(HWND window, POINT pt)
         hit.root = ::GetAncestor(window, GA_ROOT);
         hit.pt = pt;
     }
+    // Arke draws its whole window itself (GitHub #669): where in it the point
+    // is, isBlank asks. Its menus and popups are ArkeWindow.Popup.
+    if (const HWND root = ::GetAncestor(window, GA_ROOT); hit.surface == Surface::None && root && hasClass(root, L"ArkeWindow")) {
+        hit.surface = Surface::Arke;
+        hit.view = root;
+        hit.tab = root;
+        hit.root = root;
+        hit.pt = pt;
+    }
     return hit;
 }
 
@@ -569,25 +615,25 @@ DesktopFocus desktopTypingFocus(HWND desktop, HWND* focusWindow)
     return kind;
 }
 
-bool desktopFocusAllowsTyping(HWND desktop, HWND focus)
+namespace {
+
+// The element with the keyboard, what searchtyping asks about it read into
+// `info`; null when UI Automation does not say. `more`: properties the
+// caller reads from it too.
+ComPtr<IUIAutomationElement> focusedElement(
+    IUIAutomation* automation, searchtyping::DesktopElement& info, std::initializer_list<PROPERTYID> more = {})
 {
-    if (!desktop || !::IsWindow(desktop) || ::GetForegroundWindow() != desktop || ::IsHungAppWindow(desktop))
-        return false;
-    if (focus && focus != desktop && (!::IsWindow(focus) || ::IsHungAppWindow(focus)))
-        return false;
-    const ComPtr<IUIAutomation> automation = automationClient(250);
     ComPtr<IUIAutomationCacheRequest> cache;
     if (!automation || FAILED(automation->CreateCacheRequest(&cache)) || !cache)
-        return true;
-    cache->AddProperty(UIA_ControlTypePropertyId);
-    cache->AddProperty(UIA_ClassNamePropertyId);
-    cache->AddProperty(UIA_IsValuePatternAvailablePropertyId);
-    cache->AddProperty(UIA_ValueIsReadOnlyPropertyId);
-    cache->AddProperty(UIA_IsTextEditPatternAvailablePropertyId);
+        return nullptr;
+    for (const PROPERTYID id : {UIA_ControlTypePropertyId, UIA_ClassNamePropertyId, UIA_IsValuePatternAvailablePropertyId,
+             UIA_ValueIsReadOnlyPropertyId, UIA_IsTextEditPatternAvailablePropertyId})
+        cache->AddProperty(id);
+    for (const PROPERTYID id : more)
+        cache->AddProperty(id);
     ComPtr<IUIAutomationElement> element;
     if (FAILED(automation->GetFocusedElementBuildCache(cache.Get(), &element)) || !element)
-        return true; // raw GDI/DirectUI host with no UIA; Win32 fast-path already checked Edit/caret/menu/capture
-    searchtyping::DesktopElement info;
+        return nullptr;
     CONTROLTYPEID controlType = 0;
     if (SUCCEEDED(element->get_CachedControlType(&controlType)))
         info.controlType = controlType;
@@ -607,6 +653,22 @@ bool desktopFocusAllowsTyping(HWND desktop, HWND focus)
     info.valuePattern = boolProp(UIA_IsValuePatternAvailablePropertyId, false);
     info.valueReadOnly = boolProp(UIA_ValueIsReadOnlyPropertyId, true);
     info.textEditPattern = boolProp(UIA_IsTextEditPatternAvailablePropertyId, false);
+    return element;
+}
+
+} // namespace
+
+bool desktopFocusAllowsTyping(HWND desktop, HWND focus)
+{
+    if (!desktop || !::IsWindow(desktop) || ::GetForegroundWindow() != desktop || ::IsHungAppWindow(desktop))
+        return false;
+    if (focus && focus != desktop && (!::IsWindow(focus) || ::IsHungAppWindow(focus)))
+        return false;
+    const ComPtr<IUIAutomation> automation = automationClient(250);
+    searchtyping::DesktopElement info;
+    const ComPtr<IUIAutomationElement> element = focusedElement(automation.Get(), info);
+    if (!element)
+        return true; // raw GDI/DirectUI host with no UIA; Win32 fast-path already checked Edit/caret/menu/capture
     ComPtr<IUIAutomationTreeWalker> walker;
     ComPtr<IUIAutomationElement> parent;
     if (SUCCEEDED(automation->get_ControlViewWalker(&walker)) && walker
@@ -616,6 +678,22 @@ bool desktopFocusAllowsTyping(HWND desktop, HWND focus)
             info.parentControlType = parentType;
     }
     return !searchtyping::blocksDesktopTyping(info);
+}
+
+DWORD startMenuTextFocus()
+{
+    const ComPtr<IUIAutomation> automation = automationClient(250);
+    searchtyping::DesktopElement info;
+    const ComPtr<IUIAutomationElement> element
+        = focusedElement(automation.Get(), info, {UIA_AutomationIdPropertyId, UIA_ProcessIdPropertyId});
+    if (!element)
+        return 0;
+    BSTR id = nullptr;
+    const bool keeps = SUCCEEDED(element->get_CachedAutomationId(&id))
+        && searchtyping::startMenuKeepsTyping(info, id ? std::wstring_view(id) : std::wstring_view());
+    ::SysFreeString(id);
+    int process = 0;
+    return keeps && SUCCEEDED(element->get_CachedProcessId(&process)) ? static_cast<DWORD>(process) : 0;
 }
 
 bool isOpusLister(HWND root)
@@ -835,6 +913,11 @@ bool isBlank(const Hit& hit, BlankTrace* trace)
 {
     if (hit.surface == Surface::None || !::IsWindow(hit.view) || ::IsHungAppWindow(hit.root))
         return false;
+    if (hit.surface == Surface::Arke) {
+        if (trace)
+            trace->by = "uia-arke";
+        return arkeBlank(hit, trace);
+    }
     if (hit.surface == Surface::Desktop && desktopCanvas(hit.view)) {
         if (trace)
             trace->by = "desktop-background";

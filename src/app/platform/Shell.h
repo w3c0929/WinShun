@@ -34,6 +34,11 @@ void revealInExplorer(const QString& path);
 // from elevated processes: opening a folder from one then fails with "class
 // not registered" (GitHub #568).
 bool perUserVerbHandler(const std::wstring& shellClass);
+// Whether a shell call failed because what opens folders could not be started
+// (its HRESULT): explorer.exe then opens them instead. Any other failure came
+// once Explorer had made its window (a tab bar such as QTTabBar takes it
+// over), and opening again would pop the folder up once more (GitHub #689).
+bool cannotStartOpener(long result);
 // The file manager open() takes folders to and reveal() shows items in
 // (Settings::fileManager): Explorer at first. Explorer takes over when the
 // one chosen does not start.
@@ -84,6 +89,7 @@ void openUrl(const QString& url); // https:, mailto: ...
 // In that program (a browser's .exe), the address as its one argument; the
 // default way (openUrl) when it cannot be started.
 void openUrlWith(const QString& program, const QString& url);
+void openWith(const QString& program, const QString& path, std::function<void(bool)> done);
 // The browsers Windows lists (Clients\StartMenuInternet, the user's and the
 // machine's), each once: what it calls itself and its program.
 struct InstalledBrowser {
@@ -125,6 +131,10 @@ bool openTerminalProgram(const QString& id, const QString& program, const QStrin
 // A command or shell location ("%windir%\system32\control.exe /name X",
 // "ms-settings:display"): a place in Windows (see SystemCatalog).
 void run(const QString& command, std::function<void(bool)> done = {});
+// 清空回收站, every drive's: Windows asks first in its own box and shows its
+// progress. `done` runs on the worker thread with what to tell the user,
+// nothing when it was done or the user said no.
+void emptyRecycleBin(std::function<void(const QString& problem)> done);
 // What a custom command asks for besides running (GitHub #112).
 struct CommandOptions {
     // No console window: for a console program, a .bat/.cmd or a .ps1 (the

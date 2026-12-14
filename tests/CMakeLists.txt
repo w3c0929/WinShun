@@ -21,12 +21,23 @@ target_link_libraries(tst_mojibake PRIVATE wscore Qt6::Test)
 qt_add_executable(tst_encoding tst_encoding.cpp)
 target_compile_definitions(tst_encoding PRIVATE WS_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
 target_link_libraries(tst_encoding PRIVATE Qt6::Core Qt6::Test)
+# Exercise the same embedded catalogs as the application and plugin processes.
+qt_add_executable(tst_uilanguage tst_uilanguage.cpp)
+target_compile_definitions(tst_uilanguage PRIVATE WS_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
+target_include_directories(tst_uilanguage PRIVATE ${PROJECT_SOURCE_DIR}/src/app)
+target_link_libraries(tst_uilanguage PRIVATE winshun_options Qt6::Core Qt6::Test)
+foreach(catalog IN ITEMS app/i18n/winshun capture-plugin/i18n/capture devtools-plugin/i18n/devtools
+        gestures-plugin/editor/i18n/gestures modelview-plugin/i18n/models ocr-search-plugin/i18n/ocr-search)
+    get_filename_component(name "${catalog}" NAME)
+    winshun_translations(tst_uilanguage "test_${name}" "../src/${catalog}")
+endforeach()
+
 # No QML-written type in a QML function's signature: an argument typed so is
 # null once a second engine (the settings window's) has loaded that type.
 qt_add_executable(tst_qmlsignatures tst_qmlsignatures.cpp)
 target_compile_definitions(tst_qmlsignatures PRIVATE WS_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
 target_link_libraries(tst_qmlsignatures PRIVATE Qt6::Core Qt6::Test)
-foreach(test IN ITEMS tst_queryhistory tst_pluginreadme tst_mojibake tst_encoding tst_qmlsignatures)
+foreach(test IN ITEMS tst_queryhistory tst_pluginreadme tst_mojibake tst_encoding tst_uilanguage tst_qmlsignatures)
     set_target_properties(${test} PROPERTIES WIN32_EXECUTABLE FALSE QT_QML_MODULE_NO_IMPORT_SCAN TRUE)
     add_test(NAME ${test} COMMAND ${test} -o -,txt)
     set_tests_properties(${test} PROPERTIES ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
@@ -276,6 +287,14 @@ add_test(NAME tst_pluginsliders COMMAND $<TARGET_FILE:WinShun>
 set_tests_properties(tst_pluginsliders PROPERTIES RUN_SERIAL TRUE TIMEOUT 90
     ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
 
+# A plugin's page says all it has to say (PR #693): its description, a
+# command's name, a setting's title and the running plugin's own line, none of
+# them cut; its tile may cut them short.
+add_test(NAME tst_plugintexts COMMAND $<TARGET_FILE:WinShun>
+    --preview-plugins "${CMAKE_CURRENT_BINARY_DIR}/plugin-texts.png" --text-check --scale 1.5)
+set_tests_properties(tst_plugintexts PROPERTIES RUN_SERIAL TRUE TIMEOUT 90
+    ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
+
 # Combo menus share the theme frame, corner setting, inner padding and control gap.
 foreach(combo_style IN ITEMS fluent brand tactile liquid)
     foreach(combo_corners IN ITEMS round square)
@@ -378,7 +397,9 @@ add_test(NAME tst_settingssearch COMMAND $<TARGET_FILE:WinShun>
     --preview-settings "${CMAKE_CURRENT_BINARY_DIR}/settings-search" --search-probes)
 add_test(NAME tst_settingssearch_english COMMAND $<TARGET_FILE:WinShun>
     --preview-settings "${CMAKE_CURRENT_BINARY_DIR}/settings-search-english" --search-probes --english)
-set_tests_properties(tst_settingssearch tst_settingssearch_english PROPERTIES RUN_SERIAL TRUE TIMEOUT 120
+add_test(NAME tst_settingssearch_russian COMMAND $<TARGET_FILE:WinShun>
+    --preview-settings "${CMAKE_CURRENT_BINARY_DIR}/settings-search-russian" --search-probes --russian --language-only)
+set_tests_properties(tst_settingssearch tst_settingssearch_english tst_settingssearch_russian PROPERTIES RUN_SERIAL TRUE TIMEOUT 120
     ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
 # The same probe as tst_settingsreopen, first opened on the 剪贴板 page (as
 # App::showClipboardSettings opens it): that page alone made for the first frame.
@@ -501,6 +522,30 @@ add_test(NAME tst_previewplacement COMMAND tst_previewplacement -o -,txt)
 set_tests_properties(tst_previewplacement PROPERTIES
     ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
 
+# The preview's name for a kind of file, a type left behind by a removed
+# program among them (types of the test's own under HKCU, taken out again).
+qt_add_executable(tst_filetypename tst_filetypename.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/platform/FileTypeName.cpp)
+target_include_directories(tst_filetypename PRIVATE ${PROJECT_SOURCE_DIR}/src/app)
+target_link_libraries(tst_filetypename PRIVATE winshun_options Qt6::Core Qt6::Test advapi32 ole32 shell32)
+set_target_properties(tst_filetypename PROPERTIES WIN32_EXECUTABLE FALSE)
+add_test(NAME tst_filetypename COMMAND tst_filetypename -o -,txt)
+set_tests_properties(tst_filetypename PROPERTIES
+    ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
+
+# A preview handler whose program has gone (Word closed behind Win顺's back) is
+# started again: a handler of the test's own, served by a second process.
+qt_add_executable(tst_previewhost tst_previewhost.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/platform/PreviewHost.cpp ${PROJECT_SOURCE_DIR}/src/app/platform/PreviewHost.h
+    ${PROJECT_SOURCE_DIR}/src/app/platform/WindowEffects.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/platform/Foreground.cpp)
+target_include_directories(tst_previewhost PRIVATE ${PROJECT_SOURCE_DIR}/src/app ${PROJECT_SOURCE_DIR}/src/core)
+target_link_libraries(tst_previewhost PRIVATE winshun_options Qt6::Gui Qt6::Test comctl32 gdi32 dwmapi ole32 shell32 shlwapi user32)
+set_target_properties(tst_previewhost PROPERTIES WIN32_EXECUTABLE FALSE)
+add_test(NAME tst_previewhost COMMAND tst_previewhost -o -,txt)
+set_tests_properties(tst_previewhost PROPERTIES TIMEOUT 90
+    ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
+
 qt_add_executable(tst_spacepreview tst_spacepreview.cpp) # 空格预览's keys (GitHub #637)
 target_include_directories(tst_spacepreview PRIVATE ${PROJECT_SOURCE_DIR}/src/core)
 target_link_libraries(tst_spacepreview PRIVATE Qt6::Core Qt6::Test)
@@ -617,12 +662,34 @@ add_test(NAME tst_unindexeddrives COMMAND $<TARGET_FILE:WinShun>
 set_tests_properties(tst_unindexeddrives PROPERTIES RUN_SERIAL TRUE TIMEOUT 90
     ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
 
+# 自动刷新结果 (on as it comes): with the window open, files added or removed
+# show in the list by themselves, the chosen row stays chosen, a click on a
+# row that has just changed is held back, turned off the list is left as it
+# was found, and a shut window is left alone.
+add_test(NAME tst_liverefresh COMMAND $<TARGET_FILE:WinShun>
+    --preview-results "${CMAKE_CURRENT_BINARY_DIR}/live-refresh" --live-refresh --renderer d3d11)
+set_tests_properties(tst_liverefresh PROPERTIES RUN_SERIAL TRUE TIMEOUT 90
+    ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
+# What it costs: a million files in the index and a busy writer, the setting
+# off and on: searches made, CPU spent, the longest the window waited.
+add_test(NAME tst_liverefreshstress COMMAND $<TARGET_FILE:WinShun>
+    --preview-results "${CMAKE_CURRENT_BINARY_DIR}/live-refresh-stress" --live-refresh-stress --renderer d3d11)
+set_tests_properties(tst_liverefreshstress PROPERTIES RUN_SERIAL TRUE TIMEOUT 180
+    ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
+
 # A plugin's function kept in the favorites is listed once, however often
 # the window is closed and opened again (feedback 2026-11-30: one more
 # 局域网传输 tile each time), with nothing typed and typed.
 add_test(NAME tst_pluginfavoritereopen COMMAND $<TARGET_FILE:WinShun>
     --preview-results "${CMAKE_CURRENT_BINARY_DIR}/plugin-favorite-reopen" --plugin-favorite-reopen --renderer d3d11)
 set_tests_properties(tst_pluginfavoritereopen PROPERTIES RUN_SERIAL TRUE TIMEOUT 90
+    ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
+
+# 设置全局快捷键 from a result's row (GitHub #678): recorded over the row in
+# the search window, kept as a favorite, refused keys change nothing.
+add_test(NAME tst_rowhotkey COMMAND $<TARGET_FILE:WinShun>
+    --preview-results "${CMAKE_CURRENT_BINARY_DIR}/row-hotkey" --row-hotkey --renderer d3d11)
+set_tests_properties(tst_rowhotkey PROPERTIES RUN_SERIAL TRUE TIMEOUT 90
     ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
 
 # The keys for a row (Ctrl+Enter, F2, Ctrl+O; Delete in the clipboard) go to
@@ -1391,6 +1458,24 @@ add_test(NAME tst_cliplifecycle COMMAND tst_cliplifecycle -o -,txt
 set_tests_properties(tst_cliplifecycle PROPERTIES RUN_SERIAL TRUE
     ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
 
+# Copies as Remote Desktop brings them (delayed rendering, another computer's
+# Win顺 mark), on a window station and so a clipboard of the test's own.
+qt_add_executable(tst_clipremote tst_clipremote.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/platform/ClipboardWatcher.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/platform/TextRecognizer.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/platform/PaddleOcr.cpp ${PROJECT_SOURCE_DIR}/src/app/platform/OcrTable.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/platform/OcrFiles.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/platform/CrashRecord.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/platform/CodeAddress.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/ClipImage.cpp)
+target_include_directories(tst_clipremote PRIVATE ${PROJECT_SOURCE_DIR}/src/app)
+target_link_libraries(tst_clipremote PRIVATE winshun_options wscore wscapture Qt6::Gui Qt6::Test
+    wsonnx windowsapp user32 gdi32 shell32 ole32 version)
+set_target_properties(tst_clipremote PROPERTIES WIN32_EXECUTABLE FALSE)
+add_test(NAME tst_clipremote COMMAND tst_clipremote)
+set_tests_properties(tst_clipremote PROPERTIES TIMEOUT 150 RUN_SERIAL TRUE
+    ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
+
 # The index service (src/service) through its pipe client (ServiceVolumeAccess),
 # started as `WinShunService.exe --console --pipe <random>` on a real volume
 # (as administrator): the MFT the same as read directly, the journal
@@ -1412,7 +1497,7 @@ add_dependencies(tst_keylistener WinShunService)
 
 qt_add_executable(tst_keyrouter tst_keyrouter.cpp ${PROJECT_SOURCE_DIR}/src/app/platform/KeyRouter.cpp
     ${PROJECT_SOURCE_DIR}/src/app/platform/HoldWatch.cpp ${PROJECT_SOURCE_DIR}/src/app/Diagnostics.cpp
-    ${PROJECT_SOURCE_DIR}/src/app/platform/FolderViewHit.cpp)
+    ${PROJECT_SOURCE_DIR}/src/app/platform/FolderViewHit.cpp ${PROJECT_SOURCE_DIR}/src/app/platform/Foreground.cpp)
 target_include_directories(tst_keyrouter PRIVATE ${PROJECT_SOURCE_DIR}/src/app ${PROJECT_SOURCE_DIR}/src/core)
 target_link_libraries(tst_keyrouter PRIVATE wscore miniz Qt6::Test user32 imm32 oleacc oleaut32 ole32)
 set_target_properties(tst_keyrouter PROPERTIES WIN32_EXECUTABLE FALSE QT_QML_MODULE_NO_IMPORT_SCAN TRUE)
@@ -2056,6 +2141,8 @@ target_include_directories(tst_gesturepad PRIVATE ${PROJECT_SOURCE_DIR}/src/gest
     ${PROJECT_SOURCE_DIR}/src/gestures-plugin/editor ${PROJECT_SOURCE_DIR}/src/plugins-sdk ${PROJECT_SOURCE_DIR}/src/app)
 target_link_libraries(tst_gesturepad PRIVATE winshun_options wscore Qt6::Quick Qt6::Test dwmapi)
 set_target_properties(tst_gesturepad PROPERTIES WIN32_EXECUTABLE FALSE QT_QML_MODULE_NO_IMPORT_SCAN TRUE)
+# The plugin's manifest: Win顺 keeps only the settings declared in it (the test reads its list of them).
+target_compile_definitions(tst_gesturepad PRIVATE GESTURES_MANIFEST="${PROJECT_SOURCE_DIR}/src/gestures-plugin/package/plugin.json")
 add_test(NAME tst_gesturepad COMMAND tst_gesturepad -o -,txt)
 set_tests_properties(tst_gesturepad PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software"
@@ -2132,11 +2219,11 @@ set_tests_properties(tst_kill PROPERTIES
 # the target language, the DeepL and chat requests, reading the answers and
 # the services' errors, and the rows in both languages; the production HTTP
 # path against local servers that stall before headers or in the body.
-qt_add_executable(tst_translate tst_translate.cpp ${PROJECT_SOURCE_DIR}/src/translate-plugin/Translate.cpp
+qt_add_executable(tst_translate tst_translate.cpp ${PROJECT_SOURCE_DIR}/src/translate-plugin/Translate.cpp ${PROJECT_SOURCE_DIR}/src/translate-plugin/Dictionary.cpp
     ${PROJECT_SOURCE_DIR}/src/translate-plugin/Http.cpp)
 add_dependencies(tst_translate WinShunTranslate)
-target_include_directories(tst_translate PRIVATE ${PROJECT_SOURCE_DIR}/src/translate-plugin ${PROJECT_SOURCE_DIR}/src/plugins-sdk ${PROJECT_SOURCE_DIR}/src/plugins-common)
-target_link_libraries(tst_translate PRIVATE winshun_options Qt6::Test Qt6::Network winhttp iphlpapi)
+target_include_directories(tst_translate PRIVATE ${PROJECT_SOURCE_DIR}/src/translate-plugin ${PROJECT_SOURCE_DIR}/src/plugins-sdk ${PROJECT_SOURCE_DIR}/src/plugins-common ${PROJECT_SOURCE_DIR}/third_party/miniz)
+target_link_libraries(tst_translate PRIVATE winshun_options Qt6::Test Qt6::Network winhttp iphlpapi winsqlite3 miniz)
 target_compile_definitions(tst_translate PRIVATE WINSHUN_TRANSLATE_MANIFEST="${PROJECT_SOURCE_DIR}/src/translate-plugin/package/plugin.json")
 set_target_properties(tst_translate PROPERTIES WIN32_EXECUTABLE FALSE)
 add_test(NAME tst_translate COMMAND tst_translate)

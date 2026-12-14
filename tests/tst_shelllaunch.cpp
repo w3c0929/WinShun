@@ -36,6 +36,7 @@
 #include <tlhelp32.h>
 #include <uiautomation.h>
 #include <wrl/client.h>
+#include <wrl/implements.h>
 
 #include <algorithm>
 #include <atomic>
@@ -646,6 +647,51 @@ std::optional<DWORD> integrityLevel(HANDLE process)
     const PSID sid = reinterpret_cast<TOKEN_MANDATORY_LABEL*>(label)->Label.Sid;
     return *::GetSidSubAuthority(sid, *::GetSidSubAuthorityCount(sid) - 1);
 }
+// What Arke puts in the shell's window list for a pane in a cloud folder
+// (GitHub #679, its crates/platform/src/windows/folder_visit.rs): a window of
+// its own with a browser behind it that names the folder the pane shows, a
+// tab behind the one on top included.
+class AnnouncedBrowser final
+    : public Microsoft::WRL::RuntimeClass<Microsoft::WRL::RuntimeClassFlags<Microsoft::WRL::ClassicCom>, IDispatch,
+          IServiceProvider, Microsoft::WRL::ChainInterfaces<IShellBrowser, IOleWindow>> {
+public:
+    AnnouncedBrowser(HWND window, Microsoft::WRL::ComPtr<IShellView> view)
+        : m_window(window)
+        , m_view(std::move(view))
+    {
+    }
+
+    IFACEMETHODIMP GetTypeInfoCount(UINT* count) override { *count = 0; return S_OK; }
+    IFACEMETHODIMP GetTypeInfo(UINT, LCID, ITypeInfo**) override { return E_NOTIMPL; }
+    IFACEMETHODIMP GetIDsOfNames(REFIID, LPOLESTR*, UINT, LCID, DISPID*) override { return E_NOTIMPL; }
+    IFACEMETHODIMP Invoke(DISPID, REFIID, LCID, WORD, DISPPARAMS*, VARIANT*, EXCEPINFO*, UINT*) override { return E_NOTIMPL; }
+
+    IFACEMETHODIMP QueryService(REFGUID service, REFIID iid, void** object) override
+    {
+        return service == SID_STopLevelBrowser ? QueryInterface(iid, object) : E_NOINTERFACE;
+    }
+
+    IFACEMETHODIMP GetWindow(HWND* window) override { *window = m_window; return S_OK; }
+    IFACEMETHODIMP ContextSensitiveHelp(BOOL) override { return E_NOTIMPL; }
+    IFACEMETHODIMP QueryActiveShellView(IShellView** view) override { return m_view.CopyTo(view); }
+    IFACEMETHODIMP InsertMenusSB(HMENU, LPOLEMENUGROUPWIDTHS) override { return E_NOTIMPL; }
+    IFACEMETHODIMP SetMenuSB(HMENU, HOLEMENU, HWND) override { return E_NOTIMPL; }
+    IFACEMETHODIMP RemoveMenusSB(HMENU) override { return E_NOTIMPL; }
+    IFACEMETHODIMP SetStatusTextSB(LPCWSTR) override { return E_NOTIMPL; }
+    IFACEMETHODIMP EnableModelessSB(BOOL) override { return E_NOTIMPL; }
+    IFACEMETHODIMP TranslateAcceleratorSB(MSG*, WORD) override { return E_NOTIMPL; }
+    IFACEMETHODIMP BrowseObject(PCUIDLIST_RELATIVE, UINT) override { return E_NOTIMPL; }
+    IFACEMETHODIMP GetViewStateStream(DWORD, IStream**) override { return E_NOTIMPL; }
+    IFACEMETHODIMP GetControlWindow(UINT, HWND*) override { return E_NOTIMPL; }
+    IFACEMETHODIMP SendControlMsg(UINT, UINT, WPARAM, LPARAM, LRESULT*) override { return E_NOTIMPL; }
+    IFACEMETHODIMP OnViewWindowActive(IShellView*) override { return S_OK; }
+    IFACEMETHODIMP SetToolbarItems(LPTBBUTTONSB, UINT, UINT) override { return E_NOTIMPL; }
+
+private:
+    HWND m_window;
+    Microsoft::WRL::ComPtr<IShellView> m_view;
+};
+
 } // namespace
 
 class TestShellLaunch : public QObject {
@@ -1577,6 +1623,25 @@ private slots:
         QVERIFY(!ws::filemanager::kindOf(nullptr));
     }
 
+    // Opt-in against a disposable portable Arke opened on a test folder with a file.
+    // The driver moves focus (list, row, rename, sidebar) before each invocation.
+    void arkeTypingLive()
+    {
+        const HWND window = reinterpret_cast<HWND>(qEnvironmentVariable("WINSHUN_ARKE_WINDOW").toULongLong());
+        if (!window)
+            QSKIP("Needs an isolated Arke window");
+        QCOMPARE(::GetForegroundWindow(), window);
+        QVERIFY(SUCCEEDED(::CoInitializeEx(nullptr, COINIT_MULTITHREADED)));
+        const auto uninit = qScopeGuard([] { ::CoUninitialize(); });
+        const QString expected = qEnvironmentVariable("WINSHUN_ARKE_LIST");
+        const auto typing = ws::filemanager::arkeTyping(window);
+        QCOMPARE(typing.has_value(), !expected.isEmpty());
+        if (typing) {
+            QCOMPARE(QString::fromStdWString(typing->folder), QDir::toNativeSeparators(expected));
+            QVERIFY(!::IsRectEmpty(&typing->list));
+        }
+    }
+
     // Arke (GitHub #542), by a window of this test that answers as its
     // docs/integration.md says: JSON by WM_COPYDATA marked "ARKE", answered
     // to the asking window while the message is being sent. What its
@@ -1588,7 +1653,7 @@ private slots:
         if (::FindWindowW(kClass, nullptr))
             QSKIP("Arke is running on this PC");
         ws::filemanager::setProgramMemory({});
-        const HRESULT com = ::CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+        const HRESULT com = ::CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
         QVERIFY(SUCCEEDED(com));
         auto uninitialize = qScopeGuard([] { ::CoUninitialize(); });
         QTemporaryDir temporary(QDir::tempPath() + u"/WinShun Arke-XXXXXX"_s);
@@ -1662,7 +1727,38 @@ private slots:
         QVERIFY(ws::filemanager::installed(Kind::Arke)); // running: this program stands for it
         QCOMPARE(ws::filemanager::frontFolder(window), native(front));
         QCOMPARE(fake.requests.constLast().value(u"selection").toBool(true), false); // never its selected items
+
+        // Arke is also in the shell's window list, for a cloud folder a pane
+        // of it shows, here the one of the tab behind (GitHub #679: Ctrl+G
+        // went there whatever tab was on top). That is no Explorer window:
+        // Arke's own answer says what it shows.
+        Microsoft::WRL::ComPtr<IShellItem> cloudItem;
+        Microsoft::WRL::ComPtr<IShellFolder> cloudFolder;
+        Microsoft::WRL::ComPtr<IShellView> cloudView;
+        QVERIFY(SUCCEEDED(::SHCreateItemFromParsingName(native(behind).c_str(), nullptr, IID_PPV_ARGS(&cloudItem))));
+        QVERIFY(SUCCEEDED(cloudItem->BindToHandler(nullptr, BHID_SFObject, IID_PPV_ARGS(&cloudFolder))));
+        QVERIFY(SUCCEEDED(cloudFolder->CreateViewObject(window, IID_PPV_ARGS(&cloudView))));
+        const auto announced = Microsoft::WRL::Make<AnnouncedBrowser>(window, cloudView);
+        Microsoft::WRL::ComPtr<IShellWindows> shellWindows;
+        QVERIFY(SUCCEEDED(::CoCreateInstance(CLSID_ShellWindows, nullptr, CLSCTX_LOCAL_SERVER, IID_PPV_ARGS(&shellWindows))));
+        long cookie = 0;
+        QVERIFY(SUCCEEDED(shellWindows->Register(static_cast<IDispatch*>(announced.Get()),
+            static_cast<long>(reinterpret_cast<INT_PTR>(window)), SWC_BROWSER, &cookie)));
+        auto revoke = qScopeGuard([&] { shellWindows->Revoke(cookie); });
+
         const std::vector<ws::filemanager::Folder> folders = ws::filemanager::openFolders();
+        const QString mine = QDir::toNativeSeparators(temporary.path());
+        QStringList told; // those of this test, in the order they are gone to
+        for (const ws::filemanager::Folder& folder : folders) {
+            if (const QString path = QString::fromStdWString(folder.path); path.startsWith(mine, Qt::CaseInsensitive)) {
+                QVERIFY2(folder.shownIn == Kind::Arke, qPrintable(path + u" taken for another program's"_s));
+                told.append(path);
+            }
+        }
+        QCOMPARE(told.value(0), QDir::toNativeSeparators(front));
+        // Nor is it a tab to show a file's place in.
+        QVERIFY(!ws::filemanager::revealInExplorerTab(native(behind), {native(behind + u"/无.txt"_s)}));
+
         QStringList inArke;
         for (const ws::filemanager::Folder& folder : folders) {
             if (folder.shownIn == Kind::Arke)
@@ -1678,6 +1774,8 @@ private slots:
                 && request.value(u"new_tab").toBool(!newTab) == newTab
                 && request.value(u"select").toVariant().toStringList() == select;
         };
+        QVERIFY(ws::filemanager::goToInArkeWindow(window, native(front), native(front + u"/报告.txt"_s)));
+        QVERIFY(opened(front, false, {u"报告.txt"_s}));
         QVERIFY(ws::filemanager::goToInFront(Kind::Arke, native(side))); // the folder menu: where its user looks
         QVERIFY(opened(side, false, {}));
         QVERIFY(ws::filemanager::openFolder(Kind::Arke, native(behind)));
@@ -2059,6 +2157,93 @@ private slots:
         QVERIFY(!ws::filemanager::opusPlace(root)); // the lister itself is no file display
         QVERIFY(go(original));
         restore.dismiss();
+    }
+
+    // Only a shell that cannot start what opens folders is passed by (GitHub
+    // #689): a failure after the window was made must not open it again.
+    void openingAgainOnlyWhenNothingCouldStart()
+    {
+        for (const HRESULT nothingOpened : {REGDB_E_CLASSNOTREG, CO_E_SERVER_EXEC_FAILURE, CO_E_APPNOTFOUND, E_ACCESSDENIED,
+                 HRESULT_FROM_WIN32(ERROR_NO_ASSOCIATION)})
+            QVERIFY2(ws::shell::cannotStartOpener(nothingOpened), qPrintable(QString::number(nothingOpened, 16)));
+        // What a window taken over by another program comes back as, and a success.
+        for (const HRESULT opened : {E_FAIL, E_ABORT, S_OK, S_FALSE, HRESULT_FROM_WIN32(ERROR_TIMEOUT)})
+            QVERIFY2(!ws::shell::cannotStartOpener(opened), qPrintable(QString::number(opened, 16)));
+    }
+
+    // Opt-in live check (GitHub #689): the folder opens once and the file is
+    // selected in it, also where a tab bar such as QTTabBar takes the window
+    // the shell opens into a tab of a window already there; stood in for here
+    // by closing each new window of the folder at once and taking the window
+    // there instead.
+    void revealOpensTheFolderOnce_data()
+    {
+        QTest::addColumn<bool>("takeOver");
+        QTest::newRow("the shell's window left alone") << false;
+        QTest::newRow("taken into a tab bar") << true;
+    }
+
+    void revealOpensTheFolderOnce()
+    {
+        QFETCH(bool, takeOver);
+        if (qEnvironmentVariableIntValue("WINSHUN_EXPLORER_TABS_TEST") != 1)
+            QSKIP("Set WINSHUN_EXPLORER_TABS_TEST=1: opens a File Explorer window for a moment");
+        QTemporaryDir temporary;
+        QVERIFY(temporary.isValid());
+        const QString host = temporary.filePath(u"ws689host"_s);
+        const QString target = temporary.filePath(u"ws689target"_s);
+        const QString file = target + u"/报告.txt"_s;
+        QVERIFY(QDir().mkpath(host) && QDir().mkpath(target));
+        QVERIFY(QFile(file).open(QIODevice::WriteOnly));
+        const bool com = SUCCEEDED(::CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED));
+        const auto uninit = qScopeGuard([com] {
+            if (com)
+                ::CoUninitialize();
+        });
+        QVERIFY(QProcess::startDetached(u"explorer.exe"_s, {QDir::toNativeSeparators(host)}));
+        HWND tab = nullptr;
+        QTRY_VERIFY_WITH_TIMEOUT((tab = explorerTabShowing(host)) != nullptr, 10000);
+        const auto close = qScopeGuard([tab] { closeExplorerTab(tab); });
+        const HWND frame = ::GetAncestor(tab, GA_ROOT);
+
+        std::atomic<int> opened {0}; // new windows of the folder
+        std::jthread tabBar([&](std::stop_token stop) {
+            const bool own = SUCCEEDED(::CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED));
+            std::vector<HWND> seen;
+            while (!stop.stop_requested()) {
+                for (HWND w = ::FindWindowExW(nullptr, nullptr, L"CabinetWClass", nullptr); w;
+                    w = ::FindWindowExW(nullptr, w, L"CabinetWClass", nullptr)) {
+                    wchar_t title[MAX_PATH] {};
+                    ::GetWindowTextW(w, title, MAX_PATH);
+                    if (w == frame || std::ranges::find(seen, w) != seen.end() || !::wcsstr(title, L"ws689target"))
+                        continue;
+                    seen.push_back(w);
+                    ++opened;
+                    if (takeOver) {
+                        ::PostMessageW(w, WM_CLOSE, 0, 0);
+                        ws::filemanager::goTo(tab, QDir::toNativeSeparators(target).toStdWString());
+                    }
+                }
+                ::Sleep(5);
+            }
+            if (own)
+                ::CoUninitialize();
+        });
+
+        ws::shell::reveal(QDir::toNativeSeparators(file));
+        QTRY_VERIFY_WITH_TIMEOUT(opened.load() == 1, 10000);
+        HWND shown = tab;
+        if (!takeOver)
+            QTRY_VERIFY_WITH_TIMEOUT((shown = explorerTabShowing(target)) != nullptr, 10000);
+        const auto closeOpened = qScopeGuard([shown, tab] {
+            if (shown != tab)
+                closeExplorerTab(shown);
+        });
+        verifySelectedInSight(shown, file);
+        if (QTest::currentTestFailed())
+            return;
+        QTest::qWait(3000);
+        QCOMPARE(opened.load(), 1); // nothing opened it again
     }
 
     // Opt-in live check (it opens a real Explorer window, on folders of its
@@ -2484,6 +2669,44 @@ private slots:
         list = totalCommanderList(window);
         QVERIFY2(list.inSight(row(middle)), qPrintable(u"top %1, %2 rows"_s.arg(list.top).arg(list.rows)));
         QCOMPARE(totalCommanderTabs(window), opened);
+    }
+
+    // Opt-in live check (WINSHUN_TOTALCMD_TEST as above). Ctrl+Enter on a
+    // FOLDER result: the folder above in the panel with the cursor on it (/P),
+    // not the folder itself entered.
+    void revealFolderInTotalCommanderShowsItsParent()
+    {
+        const QString exe = qEnvironmentVariable("WINSHUN_TOTALCMD_TEST");
+        if (exe.isEmpty())
+            QSKIP("Set WINSHUN_TOTALCMD_TEST to a TOTALCMD64.EXE the test may start and close");
+        QVERIFY2(QFileInfo(exe).isFile(), qUtf8Printable(exe));
+        if (::FindWindowW(L"TTOTAL_CMD", nullptr))
+            QSKIP("A Total Commander runs already: the test reveals only in one of its own");
+        QTemporaryDir temporary;
+        QVERIFY(temporary.isValid());
+        const QString start = QDir::toNativeSeparators(temporary.filePath(u"起点"_s));
+        const QString parent = QDir::toNativeSeparators(temporary.filePath(u"上一级"_s));
+        const QString child = QDir::toNativeSeparators(parent + u"/目标 文件夹"_s);
+        QVERIFY(QDir().mkpath(start) && QDir().mkpath(child));
+        for (int i = 0; i < 5; ++i) {
+            QFile file(QDir(parent).filePath(u"文件%1.txt"_s.arg(i)));
+            QVERIFY(file.open(QIODevice::WriteOnly));
+        }
+        qint64 pid = 0;
+        const auto close = qScopeGuard([&pid] { closeTotalCommander(pid); });
+        HWND window = nullptr;
+        startTotalCommander(exe, QDir(temporary.path()), start, &pid, &window);
+        if (QTest::currentTestFailed())
+            return;
+        const auto shows = [&](const QString& folder) {
+            return QDir::fromNativeSeparators(QString::fromStdWString(ws::filemanager::frontFolder(window)))
+                == QDir::fromNativeSeparators(folder);
+        };
+        QVERIFY(ws::filemanager::reveal(ws::filemanager::Kind::TotalCommander, {child.toStdWString()}));
+        QTRY_VERIFY_WITH_TIMEOUT(shows(parent), 5000);
+        // ".." is row 0 and folders come before files: the folder is row 1.
+        QTRY_COMPARE_WITH_TIMEOUT(totalCommanderList(window).cursor, 1, 5000);
+        QVERIFY(!shows(child));
     }
 
     // Opt-in live check (WINSHUN_TOTALCMD_TEST as above; it opens a File

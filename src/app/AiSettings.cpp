@@ -369,6 +369,11 @@ std::vector<Entry> buildCatalog()
                     "Explorer and Opus typing. Punctuation, shortcuts, menus, the sidebar and edit fields stay in "
                     "OneCommander."},
         &Settings::oneCommanderTyping));
+    add(boolean({"Launcher/ArkeTyping", QT_TRANSLATE_NOOP("AiSettings", "在 Arke 里直接打字搜索"),
+                    "files_and_dialogs", 1,
+                    "In an Arke file list, letters and digits open Win顺 to search the active pane's folder. "
+                    "Off by default. Edit fields, the sidebar, shortcuts and punctuation stay in Arke."},
+        &Settings::arkeTyping));
     add(boolean({"Launcher/EverythingCompat", QT_TRANSLATE_NOOP("AiSettings", "让其他软件把 Win顺 当作 Everything 搜索"),
                     "files_and_dialogs", 1,
                     "Win顺 answers the queries programs send to Everything (its IPC window): Directory Opus, Total "
@@ -403,6 +408,10 @@ std::vector<Entry> buildCatalog()
     add(boolean({"Launcher/FolderMenuDesktop", QT_TRANSLATE_NOOP("AiSettings", "在桌面的空白处双击"), "files_and_dialogs", 2,
                     "The folder menu comes up on a double click on the desktop."},
         &Settings::folderMenuDesktop));
+    add(boolean({"Launcher/FolderMenuArke", QT_TRANSLATE_NOOP("AiSettings", "在 Arke 的空白处双击"), "files_and_dialogs", 2,
+                    "The folder menu comes up on a double click (or middle click, as set) on blank space in an Arke file list, "
+                    "should Arke be installed."},
+        &Settings::folderMenuArke));
     add(boolean({"Launcher/FolderMenuDouble", QT_TRANSLATE_NOOP("AiSettings", "用鼠标左键双击打开文件夹菜单"), "files_and_dialogs", 2,
                     "Open the enabled blank-space folder menu with a double click of the left mouse button. On by default; with it off the menu can still come from the middle button or the hotkey."},
         &Settings::folderMenuDouble));
@@ -469,6 +478,9 @@ std::vector<Entry> buildCatalog()
     add(boolean({"Favorites/DropPie", QT_TRANSLATE_NOOP("AiSettings", "拖文件时按 ` 键，弹出收藏圆盘"), "favorites", -1,
                     "While dragging files or folders (File Explorer, the desktop, file managers), pressing the key left of 1 (` and ~ on most keyboards, · in a Chinese input method; it is the key's place that counts, not what is printed on it) with them held (no need to move) brings up the favorite folders round the pointer, eight to a page (Tab turns to the next page, Shift+Tab to the one before). Moving toward one and letting go drops the files there: moved within a drive, copied to another, Ctrl copies and Shift moves. Does nothing while Win顺 runs as administrator."},
         &Settings::dropPie));
+    add(hotkey({"Favorites/DropPieHotkey", QT_TRANSLATE_NOOP("AiSettings", "对选中的文件弹出收藏圆盘"), "favorites", -1,
+                   "A shortcut that brings up the favorite folders round the pointer for the files selected in File Explorer, on the desktop, in Directory Opus or Arke: a click moves or copies them there. Mouse gesture tools can send it. Empty: none. Needs Favorites/DropPie."},
+        &Settings::dropPieHotkey));
     add(hotkey({"Launcher/FolderMenuHotkey", QT_TRANSLATE_NOOP("AiSettings", "用快捷键弹出文件夹菜单"), "files_and_dialogs", 2,
                    "A shortcut that brings up the folder menu in whatever window is in front, like Ctrl+Alt+D. Empty: none."},
         &Settings::folderMenuHotkey));
@@ -505,6 +517,18 @@ std::vector<Entry> buildCatalog()
                                    "Clicked into with nothing typed, the dialog search bar lists the enabled suggestion sources. Off: nothing until typing (or the Down key)."},
             &Settings::dialogBarSuggestions));
         e.rowTitle = QT_TRANSLATE_NOOP("AiSettings", "点进来就列出常用位置");
+    }
+    {
+        Entry& e = add(boolean({"Launcher/DialogBarHover", QT_TRANSLATE_NOOP("AiSettings", "鼠标停在对话框旁的搜索框上就展开列表"), "files_and_dialogs", 3,
+                                   "The pointer resting on the dialog search bar (its box, or its Favorites and Recent buttons) opens that list without taking the focus from the dialog; moving away closes it. Off by default."},
+            &Settings::dialogBarHover));
+        e.rowTitle = QT_TRANSLATE_NOOP("AiSettings", "鼠标停上去就展开列表");
+    }
+    {
+        Entry& e = add(boolean({"Launcher/DialogTyping", QT_TRANSLATE_NOOP("AiSettings", "在打开和另存为窗口里直接打字搜索"), "files_and_dialogs", 3,
+                                   "Typing in the file list of an Open or Save dialog goes into the dialog search bar (the dialog's folder first) instead of the list's jump to a name by its first letters; needs the dialog search bar (Launcher/DialogBar)."},
+            &Settings::dialogTyping));
+        e.rowTitle = QT_TRANSLATE_NOOP("AiSettings", "在文件列表里直接打字搜索");
     }
     {
         Entry& e = add(boolean({"Launcher/DialogBarSuggestOpen", QT_TRANSLATE_NOOP("AiSettings", "对话框常用位置列出已打开的文件夹"), "files_and_dialogs", 3,
@@ -562,6 +586,10 @@ std::vector<Entry> buildCatalog()
                     "A program last run as administrator from Win顺 (Ctrl+Shift+Enter) runs so again on Enter, until it is "
                     "run with normal rights from its menu. Needs Launcher/History."},
         &Settings::rememberAdmin));
+    add(boolean({"Launcher/QueryHistoryHover", QT_TRANSLATE_NOOP("AiSettings", "鼠标停在历史按钮上就展开"), "results", 2,
+                    "Resting the pointer on the search box's history button opens the list of earlier searches; moving away "
+                    "closes it, a click on the button keeps it. Needs Launcher/History. Off by default."},
+        &Settings::queryHistoryHover));
 
     // ---- 外观 ----
     add(boolean({"Appearance/ScopeButton", QT_TRANSLATE_NOOP("AiSettings", "范围标签"), "appearance", -1,
@@ -638,7 +666,7 @@ std::vector<Entry> buildCatalog()
             {u"tactile"_s, u"raised keys, light depth"_s, QT_TRANSLATE_NOOP("AiSettings", "轻拟物质感")},
             {u"liquid"_s, u"liquid glass, Acrylic backdrop, clear highlights"_s, QT_TRANSLATE_NOOP("AiSettings", "液态玻璃")}}));
     add(integer({"Appearance/GlassTransparency", QT_TRANSLATE_NOOP("AiSettings", "透明程度"), "appearance", -1,
-                    "Liquid glass background transparency. 50 is the theme default; higher reveals more background. Requires transparency on."},
+                    "Liquid glass transparency of the whole window, search row and status bar included. 50 is the theme default; higher reveals more background. Requires transparency on."},
         &Settings::glassTransparency, 0, 100));
     add(integer({"Appearance/GlassClarity", QT_TRANSLATE_NOOP("AiSettings", "卡片清晰度"), "appearance", -1,
                     "Liquid glass reading surface opacity. 50 is the theme default; higher makes cards more opaque."},
@@ -659,7 +687,8 @@ std::vector<Entry> buildCatalog()
         &Settings::language,
         {{u"system"_s, u"the language Windows is shown in"_s, QT_TRANSLATE_NOOP("AiSettings", "跟随系统")},
             {u"zh"_s, u"Simplified Chinese"_s, "简体中文"},
-            {u"en"_s, u"English"_s, "English"}}));
+            {u"en"_s, u"English"_s, "English"},
+            {u"ru"_s, u"Russian"_s, "Русский"}}));
 
     // ---- 搜索范围 ----
     {
@@ -821,6 +850,12 @@ std::vector<Entry> buildCatalog()
                     "Show file sizes in compact search results alongside the modification date when enabled. "
                     "Off by default; size sorting always shows sizes. Folders and unknown sizes stay blank."},
         &Settings::showFileSize));
+    add(boolean({"Results/LiveRefresh", QT_TRANSLATE_NOOP("AiSettings", "窗口开着时自动刷新结果"), "results", 1,
+                    "While the search window is open, the list searches again by itself when files are added, renamed, "
+                    "removed or rewritten (once a second at most; the selected row stays). Not the 内容 tab, apps or a "
+                    "plugin's command list. On by default. Off: the list shows what was found when it was last searched, "
+                    "until the window is opened again or the words change."},
+        &Settings::liveRefresh));
     add(boolean({"Results/TypeCounts", QT_TRANSLATE_NOOP("AiSettings", "类型标签显示数量"), "results", 3,
                     "Each file type chip under the search box in Files says how many of the typed query's matches are "
                     "of that type. On by default."},
@@ -1025,6 +1060,9 @@ std::vector<Entry> buildCatalog()
     add(recording({"Clipboard/Images", QT_TRANSLATE_NOOP("AiSettings", "记录图片"), "clipboard", 0,
                     "The clipboard history keeps copied pictures too (independent of Win顺 screenshots when the screenshot plugin is on). Turning it on starts recording them, so that asks the user."},
         &Settings::clipboardImages));
+    add(boolean({"Clipboard/CopySound", QT_TRANSLATE_NOOP("AiSettings", "复制提示音"), "clipboard", 0,
+                    "A soft sound as something is copied and taken into the clipboard history, so the user hears that the copy worked. Windows' system sounds volume sets how loud."},
+        &Settings::clipboardCopySound));
     add(choice({"Clipboard/Screenshots", QT_TRANSLATE_NOOP("AiSettings", "记录截图"), "clipboard", 0,
                    "Which Win顺 screenshots (from the winshun.capture plugin) are recorded in the clipboard history (and screenshot history). Independent of Clipboard/Images. Recording more than before asks the user."},
         &Settings::clipboardScreenshots,
@@ -1090,6 +1128,12 @@ std::vector<Entry> buildCatalog()
                     "As Windows' own clipboard: each entry shows only what was copied (no type sign, source, time, screenshot tag or picture name), "
                     "the window's buttons and its footer are hidden; their shortcuts still work."},
         &Settings::clipboardSimple));
+    add(boolean({"Clipboard/HoverPreview", QT_TRANSLATE_NOOP("AiSettings", "悬停预览"), "clipboard", 0,
+                    "Show a preview when hovering over a clipboard entry. Manual preview remains available."},
+        &Settings::clipboardHoverPreview));
+    add(boolean({"Clipboard/RowButtons", QT_TRANSLATE_NOOP("AiSettings", "显示行内按钮"), "clipboard", 0,
+                    "Show action buttons on the selected or hovered clipboard entry."},
+        &Settings::clipboardRowButtons));
     add(choice({"Clipboard/PictureSize", QT_TRANSLATE_NOOP("AiSettings", "图片缩略图"), "clipboard", 0,
                    "How large a picture's thumbnail is in the clipboard list, and with it how high its row."},
         &Settings::clipboardPictureSize,
@@ -1252,10 +1296,10 @@ std::vector<Entry> buildCatalog()
         if (e.key == u"Taskbar/SearchBox")
             e.rowTitle = QT_TRANSLATE_NOOP("AiSettings", "任务栏上的 Win顺");
         else if (e.key == u"Launcher/FolderMenu")
-            e.rowTitle = QT_TRANSLATE_NOOP("AiSettings", "在资源管理器或桌面弹出文件夹快捷菜单");
+            e.rowTitle = QT_TRANSLATE_NOOP("AiSettings", "在空白处弹出文件夹快捷菜单");
         else if (e.key == u"Launcher/FolderMenuDouble" || e.key == u"Launcher/FolderMenuMiddle")
             e.rowTitle = QT_TRANSLATE_NOOP("AiSettings", "触发方式");
-        else if (e.key == u"Launcher/FolderMenuExplorer" || e.key == u"Launcher/FolderMenuDesktop")
+        else if (e.key == u"Launcher/FolderMenuExplorer" || e.key == u"Launcher/FolderMenuDesktop" || e.key == u"Launcher/FolderMenuArke")
             e.rowTitle = QT_TRANSLATE_NOOP("AiSettings", "触发位置");
         else if (e.key.startsWith(u"Launcher/FolderMenuItem"))
             e.rowTitle = QT_TRANSLATE_NOOP("AiSettings", "菜单里的操作");
@@ -1281,11 +1325,12 @@ std::vector<Entry> buildCatalog()
              "Launcher/FolderMenuOpusBefore", "Launcher/FolderMenuOpusMiddleBefore",
              "Launcher/FolderMenuOpusSingleMiddleBefore", "Mcp/Enabled", "Mcp/AllowOpen", "Mcp/Clipboard", "Mcp/Screenshot",
              "Mcp/ExcludedPaths", "Mcp/Plugins", "Mcp/PluginActions", "Mcp/Settings", "Plugins/DeveloperMode",
-             "Sync/Enabled", // what it sends to other computers, and takes from them
+             "Sync/Enabled", "Sync/Favorites", // what it sends to other computers, and takes from them
              "Proxy/Mode", "Proxy/Address"}) // where every request goes: not for AI to turn
         add(hidden(key));
     // Where the 捐赠 button stands: the user's to move, after the author's word that comes with it.
     add(hidden("Appearance/DonateOnGleaningPage"));
+    add(hidden("Gleaning/SeenWorks")); // which works the 拾穗计划 page has shown: bookkeeping
     return t;
 }
 
@@ -2329,7 +2374,7 @@ namespace {
 void checkHotkeysDiffer(Plan& plan)
 {
     static const QStringList own {u"Launcher/Hotkey"_s, u"Launcher/PanelHotkey"_s, u"Launcher/SettingsHotkey"_s,
-        u"Launcher/FolderMenuHotkey"_s, u"Clipboard/Hotkey"_s, u"Clipboard/PastePlainHotkey"_s};
+        u"Launcher/FolderMenuHotkey"_s, u"Clipboard/Hotkey"_s, u"Clipboard/PastePlainHotkey"_s, u"Favorites/DropPieHotkey"_s};
     for (const Item& item : plan.items) {
         const QString wanted = Settings::normalizedHotkey(item.newValue.toString());
         if (!item.changed || item.entry->type != Type::Hotkey || wanted.isEmpty())
@@ -2357,6 +2402,7 @@ void checkFolderMenuOneLeft(Plan& plan)
     const Settings& s = plan.result.settings;
     if (!s.folderMenuDouble && !s.folderMenuMiddle && (changed(u"Launcher/FolderMenuDouble"_s) || changed(u"Launcher/FolderMenuMiddle"_s)))
         plan.problems.push_back(u"Launcher/FolderMenuDouble, Launcher/FolderMenuMiddle: at least one of them stays on."_s);
+    // Arke's alone would not do: the program may not be there.
     if (!s.folderMenuExplorer && !s.folderMenuDesktop && (changed(u"Launcher/FolderMenuExplorer"_s) || changed(u"Launcher/FolderMenuDesktop"_s)))
         plan.problems.push_back(u"Launcher/FolderMenuExplorer, Launcher/FolderMenuDesktop: at least one of them stays on."_s);
     if (!s.folderMenuFavoriteFolders && !s.folderMenuFavoriteFiles && !s.folderMenuFavoriteApps

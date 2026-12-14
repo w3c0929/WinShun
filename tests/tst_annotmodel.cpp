@@ -440,6 +440,79 @@ private slots:
         QCOMPARE(m.document().items[0].points, (QList<QPointF> {{50.5, 50.5}, {250.5, 100.5}}));
     }
 
+    // The eraser: a press or a drag takes away what its tip touches (a whole
+    // drag is one undo step), nothing is drawn; 清除全部 takes all at once.
+    void eraserTakesWhatItTouches()
+    {
+        Rig rig;
+        auto& m = rig.model;
+        Screen screen(m);
+        m.setTool(toolIndex(Kind::Rect));
+        drag(m, {20, 20}, {80, 80});
+        m.setTool(toolIndex(Kind::Line));
+        drag(m, {150, 20}, {150, 120});
+        drag(m, {250, 20}, {250, 120});
+        drag(m, {350, 20}, {350, 120});
+        QCOMPARE(m.itemCount(), 4);
+        const Document drawn = m.document();
+
+        QVERIFY(m.key(Qt::Key_X, {}));
+        QVERIFY(m.erasing());
+        QCOMPARE(m.tool(), -1);
+        QVERIFY(m.panelVisible());
+        QCOMPARE(m.panel().value(u"canClear"_s).toBool(), true);
+
+        // Where nothing is: nothing taken, nothing drawn.
+        click(m, {200, 200});
+        QCOMPARE(m.document(), drawn);
+
+        // One quick drag over two lines, one move: both gone, one step.
+        press(m, {120, 60});
+        m.move({280, 60}, {});
+        m.release({280, 60});
+        QCOMPARE(m.itemCount(), 2);
+        CHECK_SCREEN(screen);
+        m.undo();
+        QCOMPARE(m.document(), drawn);
+        CHECK_SCREEN(screen);
+        m.redo();
+        QCOMPARE(m.itemCount(), 2);
+        m.undo();
+
+        // Esc while the button is held puts back what it took.
+        press(m, {150, 60});
+        QCOMPARE(m.itemCount(), 3);
+        QVERIFY(m.escape());
+        m.release({150, 60});
+        QCOMPARE(m.document(), drawn);
+        QVERIFY(m.erasing());
+
+        // Two quick clicks of it are two clicks: the capture is not copied by them.
+        QVERIFY(m.doubleClick({200, 200}, true));
+
+        m.clearAll();
+        QCOMPARE(m.itemCount(), 0);
+        QCOMPARE(m.panel().value(u"canClear"_s).toBool(), false);
+        CHECK_SCREEN(screen);
+        m.undo();
+        QCOMPARE(m.document(), drawn);
+
+        // Put away by Esc, and by taking up a tool.
+        QVERIFY(m.escape());
+        QVERIFY(!m.erasing());
+        m.setErasing(true);
+        m.setTool(toolIndex(Kind::Pen));
+        QVERIFY(!m.erasing());
+        QCOMPARE(m.tool(), toolIndex(Kind::Pen));
+        // And the tool's key again, not the eraser's, when the user gave X to an action of their own (#455).
+        m.setTool(-1);
+        CaptureKeys keys;
+        keys.set(KeyAction::Hang, QKeyCombination(Qt::Key_X));
+        m.setKeys(keys);
+        QVERIFY(!m.key(Qt::Key_X, {}));
+        QCOMPARE(m.eraserKeyText(), QString());
+    }
+
     void connectedLines()
     {
         Rig rig;
@@ -1113,6 +1186,80 @@ private slots:
         QVERIFY(!m.canUndo());
     }
 
+    // #667: the empty corner of an L is not hidden. A fully painted line
+    // is hidden, and a box leaving the last digit visible still needs help.
+    void smartRedactChecksActualCoverage()
+    {
+        FakeReader reader;
+        AnnotationModel m;
+        m.setSmartHooks(reader.hooks());
+        const QImage base = noiseImage(QSize(400, 300), 3);
+        const QRect selection(30, 40, 200, 160);
+        Document doc;
+        doc.canvas = base.size();
+        Item brush;
+        brush.kind = Kind::Redact;
+        brush.style.shape = RedactShape::Brush;
+        brush.style.width = 16;
+        brush.points = {{31.5, 43.5}, {31.5, 186.5}, {190.5, 186.5}};
+        AddItems({brush}).apply(doc);
+        brush.style.width = 36;
+        brush.points = {{35.5, 110.5}, {166.5, 110.5}};
+        AddItems({brush}).apply(doc);
+        Item box;
+        box.kind = Kind::Redact;
+        box.points = boxPoints(QRect(35, 134, 106, 33));
+        AddItems({box}).apply(doc);
+        m.begin(base, doc, StyleMemory());
+        m.setSelection(selection);
+        QCOMPARE(m.itemCount(), 3);
+        QTRY_COMPARE_WITH_TIMEOUT(reader.scans, 1, 1500);
+        reader.answer(phoneLines());
+        QCOMPARE(m.smartFound(), 2);
+        m.smartRedact();
+        QCOMPARE(m.itemCount(), 5);
+        QCOMPARE(m.smartFound(), -1);
+        m.undo();
+        QCOMPARE(m.smartFound(), 2);
+    }
+
+    void redactionSizesIndependent()
+    {
+        Rig rig(QSize(320, 200), 1.5);
+        auto& m = rig.model;
+        m.setTool(toolIndex(Kind::Redact));
+        m.setPanel({{u"cell"_s, 8}});
+        drag(m, {40, 40}, {240, 155});
+        m.setPanel({{u"mode"_s, u"blur"_s}});
+        QCOMPARE(m.panel().value(u"cell"_s).toInt(), 12);
+        m.setPanel({{u"cell"_s, 27}});
+        QCOMPARE(m.document().items.first().style.cell, toImagePx(27, 1.5));
+        m.setPanel({{u"mode"_s, u"mosaic"_s}});
+        QCOMPARE(m.document().items.first().style.cell, toImagePx(8, 1.5));
+        const StyleMemory saved = StyleMemory::fromJson(m.styles().toJson());
+        m.begin(rig.base, 1.0, saved);
+        m.setSelection(rig.base.rect());
+        m.setTool(toolIndex(Kind::Redact));
+        QCOMPARE(m.panel().value(u"cell"_s).toInt(), 8);
+        m.setPanel({{u"mode"_s, u"blur"_s}});
+        QCOMPARE(m.panel().value(u"cell"_s).toInt(), 27);
+        // Re-select the old mosaic while the tool remembers blur. Clicking
+        // its already active mode must not copy the blur size into mosaic.
+        m.begin(rig.base, 1.0, saved);
+        m.setSelection(rig.base.rect());
+        m.setTool(toolIndex(Kind::Redact));
+        drag(m, {40, 40}, {240, 155});
+        m.setTool(toolIndex(Kind::Rect));
+        m.setTool(toolIndex(Kind::Redact));
+        m.setPanel({{u"mode"_s, u"blur"_s}});
+        m.setTool(-1);
+        click(m, {100, 100});
+        QCOMPARE(m.selectedCount(), 1);
+        QCOMPARE(m.panel().value(u"mode"_s).toString(), u"mosaic"_s);
+        m.setPanel({{u"mode"_s, u"mosaic"_s}});
+        QCOMPARE(m.styles().forTool(Kind::Redact, 1.0).cell, 8);
+    }
+
     void smartRedactReadsFirstWhenTheScanIsOff()
     {
         FakeReader reader;
@@ -1497,7 +1644,7 @@ private slots:
         QVERIFY(m.key(Qt::Key_R, {}));
         QVERIFY(m.key(Qt::Key_E, {}));
         QCOMPARE(m.tool(), toolIndex(Kind::Ellipse));
-        QVERIFY(!m.key(Qt::Key_X, {}));
+        QVERIFY(!m.key(Qt::Key_J, {})); // no one's
     }
 
     // #57: typing goes on straight into a label to the right of a number put down,

@@ -36,7 +36,7 @@ QtObject {
         "Ctrl+Z", qsTranslate("AnnotateToolbar", "撤销"),
         "Ctrl+Y、Ctrl+Shift+Z", qsTranslate("AnnotateToolbar", "重做"),
         "Delete、Backspace", qsTranslate("AnnotateToolbar", "删除选中的对象"),
-        "[  ]", qsTranslate("AnnotateToolbar", "粗细、字号、格子小一档 / 大一档"),
+        "[  ]", qsTranslate("AnnotateToolbar", "调节粗细、字号、格子大小或模糊强度"),
         "Shift+B", qsTranslate("AnnotateToolbar", "智能打码：自动找出手机号、证件号、卡号、邮箱、密钥，一次全部打码"),
         "Ctrl+[  Ctrl+]", qsTranslate("AnnotateToolbar", "下移一层 / 上移一层，加 Shift 到底 / 到顶"),
         qsTranslate("AnnotateToolbar", "用序号时拖动"), qsTranslate("AnnotateToolbar", "序号放在按下的地方，拉出一个箭头指到松手处"),
@@ -45,7 +45,9 @@ QtObject {
         qsTranslate("AnnotateToolbar", "双击"), qsTranslate("AnnotateToolbar", "文字：改文字；序号：改号，序号旁的字：改字"),
         "Ctrl+Enter、Esc", qsTranslate("AnnotateToolbar", "写完文字（Enter 换行；序号旁的字 Enter 就写完）"),
         "Ctrl+C、Enter", pin ? qsTr("完成：贴图换成改好的图") : qsTranslate("AnnotateToolbar", "复制")
-    ].concat(annot && annot.saveKeyText.length > 0
+    ].concat(!annot || annot.eraserKeyText.length > 0
+                 ? ["X", qsTranslate("AnnotateToolbar", "橡皮擦：点或划过标注删掉它；面板里可清除全部")] : [],
+             annot && annot.saveKeyText.length > 0
                  ? [annot.saveKeyText, sourceFileName.length > 0 ? qsTranslate("AnnotateToolbar", "保存到原文件")
                                        : annot.saveDirect ? qsTranslate("AnnotateToolbar", "保存到设置的保存位置")
                                                           : qsTranslate("AnnotateToolbar", "另存为：选择保存位置")] : [],

@@ -14,6 +14,7 @@
 #include "SystemTheme.h"
 #include "WindowFrame.h"
 #include "platform/ClipboardWatcher.h"
+#include "platform/Integrity.h"
 
 #include <QDateTime>
 #include <QBuffer>
@@ -354,6 +355,155 @@ bool checkPreviewInteractions(QQmlEngine* engine, const QDir& output)
         }
         check(opened == QStringList {file}, u"打开 asks for the file shown, got: "_s + opened.join(u'|'));
         check(!look->isOpen(), u"and closes the preview"_s);
+
+        // A background Arke window, without launching Arke or taking the focus.
+        WNDCLASSW arke {};
+        arke.hInstance = ::GetModuleHandleW(nullptr);
+        arke.lpfnWndProc = ::DefWindowProcW;
+        arke.lpszClassName = L"ArkeWindow";
+        const ATOM atom = ::RegisterClassW(&arke);
+        // Message-only so no other instance can mistake the fixture for an installed Arke.
+        HWND owner = atom ? ::CreateWindowExW(0, arke.lpszClassName,
+            L"", 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, arke.hInstance, nullptr) : nullptr;
+        check(owner, u"test Arke owner"_s);
+        if (owner) {
+            unsigned held = 0;
+            const auto keys = QObject::connect(&quickLook, &QuickLook::heldKeysChanged, &quickLook,
+                [&](unsigned value) { held = value; });
+            quickLook.previewFile(owner, file);
+            for (int i = 0; i < 100 && !look->isOpen(); ++i)
+                wait(5);
+            auto* pin = named(lookWindow->contentItem(), u"previewPin");
+            check(pin && pin->isVisible() && quickLook.canPin(), u"Arke offers the pane"_s);
+            if (pin)
+                QMetaObject::invokeMethod(pin, "clicked");
+            check(quickLook.pinned() && !held, u"Arke pins without holding another app's keys"_s);
+            quickLook.heldKey(VK_ESCAPE);
+            wait(350);
+            check(quickLook.pinned() && look->isOpen(), u"background Arke survives a late Escape"_s);
+            if (look->isOpen()) {
+                lookWindow->resize(lookWindow->minimumSize());
+                wait(60);
+                check(lookWindow->grabWindow().save(output.filePath(u"arke-pane.png"_s)), u"Arke pane screenshot"_s);
+                quickLook.previewFile(owner, file);
+                check(!quickLook.isShowing() && !quickLook.pinned(), u"Space again in Arke dismisses the pane"_s);
+                quickLook.previewFile(owner, file);
+                for (int i = 0; i < 100 && !look->isOpen(); ++i)
+                    wait(5);
+                quickLook.togglePin();
+                check(quickLook.pinned(), u"Arke pins again"_s);
+            }
+            ::DestroyWindow(owner);
+            wait(350);
+            check(!quickLook.isShowing() && !quickLook.pinned(), u"closing Arke closes its pane"_s);
+            quickLook.close();
+            QObject::disconnect(keys);
+        }
+        if (atom)
+            ::UnregisterClassW(arke.lpszClassName, arke.hInstance);
+
+        // A network drive's letter Win顺 does not have (run as administrator,
+        // where the letters of the user's sign-in are not there; GitHub #702):
+        // read from the share behind it, shown and opened by the letter.
+        wchar_t letter = L'Z';
+        for (; letter > L'A'; --letter) {
+            const wchar_t root[] {letter, L':', L'\\', L'\0'};
+            if (::GetDriveTypeW(root) == DRIVE_NO_ROOT_DIR)
+                break;
+        }
+        const QString share = QDir::toNativeSeparators(profile.path());
+        const QString onDrive = QString(QChar(letter)) + u":\\打开 me.txt"_s;
+        unc::DiskProbe drives = unc::DiskProbe::windows();
+        drives.mappedDrive = [letter, share = share.toStdWString()](std::wstring_view path) {
+            return !path.empty() && path.front() == letter ? share + std::wstring(path.substr(2)) : std::wstring();
+        };
+        look->setDrives(drives);
+        const auto read = [&](const FilePreview::Item& item) {
+            look->show(item);
+            for (int i = 0; i < 100 && look->reading(); ++i)
+                wait(20);
+        };
+        read({.path = onDrive, .name = u"打开 me.txt"_s});
+        check(look->kind() == FilePreview::Text && look->lineAt(0) == u"text"_s,
+            u"a file on a drive letter not seen here is read from its share, got: "_s + look->message());
+        check(look->path() == onDrive, u"and keeps its drive letter, got: "_s + look->path());
+        check(look->source() == share + u"\\打开 me.txt"_s, u"what is read is the share's file, got: "_s + look->source());
+        // The window at its narrowest (PreviewWindow.qml's minimum), for a look.
+        const auto picture = [&](const QString& name) {
+            lookWindow->resize(360, 280);
+            wait(80);
+            lookWindow->grabWindow().save(output.filePath(name));
+        };
+        picture(u"mapped-drive-read.png"_s);
+        opened.clear();
+        look->openFile();
+        check(opened == QStringList {onDrive}, u"打开 too, got: "_s + opened.join(u'|'));
+        QDir(profile.path()).mkpath(u"in there/folder"_s);
+        read({.path = QString(QChar(letter)) + u":\\in there"_s, .name = u"in there"_s});
+        check(look->kind() == FilePreview::Facts && !look->facts().isEmpty(),
+            u"a folder there, got: "_s + look->message());
+
+        // A letter Windows keeps no share for: said what can be said.
+        drives.mappedDrive = [](std::wstring_view) { return std::wstring(); };
+        look->setDrives(drives);
+        // Its warning is what the log gets: kept here, not counted against the run.
+        static QString logged;
+        static QtMessageHandler counted = nullptr;
+        counted = qInstallMessageHandler([](QtMsgType type, const QMessageLogContext& context, const QString& message) {
+            if (message.startsWith(u"WinShun: the preview cannot read a file"_s))
+                logged = message; // the reading thread's; looked at once its answer is here
+            else if (counted)
+                counted(type, context, message);
+        });
+        read({.path = onDrive, .name = u"打开 me.txt"_s});
+        qInstallMessageHandler(counted);
+        check(look->kind() == FilePreview::Message
+                && look->message() == FilePreview::unreadable(ERROR_PATH_NOT_FOUND, DRIVE_NO_ROOT_DIR, integrity::processElevated(), onDrive),
+            u"a letter with no share: "_s + look->message());
+        check(logged.contains(u"error 3, drive type 1"_s) && !logged.contains(u"me.txt"_s),
+            u"the log says why, never which file: "_s + logged);
+        const QString gone = FilePreview::unreadable(ERROR_PATH_NOT_FOUND, DRIVE_FIXED, true, onDrive);
+        const QString unseen = FilePreview::unreadable(ERROR_PATH_NOT_FOUND, DRIVE_NO_ROOT_DIR, true, onDrive);
+        const QString refused = FilePreview::unreadable(ERROR_ACCESS_DENIED, DRIVE_REMOTE, false, onDrive);
+        check(FilePreview::unreadable(ERROR_PATH_NOT_FOUND, DRIVE_NO_ROOT_DIR, false, onDrive) == gone
+                && unseen != gone && unseen.contains(QString(QChar(letter))) && refused != gone && refused.contains(u'5'),
+            u"each reason has its words: "_s + unseen + u" / "_s + refused);
+        read({.path = onDrive, .name = u"打开 me.txt"_s, .message = unseen});
+        picture(u"mapped-drive-unseen.png"_s);
+        read({.path = onDrive, .name = u"打开 me.txt"_s, .message = refused});
+        picture(u"mapped-drive-refused.png"_s);
+
+        // Narrow (dragged, or a small picture's size): the header's 打开 is its
+        // icon alone, and the file's name keeps its room.
+        read({.path = file, .name = u"打开 me.txt"_s});
+        auto* openKey = named(lookWindow->contentItem(), u"previewOpen");
+        auto* title = named(lookWindow->contentItem(), u"previewName");
+        picture(u"narrow-header.png"_s);
+        check(openKey && openKey->property("text").toString().isEmpty() && openKey->width() <= 32,
+            u"narrow, 打开 is its icon alone"_s);
+        check(title && !title->property("truncated").toBool(), u"and the name is whole"_s);
+        lookWindow->resize(640, 480);
+        wait(80);
+        check(openKey && !openKey->property("text").toString().isEmpty() && openKey->width() > 32,
+            u"with room, 打开 has its word"_s);
+        lookWindow->grabWindow().save(output.filePath(u"wide-header.png"_s));
+        // The first few previews' line about 空格预览, at the narrowest: all of
+        // it, its keys within the window.
+        auto* bar = named(lookWindow->contentItem(), u"previewHint");
+        check(bar, u"the window has its hint"_s);
+        if (bar) {
+            bar->setProperty("visible", true);
+            picture(u"narrow-hint.png"_s);
+            auto* words = named(bar, u"previewHintText");
+            auto* off = named(bar, u"previewHintOff");
+            check(words && !words->property("truncated").toBool() && words->property("contentWidth").toReal() <= words->width() + 1,
+                u"narrow, the hint is whole"_s);
+            check(off && off->mapToScene({0, 0}).x() >= 0, u"and its keys are within the window"_s);
+            lookWindow->resize(820, 480);
+            wait(80);
+            lookWindow->grabWindow().save(output.filePath(u"wide-hint.png"_s));
+            check(off && bar->height() == off->height() + 12, u"with room, the hint is beside its keys"_s);
+        }
         look->setWindowFactory({});
     }
     QFile report(output.filePath(u"preview-interactions.json"_s));

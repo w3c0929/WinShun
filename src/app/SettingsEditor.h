@@ -47,6 +47,7 @@ class SettingsEditor : public QObject {
     Q_PROPERTY(QVariantList doubleTapScopes READ doubleTapScopes CONSTANT FINAL)
     Q_PROPERTY(QVariantList doubleTapActions READ doubleTapActions NOTIFY doubleTapActionsChanged FINAL)
     Q_PROPERTY(bool doubleTapAny READ doubleTapAny NOTIFY changed FINAL)
+    Q_PROPERTY(QString doubleTapNote READ doubleTapNote NOTIFY doubleTapNoteChanged FINAL)
     // The Ctrl PowerToys' Find My Mouse also opens on with a double tap,
     // when that is one Win顺 listens to as well: left | right; empty when
     // none (refreshDoubleCtrlClash).
@@ -81,6 +82,8 @@ class SettingsEditor : public QObject {
     Q_PROPERTY(bool dialogBarSuggestClipboard READ dialogBarSuggestClipboard WRITE setDialogBarSuggestClipboard NOTIFY changed FINAL)
     Q_PROPERTY(bool dialogBarSuggestFavorites READ dialogBarSuggestFavorites WRITE setDialogBarSuggestFavorites NOTIFY changed FINAL)
     Q_PROPERTY(bool dialogBarSuggestRecent READ dialogBarSuggestRecent WRITE setDialogBarSuggestRecent NOTIFY changed FINAL)
+    Q_PROPERTY(bool dialogBarHover READ dialogBarHover WRITE setDialogBarHover NOTIFY changed FINAL)
+    Q_PROPERTY(bool dialogTyping READ dialogTyping WRITE setDialogTyping NOTIFY changed FINAL)
     Q_PROPERTY(bool dialogAutoJump READ dialogAutoJump WRITE setDialogAutoJump NOTIFY changed FINAL)
     Q_PROPERTY(QString dialogAutoJumpWhen READ dialogAutoJumpWhen WRITE setDialogAutoJumpWhen NOTIFY changed FINAL)
     Q_PROPERTY(QStringList dialogBarExcludedApps READ dialogBarExcludedApps NOTIFY changed FINAL)
@@ -106,6 +109,7 @@ class SettingsEditor : public QObject {
     Q_PROPERTY(bool spacePreview READ spacePreview WRITE setSpacePreview NOTIFY changed FINAL)
     Q_PROPERTY(bool opusTyping READ opusTyping WRITE setOpusTyping NOTIFY changed FINAL)
     Q_PROPERTY(bool oneCommanderTyping READ oneCommanderTyping WRITE setOneCommanderTyping NOTIFY changed FINAL)
+    Q_PROPERTY(bool arkeTyping READ arkeTyping WRITE setArkeTyping NOTIFY changed FINAL)
     Q_PROPERTY(bool everythingCompat READ everythingCompat WRITE setEverythingCompat NOTIFY changed FINAL)
     Q_PROPERTY(QString opusTypingScope READ opusTypingScope WRITE setOpusTypingScope NOTIFY changed FINAL) // folder | all (GitHub #82)
     Q_PROPERTY(QString folderTyping READ folderTyping WRITE setFolderTyping NOTIFY changed FINAL) // first | only | level (GitHub #110, #182)
@@ -145,10 +149,17 @@ class SettingsEditor : public QObject {
     Q_PROPERTY(QString opusFolderMenuProblem READ opusFolderMenuProblem NOTIFY opusFolderMenuChanged FINAL)
     Q_PROPERTY(bool opusRunning READ opusRunning NOTIFY opusFolderMenuChanged FINAL) // setting it restarts Opus
     Q_PROPERTY(bool folderMenuDesktop READ folderMenuDesktop WRITE setFolderMenuDesktop NOTIFY changed FINAL)
+    Q_PROPERTY(bool folderMenuArke READ folderMenuArke WRITE setFolderMenuArke NOTIFY changed FINAL)
+    // Space in Arke shows Win顺's preview (GitHub #669): whether Arke's
+    // 空格键用的预览程序 is this copy's command (read again as the window
+    // comes to the front).
+    Q_PROPERTY(bool arkePreviewConnected READ arkePreviewConnected NOTIFY arkePreviewChanged FINAL)
     // The hotkey that brings the folder menu up anywhere (GitHub #25); its
     // error as the app found it (taken, not understood), like hotkeyError.
     Q_PROPERTY(QString folderMenuHotkey READ folderMenuHotkey WRITE setFolderMenuHotkey NOTIFY changed FINAL)
     Q_PROPERTY(bool dropPie READ dropPie WRITE setDropPie NOTIFY changed FINAL) // 拖放圆盘
+    Q_PROPERTY(QString dropPieHotkey READ dropPieHotkey WRITE setDropPieHotkey NOTIFY changed FINAL)
+    Q_PROPERTY(QString dropPieHotkeyError READ dropPieHotkeyError NOTIFY hotkeyErrorChanged FINAL)
     Q_PROPERTY(QString folderMenuHotkeyError READ folderMenuHotkeyError NOTIFY hotkeyErrorChanged FINAL)
     // 粘贴为纯文本 anywhere (GitHub #408); empty = none.
     Q_PROPERTY(QString pastePlainHotkey READ pastePlainHotkey WRITE setPastePlainHotkey NOTIFY changed FINAL)
@@ -241,6 +252,7 @@ class SettingsEditor : public QObject {
     Q_PROPERTY(bool showModified READ showModified WRITE setShowModified NOTIFY changed FINAL)
     Q_PROPERTY(bool showModifiedTime READ showModifiedTime WRITE setShowModifiedTime NOTIFY changed FINAL)
     Q_PROPERTY(bool showFileSize READ showFileSize WRITE setShowFileSize NOTIFY changed FINAL)
+    Q_PROPERTY(bool liveRefresh READ liveRefresh WRITE setLiveRefresh NOTIFY changed FINAL)
     Q_PROPERTY(bool typeCounts READ typeCounts WRITE setTypeCounts NOTIFY changed FINAL)
     Q_PROPERTY(bool typeKeywordSpace READ typeKeywordSpace WRITE setTypeKeywordSpace NOTIFY changed FINAL)
     Q_PROPERTY(bool doubleClickToOpen READ doubleClickToOpen WRITE setDoubleClickToOpen NOTIFY changed FINAL)
@@ -272,6 +284,7 @@ class SettingsEditor : public QObject {
     Q_PROPERTY(bool mergeFileScope READ mergeFileScope WRITE setMergeFileScope NOTIFY changed FINAL)
     Q_PROPERTY(bool appsTab READ appsTab WRITE setAppsTab NOTIFY changed FINAL)
     Q_PROPERTY(QString queryHistoryKeys READ queryHistoryKeys WRITE setQueryHistoryKeys NOTIFY changed FINAL)
+    Q_PROPERTY(bool queryHistoryHover READ queryHistoryHover WRITE setQueryHistoryHover NOTIFY changed FINAL)
     Q_PROPERTY(QString logoRightClick READ logoRightClick WRITE setLogoRightClick NOTIFY changed FINAL)
     Q_PROPERTY(bool searchLogo READ searchLogo WRITE setSearchLogo NOTIFY changed FINAL)
     Q_PROPERTY(bool favoritesOnStart READ favoritesOnStart WRITE setFavoritesOnStart NOTIFY changed FINAL)
@@ -307,6 +320,7 @@ class SettingsEditor : public QObject {
     Q_PROPERTY(bool rememberWindowSize READ rememberWindowSize WRITE setRememberWindowSize NOTIFY changed FINAL)
     Q_PROPERTY(QString settingsEdgeScroll READ settingsEdgeScroll WRITE setSettingsEdgeScroll NOTIFY changed FINAL) // off | light | standard | steady
     Q_PROPERTY(bool donateOnGleaningPage READ donateOnGleaningPage WRITE setDonateOnGleaningPage NOTIFY changed FINAL)
+    Q_PROPERTY(QStringList gleaningSeenWorks READ gleaningSeenWorks NOTIFY changed FINAL) // ids of the works the 拾穗计划 page has shown
     Q_PROPERTY(bool hoverTips READ hoverTips WRITE setHoverTips NOTIFY changed FINAL)
     Q_PROPERTY(bool hoverTipsInterface READ hoverTipsInterface WRITE setHoverTipsInterface NOTIFY changed FINAL)
     Q_PROPERTY(bool hoverTipsActions READ hoverTipsActions WRITE setHoverTipsActions NOTIFY changed FINAL)
@@ -316,6 +330,9 @@ class SettingsEditor : public QObject {
     Q_PROPERTY(QString previewHotkeyError READ previewHotkeyError NOTIFY changed FINAL)
     Q_PROPERTY(QString openHotkey READ openHotkey WRITE setOpenHotkey NOTIFY changed FINAL)
     Q_PROPERTY(QString openHotkeyError READ openHotkeyError NOTIFY changed FINAL)
+    Q_PROPERTY(QString terminalHotkey READ terminalHotkey NOTIFY changed FINAL)
+    Q_PROPERTY(QVariantList resultPrograms READ resultPrograms NOTIFY changed FINAL)
+    Q_PROPERTY(QString fileActionError READ fileActionError NOTIFY changed FINAL)
     Q_PROPERTY(QString terminal READ terminal WRITE setTerminal NOTIFY changed FINAL) // Settings::terminal
     Q_PROPERTY(QString terminalCommand READ terminalCommand WRITE setTerminalCommand NOTIFY changed FINAL)
     // {id, name}: the terminals found on this computer (shell::installedTerminals), and the one
@@ -347,6 +364,7 @@ class SettingsEditor : public QObject {
     Q_PROPERTY(int clipboardMaxDays READ clipboardMaxDays WRITE setClipboardMaxDays NOTIFY changed FINAL)
     Q_PROPERTY(QString clipboardMissingFiles READ clipboardMissingFiles WRITE setClipboardMissingFiles NOTIFY changed FINAL) // keep | hide | clean
     Q_PROPERTY(bool clipboardImages READ clipboardImages WRITE setClipboardImages NOTIFY changed FINAL)
+    Q_PROPERTY(bool clipboardCopySound READ clipboardCopySound WRITE setClipboardCopySound NOTIFY changed FINAL)
     Q_PROPERTY(QString clipboardScreenshots READ clipboardScreenshots WRITE setClipboardScreenshots NOTIFY changed FINAL) // all | copied | off
     Q_PROPERTY(QString clipboardClickAction READ clipboardClickAction WRITE setClipboardClickAction NOTIFY changed FINAL) // select | copy | paste
     Q_PROPERTY(bool clipboardPlainByDefault READ clipboardPlainByDefault WRITE setClipboardPlainByDefault NOTIFY changed FINAL)
@@ -375,6 +393,8 @@ class SettingsEditor : public QObject {
     Q_PROPERTY(QString clipboardSearchBoxSide READ clipboardSearchBoxSide WRITE setClipboardSearchBoxSide NOTIFY changed FINAL) // near | far
     Q_PROPERTY(bool clipboardSearchBox READ clipboardSearchBox WRITE setClipboardSearchBox NOTIFY changed FINAL)
     Q_PROPERTY(bool clipboardSimple READ clipboardSimple WRITE setClipboardSimple NOTIFY changed FINAL)
+    Q_PROPERTY(bool clipboardHoverPreview READ clipboardHoverPreview WRITE setClipboardHoverPreview NOTIFY changed FINAL)
+    Q_PROPERTY(bool clipboardRowButtons READ clipboardRowButtons WRITE setClipboardRowButtons NOTIFY changed FINAL)
     Q_PROPERTY(QStringList clipboardExcludedApps READ clipboardExcludedApps NOTIFY changed FINAL)
     Q_PROPERTY(int clipboardCount READ clipboardCount NOTIFY clipboardCountChanged FINAL)
     Q_PROPERTY(bool clipboardImporting READ clipboardImporting NOTIFY clipboardImportChanged FINAL)
@@ -462,6 +482,7 @@ class SettingsEditor : public QObject {
     Q_PROPERTY(bool pluginAutoUpdate READ pluginAutoUpdate WRITE setPluginAutoUpdate NOTIFY changed FINAL)
     Q_PROPERTY(bool usageReport READ usageReport WRITE setUsageReport NOTIFY changed FINAL)
     Q_PROPERTY(bool settingsSync READ settingsSync WRITE setSettingsSync NOTIFY changed FINAL) // 多台电脑同步 (see SettingsSync)
+    Q_PROPERTY(bool settingsSyncFavorites READ settingsSyncFavorites WRITE setSettingsSyncFavorites NOTIFY changed FINAL) // 收藏也同步
     Q_PROPERTY(QString backupFolder READ backupFolder NOTIFY changed FINAL) // empty: no backups (see Backup)
     Q_PROPERTY(bool restartRequired READ restartRequired NOTIFY changed FINAL)
     Q_PROPERTY(bool isDefault READ isDefault NOTIFY changed FINAL)
@@ -519,6 +540,14 @@ public:
     QVariantList doubleTapActions() const;
     void setDoubleTapPluginActions(const QVariantList& actions);
     bool doubleTapAny() const { return m_settings.doubleTapAny(); }
+    QString doubleTapNote() const { return m_doubleTapNote; }
+    void setDoubleTapNote(const QString& note) // set by the app
+    {
+        if (note == m_doubleTapNote)
+            return;
+        m_doubleTapNote = note;
+        emit doubleTapNoteChanged();
+    }
     QString doubleCtrlClash() const { return m_doubleCtrlClash; }
     Q_INVOKABLE void refreshDoubleCtrlClash();
     bool doubleCtrlPauseInGames() const { return m_settings.doubleCtrlPauseInGames; }
@@ -571,6 +600,10 @@ public:
     void setDialogBarSuggestFavorites(bool on);
     bool dialogBarSuggestRecent() const { return m_settings.dialogBarSuggestRecent; }
     void setDialogBarSuggestRecent(bool on);
+    bool dialogBarHover() const { return m_settings.dialogBarHover; }
+    void setDialogBarHover(bool on);
+    bool dialogTyping() const { return m_settings.dialogTyping; }
+    void setDialogTyping(bool on);
     bool dialogAutoJump() const { return m_settings.dialogAutoJump; }
     void setDialogAutoJump(bool on);
     QString dialogAutoJumpWhen() const { return m_settings.dialogAutoJumpWhen; }
@@ -606,7 +639,9 @@ public:
     bool opusTyping() const { return m_settings.opusTyping; }
     void setOpusTyping(bool on);
     bool oneCommanderTyping() const { return m_settings.oneCommanderTyping; }
+    bool arkeTyping() const { return m_settings.arkeTyping; }
     void setOneCommanderTyping(bool on);
+    void setArkeTyping(bool on);
     bool everythingCompat() const { return m_settings.everythingCompat; }
     void setEverythingCompat(bool on);
     QString opusTypingScope() const { return m_settings.opusTypingScope; }
@@ -623,6 +658,11 @@ public:
     void setFolderMenuExplorer(bool on);
     bool folderMenuDesktop() const { return m_settings.folderMenuDesktop; }
     void setFolderMenuDesktop(bool on);
+    bool folderMenuArke() const { return m_settings.folderMenuArke; }
+    void setFolderMenuArke(bool on);
+    bool arkePreviewConnected() const { return m_arkePreviewConnected; }
+    // The command for it copied, and Arke's settings opened to paste it into.
+    Q_INVOKABLE QString connectArkePreview(); // empty on success, otherwise what to do next
     bool folderMenuFavorites() const { return m_settings.folderMenuFavorites; }
     void setFolderMenuFavorites(bool on);
     bool folderMenuRecent() const { return m_settings.folderMenuRecent; }
@@ -661,6 +701,10 @@ public:
     void setFolderMenuFiles(bool on);
     QString folderMenuHotkey() const { return m_settings.folderMenuHotkey; }
     bool dropPie() const { return m_settings.dropPie; }
+    QString dropPieHotkey() const { return m_settings.dropPieHotkey; }
+    void setDropPieHotkey(const QString& hotkey);
+    QString dropPieHotkeyError() const { return m_dropPieHotkeyError; }
+    void setDropPieHotkeyError(const QString& error);
     void setDropPie(bool on);
     void setFolderMenuHotkey(const QString& hotkey);
     QString folderMenuHotkeyError() const { return m_folderMenuHotkeyError; }
@@ -875,6 +919,8 @@ public:
     bool usageReport() const { return m_settings.usageReport; }
     bool settingsSync() const { return m_settings.settingsSync; }
     void setSettingsSync(bool on);
+    bool settingsSyncFavorites() const { return m_settings.settingsSyncFavorites; }
+    void setSettingsSyncFavorites(bool on);
     QString backupFolder() const { return QDir::toNativeSeparators(m_settings.backupFolder); }
     void setAutoUpdate(bool on);
     void setPluginAutoUpdate(bool on);
@@ -936,6 +982,8 @@ public:
     void setClipboardMissingFiles(const QString& mode);
     bool clipboardImages() const { return m_settings.clipboardImages; }
     void setClipboardImages(bool on);
+    bool clipboardCopySound() const { return m_settings.clipboardCopySound; }
+    void setClipboardCopySound(bool on);
     QString clipboardScreenshots() const { return m_settings.clipboardScreenshots; }
     void setClipboardScreenshots(const QString& mode);
     QString clipboardClickAction() const { return m_settings.clipboardClickAction; }
@@ -987,6 +1035,10 @@ public:
     bool clipboardSearchBox() const { return m_settings.clipboardSearchBox; }
     bool clipboardSimple() const { return m_settings.clipboardSimple; }
     void setClipboardSimple(bool on);
+    bool clipboardHoverPreview() const { return m_settings.clipboardHoverPreview; }
+    void setClipboardHoverPreview(bool on);
+    bool clipboardRowButtons() const { return m_settings.clipboardRowButtons; }
+    void setClipboardRowButtons(bool on);
     void setClipboardSearchBox(bool on);
     QStringList clipboardExcludedApps() const { return m_settings.clipboardExcludedApps; }
     int clipboardCount() const { return m_clipboardCount; }
@@ -1020,6 +1072,8 @@ public:
     void setShowModifiedTime(bool on);
     bool showFileSize() const { return m_settings.showFileSize; }
     void setShowFileSize(bool on);
+    bool liveRefresh() const { return m_settings.liveRefresh; }
+    void setLiveRefresh(bool on);
     bool typeCounts() const { return m_settings.typeCounts; }
     void setTypeCounts(bool on);
     bool typeKeywordSpace() const { return m_settings.typeKeywordSpace; }
@@ -1139,6 +1193,9 @@ public:
     void setSettingsEdgeScroll(const QString& mode);
     bool donateOnGleaningPage() const { return m_settings.donateOnGleaningPage; }
     void setDonateOnGleaningPage(bool on);
+    QStringList gleaningSeenWorks() const { return m_settings.gleaningSeenWorks; }
+    // The page has shown these works (ids): added to the seen ones, in order; saved only when something is new.
+    Q_INVOKABLE void markGleaningSeen(const QStringList& ids);
     bool hoverTips() const { return m_settings.hoverTips; }
     void setHoverTips(bool on);
     bool hoverTipsInterface() const { return m_settings.hoverTipsInterface; }
@@ -1159,6 +1216,12 @@ public:
     QString openHotkey() const { return m_settings.openHotkey; }
     void setOpenHotkey(const QString& shortcut);
     QString openHotkeyError() const { return m_openHotkeyError; }
+    QString terminalHotkey() const { return m_settings.terminalHotkey; }
+    QVariantList resultPrograms() const;
+    QString fileActionError() const { return m_fileActionError; }
+    Q_INVOKABLE void addResultProgram();
+    Q_INVOKABLE void removeResultProgram(int index);
+    Q_INVOKABLE void setFileActionKey(int index, const QString& shortcut); // -1: terminal
     QString terminal() const { return m_settings.terminal; }
     void setTerminal(const QString& id);
     QString terminalCommand() const { return m_settings.terminalCommand; }
@@ -1460,6 +1523,8 @@ public:
     bool appsTab() const { return m_settings.appsTab; }
     void setAppsTab(bool on);
     void setQueryHistoryKeys(const QString& keys);
+    bool queryHistoryHover() const { return m_settings.queryHistoryHover; }
+    void setQueryHistoryHover(bool on);
     QString logoRightClick() const { return m_settings.logoRightClick; }
     void setLogoRightClick(const QString& action);
     bool searchLogo() const { return m_settings.searchLogo; }
@@ -1499,6 +1564,7 @@ signals:
     void searchBoxFormChanged();
     void taskbarStateChanged();
     void fileManagersChanged();
+    void arkePreviewChanged();
     void clipboardCountChanged();
     void clipboardOpenTabsChanged();
     void clipboardEntryHotkeysChanged();
@@ -1507,6 +1573,7 @@ signals:
     void numberKeysNoteChanged();
     void doubleCtrlClashChanged();
     void doubleTapActionsChanged();
+    void doubleTapNoteChanged();
     void trayActionsChanged();
     void opusFolderMenuChanged();
     void opusRestarted(); // setOpusFolderMenu started Opus again: it came to the front
@@ -1517,6 +1584,7 @@ signals:
     void clipboardBackupChanged();
     void clipboardBackupRequested(const QString& path);
     void clipboardRestoreRequested(const QString& path);
+    void copySoundRequested(); // 复制提示音 switched on: to be heard once
     void explorerRestartRequested(); // Win+V changes hands when Explorer starts again
     void giveBackRequested(const QString& letter);
     void edited(const ws::Settings& settings);
@@ -1567,14 +1635,17 @@ private:
     QString m_runningRenderer; // resolved: never "auto"
     QString m_hotkeyError;
     QString m_panelHotkeyError;
+    QString m_dropPieHotkeyError;
     QString m_settingsHotkeyError;
     QString m_previewHotkeyError;
     QString m_openHotkeyError;
+    QString m_fileActionError;
     QString m_numberKeysNote;
     QString m_clipboardNumberKeysNote;
     QString m_clipboardQuickPasteError;
     QString m_doubleCtrlClash;
     QVariantList m_doubleTapPluginActions;
+    QString m_doubleTapNote;
     QString m_folderMenuHotkeyError;
     QString m_pastePlainHotkeyError;
     bool m_screenshotInstalled = false;
@@ -1594,6 +1665,9 @@ private:
     IndexFolderState m_indexFolderState;
     IndexAccessState m_indexAccessState;
     QStringList m_fileManagers {QStringLiteral("explorer")};
+    void refreshArkePreview();
+    bool arkePlace() const; // Arke there, and the folder menu's places include it
+    bool m_arkePreviewConnected = false;
     bool m_recordingHotkey = false;
     QString m_winVState = QStringLiteral("off");
     QString m_winSState = QStringLiteral("off");

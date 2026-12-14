@@ -12,6 +12,7 @@
 // --click, --name, --hover, --scroll, --click-at, --wheel: see below.)
 //   --selftest: the window is made without activating it, and the settings it is sent and what it
 //   changes are checked (lines to stderr; the saves go to stdout as in use).
+#include "../../app/UiLanguage.h"
 #include "EditorLink.h"
 #include "GestureEditor.h"
 #include "FontFile.h"
@@ -229,12 +230,13 @@ extern "C" __declspec(dllexport) int winshunGesturesEditorMain(const wchar_t* ho
         appearance = {{u"themeSetting"_s, dark ? u"dark"_s : u"light"_s}, {u"locale"_s, option(u"--locale"_s, u"zh"_s)},
             {u"uiStyle"_s, option(u"--style"_s, u"fluent"_s)}};
     }
-    const bool software = preview || appearance.value(u"renderer"_s).toString() == u"software";
+    const bool software = preview ? option(u"--renderer"_s) != u"d3d11" : appearance.value(u"renderer"_s).toString() == u"software";
     if (preview) {
-        // The scale asked for, exactly: not on top of the screen's own. Rendered by software: no window on screen.
+        // The scale asked for, exactly: not on top of the screen's own.
         qputenv("QT_ENABLE_HIGHDPI_SCALING", "0");
         qputenv("QT_SCALE_FACTOR", option(u"--scale"_s, u"1"_s).toLatin1());
-        qputenv("QT_QUICK_BACKEND", "software");
+        if (software)
+            qputenv("QT_QUICK_BACKEND", "software");
         qputenv("QT_QPA_PLATFORM", "windows:fontengine=freetype");
     } else {
         qputenv("QT_QPA_PLATFORM", software ? "windows:fontengine=gdi" : "windows:fontengine=freetype");
@@ -251,7 +253,7 @@ extern "C" __declspec(dllexport) int winshunGesturesEditorMain(const wchar_t* ho
     qunsetenv("QT_QPA_PLATFORM");
     QGuiApplication::setApplicationDisplayName(u"Win顺"_s);
     QGuiApplication::setQuitOnLastWindowClosed(true);
-    if (!preview)
+    if (!preview || !software)
         QQuickWindow::setGraphicsApi(software ? QSGRendererInterface::Software : QSGRendererInterface::Direct3D11);
     QQuickWindow::setTextRenderType(QQuickWindow::NativeTextRendering);
     QImageReader::setAllocationLimit(64);
@@ -288,13 +290,10 @@ extern "C" __declspec(dllexport) int winshunGesturesEditorMain(const wchar_t* ho
         ws::SystemTheme::setUiStyle(look.value(u"uiStyle"_s).toString());
         ws::SystemTheme::setGlassAppearance(look.value(u"glassTransparency"_s).toInt(50), look.value(u"glassClarity"_s).toInt(50));
         ws::SystemTheme::setHoverTips(look.value(u"hoverTips"_s).toBool(true));
-        QCoreApplication::removeTranslator(&translator);
-        const bool english = locale == u"en";
-        if (english && translator.load(u":/i18n/gestures_en.qm"_s))
-            QCoreApplication::installTranslator(&translator);
-        QLocale::setDefault(english ? QLocale(QLocale::English, QLocale::UnitedStates) : QLocale(QLocale::Chinese, QLocale::China));
-        QGuiApplication::setApplicationDisplayName(english ? u"WinShun"_s : u"Win顺"_s);
-        editor.setChinese(!english);
+        ws::uiLanguage::apply(translator, u"gestures"_s, locale);
+        const bool chinese = locale == u"zh";
+        QGuiApplication::setApplicationDisplayName(chinese ? u"Win顺"_s : u"WinShun"_s);
+        editor.setChinese(chinese);
         engine.retranslate();
         if (window && !preview)
             ws::win::setDarkFrame(window, QGuiApplication::styleHints()->colorScheme() == Qt::ColorScheme::Dark);

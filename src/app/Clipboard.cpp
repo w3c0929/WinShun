@@ -644,6 +644,15 @@ void Clipboard::setSimple(bool on)
     emit layoutOptionsChanged();
 }
 
+void Clipboard::setListOptions(bool hoverPreview, bool rowButtons)
+{
+    if (m_hoverPreview == hoverPreview && m_rowButtons == rowButtons)
+        return;
+    m_hoverPreview = hoverPreview;
+    m_rowButtons = rowButtons;
+    emit layoutOptionsChanged();
+}
+
 void Clipboard::setSearchLogo(bool on)
 {
     if (on == m_searchLogo)
@@ -1377,6 +1386,7 @@ void Clipboard::failPaste(const QString& message)
 
 void Clipboard::handleShown()
 {
+    offerSpot(false);
     m_flash.clear();
     m_flashTimer.stop();
     dropUndo();
@@ -1415,6 +1425,7 @@ void Clipboard::handleHidden()
     }
     setSeen(false); // a document's handler unloaded
     setPinned(false);
+    offerSpot(false);
     m_model.clearSelection();
     dropUndo();
     setField(nullptr, {}); // a paste on its way back to it has its own
@@ -1700,6 +1711,7 @@ void Clipboard::onWritten(std::optional<DWORD> sequence)
     }
     if (m_into == Into::Clipboard || m_into == Into::ClipboardThenGo) {
         m_pasting = false;
+        emit copied();
         // Copied only (Ctrl+C on an entry, 复制 in its menu) while Photoshop
         // is in front, the clipboard over it without the focus: it has not
         // left the front, its own Ctrl+V would paste what it read as it came
@@ -2084,7 +2096,7 @@ void Clipboard::dragOut(int row)
     } else {
         // Words and pictures written first, in a folder of their own under the
         // names they make; files and folders go as they are.
-        clipfiles::Plan plan = clipfiles::plan(*m_store, clips, QLocale().language() == QLocale::English);
+        clipfiles::Plan plan = clipfiles::plan(*m_store, clips, QLocale().language() != QLocale::Chinese);
         clipfiles::Plan written;
         QStringList originals;
         for (clipfiles::Planned& file : plan.files) {
@@ -2136,7 +2148,7 @@ void Clipboard::saveAsFiles(int row, bool merged)
     if (clips.empty())
         return;
     clipfiles::Plan plan
-        = clipfiles::plan(*m_store, clips, QLocale().language() == QLocale::English, merged, separator());
+        = clipfiles::plan(*m_store, clips, QLocale().language() != QLocale::Chinese, merged, separator());
     if (plan.files.empty()) {
         flash(tr("这些文件已经不存在了"));
         return;
@@ -2195,7 +2207,7 @@ void Clipboard::sendLan(int row)
         flash(tr("图片还在保存，请稍后再试"));
         return;
     }
-    const auto plan = clipfiles::planSend(*m_store, clips, QLocale().language() == QLocale::English, separator());
+    const auto plan = clipfiles::planSend(*m_store, clips, QLocale().language() != QLocale::Chinese, separator());
     if (!plan.text.isEmpty()) {
         emit lanSendRequested(plan.text, {});
         return;
@@ -2599,6 +2611,20 @@ void Clipboard::selectRange(int from, int to, bool add)
 void Clipboard::clearSelection()
 {
     m_model.clearSelection();
+}
+
+void Clipboard::offerSpot(bool offer)
+{
+    if (std::exchange(m_spotOffered, offer) != offer)
+        emit spotOfferedChanged();
+}
+
+void Clipboard::keepSpot()
+{
+    if (!m_spotOffered)
+        return;
+    offerSpot(false);
+    emit keepSpotRequested();
 }
 
 int Clipboard::selectAll()

@@ -56,6 +56,7 @@ const std::vector<BuiltinInfo> kBuiltins = {
     {Builtin::Desktop, "desktop", Category::Window, L"显示桌面", L"Show the desktop"},
     {Builtin::TaskView, "taskview", Category::Window, L"任务视图", L"Task view"},
     {Builtin::LastWindow, "lastwindow", Category::Window, L"切到上一个窗口", L"The window before"},
+    {Builtin::ExcludeProgram, "excludeprogram", Category::Window, L"这个程序里不用手势", L"No gestures in this program"},
     {Builtin::Copy, "copy", Category::Text, L"复制", L"Copy"},
     {Builtin::Cut, "cut", Category::Text, L"剪切", L"Cut"},
     {Builtin::Paste, "paste", Category::Text, L"粘贴", L"Paste"},
@@ -1252,7 +1253,76 @@ TriggerKind triggerKind(std::string_view on)
         return TriggerKind::Wheel;
     if (on.starts_with(kKeyPrefix)) // only as keyTrigger writes it
         return keyTrigger(winshun::wide(std::string(on.substr(kKeyPrefix.size())))) == on ? TriggerKind::Key : TriggerKind::Unknown;
+    if (on.starts_with(kBarPrefix))
+        return barNumber(on) ? TriggerKind::Bar : TriggerKind::Unknown;
     return parseGestureTrigger(on).has_value() ? TriggerKind::Gesture : TriggerKind::Unknown;
+}
+
+std::string barTrigger(int number)
+{
+    return std::string(kBarPrefix) + std::to_string(number);
+}
+
+int barNumber(std::string_view on)
+{
+    for (int n = 1; n <= kMaxBarButtons; ++n) {
+        if (on == barTrigger(n))
+            return n;
+    }
+    return 0;
+}
+
+std::vector<Rule> barButtons(const std::vector<Rule>& rules)
+{
+    std::vector<Rule> buttons;
+    for (int n = 1; n <= kMaxBarButtons; ++n) {
+        const std::string on = barTrigger(n);
+        const auto it = std::ranges::find_if(rules, [&](const Rule& r) {
+            return r.on == on && r.action.kind != Action::Kind::Nothing && r.action.kind != Action::Kind::Invalid;
+        });
+        if (it != rules.end())
+            buttons.push_back(*it);
+    }
+    return buttons;
+}
+
+Settings activeSettings(Settings settings)
+{
+    if (settings.barOnly) {
+        settings.buttons.clear();
+        settings.rules = barButtons(settings.rules);
+    }
+    return settings;
+}
+
+void SelectWatch::down(int x, int y, std::int64_t ms, bool textPointer, bool shift, const Limits& limits)
+{
+    const bool twice = m_before && ms - m_ms <= limits.doubleMs && std::abs(x - m_x) <= limits.doubleX
+        && std::abs(y - m_y) <= limits.doubleY;
+    m_again = twice || shift;
+    m_pressed = m_before = true;
+    m_text = textPointer;
+    m_x = x;
+    m_y = y;
+    m_ms = ms;
+}
+
+std::optional<SelectWatch::Span> SelectWatch::up(int x, int y, bool textPointer, const Limits& limits)
+{
+    if (!m_pressed)
+        return std::nullopt;
+    m_pressed = false;
+    const bool dragged = std::abs(x - m_x) >= limits.drag || std::abs(y - m_y) >= limits.drag;
+    if (dragged)
+        m_before = false; // a drag is no first press of a double click
+    if ((!dragged && !m_again) || (!m_text && !textPointer))
+        return std::nullopt;
+    return Span {m_x, m_y, x, y};
+}
+
+void SelectWatch::reset()
+{
+    m_pressed = m_before = false;
 }
 
 std::string keyTrigger(std::wstring_view keys)
@@ -1346,6 +1416,8 @@ std::wstring triggerTitle(std::string_view on, bool chinese)
     }
     if (on.starts_with(kKeyPrefix))
         return winshun::wide(std::string(on.substr(kKeyPrefix.size())));
+    if (barNumber(on))
+        return chinese ? L"划词工具条" : L"Selection bar";
     return gestureBadge(on, chinese);
 }
 
@@ -1623,6 +1695,14 @@ std::optional<std::vector<Rule>> parseRules(std::string_view json)
     return rules;
 }
 
+std::vector<Rule> defaultBarRules()
+{
+    std::vector<Rule> rules;
+    for (const Builtin b : {Builtin::Copy, Builtin::WebSearch, Builtin::Translate, Builtin::QrCode})
+        rules.push_back(plainRule(barTrigger(static_cast<int>(rules.size()) + 1), builtinAction(b)));
+    return rules;
+}
+
 std::vector<Rule> defaultRules()
 {
     std::vector<Rule> rules;
@@ -1679,6 +1759,27 @@ bool listed(const std::vector<std::wstring>& list, std::wstring_view exe)
         name.erase(0, slash + 1);
     name = lowered(name);
     return std::ranges::find(list, name) != list.end();
+}
+
+std::wstring programText(const std::vector<std::wstring>& list)
+{
+    std::wstring out;
+    for (const std::wstring& name : list) {
+        if (!out.empty())
+            out += L';';
+        out += name;
+    }
+    return out;
+}
+
+std::wstring programTextWith(const std::vector<std::wstring>& list, std::wstring_view exe)
+{
+    const std::vector<std::wstring> one = programList(exe);
+    if (one.size() != 1 || listed(list, one.front()))
+        return {};
+    std::vector<std::wstring> next = list;
+    next.push_back(one.front());
+    return programText(next);
 }
 
 // ---- 1.0's settings ----
@@ -1798,9 +1899,9 @@ bool CornerWatch::move(int x, int y, const Screen& screen, std::int64_t ms)
     return true;
 }
 
-std::string_view CornerWatch::due(std::int64_t ms)
+std::string_view CornerWatch::due(std::int64_t ms, int dwellMs)
 {
-    if (m_corner < 0 || m_corner == m_spent || ms - m_since < kDwellMs)
+    if (m_corner < 0 || m_corner == m_spent || ms - m_since < dwellMs)
         return {};
     m_spent = std::exchange(m_corner, -1);
     m_spentX = m_cornerX;

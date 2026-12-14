@@ -252,7 +252,24 @@ QStringList Clip::files() const
 
 // --- ClipMatcher ------------------------------------------------------------
 
-ClipMatcher::ClipMatcher(const QString& query)
+namespace {
+
+QString joinedSource(QStringView source)
+{
+    return source.toString().remove(u' ').remove(QChar(0x3000));
+}
+
+bool sameSourceWord(QStringView source, QStringView word)
+{
+    if (source.size() == word.size())
+        return source.compare(word, Qt::CaseInsensitive) == 0;
+    return source.size() > word.size() && (source.contains(u' ') || source.contains(QChar(0x3000)))
+        && joinedSource(source).compare(word, Qt::CaseInsensitive) == 0;
+}
+
+} // namespace
+
+ClipMatcher::ClipMatcher(const QString& query, std::span<const Clip> history)
 {
     QString spaced = query;
     spaced.replace(QChar(0x3000), u' '); // the full-width space of Chinese input
@@ -266,6 +283,13 @@ ClipMatcher::ClipMatcher(const QString& query)
         if (pinyin::isPinyinTerm(folded))
             term.pinyin.emplace(folded);
         (source ? m_sourceTerms : m_terms).append(std::move(term));
+    }
+    // The source picker marks a complete word as selected. Resolve it before
+    // filtering by category or content so "@微信 工作" cannot find 企业微信.
+    if (m_sourceTerms.size() == 1) {
+        m_exactSource = std::ranges::any_of(history, [&](const Clip& clip) {
+            return sameSourceWord(clip.source, m_sourceTerms.front().text);
+        });
     }
 }
 
@@ -293,6 +317,8 @@ bool ClipMatcher::matchesSource(QStringView source) const
 {
     if (m_sourceTerms.isEmpty())
         return true;
+    if (m_exactSource)
+        return sameSourceWord(source, m_sourceTerms.front().text);
     qsizetype start = 0;
     qsizetype length = 0;
     QString joined; // the name without its spaces, made when a term is not in the name as it is
@@ -300,7 +326,7 @@ bool ClipMatcher::matchesSource(QStringView source) const
         if (find(term, source, &start, &length))
             return true;
         if (joined.isEmpty())
-            joined = source.toString().remove(u' ');
+            joined = joinedSource(source);
         return joined.size() != source.size() && find(term, joined, &start, &length);
     });
 }
@@ -345,9 +371,7 @@ std::vector<ClipSource> clipSources(const std::vector<Clip>& clips)
 
 QString clipSourceWord(QStringView name)
 {
-    QString word = u"@"_s + name;
-    word.remove(u' ').remove(QChar(0x3000));
-    return word;
+    return u'@' + joinedSource(name);
 }
 
 QList<std::pair<qsizetype, qsizetype>> ClipMatcher::spans(QStringView text) const
@@ -922,11 +946,14 @@ qint64 ClipStore::add(const ClipCapture& capture, qint64 now)
         const bool newProject = same->kind == ClipKind::Image && !capture.project.isEmpty();
         same->project = same->project || newProject;
         const bool project = same->project;
-        // An equation's or WPS's text's formats: the new ones; none (its
-        // picture or text alone, from somewhere else) keeps the old, as HTML
-        // and RTF.
+        // A program's own formats (an equation's, WPS's, a web editor's): the
+        // new ones. A picture or words alone, from somewhere else, keep the
+        // old, as HTML and RTF; words with HTML of their own do not, for a
+        // program that reads its own format would paste the old copy.
         const QByteArray formats = same->kind != ClipKind::Files ? capture.formats : QByteArray();
-        same->formats = same->formats || !formats.isEmpty();
+        const bool newFormats = !formats.isEmpty() || !capture.html.isEmpty();
+        if (newFormats)
+            same->formats = !formats.isEmpty();
         // A text's look: the one it has stays (the same words look the same
         // again, and its thumbnail is kept by the time it was first copied).
         const bool newLook = hasLook(same->kind) && !same->look && !capture.look.isEmpty();
@@ -939,7 +966,7 @@ qint64 ClipStore::add(const ClipCapture& capture, qint64 now)
         }
         moveToFront(static_cast<std::size_t>(same - m_clips.begin()));
         m_writer->post([this, context = m_context.get(), id, now, capture, screenshot, project, newProject, formats,
-                           newLook](QSqlDatabase& db) {
+                           newFormats, newLook](QSqlDatabase& db) {
             bool projectSaved = true;
             if (newProject)
                 projectSaved = writeProject(id, capture.project);
@@ -947,7 +974,8 @@ qint64 ClipStore::add(const ClipCapture& capture, qint64 now)
                 writeLook(db, context, id, capture);
             QSqlQuery query(db);
             query.prepare(u"UPDATE clips SET used = ?, source = ?, sourcePath = ?, html = COALESCE(?, html), "
-                          u"rtf = COALESCE(?, rtf), screenshot = ?, project = ?, formats = COALESCE(?, formats) WHERE id = ?"_s);
+                          u"rtf = COALESCE(?, rtf), screenshot = ?, project = ?, "
+                          u"formats = CASE WHEN ? THEN ? ELSE formats END WHERE id = ?"_s);
             query.addBindValue(now);
             query.addBindValue(text(capture.source));
             query.addBindValue(text(capture.sourcePath));
@@ -955,6 +983,7 @@ qint64 ClipStore::add(const ClipCapture& capture, qint64 now)
             query.addBindValue(blob(capture.rtf));
             query.addBindValue(screenshot ? 1 : 0);
             query.addBindValue(project && (projectSaved || QFile::exists(projectPath(id))) ? 1 : 0);
+            query.addBindValue(newFormats ? 1 : 0);
             query.addBindValue(blob(formats));
             query.addBindValue(id);
             run(query, "Updating an entry");
@@ -1992,7 +2021,7 @@ qint64 ClipStore::quickPasteEntry(int number, bool pinnedFirst) const
 std::vector<int> ClipStore::find(const ClipFilter& filter) const
 {
     using Category = ClipFilter::Category;
-    const ClipMatcher matcher(filter.query);
+    const ClipMatcher matcher(filter.query, m_clips);
     std::vector<int> rows;
     rows.reserve(m_clips.size());
     for (std::size_t i = 0; i < m_clips.size(); ++i) {

@@ -19,6 +19,7 @@
 
 #include "PictureFile.h"
 #include "PreviewPlacement.h"
+#include "Unc.h"
 
 #include <atomic>
 #include <functional>
@@ -62,6 +63,9 @@ class FilePreview : public QObject {
     Q_PROPERTY(QString name READ name NOTIFY contentChanged FINAL)
     Q_PROPERTY(QString path READ path NOTIFY contentChanged FINAL)
     Q_PROPERTY(QString iconUrl READ iconUrl NOTIFY contentChanged FINAL)
+    // What the file is read from: its path, or the share behind a drive
+    // letter this process does not have (GitHub #702).
+    Q_PROPERTY(QString source READ source NOTIFY contentChanged FINAL)
     // A line under the name: the type, the size, when written, and per kind
     // the picture's size, the text's encoding ("UTF-8 · 120 行"), …
     Q_PROPERTY(QString summary READ summary NOTIFY contentChanged FINAL)
@@ -90,6 +94,7 @@ class FilePreview : public QObject {
     // click on the header. Kept from one file to the next, and by whoever
     // owns it from one run to the next.
     Q_PROPERTY(bool enlarged READ enlarged WRITE setEnlarged NOTIFY enlargedChanged FINAL)
+    Q_PROPERTY(bool textPicked READ hasSelection NOTIFY selectionChanged FINAL) // the header's 复制
     // A document shown without its formatting (its text, or only what is
     // known of it): why, which PreviewBody says under it.
     Q_PROPERTY(Plain plain READ plain NOTIFY contentChanged FINAL)
@@ -143,6 +148,12 @@ public:
     // centred on `screen`, larger than beside the search box, and where its
     // user drags it for as long as it stays open.
     void setStandalone(QScreen* screen);
+    QScreen* screen() const { return m_screen; } // ... that screen
+    // 空格预览 固定 (GitHub #691): the window of its own kept at `pane`, its
+    // size too whatever the file (where its user moves or sizes it from then
+    // on), until unpin() or close().
+    void pin(const QRect& pane);
+    void unpin();
     void setBuiltInOnly(bool on) { m_builtInOnly = on || m_embedded; } // 预览方式: 内置
     void setDark(bool dark);
     // Text files besides the usual ones (the content search's kinds).
@@ -182,6 +193,10 @@ public:
     QString name() const { return m_shown.name; }
     QString path() const { return m_shown.path; }
     QString iconUrl() const;
+    QString source() const { return m_source; }
+    // Why a file's attributes cannot be read (Windows' `error`), as the window
+    // says it.
+    static QString unreadable(unsigned long error, unsigned driveType, bool elevated, const QString& path);
     QString summary() const { return m_summary; }
     QString imageUrl() const { return m_imageUrl; }
     QSize imageSize() const { return m_imageSize; }
@@ -200,6 +215,7 @@ public:
     // of one long line joined again. Gone with the content.
     Q_INVOKABLE void setSelection(int fromRow, int fromPos, int toRow, int toPos);
     Q_INVOKABLE QString selectedText() const;
+    Q_INVOKABLE void copySelection() const; // to the clipboard; nothing picked: nothing
     bool hasSelection() const { return m_selFromRow != m_selToRow || m_selFromPos != m_selToPos; }
     QStringList facts() const { return m_facts; }
     QString message() const { return m_message; }
@@ -238,6 +254,8 @@ public:
     // before it is read (one that does not return is a place that does not
     // answer).
     static void setReadProbe(std::function<void(const QString& path)> probe);
+    // For the checks: the drive letters as this process has them.
+    void setDrives(unc::DiskProbe drives) { m_drives = std::move(drives); }
 
 signals:
     void contentChanged();
@@ -276,12 +294,14 @@ private:
     bool m_builtInOnly = false;
     bool m_dark = false;
     QStringList m_textExtensions;
+    unc::DiskProbe m_drives = unc::DiskProbe::windows(); // setDrives
 
     bool m_open = false;
     std::optional<extpreview::Engine> m_external; // open in QuickLook or Seer
     QElapsedTimer m_externalSince; // its window comes a moment after it is asked
     Item m_item; // the file asked for
     Item m_shown; // the one drawn: m_item's once it is read (reading)
+    QString m_source; // source()
     bool m_reading = false;
     std::atomic<quint64> m_generation {0};
     QDeadlineTimer m_handlerNotBefore; // load(followed): when its handler may start (expired: at once)
@@ -314,6 +334,7 @@ private:
     QPointer<QScreen> m_screen; // setStandalone
     QRect m_placed; // where placeCentred put it last
     std::optional<QPoint> m_draggedTo; // its middle, once its user moved it
+    std::optional<QRect> m_pane; // pinned: where it stays
     int m_footerHeight = 0; // setFooterHeight
     QSize m_userSize; // setUserSize; empty: none
     QStringList m_facts;
@@ -323,7 +344,7 @@ private:
     QTimer m_slowTimer; // Loading: slow after a moment, stalled after seconds
     QTimer m_relayout; // the launcher moved or changed size: placed again
     QTimer m_externalCheck; // Seer asked: did it show anything? (GitHub #131)
-    QString m_noHandlerFor; // a handler failed on it: shown as facts instead
+    QString m_noHandlerFor; // the file shown, its handler having failed: its text or facts instead
 };
 
 } // namespace ws

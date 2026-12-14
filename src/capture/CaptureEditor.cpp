@@ -797,6 +797,7 @@ void CaptureEditor::mousePressed(qreal x, qreal y, int button, int modifiers)
         return;
     const QPoint device = deviceInViewport(x, y);
     const auto which = static_cast<Qt::MouseButton>(button);
+    m_spaceUsed = true; // a click or drag with Space held: not a tap of it
     if (which == Qt::MiddleButton || (which == Qt::LeftButton && m_space)) {
         m_panning = true;
         m_panFrom = device;
@@ -857,7 +858,7 @@ void CaptureEditor::mouseReleased(qreal x, qreal y, int button)
 
 void CaptureEditor::mouseDoubleClicked(qreal x, qreal y)
 {
-    if (!m_open || m_space)
+    if (!m_open || m_space || m_model.erasing()) // the eraser's second click goes on to its release
         return;
     // The second press began a gesture that the double click replaces.
     if (m_model.gestureActive() && !m_model.pathActive())
@@ -866,11 +867,25 @@ void CaptureEditor::mouseDoubleClicked(qreal x, qreal y)
     m_model.doubleClick(imageAt(deviceInViewport(x, y)));
 }
 
-void CaptureEditor::spaceHeld(bool held)
+void CaptureEditor::spaceReleased()
+{
+    constexpr qint64 kTapMs = 500; // longer is a hold, meant for dragging
+    const bool tap = m_space && !m_spaceUsed && m_spaceSince.elapsed() < kTapMs;
+    spaceHeld(false);
+    if (tap && m_open && m_pinMode && !m_choosingSave && m_keys.matches(KeyAction::PinEdit, Qt::Key_Space, m_spaceModifiers))
+        done();
+}
+
+void CaptureEditor::spaceHeld(bool held, int modifiers)
 {
     if (m_space == held)
         return;
     m_space = held;
+    if (held) {
+        m_spaceSince.start();
+        m_spaceModifiers = Qt::KeyboardModifiers(modifiers) & ~Qt::KeypadModifier;
+        m_spaceUsed = false;
+    }
     if (!held && m_panning)
         m_panning = false;
     if (held)
@@ -888,6 +903,7 @@ void CaptureEditor::wheeled(qreal x, qreal y, int angleDeltaY, int angleDeltaX, 
 {
     if (!m_open)
         return;
+    m_spaceUsed = true;
     QElapsedTimer handling;
     handling.start();
     struct Handled {
@@ -1014,7 +1030,7 @@ bool CaptureEditor::keyPressed(int key, int modifiers)
         return true;
     // On a pin, the pin's own 编辑 key again is 完成, as the toolbar's last
     // button, when the editor has no use for it (E stays the ellipse).
-    if (m_pinMode && m_keys.matches(KeyAction::PinEdit, key, mods) && pinEditFinishes()) {
+    if (m_pinMode && key != Qt::Key_Space && m_keys.matches(KeyAction::PinEdit, key, mods) && pinEditFinishes()) {
         done();
         return true;
     }
@@ -1036,7 +1052,7 @@ bool CaptureEditor::editorTakes(QKeyCombination combination) const
                 return true;
         }
         switch (key) {
-        case Qt::Key_I: case Qt::Key_Z: case Qt::Key_Escape: case Qt::Key_Return: case Qt::Key_Enter:
+        case Qt::Key_I: case Qt::Key_X: case Qt::Key_Z: case Qt::Key_Escape: case Qt::Key_Return: case Qt::Key_Enter:
         case Qt::Key_Delete: case Qt::Key_Backspace: case Qt::Key_BracketLeft: case Qt::Key_BracketRight:
         case Qt::Key_Left: case Qt::Key_Right: case Qt::Key_Up: case Qt::Key_Down:
         case Qt::Key_PageUp: case Qt::Key_PageDown: case Qt::Key_Home: case Qt::Key_End:

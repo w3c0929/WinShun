@@ -113,6 +113,8 @@ public:
         SettingsActionRole, // WinShun's own settings; no file or command to copy
         WindowResultRole,
         TrayAppRole, // 运行's notification-area icon (SearchResult::trayApp)
+        PartOfSpeechRole,
+        PresentationRole,
     };
 
     explicit ResultModel(QObject* parent = nullptr);
@@ -159,6 +161,9 @@ public:
     void removeRange(int row, int rows); // `rows` rows from `row` (fewer at the end)
     int removeAll(const QSet<QString>& paths); // number of rows removed
     void clear();
+    // While a list refreshes itself (Launcher): the folders' sizes worked out
+    // stay, instead of 计算中… at every change of a file.
+    void setSizesKept(bool kept) { m_sizesKept = kept; }
     void retranslate(); // the language changed: apps' second line, web searches' title, places of content matches
     static QString location(const SearchResult& r); // LocationRole
     // ModifiedRole, ModifiedFullRole: in the default locale, against `now` (local time).
@@ -220,6 +225,7 @@ private:
     QSet<QString> m_opened; // paths in lower case (markOpened)
     QPointer<Switches> m_switches;
     bool m_folderSizesEnabled = false;
+    bool m_sizesKept = false;
     std::unique_ptr<FolderSizes> m_folderSizes;
 };
 

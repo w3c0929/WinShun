@@ -190,6 +190,14 @@ struct Settings {
     bool dialogBarSuggestClipboard = true;
     bool dialogBarSuggestFavorites = true;
     bool dialogBarSuggestRecent = true;
+    // The pointer resting on the box or its Favorites / Recent buttons opens
+    // the list without taking the focus from the dialog (GitHub #686). Off:
+    // the list opens only as the bar has the focus.
+    bool dialogBarHover = false;
+    // Typing in the file list of an Open or Save dialog goes into the bar, as
+    // explorerTyping does in a folder window (GitHub #686). Read as
+    // explorerTyping until written: whoever has that has this.
+    bool dialogTyping = true;
     bool dialogAutoJump = false; // file dialogs go to the folder open in a file manager by themselves
     // open | back: as a dialog comes up, or only when the user comes back to
     // it from the file manager (GitHub #14: it opens where Windows left it).
@@ -223,6 +231,7 @@ struct Settings {
     bool explorerTypingFrame = true;
     bool opusTyping = false; // opt in per manager: typing in an Opus file display (GitHub #82)
     bool oneCommanderTyping = false; // ... in a OneCommander file list
+    bool arkeTyping = false; // ... in an Arke file list
     // Win顺 answers where programs look for Everything (GitHub #40: Directory
     // Opus, Total Commander, es.exe): platform/EverythingServer.
     bool everythingCompat = false;
@@ -249,6 +258,7 @@ struct Settings {
     bool folderMenuMiddle = false; // also open it with the middle button on blank space (#137)
     bool folderMenuExplorer = true; // in File Explorer's folders
     bool folderMenuDesktop = true; // on the desktop
+    bool folderMenuArke = true; // in Arke's file lists (GitHub #669), should Arke be there
     // Which groups the menu lists (GitHub #51). All on is what it always
     // did; at least one stays on (the editor refuses the last one's untick,
     // load() turns all back on if a hand-edited file has none).
@@ -301,6 +311,9 @@ struct Settings {
     // them in. Does nothing while Win顺 runs as administrator (drops cannot
     // reach it then).
     bool dropPie = true;
+    // ... and a shortcut that brings it up for the files selected (a mouse
+    // gesture sends it; GitHub #687). None by default.
+    QString dropPieHotkey;
     // Told that another program's hotkey has its key (GitHub #150): once, not every run.
     bool dropPieKeyTakenTold = false;
 
@@ -320,6 +333,12 @@ struct Settings {
     bool showModified = true; // each file and folder found says when it was last written
     bool showModifiedTime = false; // include the time on older dates too
     bool showFileSize = false; // compact results too; size sorting always shows it (GitHub #80)
+    // The list on screen searches again by itself when files are added,
+    // renamed, removed or rewritten while the window is open (the way
+    // Everything's does). On as it comes: a list that does not follow the
+    // disk is a list that is wrong. Off: it shows what was found when it was
+    // last searched, until the window is opened again or the words change.
+    bool liveRefresh = true;
     bool typeCounts = true; // 文件's type chips say how many of what is typed each kind has
     // A space typed right after a kind's or a quick filter's keyword puts its
     // colon in ("doc" + space: "doc: "; a second space takes it back). Off:
@@ -382,6 +401,7 @@ struct Settings {
     bool mergeFileScope = false;
     bool appsTab = true; // 程序 among the launcher's tabs: the apps as a grid of icons (GitHub #296)
     QString queryHistoryKeys = QStringLiteral("ctrl"); // ctrl | alt | off, local Up/Down navigation
+    bool queryHistoryHover = false; // the history button's list opens as the pointer rests on it (GitHub #686)
     QString logoRightClick = QStringLiteral("menu"); // menu | top | center | restore
     // The Logo at the search box's left end (GitHub #433). Off: the words
     // start there; the grip still moves the window, a pinned box says so by
@@ -488,6 +508,13 @@ struct Settings {
     // in its title bar: moved there by the × beside it, after a word from the
     // author (DonateMoveDialog), put back by the arrow beside it there (GitHub #402).
     bool donateOnGleaningPage = false;
+    // The works of the 拾穗计划 page (Gleaning.works, by id) the user has been
+    // shown there: the works not in it are new, and the page's entry in the
+    // settings' list wears a 新 until the page is opened. Bookkeeping, per
+    // computer. Empty until the settings window is first opened, which puts
+    // the works then there into it: a new install, or an update, brings a
+    // badge for what was always on the page, but not for a work added later.
+    QStringList gleaningSeenWorks;
     // A tip comes up on the icon or button the mouse rests on: the kinds of
     // file, the +, the row's buttons (HoverTip, SystemTheme::hoverTips), the
     // full path on a folder menu's row (MenuPathTip, GitHub #413); off, only
@@ -512,6 +539,9 @@ struct Settings {
     // A second key that opens the result as Enter does (GitHub #293); local,
     // empty: none. Never Space, nor the preview's (previewkeys::normalizedOpen).
     QString openHotkey;
+    QString terminalHotkey;
+    QList<rowactions::Program> resultPrograms;
+    bool fileHotkeyTaken(const QString& key, int except = -2) const;
     // What 在终端中打开 starts (GitHub #386; shell::installedTerminals): cmd,
     // powershell, pwsh, wt, gitbash, wsl, or custom: terminalCommand, run in
     // the folder with {query} for it.
@@ -584,7 +614,7 @@ struct Settings {
 
     // [Appearance]
     QString theme = QStringLiteral("system"); // system | light | dark
-    QString language = QStringLiteral("system"); // system | zh | en
+    QString language = QStringLiteral("system"); // system | zh | en | ru
     QString transparency; // off | on: Mica behind the windows, where Windows 11 has it; defaults() picks by memory
     int glassTransparency = 50; // 0..100, liquid background; 50 preserves the theme's default
     int glassClarity = 50; // 0..100, liquid reading surfaces; higher is more opaque
@@ -609,6 +639,8 @@ struct Settings {
     // [Sync] Enabled=: 多台电脑同步, the settings and favorites kept the same
     // with other computers' (see SettingsSync).
     bool settingsSync = false;
+    // [Sync] Favorites=: 收藏也同步. Off, this computer's favorites are its own.
+    bool settingsSyncFavorites = true;
 
     // [Apps] (#505): PortableFolders=: folders whose programs are listed as
     // apps (green software, unpacked and run where it lies); Hidden=: apps
@@ -727,6 +759,7 @@ struct Settings {
     // left as they are, hidden from the list, or cleaned out (MissingFiles, GitHub #54)
     QString clipboardMissingFiles = QStringLiteral("keep");
     bool clipboardImages = true;
+    bool clipboardCopySound = false; // a soft pop as something is copied (CopySound), while the history is on
     // Win顺 screenshots handed over via clipboard_add_image (winshun.capture):
     // "all" (copy, pin and save), "copied" (only screenshots explicitly copied),
     // or "off" (never recorded into clipboard history; copying still writes the system clipboard).
@@ -789,6 +822,8 @@ struct Settings {
     // 简洁样式: as Windows' own history, each row only what was copied; the window's buttons,
     // the rows' signs, sources and times, and the footer out of the way (feedback 2026-11-30).
     bool clipboardSimple = false;
+    bool clipboardHoverPreview = true;
+    bool clipboardRowButtons = true;
     // The clipboard's hotkey held after it opened the window, as Ditto's
     // "Move selection on open hot key" (GitHub #107, hotkeysteps): its key
     // again moves to the next older entry, letting go pastes it. Off: Win+V
@@ -935,6 +970,10 @@ struct Settings {
 
     bool operator==(const Settings&) const = default;
 
+    // Win顺's own folders, as the index names them (OwnFolders). A drive's root
+    // is never one (an empty drive chosen for the index): that would leave the
+    // whole drive out.
+    [[nodiscard]] OwnFolders ownFolders() const;
     // What the index leaves out. With everythingCompat, the folders the user
     // excluded are not left out of it but of Win顺's own searches
     // (hiddenRules; GitHub #351): the programs asking over the Everything
@@ -1030,6 +1069,11 @@ struct Settings {
     // folder exists, else empty. Used as the profile; works before
     // QCoreApplication exists.
     static QString portableFolder();
+    // `profile` is this portable copy's own "data" folder (what portableFolder()
+    // gave). So too when a restart or an elevated start names it with --profile
+    // (main.cpp adds that for every profile): still the same portable copy, not
+    // a test run of another one (GitHub #655).
+    static bool isPortableProfile(const QString& profile, const QString& portableFolder);
     // A portable copy that is removed by deleting its folder (not Scoop's,
     // whose uninstall cleans up). A new one adds nothing to Windows unless
     // asked: no right-click entries, no winshun:// (GitHub #643); and the
@@ -1038,7 +1082,7 @@ struct Settings {
     static bool removedByDeleting();
     static bool windowsClipboardHistory();// Windows' own clipboard history is on (Settings > System > Clipboard)
     static bool hasClipboardSettings(); // the file has a [Clipboard] section: written by a version with the clipboard history
-    static QString resolveLanguage(const QString& language); // "system" -> zh with a Chinese Windows, else en
+    static QString resolveLanguage(const QString& language); // Windows display language, falling back to en
     // What is typed or written for a share, as it is kept: "\\host" (all SMB
     // shares on that server) or "\\host\share[\folder]" (a mapped drive's share
     // instead of the letter); empty when it is no share or SMB server.

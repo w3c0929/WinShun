@@ -1,20 +1,26 @@
 #include "QuickLook.h"
 
 #include "FilePreview.h"
+#include "PreviewPlacement.h"
 #include "platform/ComWorker.h"
 #include "platform/ExplorerSelection.h"
+#include "platform/FileManagers.h"
 #include "platform/FolderViewHit.h"
 #include "platform/IniStore.h"
 #include "platform/KeyRouter.h" // kOwnInput
 
 #include <QClipboard>
 #include <QCursor>
+#include <QElapsedTimer>
 #include <QFileInfo>
 #include <QGuiApplication>
+#include <QQuickWindow>
 #include <QScreen>
 
 #include <windows.h>
+#include <dwmapi.h>
 
+#include <algorithm>
 #include <chrono>
 
 using namespace Qt::StringLiterals;
@@ -27,6 +33,10 @@ namespace {
 // While a preview is up: how often to look whether another file was clicked,
 // or another window came to the front.
 constexpr auto kWatchEvery = 150ms;
+// Arke answers with every item selected: with thousands, asked this much less
+// often than an answer takes, up to a second apart.
+constexpr int kAnswersPerWatch = 10;
+constexpr auto kWatchSlowest = 1000ms;
 // An arrow typed: Explorer has moved its selection by then.
 constexpr auto kAfterKey = 30ms;
 // A video or a document let go of the file before Delete reaches Explorer.
@@ -41,6 +51,46 @@ QScreen* screenOfWindow(HWND window)
             native && native->handle() == monitor)
             return screen;
     return QGuiApplication::primaryScreen();
+}
+
+// The files a pinned preview goes on with when `front` is a folder window: its
+// tab (Explorer) or file display (Opus), null for the desktop; none: it is not.
+std::optional<HWND> filesOf(HWND front)
+{
+    if (folderview::desktopHostOf(front) == folderview::DesktopHost::Shell)
+        return HWND(nullptr);
+    if (folderview::isOpusLister(front)) {
+        const HWND view = folderview::opusTypingView(front);
+        return view ? std::optional(view) : std::nullopt;
+    }
+    wchar_t name[32] {};
+    ::GetClassNameW(front, name, int(std::size(name)));
+    if (std::wstring_view(name) != L"CabinetWClass")
+        return std::nullopt;
+    const HWND tab = ::FindWindowExW(front, nullptr, L"ShellTabWindowClass", nullptr);
+    return tab ? std::optional(tab) : std::nullopt;
+}
+
+// Where a pinned preview goes, `width` wide before: beside the folder window
+// `root`; with none (the desktop, `tab` null), at the right of `screen`.
+QRect paneFor(HWND root, HWND tab, QScreen* screen, int width)
+{
+    if (tab)
+        screen = screenOfWindow(root);
+    if (!screen)
+        screen = QGuiApplication::primaryScreen();
+    const QRect area = screen->availableGeometry();
+    QRect folder = area;
+    RECT frame {};
+    MONITORINFO monitor {sizeof monitor};
+    if (tab && SUCCEEDED(::DwmGetWindowAttribute(root, DWMWA_EXTENDED_FRAME_BOUNDS, &frame, sizeof frame))
+        && ::GetMonitorInfoW(::MonitorFromWindow(root, MONITOR_DEFAULTTONEAREST), &monitor)) {
+        const qreal scale = screen->devicePixelRatio(); // Qt: a screen's origin in pixels, its size scaled
+        folder = QRect(screen->geometry().x() + qRound((frame.left - monitor.rcMonitor.left) / scale),
+            screen->geometry().y() + qRound((frame.top - monitor.rcMonitor.top) / scale),
+            qRound((frame.right - frame.left) / scale), qRound((frame.bottom - frame.top) / scale));
+    }
+    return paneBeside(area, folder, width);
 }
 
 } // namespace
@@ -59,6 +109,7 @@ QuickLook::QuickLook(QString stateFile, QObject* parent)
     });
     connect(m_preview.get(), &FilePreview::contentChanged, this, &QuickLook::stateChanged);
     connect(m_preview.get(), &FilePreview::selectionChanged, this, &QuickLook::stateChanged);
+    connect(this, &QuickLook::stateChanged, this, &QuickLook::holdKeys);
     connect(m_preview.get(), &FilePreview::closedByUser, this, &QuickLook::close);
     connect(m_preview.get(), &FilePreview::openRequested, this, [this](const QString& path) {
         close();
@@ -92,11 +143,26 @@ void QuickLook::key(spacepreview::Act act, HWND root, HWND tab, unsigned vk)
         open(root, tab);
         break;
     case spacepreview::Act::Close:
+        // Pinned: Enter opens the file and the pane stays; Space in another
+        // folder window shows that one's file.
+        if (m_pinned && vk == VK_RETURN)
+            break;
+        if (m_pinned && vk == VK_SPACE && root != m_root) {
+            m_root = root;
+            m_tab = tab;
+            look();
+            break;
+        }
         close();
         break;
     case spacepreview::Act::Follow:
-        if (isShowing())
+        if (isShowing()) {
+            if (m_pinned && root != m_root) {
+                m_root = root;
+                m_tab = tab;
+            }
             QTimer::singleShot(kAfterKey, this, &QuickLook::look);
+        }
         break;
     case spacepreview::Act::Copy:
         if (const QString text = m_preview->selectedText(); !text.isEmpty())
@@ -110,14 +176,87 @@ void QuickLook::key(spacepreview::Act act, HWND root, HWND tab, unsigned vk)
     }
 }
 
+void QuickLook::previewFile(HWND owner, const QString& path)
+{
+    if (!::IsWindow(owner)) // asked with no window in front: the desktop's, then
+        owner = ::GetShellWindow();
+    const bool follows = filemanager::kindOf(owner) == filemanager::Kind::Arke;
+    const bool here = isShowing() && m_external && m_root == owner;
+    if (here && (follows || path.compare(m_asked, Qt::CaseInsensitive) == 0)) {
+        close();
+        return;
+    }
+    if (!here) { // another file for the same window changes what is shown, not the window
+        close();
+        ++m_session;
+        m_external = true;
+        m_follows = follows;
+        m_root = owner;
+        m_tab = follows ? owner : nullptr;
+        m_rootInFront = true;
+        m_waiting = true;
+        m_lookAgain = false;
+        if (std::exchange(m_hint, false)) // about Space in File Explorer: not this one's
+            emit hintChanged();
+        m_preview->setStandalone(screenOfWindow(owner));
+    }
+    m_asked = path;
+    m_looking = true; // what is asked for next waits for this
+    m_worker->post([this, reader = m_reader, path, follows, session = m_session] {
+        if (follows)
+            reader->startAt(path.toStdWString()); // of several selected, this one
+        const QFileInfo info(path);
+        explorerselection::Item item;
+        item.path = path.toStdWString();
+        item.name = (info.fileName().isEmpty() ? path : info.fileName()).toStdWString(); // a drive has no name
+        item.folder = info.isDir();
+        QMetaObject::invokeMethod(this, [this, session, item] { looked(session, item); }, Qt::QueuedConnection);
+    });
+    emit stateChanged();
+}
+
+void QuickLook::heldKey(unsigned vk)
+{
+    if (!externalInFront()) // a hotkey already queued when the user switched windows
+        return;
+    if (vk == VK_ESCAPE)
+        close();
+    else if (vk == 'C')
+        key(spacepreview::Act::Copy, m_root, m_tab, vk);
+    else
+        typeAfterClosing(vk); // Delete, F2
+}
+
+bool QuickLook::externalInFront() const
+{
+    if (!m_external || !isShowing())
+        return false;
+    const HWND front = ::GetForegroundWindow();
+    return front && (front == m_root || m_preview->owns(front));
+}
+
+void QuickLook::holdKeys()
+{
+    unsigned keys = 0;
+    if (externalInFront())
+        keys = HoldEscape | (holdsFile() ? HoldFileKeys : 0u) | (hasTextPicked() ? HoldCopy : 0u);
+    if (std::exchange(m_held, keys) != keys)
+        emit heldKeysChanged(keys);
+}
+
 void QuickLook::open(HWND root, HWND tab)
 {
+    if (m_external)
+        close(); // a pane attached to Arke does not carry over to Explorer
     ++m_session;
+    m_external = m_follows = false;
+    m_watch.setInterval(kWatchEvery);
     m_root = root;
     m_tab = tab;
     m_waiting = true;
     m_lookAgain = false;
     m_buttonWasDown = false;
+    m_rootInFront = true;
     // The desktop spans every monitor: the one the pointer is on.
     QScreen* screen = tab ? screenOfWindow(root) : QGuiApplication::screenAt(QCursor::pos());
     m_preview->setStandalone(screen ? screen : QGuiApplication::primaryScreen());
@@ -131,11 +270,29 @@ void QuickLook::close()
     ++m_session;
     m_waiting = false;
     m_lookAgain = false;
+    m_external = m_follows = false;
     m_root = m_tab = nullptr;
     m_watch.stop();
+    m_watch.setInterval(kWatchEvery);
     m_preview->close();
+    if (std::exchange(m_pinned, false))
+        emit pinnedChanged();
     if (was)
         emit stateChanged();
+}
+
+void QuickLook::togglePin()
+{
+    if (!m_preview->isOpen() || !canPin())
+        return;
+    m_pinned = !m_pinned;
+    if (m_pinned) {
+        const QQuickWindow* window = m_preview->window();
+        m_preview->pin(paneFor(m_root, m_tab, m_preview->screen(), window ? window->width() : 640));
+    } else {
+        m_preview->unpin();
+    }
+    emit pinnedChanged();
 }
 
 void QuickLook::look()
@@ -148,12 +305,16 @@ void QuickLook::look()
     }
     m_looking = true;
     m_worker->post([this, reader = m_reader, tab = m_tab, session = m_session] {
+        QElapsedTimer clock;
+        clock.start();
         std::optional<explorerselection::Item> item = reader->read(tab);
-        QMetaObject::invokeMethod(this, [this, session, item = std::move(item)] { looked(session, item); }, Qt::QueuedConnection);
+        const int took = static_cast<int>(clock.elapsed());
+        QMetaObject::invokeMethod(
+            this, [this, session, item = std::move(item), took] { looked(session, item, took); }, Qt::QueuedConnection);
     });
 }
 
-void QuickLook::looked(quint64 session, std::optional<explorerselection::Item> item)
+void QuickLook::looked(quint64 session, std::optional<explorerselection::Item> item, int tookMs)
 {
     m_looking = false;
     const bool again = std::exchange(m_lookAgain, false);
@@ -162,6 +323,8 @@ void QuickLook::looked(quint64 session, std::optional<explorerselection::Item> i
             look();
         return;
     }
+    if (m_follows)
+        m_watch.setInterval(std::clamp(std::chrono::milliseconds(tookMs * kAnswersPerWatch), kWatchEvery, kWatchSlowest));
     if (item) {
         FilePreview::Item shown;
         shown.path = QString::fromStdWString(item->path);
@@ -173,7 +336,8 @@ void QuickLook::looked(quint64 session, std::optional<explorerselection::Item> i
             shown.message = tr("“%1”不是电脑上的文件，没法预览").arg(shown.name);
         if (m_waiting) {
             m_waiting = false;
-            countForHint();
+            if (!m_external)
+                countForHint();
             m_preview->show(shown);
             m_watch.start();
             emit stateChanged();
@@ -191,21 +355,45 @@ void QuickLook::looked(quint64 session, std::optional<explorerselection::Item> i
 
 void QuickLook::watch()
 {
-    if (!m_preview->isOpen() || !::IsWindow(m_root) || ::IsIconic(m_root) || !::IsWindowVisible(m_root)) {
+    const auto gone = [this] { return !::IsWindow(m_root) || ::IsIconic(m_root) || !::IsWindowVisible(m_root); };
+    if (!m_preview->isOpen() || (!m_pinned && gone()) || (m_follows && !::IsWindow(m_root))) {
         close();
         return;
     }
-    if (const HWND front = ::GetForegroundWindow(); front && front != m_root) {
+    if (m_external)
+        holdKeys();
+    const HWND front = ::GetForegroundWindow();
+    if (m_follows && !front)
+        return;
+    if (front && !m_preview->owns(front))
+        m_rootInFront = front == m_root;
+    if (front && front != m_root) {
         if (m_preview->owns(front)) {
             // A click into a document: the keys go back to the files, once the
-            // button is up (taken during a drag, the drag would end).
-            if (!((::GetAsyncKeyState(VK_LBUTTON) | ::GetAsyncKeyState(VK_RBUTTON)) & 0x8000))
+            // button is up (taken during a drag, the drag would end). Not to
+            // them when clicked from another program (pinned).
+            if (m_rootInFront && !gone() && !((::GetAsyncKeyState(VK_LBUTTON) | ::GetAsyncKeyState(VK_RBUTTON)) & 0x8000))
                 ::SetForegroundWindow(m_root);
-        } else if (m_tab || folderview::desktopHostOf(front) != folderview::DesktopHost::Shell) {
+        } else if (m_pinned) {
+            if (m_external)
+                return; // keep Arke's last selection without polling or switching to another file manager
+            // Kept over other programs; in another folder window, its files from now on.
+            const std::optional<HWND> files = filesOf(front);
+            if (!files)
+                return;
+            m_root = front;
+            m_tab = *files;
+            m_rootInFront = true;
+        } else if (m_external ? ::GetAncestor(front, GA_ROOTOWNER) != m_root // its own menus and dialogs: still there
+                              : m_tab || folderview::desktopHostOf(front) != folderview::DesktopHost::Shell) {
             close();
             return;
         }
     }
+    if (gone())
+        return; // pinned: what is shown stays
+    if (m_external && !m_follows)
+        return;
     if (folderview::isOpusLister(m_root)) {
         watchOpus();
         return;

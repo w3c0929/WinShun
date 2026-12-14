@@ -42,6 +42,7 @@ constexpr UINT kGiveBackMessage = WM_APP + 2; // to the hook's thread (giveBack)
 constexpr UINT kPassedMessage = WM_APP + 3; // to the hook's thread: the keys typed again have gone by
 constexpr UINT kLookAgainMessage = WM_APP + 4; // to the hook's thread: the front changed while keys wait for it
 constexpr UINT kHandOverMessage = WM_APP + 5; // to the hook's thread (handOver)
+constexpr UINT kDialogMessage = WM_APP + 6; // to the hook's thread (setDialog)
 constexpr UINT kToUnicodeKeepState = 0x4; // ToUnicodeEx: leave the dead key state alone (Windows 10 1607)
 // Keys for the launcher wait while Win顺 is not in front (GitHub #66): how often
 // to look again, besides at each foreground event.
@@ -79,7 +80,7 @@ HWND activeWindowOf(HWND window)
     return thread && ::GetGUIThreadInfo(thread, &info) ? info.hwndActive : nullptr;
 }
 
-// Keys typed in OneCommander outside its file lists go straight to it for
+// Keys typed in OneCommander or Arke outside its file lists go straight to it for
 // this long after the last of them, its focus not having moved meanwhile.
 constexpr DWORD kElsewhereMs = 2000;
 
@@ -287,19 +288,22 @@ TypeToSearch::TypeToSearch(Surfaces surfaces, Callbacks callbacks)
                 apply(m_hold.deliver(msg.wParam != 0, front(), ::GetTickCount()));
             else if (msg.hwnd == nullptr && msg.message == kGiveBackMessage) {
                 if (!msg.wParam || pending(static_cast<RequestId>(msg.wParam))) {
-                    // Typed in OneCommander or a desktop-attached window
+                    // Typed in OneCommander, Arke or a desktop-attached window
                     // elsewhere than its non-editable surface (e.g. a rename
-                    // field, search box or sticky note): so are the keys after
-                    // them, until its focus moves.
-                    if (msg.lParam && m_focusProcess && m_sourceWindow
-                        && (m_sourceWindow == m_oneCommander || m_sourceWindow == m_desktop)
-                        && m_focusMoves == m_focusMovesAtHold) {
+                    // field, search box or sticky note), or in a text box of
+                    // the Start menu's own: so are the keys after them, until
+                    // its focus moves.
+                    if (msg.lParam && m_focusProcess && m_focusMoves == m_focusMovesAtHold
+                        && (m_sourceWindow ? m_sourceWindow == m_paneWindow || m_sourceWindow == m_desktop
+                                           : m_startInFront)) {
                         m_elsewhereAt = m_focusMoves;
                         m_elsewhereKey = ::GetTickCount();
                     }
                     apply(m_hold.giveBack(front(), ::GetTickCount()));
                 }
-            } else if (msg.hwnd == nullptr && msg.message == kPassedMessage)
+            } else if (msg.hwnd == nullptr && msg.message == kDialogMessage)
+                foregroundChanged(::GetForegroundWindow(), nullptr);
+            else if (msg.hwnd == nullptr && msg.message == kPassedMessage)
                 apply(m_hold.passed(front(), ::GetTickCount()));
             else if (msg.hwnd == nullptr && msg.message == kHandOverMessage)
                 handOverHeld();
@@ -332,6 +336,12 @@ TypeToSearch::~TypeToSearch()
     ::PostThreadMessageW(m_threadId.load(), WM_QUIT, 0, 0); // ends the message loop
     if (m_thread.joinable())
         m_thread.join();
+}
+
+void TypeToSearch::setDialog(HWND dialog) noexcept
+{
+    if (m_dialogGiven.exchange(dialog) != dialog)
+        ::PostThreadMessageW(m_threadId.load(), kDialogMessage, 0, 0);
 }
 
 void TypeToSearch::deliver(bool ready)
@@ -403,8 +413,7 @@ void CALLBACK TypeToSearch::foregroundProc(HWINEVENTHOOK, DWORD, HWND hwnd, LONG
         t_typing->foregroundChanged(::GetForegroundWindow(), hwnd);
 }
 
-// The keyboard focus moved inside OneCommander (WPF raises this for its
-// elements; the hook is for its process alone): counted, nothing asked.
+// Count focus changes within the foreground process without querying the UI.
 void CALLBACK TypeToSearch::focusProc(HWINEVENTHOOK, DWORD, HWND, LONG, LONG, DWORD, DWORD)
 {
     if (t_typing)
@@ -433,6 +442,8 @@ TypeToSearch::Place TypeToSearch::placeOf(HWND window) const
     if (!window)
         return Place::None;
     const auto reachable = [window](Place place) { return integrity::higherThanOurs(window) ? Place::None : place; };
+    if (m_surfaces.dialog && window == m_dialogGiven.load())
+        return reachable(Place::Dialog);
     if ((m_surfaces.explorer || m_surfaces.pasteFile || m_surfaces.preview)
         && folderview::classifyWindow(window).surface == folderview::Surface::Explorer)
         return reachable(Place::Explorer);
@@ -445,6 +456,11 @@ TypeToSearch::Place TypeToSearch::placeOf(HWND window) const
             });
         }
         return place;
+    }
+    if (m_surfaces.arke) {
+        wchar_t name[32] {};
+        if (::GetClassNameW(window, name, static_cast<int>(std::size(name))) && std::wstring_view(name) == L"ArkeWindow")
+            return reachable(Place::Arke); // excludes ArkeWindow.Popup
     }
     if (m_surfaces.oneCommander && isOneCommander(window))
         return reachable(Place::OneCommander);
@@ -503,9 +519,11 @@ void TypeToSearch::foregroundChanged(HWND window, HWND named)
     const Place place = m_startInFront ? Place::None : placeOf(window);
     m_explorer = place == Place::Explorer ? window : nullptr;
     m_opus = place == Place::Opus ? window : nullptr;
-    m_oneCommander = place == Place::OneCommander ? window : nullptr;
+    m_paneWindow = place == Place::OneCommander || place == Place::Arke ? window : nullptr;
+    m_pane = place == Place::Arke ? Pane::Arke : Pane::OneCommander;
     m_desktopAttached = place == Place::AttachedDesktop;
     m_desktop = place == Place::Desktop || m_desktopAttached ? window : nullptr;
+    m_dialog = place == Place::Dialog ? window : nullptr;
     // One that may come to the front later with no event: the one the event
     // names while another stays in front (or before GetForegroundWindow says
     // so), the one kept from before, and the desktop, each while it can.
@@ -518,13 +536,13 @@ void TypeToSearch::foregroundChanged(HWND window, HWND named)
         window, {{counted(named), true}, {counted(kept), activeBehind(kept)}, {counted(desktop), true}});
     m_pasteTaken = false; // V's release goes where the front went
     m_previewKeys.frontChanged();
-    m_elsewhereAt.reset(); // OneCommander / attached desktop cooldown: not after the front moved
+    m_elsewhereAt.reset(); // OneCommander, Arke / attached desktop cooldown: not after the front moved
     DWORD process = 0;
     if (window)
         ::GetWindowThreadProcessId(window, &process);
-    // Focus events while OneCommander or a desktop-attached organizer is in front
+    // Focus events while OneCommander, Arke or a desktop-attached organizer is in front
     // (counted from its popups too: rename and search fields).
-    if (m_oneCommander || (m_desktop && m_desktopAttached))
+    if (m_paneWindow || (m_desktop && m_desktopAttached))
         watchFocusProcess(process);
     else if (!process || process != m_focusProcess)
         watchFocusProcess(0);
@@ -540,7 +558,7 @@ void TypeToSearch::foregroundChanged(HWND window, HWND named)
 
 bool TypeToSearch::wantsHook() const
 {
-    return m_startInFront || m_explorer || m_opus || m_oneCommander || m_desktop || m_behind || m_hold.holding();
+    return m_startInFront || m_explorer || m_opus || m_paneWindow || m_desktop || m_dialog || m_behind || m_hold.holding();
 }
 
 void TypeToSearch::setHooked(bool hooked)
@@ -590,17 +608,16 @@ bool TypeToSearch::opusFocused(HWND& tab) const
     return true;
 }
 
-// OneCommander's main window has the keyboard (not one of its popups: the
-// rename and address fields, the search) with no menu of its thread open;
-// what inside it has the focus is asked later (App). Not while keys typed
+// A single-HWND file manager has the keyboard and no menu is open.
+// What inside it has the focus is asked later (App). Not while keys typed
 // there were just found to be for something else (giveBack's notFileList):
 // those after them are let through, each one keeping that going.
-bool TypeToSearch::oneCommanderFocused()
+bool TypeToSearch::paneFocused()
 {
     GUITHREADINFO info {sizeof info};
-    if (!m_oneCommander || ::GetForegroundWindow() != m_oneCommander
-        || !::GetGUIThreadInfo(::GetWindowThreadProcessId(m_oneCommander, nullptr), &info)
-        || searchtyping::focusOf(static_cast<unsigned>(info.flags), info.hwndFocus == m_oneCommander)
+    if (!m_paneWindow || ::GetForegroundWindow() != m_paneWindow
+        || !::GetGUIThreadInfo(::GetWindowThreadProcessId(m_paneWindow, nullptr), &info)
+        || searchtyping::focusOf(static_cast<unsigned>(info.flags), info.hwndFocus == m_paneWindow)
             != searchtyping::Focus::ItemsView)
         return false;
     const DWORD now = ::GetTickCount();
@@ -609,6 +626,22 @@ bool TypeToSearch::oneCommanderFocused()
         return false;
     }
     m_elsewhereAt.reset();
+    return true;
+}
+
+// A file list is the shell's view in the dialog (SHELLDLL_DefView), Windows'
+// list or the classic one; not the name box, the address bar, the navigation
+// pane or a name being renamed (an Edit under the view).
+bool TypeToSearch::dialogFocused(HWND& view) const
+{
+    GUITHREADINFO info {sizeof info};
+    if (!m_dialog || ::GetForegroundWindow() != m_dialog
+        || !::GetGUIThreadInfo(::GetWindowThreadProcessId(m_dialog, nullptr), &info) || !info.hwndFocus)
+        return false;
+    const bool itemsView = folderview::inShellView(info.hwndFocus) && ::GetAncestor(info.hwndFocus, GA_ROOT) == m_dialog;
+    if (searchtyping::focusOf(static_cast<unsigned>(info.flags), itemsView) != searchtyping::Focus::ItemsView)
+        return false;
+    view = info.hwndFocus;
     return true;
 }
 
@@ -634,14 +667,21 @@ folderview::DesktopFocus TypeToSearch::desktopFocus(HWND& focusWindow)
         ::GetWindowThreadProcessId(focusWindow, &focusPid);
     if (!focusPid || focusPid == ::GetCurrentProcessId() || integrity::higherThanOurs(focusWindow))
         return folderview::DesktopFocus::None;
+    return stillElsewhere(focusPid) ? folderview::DesktopFocus::None : kind;
+}
+
+// Keys typed there were given back a moment ago and its focus has not moved
+// since: these go straight to it too. Else forgotten.
+bool TypeToSearch::stillElsewhere(DWORD process)
+{
     const DWORD now = ::GetTickCount();
-    if (m_elsewhereAt && m_focusProcess == focusPid && *m_elsewhereAt == m_focusMoves
+    if (m_elsewhereAt && m_focusProcess == process && *m_elsewhereAt == m_focusMoves
         && now - m_elsewhereKey < kElsewhereMs) {
         m_elsewhereKey = now;
-        return folderview::DesktopFocus::None;
+        return true;
     }
     m_elsewhereAt.reset();
-    return kind;
+    return false;
 }
 
 // A window can come to the front with no foreground event to say so
@@ -749,6 +789,10 @@ bool TypeToSearch::handleKey(WPARAM message, const KBDLLHOOKSTRUCT& event)
         return false;
     if (vk == VK_CAPITAL)
         m_capsLockHeld = press;
+    // Keys that leave a text box of the Start menu's: the next one is asked
+    // about again, so that a search typed right after goes to Win顺.
+    if (press && m_startInFront && (vk == VK_RETURN || vk == VK_ESCAPE || vk == VK_TAB))
+        m_elsewhereAt.reset();
     if (m_surfaces.preview && !m_hold.holding() && spacepreview::concerns(vk) && handlePreviewKey(vk, press))
         return true;
     if (!m_hold.holding() && !startsHold(vk, press))
@@ -806,26 +850,33 @@ bool TypeToSearch::startsHold(UINT vk, bool press)
     HWND source = nullptr;
     HWND desktopFocusWnd = nullptr;
     bool opus = false;
-    bool oneCommander = false;
+    bool pane = false;
     bool desktop = false;
     bool desktopAttached = false;
+    bool dialog = false;
     if (m_startInFront) {
         if (m_windowsSearch || !searchtyping::startsTyping(vk))
             return false;
+        DWORD process = 0;
+        ::GetWindowThreadProcessId(::GetForegroundWindow(), &process);
+        if (stillElsewhere(process))
+            return false; // a text box of the menu's own had the keys back
+        watchFocusProcess(process);
+        m_focusMovesAtHold = m_focusMoves;
     } else if (m_surfaces.opus && m_opus && ::GetForegroundWindow() == m_opus) {
         if (!searchtyping::opusStarts(vk, press, combination, held(VK_SHIFT), searchtyping::Focus::ItemsView, false)
             || !opusFocused(tab))
             return false;
         source = m_opus;
         opus = true;
-    } else if (m_oneCommander && ::GetForegroundWindow() == m_oneCommander) {
+    } else if (m_paneWindow && ::GetForegroundWindow() == m_paneWindow) {
         // As in Opus: letters and digits, which its own type-to-filter
         // takes; symbols, Space and the rest stay its.
         if (!searchtyping::opusStarts(vk, press, combination, held(VK_SHIFT), searchtyping::Focus::ItemsView, false)
-            || !oneCommanderFocused())
+            || !paneFocused())
             return false;
-        source = m_oneCommander;
-        oneCommander = true;
+        source = m_paneWindow;
+        pane = true;
         m_focusMovesAtHold = m_focusMoves;
     } else if (m_surfaces.desktop && m_desktop && ::GetForegroundWindow() == m_desktop) {
         // As in an Explorer folder: the keys that would jump to an icon by
@@ -846,6 +897,15 @@ bool TypeToSearch::startsHold(UINT vk, bool press)
         }
         source = m_desktop;
         desktop = true;
+    } else if (m_dialog && ::GetForegroundWindow() == m_dialog) {
+        // As in an Explorer folder: the keys that would jump to a name in its
+        // file list.
+        if (!searchtyping::explorerStarts(vk, press, combination, searchtyping::Focus::ItemsView, false))
+            return false;
+        if (!dialogFocused(tab))
+            return false;
+        source = m_dialog;
+        dialog = true;
     } else if (m_surfaces.explorer && m_explorer) {
         // The key alone first; what has the focus is asked only for one that
         // would start a search.
@@ -887,14 +947,19 @@ bool TypeToSearch::startsHold(UINT vk, bool press)
         if (desktop) {
             if (m_callbacks.typedOnDesktop)
                 m_callbacks.typedOnDesktop(source, desktopFocusWnd, desktopAttached, vk, request);
-        } else if (oneCommander) {
-            if (m_callbacks.typedInOneCommander)
-                m_callbacks.typedInOneCommander(source, vk, request);
+        } else if (pane) {
+            if (m_callbacks.typedInPane)
+                m_callbacks.typedInPane(m_pane, source, vk, request);
+        } else if (dialog) {
+            if (m_callbacks.typedInDialog)
+                m_callbacks.typedInDialog(source, vk, request);
         } else if (const auto& callback = opus ? m_callbacks.typedInOpus : m_callbacks.typedInExplorer) {
             callback(source, tab, vk, request);
         }
-    } else if (m_callbacks.typed) {
-        m_callbacks.typed();
+    } else if (m_callbacks.typedInStart) {
+        const RequestId request = ++g_nextFolderRequest;
+        m_pendingRequest = request;
+        m_callbacks.typedInStart(request);
     }
     return true;
 }
@@ -928,9 +993,12 @@ searchtyping::Hold::Front TypeToSearch::front() const
     DWORD pid = 0;
     if (window)
         ::GetWindowThreadProcessId(window, &pid);
+    const bool startMenu = isStartMenu(window);
+    // Given back, the keys go to where they were typed and nowhere else: the
+    // file display, or the Start menu while it is still in front.
     return {.ours = window && pid == ::GetCurrentProcessId(),
-        .startMenu = isStartMenu(window),
-        .sourceFocused = !m_hold.forFolder() || sourceFocused()};
+        .startMenu = startMenu,
+        .sourceFocused = m_hold.forFolder() ? sourceFocused() : startMenu};
 }
 
 // Does what the hold says: the keys typed again (in order, each with Shift as

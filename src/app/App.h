@@ -8,6 +8,7 @@
 #include "Settings.h"
 #include "TriggerJournal.h"
 #include "Win32Util.h"
+#include "CopySound.h"
 #include "platform/ClipboardWatcher.h"
 #include "platform/HoldWatch.h"
 #include "platform/HotPages.h"
@@ -56,6 +57,8 @@ class QWinEventNotifier;
 namespace ws {
 
 namespace preview { struct DoubleTapActionsProbe; struct IdleOpenProbe; struct ForegroundUseProbe; struct ClipboardAnimationProbe; struct SearchShadowProbe; struct LauncherSettingsProbe; struct EntryHotkeyProbe; struct CommandHotkeyProbe; }
+
+namespace admintap { enum class Listener : std::uint8_t; }
 
 namespace piedrop {
 class FileOperations;
@@ -233,9 +236,10 @@ public:
     void panelHotkey(std::optional<std::uint64_t> pressedAt);
     void settingsHotkey();
     // Where folder typing came from (TypeToSearch): File Explorer (its
-    // tab), Directory Opus (its file display) or OneCommander (its window;
+    // tab), Directory Opus (its file display) or OneCommander / Arke (its window;
     // `list`: its file list on the screen, empty when not known).
-    enum class TypingIn { Explorer, Opus, OneCommander };
+    enum class TypingIn { Explorer, Opus, OneCommander, Arke };
+    static QString typingManager(TypingIn in);
     void showFolderSearch(HWND root, HWND tab, TypingIn in, const QString& folder, const RECT& list = {});
     void hideLauncher();
     // The launcher as the search panel (Launcher::panel): the window sized
@@ -464,7 +468,8 @@ private:
     void applySettings(bool initial);
     void stepUiSize(int delta, bool fromDialogBar = false);
     void stepClipboardUiSize(int delta);
-    void applyKeyListener(bool force = false);
+    void offerClipboardSpot(); // the clipboard window dragged: keep it there next time?
+    void keepClipboardSpot();    void applyKeyListener(bool force = false);
     // GitHub #243: Win顺's plain hotkeys (F1, PrintScreen alone) as the
     // service's UIAccess listener tells of them over an administrator's
     // window, and when which they are changes.
@@ -503,6 +508,10 @@ private:
     // folder: the launcher in it, the newest first; pressed again with the
     // box still in it, it closes. Anything else: opened as Enter on its row.
     void applyFavoriteHotkeys();
+    // A shortcut being recorded, in the settings or over a result's row: Win顺
+    // lets go of its own meanwhile (applyRecordingHotkey, when that changes).
+    bool recordingHotkey() const;
+    void applyRecordingHotkey();
     void favoriteHotkey(const QString& keys);
     void openPluginFavorite(const QString& path); // as Enter on its row, the launcher shown for one that types words
     // The settings' list of them (SettingsEditor::clipboardEntryHotkeys):
@@ -515,6 +524,7 @@ private:
     // Keys recorded for an entry in the settings; empty takes them away.
     void setEntryHotkey(qint64 id, const QString& hotkey);
     void clipCaptured(const ClipCapture& capture);
+    void soundCopy(); // 复制提示音, a copy just taken (CopySound)
     void applyTaskbar(bool initial = false); // the [Taskbar] settings: Win+S, typing in the Start menu
     void applyTaskbarHotkeys(); // Win+S and Win+Shift+S; where Win+S stands, for the settings
     // The taskbar button was clicked (`clicked`), or Win+S pressed: the
@@ -525,7 +535,12 @@ private:
     void applyQuickLook(); // 空格预览, as the settings say (applyTypeToSearch)
     void tellTypingPreview(); // the hook: whether 空格预览 is up
     void turnOffSpacePreview(); // asked under a preview
+    // Another program's preview (WinShunSearch.exe --preview, GitHub #669):
+    // 空格预览's window, there with its setting off too once asked for.
+    void previewForProgram(HWND owner, const QString& path);
+    void holdPreviewKeys(unsigned keys); // QuickLook::HeldKeys, as hotkeys; none: let go
     void startMenuTyped(); // typed in the Start menu (TypeToSearch): the launcher over the taskbar
+    void startTyped(std::uint64_t request); // ... asked first: not for a text box of the menu's own
     // Ctrl+V taken in the Explorer tab or on the desktop `view` (TypeToSearch):
     // WinShunSearch.exe pastes the clipboard there as a file.
     void pasteAsFile(HWND view);
@@ -536,7 +551,11 @@ private:
     std::optional<QString> hostedPlace(HWND frame, HWND control) const; // 360文件夹's tab: hostedexplorer::place
     void folderTyped(HWND root, HWND tab, TypingIn in, std::uint64_t request);
     void desktopTyped(HWND desktop, HWND focus, bool attached, std::uint64_t request); // typed on the desktop (native or desktop-attached organizer)
-    // notFileList: typed in OneCommander elsewhere than a file list (TypeToSearch::giveBack)
+    // Typed in the file list of the Open or Save dialog `dialog` the search
+    // bar is under (GitHub #686): the keys follow into the bar.
+    void dialogTyped(HWND dialog, std::uint64_t request);
+    void tellTypingDialog(); // the hook: which dialog that is now (DialogBar::typingDialog)
+    // notFileList: typed in OneCommander or Arke elsewhere than a file list (TypeToSearch::giveBack)
     void typingFolderKnown(HWND root, HWND tab, TypingIn in, std::uint64_t request, bool known, const QString& folder,
         const RECT& list = {}, bool notFileList = false);
     void resolveRunContextFolder(); // active folder of m_runContextWindow for ">" run lines (GitHub #626)
@@ -621,6 +640,7 @@ private:
     void showSettingsAt(const winshunuri::Request& request);
     void tryFeature(const QString& what); // 功能一览's 试一下 (SettingsEditor::tryFeature)
     void applyHotkey();
+    void dropPieForSelection(); // the drop pie's own shortcut
     void applyDialogs(); // Ctrl+G, the bar and going by themselves in file dialogs
     void applyFolderMenu(); // the menu on a double click in File Explorer (GitHub #22)
     void applyFolderMenuHotkey(); // ... and on its hotkey, anywhere (GitHub #25)
@@ -856,12 +876,14 @@ private:
     std::unique_ptr<Launcher> m_launcher;
     std::unique_ptr<ClipStore> m_clipStore; // the clipboard history
     std::unique_ptr<Clipboard> m_clipboard; // its window's view-model
+    CopySound m_copySound;
     std::unique_ptr<ClipImportJob> m_clipImport; // an import of Ditto's, a text or a CSV file, while one runs
     std::unique_ptr<MissingFiles> m_missingFiles; // its entries of files that are gone (GitHub #54)
     std::unique_ptr<FilePreview> m_preview; // Alt+P on a result
     std::unique_ptr<WindowFrame> m_previewFrame;
-    std::unique_ptr<QuickLook> m_quickLook; // Space on a file in Explorer; while the setting is on
-    std::unique_ptr<WindowFrame> m_quickLookFrame;
+    std::unique_ptr<QuickLook> m_quickLook; // Space on a file in Explorer; while the setting is on, or once
+    std::unique_ptr<WindowFrame> m_quickLookFrame; // another program has asked for a preview (m_externalPreview)
+    bool m_externalPreview = false;
     // Destroyed before the two above: its thread calls back into the app, and
     // the page waits on its writes.
     std::unique_ptr<ClipboardWatcher> m_clipWatcher;
@@ -901,6 +923,10 @@ private:
     void rustyfilesStateOff(); // Rustyfiles was asked, its state pipe off (filemanager::setRustyfilesOff)
     bool m_rustyfilesOffLogged = false; // this run
     void adminTapCheck();
+    // Who hears a double tap over an administrator's window now.
+    admintap::Listener tapListener() const;
+    // The line under the double tap in the settings (SettingsEditor::doubleTapNote).
+    void refreshDoubleTapNote();
     QTimer m_adminTapDwell;
     HWND m_adminTapWindow = nullptr; // what came to the front last
     bool m_adminTapShownThisRun = false;
@@ -1075,7 +1101,7 @@ private:
     void learnLauncherUse();
     // How much of them stays when the memory is given back (HotPages::kept);
     // another amount only for a probe (--idle-open-kept). Any thread.
-    std::atomic<std::size_t> m_keptMost {HotPages::kKeptBytes};
+    std::atomic<std::size_t> m_keptMost {HotPages::keptBytes()};
     std::shared_ptr<HotPages> m_recordPages; // of the opening under way, told what it used once it is seen
     std::array<qint64, 2> m_openingSeenMs {}; // by TriggerWindow, when each was last seen; ms since 1970, as IdleTrim::LastTrim
     std::array<std::uint64_t, 2> m_lastActivityMs {}; // by TriggerWindow, GetTickCount64() when last shown or hidden

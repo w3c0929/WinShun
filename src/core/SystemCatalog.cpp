@@ -445,7 +445,7 @@ std::vector<PlaceHit> searchPlaces(
     std::vector<Word> words;
     std::vector<std::string> excluded;
     for (const QueryTerm& t : query.terms) {
-        if (t.wildcard || !t.ancestors.empty()) {
+        if (t.wildcard || t.regex || !t.ancestors.empty()) {
             byKeyword = false;
             break;
         }
@@ -478,7 +478,7 @@ std::vector<PlaceHit> searchPlaces(
         bool weak = true; // until every word is shown to be meant
         const bool excludedByName = std::any_of(excluded.begin(), excluded.end(),
             [&](const std::string& x) { return text::findFolded(place.nameUtf8, x) != text::npos; });
-        if (byKeyword && !excludedByName) {
+        if (byKeyword && !excludedByName && matcher.passesNameFilters(place.nameUtf8)) {
             // Each word in the name or in a keyword.
             int byWords = 0;
             std::size_t filled = 0; // characters of the name
@@ -869,7 +869,7 @@ void SystemCatalog::setPowerCommands(bool on)
 void SystemCatalog::merge()
 {
     const bool withoutPower = !m_powerCommands && m_read
-        && std::ranges::any_of(*m_read, [](const PlaceInfo& place) { return isPowerCommand(place.command); });
+        && std::ranges::any_of(*m_read, [](const PlaceInfo& place) { return comesWithSwitches(place.command); });
     if (m_own.empty() && !withoutPower) {
         m_places = m_read;
         return;
@@ -877,7 +877,7 @@ void SystemCatalog::merge()
     // Win顺's own also while Windows' are still being read (just started).
     auto both = m_read ? std::make_shared<PlaceList>(*m_read) : std::make_shared<PlaceList>();
     if (withoutPower)
-        std::erase_if(*both, [](const PlaceInfo& place) { return isPowerCommand(place.command); });
+        std::erase_if(*both, [](const PlaceInfo& place) { return comesWithSwitches(place.command); });
     both->insert(both->end(), m_own.begin(), m_own.end());
     m_places = std::move(both);
 }
@@ -923,6 +923,11 @@ QStringView powerCommandAction(QStringView command) noexcept
 bool powerCommandNeedsConfirm(QStringView command) noexcept
 {
     return isPowerCommand(command) && powerCommandAction(command) != u"lock";
+}
+
+bool comesWithSwitches(QStringView command) noexcept
+{
+    return isPowerCommand(command) || command == kEmptyRecycleBinCommand;
 }
 
 void SystemCatalog::refresh(bool force)

@@ -19,6 +19,7 @@
 #include <shlobj.h>
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cwchar>
 #include <latch>
@@ -41,6 +42,11 @@ constexpr UINT_PTR kIdleTimer = 2;
 constexpr UINT_PTR kHoldTimer = 3;
 constexpr UINT kIdleMs = 1000; // an off module needs a worker only while a copy is being written
 constexpr UINT kSettleMs = 40; // programs often put their formats up one after another
+// A copy offered but not given when asked (delayed rendering) is asked for
+// again after these, unless saying no took this long: an owner that hangs
+// keeps the clipboard from every program while it is waited for.
+constexpr std::array<UINT, 4> kAskAgainMs {150, 400, 1000, 2000};
+constexpr std::chrono::seconds kSlowRefusal {2};
 // A copy with no text, before it goes into the history: 有道词典 puts the old
 // clipboard back about 1.1 s after its Ctrl+C (measured with 11.3).
 constexpr UINT kHoldMs = 1500;
@@ -66,6 +72,28 @@ constexpr qsizetype kMaxMisreadChars = 64 * 1024; // longer text is not kept to 
 constexpr std::chrono::seconds kMisreadWindow {5};
 constexpr qsizetype kMaxDiagnosticFormats = 64;
 
+// "WinShun.ClipboardEntry.<this computer>": Remote Desktop brings another
+// computer's formats along, and the mark of its Win顺 is not a write of this
+// one's (the copy went unrecorded, and another entry of the history moved up).
+std::wstring ownMarkName()
+{
+    wchar_t id[128] {};
+    DWORD bytes = sizeof id;
+    if (::RegGetValueW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\Cryptography", L"MachineGuid", RRF_RT_REG_SZ, nullptr, id,
+            &bytes)
+        != ERROR_SUCCESS) {
+        DWORD length = static_cast<DWORD>(std::size(id));
+        ::GetComputerNameW(id, &length);
+    }
+    // Hashed: every program can read a format's name; the id stays here.
+    std::uint64_t hash = 14695981039346656037ull; // FNV-1a
+    for (const wchar_t* c = id; *c; ++c)
+        hash = (hash ^ static_cast<std::uint16_t>(*c)) * 1099511628211ull;
+    wchar_t name[64] {};
+    ::swprintf_s(name, L"WinShun.ClipboardEntry.%016llx", static_cast<unsigned long long>(hash));
+    return name;
+}
+
 struct Formats {
     UINT html = ::RegisterClipboardFormatW(L"HTML Format");
     UINT rtf = ::RegisterClipboardFormatW(L"Rich Text Format");
@@ -79,11 +107,15 @@ struct Formats {
     UINT embedSource = ::RegisterClipboardFormatW(L"Embed Source");
     // WPS's own copy of what was copied (GitHub #367).
     UINT wpsDocument = ::RegisterClipboardFormatW(L"Kingsoft WPS 9.0 Format");
+    // What a web page puts beside the text in formats of its own (GitHub #698):
+    // Chrome, Edge and every program built on Chromium, and Firefox.
+    UINT chromiumData = ::RegisterClipboardFormatW(L"Chromium Web Custom MIME Data Format");
+    UINT firefoxData = ::RegisterClipboardFormatW(L"application/x-moz-custom-clipdata");
     // Not for clipboard history (Windows' own documented formats).
     UINT excludeMonitoring = ::RegisterClipboardFormatW(L"ExcludeClipboardContentFromMonitorProcessing");
     UINT canIncludeInHistory = ::RegisterClipboardFormatW(L"CanIncludeInClipboardHistory");
     UINT viewerIgnore = ::RegisterClipboardFormatW(L"Clipboard Viewer Ignore");
-    UINT ours = ::RegisterClipboardFormatW(L"WinShun.ClipboardEntry"); // see ClipWrite::id
+    UINT ours = ::RegisterClipboardFormatW(ownMarkName().c_str()); // see ClipWrite::id
     UINT testCopy = ::RegisterClipboardFormatW(L"WinShun.Test.Copy"); // see ClipboardWatcher::read
 };
 
@@ -117,7 +149,8 @@ QJsonArray diagnosticFormats(const Formats& f, bool& truncated, DWORD& error)
         {f.html, "HTML Format"}, {f.rtf, "Rich Text Format"}, {f.png, "PNG"}, {f.pngMime, "image/png"},
         {f.dropEffect, "Preferred DropEffect"}, {f.mathMl, "MathML"}, {f.objectDescriptor, "Object Descriptor"},
         {f.embeddedObject, "Embedded Object"}, {f.embedSource, "Embed Source"},
-        {f.wpsDocument, "Kingsoft WPS 9.0 Format"}, {f.excludeMonitoring, "ExcludeClipboardContentFromMonitorProcessing"},
+        {f.wpsDocument, "Kingsoft WPS 9.0 Format"}, {f.chromiumData, "Chromium Web Custom MIME Data Format"},
+        {f.firefoxData, "application/x-moz-custom-clipdata"}, {f.excludeMonitoring, "ExcludeClipboardContentFromMonitorProcessing"},
         {f.canIncludeInHistory, "CanIncludeInClipboardHistory"}, {f.viewerIgnore, "Clipboard Viewer Ignore"},
         {f.ours, "WinShun.ClipboardEntry"},
     };
@@ -172,12 +205,16 @@ private:
     bool m_open;
 };
 
-// A clipboard format's bytes; empty (and *tooBig set) beyond `maxBytes`.
-QByteArray readBytes(UINT format, SIZE_T maxBytes, bool* tooBig = nullptr)
+// A clipboard format's bytes; empty (and *tooBig set) beyond `maxBytes`, or
+// (and *refused set) when its owner gives none.
+QByteArray readBytes(UINT format, SIZE_T maxBytes, bool* tooBig = nullptr, bool* refused = nullptr)
 {
     const HANDLE handle = ::GetClipboardData(format);
-    if (!handle)
+    if (!handle) {
+        if (refused)
+            *refused = true;
         return {};
+    }
     const SIZE_T size = ::GlobalSize(handle);
     if (size > maxBytes) {
         if (tooBig)
@@ -199,12 +236,13 @@ QByteArray withoutTrailingNuls(QByteArray bytes)
     return bytes;
 }
 
-QString readText(qint64* tooBig, QJsonObject& metadata)
+QString readText(qint64* tooBig, QJsonObject& metadata, bool* refused)
 {
     ::SetLastError(ERROR_SUCCESS);
     const HANDLE handle = ::GetClipboardData(CF_UNICODETEXT);
     if (!handle) {
         metadata[u"data_error"_s] = static_cast<qint64>(::GetLastError());
+        *refused = true;
         return {};
     }
     ::SetLastError(ERROR_SUCCESS);
@@ -237,12 +275,14 @@ QString readText(qint64* tooBig, QJsonObject& metadata)
 constexpr qsizetype kMaxFiles = 10'000;
 constexpr qsizetype kMaxFileChars = kMaxText;
 
-QStringList readFiles(bool* truncated)
+QStringList readFiles(bool* refused, bool* truncated)
 {
     *truncated = false;
     const auto drop = static_cast<HDROP>(::GetClipboardData(CF_HDROP));
-    if (!drop)
+    if (!drop) {
+        *refused = true;
         return {};
+    }
     QStringList files;
     const UINT count = ::DragQueryFileW(drop, 0xFFFFFFFF, nullptr, 0);
     qsizetype chars = 0;
@@ -448,18 +488,36 @@ QString objectFormatName(UINT format)
     return kept.contains(name) ? name : QString();
 }
 
-// The name a word processor's own copy of copied text is kept under; empty
-// for the rest. WPS's RTF and HTML hold a formula only as a picture, its
-// document package the formula itself, which pastes back into WPS as one
-// (GitHub #367); its descriptor goes with it. Word's equation: its MathML,
-// for programs that read an equation from that. The text, RTF and HTML are
-// kept as ever, for everything else.
+// The name a program's own copy of copied text is kept under; empty for the
+// rest. WPS's RTF and HTML hold a formula only as a picture, its document
+// package the formula itself, which pastes back into WPS as one (GitHub #367);
+// its descriptor goes with it. Word's equation: its MathML, for programs that
+// read an equation from that. A web editor's chips (a #topic, a mention) are
+// only in the page's own formats, the text and HTML having spaces where they
+// were (GitHub #698). The text, RTF and HTML are kept as ever, for everything
+// else.
 QString documentFormatName(UINT format)
 {
     static const QStringList kept {u"Kingsoft Data Descriptor"_s, u"Kingsoft WPS 9.0 Format"_s, u"MathML"_s,
-        u"MathML Presentation"_s};
+        u"MathML Presentation"_s, u"Chromium Web Custom MIME Data Format"_s, u"application/x-moz-custom-clipdata"_s};
     QString name = registeredName(format);
     return kept.contains(name) ? name : QString();
+}
+
+// The pictures a program that copies its words as a picture too (OneNote)
+// puts with them: a bitmap, for the targets that take pictures (a pin, a chat),
+// and a metafile. Windows makes the other bitmap formats from the bitmap.
+QString pictureFormatName(UINT format)
+{
+    if (format == CF_DIB)
+        return u"CF_DIB"_s;
+    return format == CF_ENHMETAFILE ? u"CF_ENHMETAFILE"_s : QString();
+}
+
+QStringView appName(QStringView exe)
+{
+    exe = exe.trimmed();
+    return exe.endsWith(u".exe", Qt::CaseInsensitive) ? exe.chopped(4) : exe;
 }
 
 // The formats `nameOf` keeps, in the order the program put them (the
@@ -509,6 +567,8 @@ UINT formatId(const QString& name)
 {
     if (name == u"CF_UNICODETEXT"_s)
         return CF_UNICODETEXT;
+    if (name == u"CF_DIB"_s)
+        return CF_DIB;
     return ::RegisterClipboardFormatW(qUtf16Printable(name));
 }
 
@@ -563,10 +623,10 @@ struct ClipboardWatcher::WriteJob {
 namespace {
 ClipboardWatcher::Options normalizedOptions(ClipboardWatcher::Options options)
 {
-    for (QString& app : options.excludedApps) {
-        app = app.trimmed().toLower();
-        if (app.endsWith(u".exe"))
-            app.chop(4);
+    for (QStringList* apps : {&options.excludedApps, &options.copiesAsPicture}) {
+        for (QString& app : *apps)
+            app = appName(app).toString();
+        apps->removeAll(QString());
     }
     return options;
 }
@@ -725,8 +785,10 @@ LRESULT CALLBACK ClipboardWatcher::wndProc(HWND hwnd, UINT msg, WPARAM wParam, L
             self->releaseHeld(true);
         return 0;
     case WM_CLIPBOARDUPDATE:
-        if (self && self->m_listening)
+        if (self && self->m_listening) {
+            self->m_asked = 0; // a new copy
             ::SetTimer(hwnd, kReadTimer, kSettleMs, nullptr); // read once they are done
+        }
         return 0;
     case WM_TIMER:
         if (wParam == kReadTimer) {
@@ -828,6 +890,17 @@ QString ClipboardWatcher::programName(const std::wstring& path)
         name = QFileInfo(QString::fromStdWString(path)).completeBaseName();
     m_programNames.emplace(path, name);
     return name;
+}
+
+void ClipboardWatcher::askAgain(std::chrono::steady_clock::duration took, QJsonObject& diagnostic)
+{
+    const bool again = m_asked < static_cast<int>(kAskAgainMs.size()) && took < kSlowRefusal;
+    diagnostic[u"outcome"_s] = again ? u"not-given-asking-again"_s : u"not-given"_s;
+    diagnostic[u"asked_again"_s] = m_asked;
+    if (!again)
+        return;
+    m_lastSequence = 0; // still to be read
+    ::SetTimer(m_window.load(), kReadTimer, kAskAgainMs[static_cast<std::size_t>(m_asked++)], nullptr);
 }
 
 void ClipboardWatcher::read()
@@ -937,16 +1010,12 @@ void ClipboardWatcher::read()
             ::GetWindowThreadProcessId(foreground, &pid);
     }
     const std::wstring path = processPath(pid);
-    if (!ours && !path.empty() && !options.excludedApps.isEmpty()) {
-        QString exe = QFileInfo(QString::fromStdWString(path)).fileName().toLower();
-        if (exe.endsWith(u".exe"))
-            exe.chop(4);
-        if (options.excludedApps.contains(exe)) { // the outcome only: not what or whose it was
-            m_lastSequence = sequence;
-            diagnostic.remove(u"owner_pid_before"_s);
-            diagnostic[u"outcome"_s] = u"app-excluded"_s;
-            return;
-        }
+    const QString sourceExe = executableName(path);
+    if (!ours && options.excludedApps.contains(appName(sourceExe), Qt::CaseInsensitive)) {
+        m_lastSequence = sequence;
+        diagnostic.remove(u"owner_pid_before"_s);
+        diagnostic[u"outcome"_s] = u"app-excluded"_s;
+        return;
     }
     DWORD openError = ERROR_SUCCESS;
     int openAttempts = 0;
@@ -1020,11 +1089,12 @@ void ClipboardWatcher::read()
     diagnostic[u"owner_pid_read"_s] = static_cast<qint64>(fromOwner ? pid : 0);
     diagnostic[u"foreground_fallback"_s] = !fromOwner;
     diagnostic[u"source_pid"_s] = static_cast<qint64>(pid);
-    const QString sourceExe = executableName(path);
     diagnostic[u"source_exe"_s] = sourceExe;
 
     ClipCapture capture;
+    QList<ClipFormat> keptFormats;
     qint64 tooBig = 0;
+    bool refused = false; // something offered was not given (delayed rendering)
     const bool hasText = ::IsClipboardFormatAvailable(CF_UNICODETEXT) != FALSE; // or ANSI text, which becomes it
     // A Word document selection can generate hundreds of MiB of RTF for only
     // a few words. Its advertised formats and text length do not reveal that.
@@ -1038,7 +1108,7 @@ void ClipboardWatcher::read()
     bool readRichFormats = !wordDocument;
     if (::IsClipboardFormatAvailable(CF_HDROP)) {
         bool fileListTruncated = false;
-        QStringList files = timedRead(u"file_list", [&] { return readFiles(&fileListTruncated); }, CF_HDROP);
+        QStringList files = timedRead(u"file_list", [&] { return readFiles(&refused, &fileListTruncated); }, CF_HDROP);
         if (fileListTruncated)
             diagnostic[u"file_list_truncated"_s] = true;
         if (!files.isEmpty()) {
@@ -1048,7 +1118,7 @@ void ClipboardWatcher::read()
     }
     if (capture.text.isEmpty() && hasText) {
         QJsonObject metadata;
-        QString text = timedRead(u"unicode_text", [&] { return readText(&tooBig, metadata); }, CF_UNICODETEXT);
+        QString text = timedRead(u"unicode_text", [&] { return readText(&tooBig, metadata, &refused); }, CF_UNICODETEXT);
         diagnostic[u"unicode_text"_s] = metadata;
         readRichFormats = readRichFormats && text.size() <= kFormattedUpTo;
         if (!text.trimmed().isEmpty()) {
@@ -1059,8 +1129,12 @@ void ClipboardWatcher::read()
                     capture.html = withoutTrailingNuls(timedRead(u"html", [&] { return readBytes(f.html, kMaxFormatBytes); }, f.html));
                 if (::IsClipboardFormatAvailable(f.rtf))
                     capture.rtf = withoutTrailingNuls(timedRead(u"rtf", [&] { return readBytes(f.rtf, kMaxFormatBytes); }, f.rtf));
-                if (::IsClipboardFormatAvailable(f.wpsDocument) || ::IsClipboardFormatAvailable(f.mathMl))
-                    capture.formats = packClipFormats(timedRead(u"document_formats", [] { return readKeptFormats(documentFormatName); }));
+                if (::IsClipboardFormatAvailable(f.wpsDocument) || ::IsClipboardFormatAvailable(f.mathMl)
+                    || ::IsClipboardFormatAvailable(f.chromiumData) || ::IsClipboardFormatAvailable(f.firefoxData))
+                    keptFormats = timedRead(u"document_formats", [] { return readKeptFormats(documentFormatName); });
+                else if (options.images && capture.text.size() <= kLookUpTo
+                    && options.copiesAsPicture.contains(appName(openedOwnerExe), Qt::CaseInsensitive))
+                    keptFormats = timedRead(u"picture_formats", [] { return readKeptFormats(pictureFormatName); });
             }
         }
     }
@@ -1077,8 +1151,13 @@ void ClipboardWatcher::read()
     if (readRichFormats && object.isEmpty() && capture.kind != ClipKind::Files && !capture.text.isEmpty() && tooBig == 0 && options.images
         && capture.text.size() <= kLookUpTo && formattedHasPictures(capture.rtf, capture.html)
         && ::IsClipboardFormatAvailable(CF_ENHMETAFILE)) {
-        bool lookTooBig = false;
-        lookBits = timedRead(u"metafile", [&] { return metafileBits(kMaxLookBytes, &lookTooBig); }, CF_ENHMETAFILE);
+        const auto emf = std::ranges::find(keptFormats, u"CF_ENHMETAFILE"_s, &ClipFormat::name);
+        if (emf == keptFormats.cend()) {
+            bool lookTooBig = false;
+            lookBits = timedRead(u"metafile", [&] { return metafileBits(kMaxLookBytes, &lookTooBig); }, CF_ENHMETAFILE);
+        } else if (emf->data.size() <= qsizetype(kMaxLookBytes)) {
+            lookBits = emf->data;
+        }
         diagnostic[u"look_bytes"_s] = static_cast<qint64>(lookBits.size());
     }
     // A picture only when there is no text (or it is an equation): Excel and
@@ -1110,7 +1189,7 @@ void ClipboardWatcher::read()
             const UINT format = *candidate;
             if (!::IsClipboardFormatAvailable(format))
                 continue;
-            QByteArray bytes = timedRead(u"image", [&] { return readBytes(format, remaining, &imageTooBig); }, format);
+            QByteArray bytes = timedRead(u"image", [&] { return readBytes(format, remaining, &imageTooBig, &refused); }, format);
             if (bytes.isEmpty())
                 continue;
             remaining -= static_cast<SIZE_T>(bytes.size());
@@ -1146,12 +1225,14 @@ void ClipboardWatcher::read()
             // among its formats.
             capture.html.clear();
             capture.rtf.clear();
-            capture.formats = packClipFormats(object);
+            keptFormats = std::move(object);
         } else {
             imageTooBig = imageTooBig && capture.text.isEmpty(); // else its text, as before
         }
     }
-    if (!lookBits.isEmpty() && capture.kind != ClipKind::Image && object.isEmpty()) {
+    // Packing the bitmap can copy many MiB. The clipboard is closed by now.
+    capture.formats = packClipFormats(keptFormats);
+    if (!lookBits.isEmpty()) {
         // Drawn whole or not at all: a picture shrunk to fit would be too
         // small to read. PNG, as the history keeps pictures.
         if (const QImage look = imageFromEmf(lookBits, kClipLookScale, true); !look.isNull()) {
@@ -1180,8 +1261,14 @@ void ClipboardWatcher::read()
         capture.animated = picture.animated;
         capture.imageData = std::move(picture.data);
     }
-    if (capture.text.isEmpty() && capture.imageData.isEmpty())
+    if (capture.text.isEmpty() && capture.imageData.isEmpty()) {
+        // Offered and not given: a copy from another computer whose data has
+        // not come over yet (Remote Desktop fetches it when asked), or asked
+        // while another program asks (GitHub #694).
+        if (refused)
+            askAgain(Clock::now() - openStarted, diagnostic);
         return;
+    }
     const bool plainText = capture.imageData.isEmpty() && capture.kind != ClipKind::Image && capture.kind != ClipKind::Files;
     // A remote-desktop clipboard sync (NetEase UU Remote, GitHub #181) puts
     // the text back a moment after a copy, garbled: the ANSI bytes read as
