@@ -1657,9 +1657,10 @@ void DialogBar::choose(int row, bool open)
     if (!item || item->isApp())
         return;
     if (item->isDir) {
-        // Ctrl+Enter is "show in folder" here as in the launcher: the folder
-        // above, with this one marked in it. Enter goes into the folder.
-        if (!open && canRevealFile() && hasFolderAbove(item->path))
+        // Enter goes into the folder, as ever here; Ctrl+Enter is "show in
+        // folder" as in the launcher: the folder above, with this one
+        // marked in it.
+        if (open && canRevealFile() && hasFolderAbove(item->path))
             goTo(withoutSlash(item->path), filedialog::Destination::FileLocation);
         else
             goTo(item->path, filedialog::Destination::Folder);
