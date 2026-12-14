@@ -204,20 +204,18 @@ winget install LingCore.WinShun
 
 ### 最近更新
 
-**0.94.0**
+**0.94.1**（自用构建）
 
-**0.85.1**（自用构建）
-
-- ⌨️ **双击三键各自配置**（上一版新增，本版保留）：Ctrl、Alt、Shift 各设动作（搜索框/剪贴板/插件动作）、目标标签（跟随上次/全部/文件/内容/应用）与只认哪边（左右都行/左边/右边）；三键可同时用，搜索框开着时双击另一个键直接切标签。本版起与上游的**剪贴板独立双击键**（Caps Lock、F 键等）共存，冲突时自动避让并说明。
-- 📦 上游 0.79.0–0.85.0：**按空格预览文件**（#637）、**设置与收藏跨电脑同步**、收藏各设全局快捷键、剪贴板**点一下就能复制**、**模型预览**插件（FBX）、截图元素框选/PDF/识别表格（1.1.75）、手势运行命令与二维码（2.8.0）；修复磁盘忙界面卡住、7-Zip 选项被截走（#644）、WPS 表格乱码。
+- ⌨️ **双击三键各自配置**（上一版新增，本版保留）：Ctrl、Alt、Shift 各设动作（搜索框/剪贴板/插件动作）、目标标签（跟随上次/全部/文件/内容/应用）与只认哪边；与剪贴板页的**独立双击键**共存，冲突自动避让。🗑️ 文件夹菜单里**右键直接移除收藏**（上游新功能，适配底部图标行）。
+- 📦 上游 0.86.0–0.94.0：结果**跟着文件变化自己刷新**、对话框里**直接打字就搜**（#686）、**收藏圆盘**对选中文件弹出（#687）、清空回收站（#696）、**按大小排序时文件夹按内容总大小排**（#701）、剪贴板保留网页格式（#698）且可点一下复制、**划词工具条**单独用（#707）、内存不足时闲置插件退出、Arke 打字搜索与空格预览、俄语界面、**复制提示音**。
 - 🧩 **自建功能全部保留**：运行托盘、对话框栏「应用」视图、文件夹菜单图标行与「应用」列、置顶三项、应用视图去重、开始菜单监听、自建更新源（CNB 镜像）等。
 
-详见 [0.85.1 发布说明](docs/release-notes/v0.85.1.md)。
+详见 [0.94.1 发布说明](docs/release-notes/v0.94.1.md)。
 
-**0.85.0**
+**0.94.0**
 
 - 🔔 **复制提示音**（默认关）：按了 `Ctrl+C`，剪贴板历史记下时轻响一声。
-- ✂️ **划词工具条可以单独用**，不必开鼠标手势（#707，需手势插件 2.10.0）；按类型统计能算上 Win顺 数据目录（#705）。
+- ✂️ **划词工具条可以单独用**，不必开鼠标手势（#707）；按类型统计能算上 Win顺 数据目录（#705）。
 - 📌 **Arke 里的空格预览能固定住**；以管理员身份运行时，网络盘上的文件也能预览（#702）。
 
 详见 [0.94.0 发布说明](docs/release-notes/v0.94.0.md)。
@@ -233,7 +231,7 @@ winget install LingCore.WinShun
 **0.92.0**
 
 - 🎯 **选中文件点一下归位**：快捷键或鼠标手势呼出收藏圆盘，点文件夹就移过去（#687）；空格预览能固定在文件夹旁边当预览窗格（#691）。
-- ⌨️ **打开、另存为窗口里直接打字就搜**，“打开”窗口的“最近”还能直接打开用过的文件（#686）。
+- ⌨️ **打开、另存为窗口里直接打字就搜**，“打开”窗口的“最近”也能直接打开用过的文件（#686）。
 - 🪟 **开始菜单里改文件夹名不再被打断**；搜索框能清空回收站（#696），远程桌面复制的内容不再漏记（#694）。
 
 详见 [0.92.0 发布说明](docs/release-notes/v0.92.0.md)。
@@ -242,9 +240,47 @@ winget install LingCore.WinShun
 
 - 🧽 **截图标注加橡皮擦**：点一下或划过画好的标注就删掉（`X`），也可以“清除全部”。
 - 📋 **剪贴板**：导入的记录能 `Ctrl+A` 全选删除；把窗口拖开后可以“记住这个位置”（#682）。
-- 🔄 **结果自动刷新补齐**：框空着的“最近修改”和搜索面板也会刷新，开着内容搜索时也照常。设置窗口左上角的 Logo 点一下回到搜索框。
+- 🔄 **结果自动刷新补齐**：框空着的“最近修改”和搜索面板也会刷新，开着内容搜索时也照常。
 
-详见 [0.91.0 发布说明](docs/release-notes/v0.91.0.md)。以往版本见 [Releases](https://github.com/w3c0929/WinShun/releases)。
+详见 [0.91.0 发布说明](docs/release-notes/v0.91.0.md)。
+
+**0.90.0**
+
+- ⭐ **结果上右键直接录全局快捷键**；多台电脑同步时收藏能分开管；Arke 里拖文件也能弹出收藏圆盘。
+- 🛠️ 修复 Arke 打开坚果云文件夹后 `Ctrl+G` 总跳到那里。
+
+详见 [0.90.0 发布说明](docs/release-notes/v0.90.0.md)。
+
+**0.89.0**
+
+- 🔄 结果列表**跟着文件变化自己刷新**；💬 翻译插件带上离线词典；📂 Arke 里可以按空格预览。
+- 🛠️ 修复游戏里按截图键被吞、Windows 11 26H2 上任务栏搜索框消失。
+
+详见 [0.89.0 发布说明](docs/release-notes/v0.89.0.md)。
+
+**0.88.0**
+
+- ⌨️ Arke 文件列表里**直接打字搜索**；🌐 新增**俄语界面**；🪟 插件窗口可收起到标题栏、常用操作放标题栏或绑快捷键。
+
+详见 [0.88.0 发布说明](docs/release-notes/v0.88.0.md)。
+
+**0.87.0**
+
+- ⌨️ “在终端中打开”和常用编辑器可设快捷键；WSL 文件打开时按需启动发行版；截图新增圆角、手势可调整角落停留时间；修复网络盘跳转与“识别表格”无响应。
+
+详见 [0.87.0 发布说明](docs/release-notes/v0.87.0.md)。
+
+**0.86.0**
+
+- 🛠️ 修复按截图键整屏变黑、装了酷呆桌面时剪贴板呼不出、开着手势时右键偶尔没反应；手势新增**划词工具条**（默认关）。
+
+详见 [0.86.0 发布说明](docs/release-notes/v0.86.0.md)。
+
+**0.85.1**（自用构建）
+
+- ⌨️ **双击三键各自配置**：每键一个动作、目标标签与左右；与上游的剪贴板独立双击键共存。📦 上游 0.79–0.85：空格预览（#637）、设置与收藏跨电脑同步、模型预览插件、截图元素框选/PDF（1.1.75）、手势命令与二维码（2.8.0）。
+
+详见 [0.85.1 发布说明](docs/release-notes/v0.85.1.md)。以往版本见 [Releases](https://github.com/w3c0929/WinShun/releases)。
 
 ### 常见问题
 
@@ -501,47 +537,83 @@ Standard and portable packages install enhanced text recognition on demand. Open
 
 ### What's new
 
-**0.94.0**
+**0.94.1** (a personal build)
 
-**0.85.1** (a personal build)
-
-- ⌨️ **The three double-tap keys, each its own** (kept from the last build): Ctrl, Alt and Shift each with their own action (search box / clipboard / a plugin's), tab (last / all / files / content / apps) and side; another key's tap switches the tab while the box is up. **Beside upstream's clipboard double tap** (Caps Lock, F keys), stepping aside where they clash.
-- 📦 Upstream 0.79.0–0.85.0: **Space previews a selected file** (#637), **settings and favorites sync between computers**, global hotkeys for favorites, a clipboard **entry copies at a click**, the **modelview** plugin (FBX), element picking / PDF / table OCR in capture 1.1.75, gestures 2.8.0 (commands, QR codes); a busy disk no longer stalls the UI, 7-Zip's archive name is left alone (#644), WPS table paste is fixed.
+- ⌨️ **The three double-tap keys, each its own** (kept from the last build): action, tab and side per key, beside the clipboard's own double tap. 🗑️ A **right click removes a favorite** in the folder menu (upstream, as the icon row's add/remove).
+- 📦 Upstream 0.86.0–0.94.0: results **refresh as files change**, typing **in dialogs searches** (#686), the **favorites pie** for selected files (#687), an emptier Recycle Bin (#696), folders **sorted by what they hold** (#701), clipboard formats kept (#698) and a click to copy, the word-selection toolbar alone (#707), idle plugins exiting on low memory, Arke typing and Space preview, a Russian interface, a **copy sound**.
 - 🧩 **Every self-build feature is kept**: the 运行 tray icons, the dialog bar's 应用 view, the folder menu's icon row and 应用 column, the three pinned start places, the app view dedup, the Start-menu watcher, the fork's own update source with the CNB mirror.
 
-See the [0.85.1 release notes](docs/release-notes/v0.85.1.md).
+See the [0.94.1 release notes](docs/release-notes/v0.94.1.md).
 
-**0.85.0**
+**0.94.0**
 
-- 🔔 **A copy sound** (off by default): a soft pop when the clipboard history takes what you copied.
-- ✂️ **The selection toolbar works without mouse gestures** (#707, with gestures plugin 2.10.0); type counts can include WinShun's data folder (#705).
-- 📌 **The Space preview in Arke can be pinned**; running as administrator, files on network drives preview too (#702).
+- 🔔 **A copy sound** (off by default): `Ctrl+C` rings softly once the clipboard has it.
+- ✂️ **The word-selection toolbar works alone**, without gestures (#707); type counts include the WinShun data folder (#705).
+- 📌 **Space preview pins in Arke**; a network drive's files preview while running as administrator (#702).
 
 See the [0.94.0 release notes](docs/release-notes/v0.94.0.md).
 
 **0.93.0**
 
-- 📋 **#topics and @mentions copied in web editors paste back** as they were, not as spaces (#698).
-- 📁 **Sorting by size includes folders**, with their estimated size on the row (#701).
-- 🛠️ **Setup and uninstall no longer hang on the last step** (#699); plugin pages show text that was cut off in full (#693).
+- 📋 **Web editors' #tags and @mentions paste back as they were** (#698).
+- 📁 **Folders sort by size among the files**, with an estimate on the row (#701).
+- 🛠️ **Installing and uninstalling no longer hang at the last step** (#699); plugin pages show cut text in full (#693).
 
 See the [0.93.0 release notes](docs/release-notes/v0.93.0.md).
 
 **0.92.0**
 
-- 🎯 **Put selected files away in one click**: a shortcut or mouse gesture brings up the favorites pie (#687), and the Space preview can be pinned beside a folder (#691).
-- ⌨️ **Type to search in Open and Save dialogs**; beside Open, Recent also opens files used lately (#686).
-- 🪟 **Renaming a folder in the Start menu is no longer interrupted**; empty the recycle bin from the box (#696), and copies over Remote Desktop are kept (#694).
+- 🎯 **A favorite pie for selected files**: a hotkey or gesture brings it up, a click moves them (#687); Space preview pins beside the folder (#691).
+- ⌨️ **Typing in an Open or Save dialog searches at once**, and Recent opens a file directly (#686).
+- 🪟 Renaming Start-menu folders is no longer taken; the box empties the Recycle Bin (#696); remote desktop copies are kept (#694).
 
 See the [0.92.0 release notes](docs/release-notes/v0.92.0.md).
 
 **0.91.0**
 
-- 🧽 **An eraser for screenshot markup**: click or sweep over annotations to remove them (`X`), or Clear all.
-- 📋 **Clipboard**: imported clips can all be picked with `Ctrl+A` and deleted; drag the window aside and keep it there with Remember this position (#682).
-- 🔄 **Results refresh in more places**: the recent list of an empty box and the search panel too, with content search on as well. The logo in Settings now takes you back to the search box.
+- 🧽 **An eraser among the annotation tools**: a click or a stroke removes a mark (`X`), or Clear all.
+- 📋 **Clipboard**: imported entries take `Ctrl+A`; a dragged window can keep its place (#682).
+- 🔄 **Auto refresh everywhere**: the empty box's recent list and the panel follow too, with content search on.
 
-See the [0.91.0 release notes](docs/release-notes/v0.91.0.md). Earlier versions are on [Releases](https://github.com/w3c0929/WinShun/releases).
+See the [0.91.0 release notes](docs/release-notes/v0.91.0.md).
+
+**0.90.0**
+
+- ⭐ **Record a global hotkey from a result's menu**; synced favorites can be kept apart; Arke drags bring the pie.
+- 🛠️ Fixed Ctrl+G sticking to an Arke 坚果云 folder.
+
+See the [0.90.0 release notes](docs/release-notes/v0.90.0.md).
+
+**0.89.0**
+
+- 🔄 The results **refresh as files change**; 💬 the translate plugin has an offline dictionary; 📂 Space preview in Arke.
+- 🛠️ Fixed the capture key swallowed in games, and the taskbar box gone on Windows 11 26H2.
+
+See the [0.89.0 release notes](docs/release-notes/v0.89.0.md).
+
+**0.88.0**
+
+- ⌨️ **Typing searches in Arke's file lists**; 🌐 a **Russian interface**; 🪟 plugin windows fold to their title bar.
+
+See the [0.88.0 release notes](docs/release-notes/v0.88.0.md).
+
+**0.87.0**
+
+- ⌨️ Hotkeys for 在终端中打开 and editors; WSL starts by need; rounded corners in capture; network-drive jumps and table OCR fixed.
+
+See the [0.87.0 release notes](docs/release-notes/v0.87.0.md).
+
+**0.86.0**
+
+- 🛠️ Fixed the screen going black on the capture key, the clipboard held back by 酷呆桌面, and the odd right click with gestures on; a **word-selection toolbar** (off by default).
+
+See the [0.86.0 release notes](docs/release-notes/v0.86.0.md).
+
+**0.85.1** (a personal build)
+
+- ⌨️ **Ctrl, Alt and Shift, each its own**, beside the clipboard's own key. 📦 Upstream 0.79–0.85: Space preview (#637), settings sync, the modelview plugin, element picking and PDF (1.1.75), gesture commands and QR codes (2.8.0).
+
+See the [0.85.1 release notes](docs/release-notes/v0.85.1.md). Earlier versions are on [Releases](https://github.com/w3c0929/WinShun/releases).
 
 ### FAQ
 
