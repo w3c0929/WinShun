@@ -1459,14 +1459,14 @@ Window {
                 onClicked: (mouse) => {
                     if (mouse.button === Qt.RightButton)
                         window.openMenu(resultTile.index, mapToGlobal(mouse.x, mouse.y))
-                    else
-                        window.bar.choose(resultTile.index)
+                    else // as Enter on the list: into a folder, a file opens; Ctrl shows its parent
+                        window.bar.choose(resultTile.index, (mouse.modifiers & Qt.ControlModifier) === 0)
                 }
             }
 
             Accessible.role: Accessible.Button
             Accessible.name: resultTile.name
-            Accessible.onPressAction: window.bar.choose(resultTile.index)
+            Accessible.onPressAction: window.bar.choose(resultTile.index, true) // as Enter
         }
     }
 
