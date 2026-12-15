@@ -204,6 +204,13 @@ winget install LingCore.WinShun
 
 ### 最近更新
 
+**0.95.1**（自用构建）
+
+- 🖱️ **对话框旁：网格单击文件夹重新直接进入**（单击/回车进入，`Ctrl+单击` 定位）；**“定位到上级”的高亮框保持 8 秒**，不再被同一手势松开的 Ctrl 立即取消。
+- 📦 上游 0.95.0：**Markdown 按排版预览**（#691）、手势点鼠标与滚滚轮（#721）、**能搜 Win顺 自己的数据文件夹**（#714）、对话框旁列表记住页签（#708）；修复预览标题栏卡住（#718）、插件更新闪退（#715）、PPT 表格进剪贴板（#711）。
+
+详见 [0.95.1 发布说明](docs/release-notes/v0.95.1.md)。
+
 **0.95.0**
 
 - 📝 **Markdown 按排版预览**，预览窗口记住位置；文件夹和指定的扩展名可以不弹（#691）。
@@ -211,12 +218,6 @@ winget install LingCore.WinShun
 - 🔎 **能搜 Win顺 自己的数据文件夹**（#714）；修好点预览标题栏后文档一直打不开（#718）。
 
 详见 [0.95.0 发布说明](docs/release-notes/v0.95.0.md)。
-
-**0.94.2**（自用构建）
-
-- 🖱️ **对话框旁单击文件夹直接进入**：在“打开”“另存为”对话框旁的列表里，单击（或回车）文件夹就进入它，`Ctrl+单击`/`Ctrl+Enter` 才是定位到它所在的文件夹。其余同 0.94.1。
-
-详见 [0.94.2 发布说明](docs/release-notes/v0.94.2.md)。
 
 **0.94.1**（自用构建）
 
@@ -496,6 +497,13 @@ Standard and portable packages install enhanced text recognition on demand. Open
 </details>
 
 ### What's new
+
+**0.95.1** (a personal build)
+
+- 🖱️ **Beside a dialog: a click in the results grid enters a folder again** (a click or Enter enters; `Ctrl+click` shows the parent), and the **parent's frame stays its 8 seconds** — the same gesture's Ctrl release no longer ends it.
+- 📦 Upstream 0.95.0: **Markdown previews laid out** (#691), gestures clicking and scrolling (#721), **WinShun's own data folder searchable** (#714), the dialog bar keeping its tabs (#708); a stuck preview after a title-bar click (#718), plugin updates no longer crashing (#715), PowerPoint tables in the clipboard (#711).
+
+See the [0.95.1 release notes](docs/release-notes/v0.95.1.md).
 
 **0.95.0**
 
