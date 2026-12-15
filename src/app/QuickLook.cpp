@@ -107,6 +107,13 @@ QuickLook::QuickLook(QString stateFile, QObject* parent)
     connect(m_preview.get(), &FilePreview::enlargedChanged, this, [this] {
         ini::Store::of(m_stateFile).setValue(u"QuickLook/Enlarged"_s, m_preview->enlarged());
     });
+    // Where its user moved the window, the next times too (GitHub #691).
+    if (const ini::Store& state = ini::Store::of(m_stateFile); state.value(u"QuickLook/SpotX"_s).isValid())
+        m_preview->setSpot(QPointF(state.value(u"QuickLook/SpotX"_s).toDouble(), state.value(u"QuickLook/SpotY"_s).toDouble()));
+    connect(m_preview.get(), &FilePreview::spotChosen, this, [this](const QPointF& spot) {
+        ini::Store::of(m_stateFile).setValue(u"QuickLook/SpotX"_s, spot.x());
+        ini::Store::of(m_stateFile).setValue(u"QuickLook/SpotY"_s, spot.y());
+    });
     connect(m_preview.get(), &FilePreview::contentChanged, this, &QuickLook::stateChanged);
     connect(m_preview.get(), &FilePreview::selectionChanged, this, &QuickLook::stateChanged);
     connect(this, &QuickLook::stateChanged, this, &QuickLook::holdKeys);
@@ -281,6 +288,12 @@ void QuickLook::close()
         emit stateChanged();
 }
 
+void QuickLook::setSkipped(bool folders, const QStringList& types)
+{
+    m_folders = folders;
+    m_skipTypes = types;
+}
+
 void QuickLook::togglePin()
 {
     if (!m_preview->isOpen() || !canPin())
@@ -335,6 +348,10 @@ void QuickLook::looked(quint64 session, std::optional<explorerselection::Item> i
         if (shown.path.isEmpty())
             shown.message = tr("“%1”不是电脑上的文件，没法预览").arg(shown.name);
         if (m_waiting) {
+            if (!m_external && spacepreview::skipped(shown.path, shown.isDir, m_skipTypes, m_folders)) {
+                close(); // not a kind to open (another program's asking is)
+                return;
+            }
             m_waiting = false;
             if (!m_external)
                 countForHint();

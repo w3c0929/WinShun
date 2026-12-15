@@ -231,7 +231,7 @@ Window {
     readonly property bool warm: currentPage === gleaningPage && !searching
     readonly property bool searching: settingsSearch.active
     readonly property bool modalOpen: updateDialog.open || readmeDialog.open || notesDialog.open
-                                      || pluginDialog.open || donateDialog.open || webDialog.active
+                                      || pluginDialog.open || donateDialog.open || newWorkDialog.open || webDialog.active
     readonly property bool pluginDetailActive: !searching && currentPage === pluginsPage
                                                && ((currentTab === 0 && (pluginsSlot.item?.parts.pluginsSection.detailOpen ?? false))
                                                    || (currentTab === 1 && (pluginsSlot.item?.parts.pluginGallerySection.detailOpen ?? false)))
@@ -321,6 +321,8 @@ Window {
         donateWays.close()
         donateDialog.release() // their cards: made again when next pointed at
         donateWays.release()
+        newWorkWait.stop()
+        newWorkDialog.close()
         webEditing = -2
         webReturnFocus = null
         closePopups()
@@ -1684,9 +1686,12 @@ Window {
             if (warm)
                 AuthorClock.play()
             // The first opening: the works on the 拾穗计划 page now are not new
-            // (a new install, or an update to this release); only those added later are.
+            // (a new install, or an update to this release); only those added later are,
+            // told of once by NewWorkDialog when the window has settled.
             if (editor.gleaningSeenWorks.length === 0)
                 Qt.callLater(() => editor.markGleaningSeen(Gleaning.works.map(w => w.id)))
+            else if (Gleaning.unseen(editor.gleaningSeenWorks).length > 0)
+                newWorkWait.restart()
         } else {
             resetForReopen()
         }
@@ -2183,6 +2188,7 @@ Window {
         anchors.bottom: parent.bottom
         editor: window.editor
         updater: window.updater
+        holdNew: newWorkWait.running || newWorkDialog.open
         edgePullY: window.warm ? window.edgePullY : 0
         onContentYChanged: {
             if (gleaningWheelScroll.writing || !visible)
@@ -4471,6 +4477,20 @@ Window {
                 title: qsTr("排除目录")
                 glyph: "\uE8F8"
 
+                SettingRow { // GitHub #714
+                    objectName: "searchOwnDataRow"
+                    title: qsTr("也搜索 Win顺 自己的数据文件夹")
+                    keywords: qsTr("数据目录;data;日志;剪贴板;设置文件").split(";")
+                    description: qsTr("剪贴板图片、日志、设置和索引都在里面。打开后按名称能搜到，排在后面；不按内容搜，什么都没输入时的列表里也不出现")
+
+                    ToggleSwitch {
+                        objectName: "searchOwnDataSwitch"
+                        dpr: window.dpr
+                        checked: window.editor.searchOwnData
+                        onToggled: (on) => window.editor.searchOwnData = on
+                    }
+                }
+
                 SettingRow {
                     id: excludedFoldersRow
                     property string problem
@@ -4482,7 +4502,7 @@ Window {
 
                     title: qsTr("不搜索的文件夹")
                     keywords: qsTr("排除;忽略;隐藏;黑名单;手动输入;环境变量;exclude").split(";")
-                    tip: qsTr("Win顺 自己的数据文件夹本来就不收录；要找里面的文件，在搜索框里输入它的路径，临时搜一次")
+                    tip: qsTr("Win顺 自己的数据文件夹默认不收录：可以打开上面的开关，或在搜索框里输入它的路径临时搜一次")
                     values: window.editor.excludedPaths
                     // GitHub #351: indexed all the same for the programs asking over the Everything interface.
                     description: window.editor.everythingCompat
@@ -4615,6 +4635,8 @@ Window {
                             }
                         }
                     }, Text { // some files only: by name, on the next tab (GitHub #374)
+                        width: parent.width
+                        wrapMode: Text.WordWrap
                         text: qsTr("只想跳过某些文件？到“名称和类型”里按文件名（可用 *）或扩展名跳过") + "  ›"
                         color: filesLink.pressed ? Theme.subtext : Theme.accent
                         font.pixelSize: Theme.fontCaption
@@ -7692,6 +7714,7 @@ Window {
                     keywords: qsTr("空格;预览;快速预览;预览窗格;固定;看一眼;资源管理器;桌面;Directory Opus;DOpus;QuickLook;Seer;Quick Look;preview;space;peek").split(";")
                     description: qsTr("在资源管理器、Directory Opus 或桌面选中文件按空格，不打开就能看内容")
                     tip: qsTr("再按空格或 Esc 关闭，方向键换下一个；按住空格看，松开就关。点标题栏的图钉，它固定在文件夹窗口旁边。重命名、地址栏、打字定位文件时空格照常；开着 QuickLook 或 Seer 时由它们来预览")
+                    unlocks: [spacePreviewFoldersRow, spacePreviewSkipRow]
 
                     ToggleSwitch {
                         dpr: window.dpr
@@ -7700,6 +7723,73 @@ Window {
                         Accessible.name: qsTr("按空格预览文件")
                         onToggled: (on) => window.editor.spacePreview = on
                     }
+                }
+
+                SettingRow { // GitHub #691
+                    id: spacePreviewFoldersRow
+                    sub: true
+                    shown: window.editor.spacePreview
+                    title: qsTr("文件夹也预览")
+                    keywords: qsTr("文件夹;目录;空格;预览;不弹;folder;preview").split(";")
+                    description: qsTr("关掉后，选中文件夹按空格不弹预览")
+                    tip: qsTr("只管按空格打开：预览已经开着时，方向键换到文件夹上照样显示")
+
+                    ToggleSwitch {
+                        dpr: window.dpr
+                        objectName: "spacePreviewFoldersToggle"
+                        checked: window.editor.spacePreviewFolders
+                        Accessible.name: qsTr("文件夹也预览")
+                        onToggled: (on) => window.editor.spacePreviewFolders = on
+                    }
+                }
+
+                SettingRow { // GitHub #691
+                    id: spacePreviewSkipRow
+                    sub: true
+                    shown: window.editor.spacePreview
+                    title: qsTr("不预览的文件类型")
+                    keywords: qsTr("类型;扩展名;后缀;格式;排除;空格;预览;不弹;type;extension;preview").split(";")
+                    values: window.editor.spacePreviewSkipTypes
+                    description: qsTr("这些扩展名的文件按空格不弹预览，例如 exe、lnk")
+                    tip: qsTr("只管按空格打开：预览已经开着时，方向键换到这些文件上照样显示")
+
+                    body: [
+                        Flow {
+                            width: parent.width
+                            spacing: 6
+                            visible: window.editor.spacePreviewSkipTypes.length > 0
+
+                            Repeater {
+                                model: window.editor.spacePreviewSkipTypes
+
+                                delegate: Chip {
+                                    required property int index
+                                    required property string modelData
+                                    text: modelData
+                                    marked: spacePreviewSkipRow.valueFound(modelData)
+                                    onRemoveClicked: window.editor.removeSpacePreviewSkipType(index)
+                                }
+                            }
+                        },
+                        Row {
+                            spacing: 8
+
+                            InputBox {
+                                dpr: window.dpr
+                                id: previewSkipInput
+                                objectName: "spacePreviewSkipInput"
+                                width: 240
+                                placeholder: qsTr("例如 exe, lnk")
+                                onAccepted: if (window.editor.addSpacePreviewSkipTypes(text)) clear()
+                            }
+                            FlatButton {
+                                dpr: window.dpr
+                                text: qsTr("添加")
+                                enabled: previewSkipInput.text.trim().length > 0
+                                onClicked: if (window.editor.addSpacePreviewSkipTypes(previewSkipInput.text)) previewSkipInput.clear()
+                            }
+                        }
+                    ]
                 }
 
                 SettingRow { // GitHub #669
@@ -10193,6 +10283,39 @@ Window {
         onMaking: window.editor.hurryIncubation(window, true)
         onOpenChanged: if (!open && donateDialog.open) donateDialog.refocus()
         Component.onCompleted: window.frame.addPopup(donateWays)
+    }
+
+    // A work new on the 拾穗计划 page, told of once (NewWorkDialog): a moment
+    // after the window opens, when it has settled and what opened it (the
+    // update dialog, a page asked for) has had its turn. With another dialog
+    // up by then it waits for the next opening, nothing noted; otherwise the
+    // works are noted as shown before it comes up, so that closing the window,
+    // or the program ending, never brings it again.
+    Timer {
+        id: newWorkWait
+        interval: 600
+        onTriggered: window.announceNewWorks()
+    }
+    function announceNewWorks() {
+        const seen = editor.gleaningSeenWorks
+        const fresh = seen.length > 0 ? Gleaning.unseen(seen) : []
+        if (!visible || fresh.length === 0)
+            return
+        if (updateDialog.open || pluginDialog.open || readmeDialog.open || notesDialog.open
+                || donateDialog.open || donateWays.open || webEditing >= -1)
+            return
+        editor.markGleaningSeen(Gleaning.works.map(w => w.id))
+        newWorkDialog.ask(Gleaning.works.filter(w => fresh.includes(w.id)))
+    }
+
+    NewWorkDialog {
+        id: newWorkDialog
+        z: 1
+        Accessible.role: Accessible.Dialog
+        anchors.fill: parent
+        onVisit: (url) => window.editor.openUrl(url)
+        onMaking: window.editor.hurryIncubation(window, true)
+        Component.onCompleted: window.frame.addPopup(newWorkDialog)
     }
 
     Image { // the window as it looked before a theme or language change, fading out (see changeAppearance)

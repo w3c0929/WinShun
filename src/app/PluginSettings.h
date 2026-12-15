@@ -300,6 +300,9 @@ public:
     // the row.
     Q_INVOKABLE void setCommandHotkey(const QString& id, const QString& command, const QString& hotkey);
     void setCommandHotkeyErrors(QHash<QString, QString> errors);
+    // plugin -> command -> the shortcut the plugin keeps in its own settings
+    // ("": none set): its card shows that one and opens them to change it.
+    void setOwnShortcuts(QHash<QString, QHash<QString, QString>> shortcuts);
     // A shortcut a plugin holds through its own setting (type "hotkey",
     // register_hotkeys; 窗口置顶's) that Windows would not give it:
     // "plugin/key" (the key normalized) -> the reason, shown under the row
@@ -376,6 +379,16 @@ signals:
 private:
     friend class PluginGallery; // reads the host, the language and the cards (their icons)
     struct Preview;
+    // A button's or a drop's work, done once its handler has returned:
+    // waiting for a plugin's program to leave runs events, in which the button
+    // may go (its question faded out, its row made anew), and Qt ends Win顺
+    // for that (GitHub #715).
+    template <class Work> void afterTheHandler(Work work)
+    {
+        QMetaObject::invokeMethod(this, std::move(work), Qt::QueuedConnection);
+    }
+    void installPending(); // confirmInstall(), after the handler
+    void uninstallNow(const QString& id, bool withData); // confirmUninstall(), likewise
     void rebuild(); // the cards from the host and the settings
     void updateCards(); // as rebuild(), with what is on disk as last looked
     PluginListModel::Card cardFor(const QString& id) const;
@@ -415,6 +428,7 @@ private:
     bool m_active = false;
     bool m_recordingHotkey = false;
     QHash<QString, QString> m_commandHotkeyErrors; // "plugin/command" -> why its keys do not work
+    QHash<QString, QHash<QString, QString>> m_ownShortcuts; // setOwnShortcuts
     QHash<QString, QString> m_settingHotkeyErrors; // "plugin/key" -> why the plugin could not have it
     std::optional<plugin::install::Candidate> m_pendingInstall; // waiting for the user's answer
     bool m_pendingEnable = false;

@@ -451,6 +451,14 @@
         <translation>Preview a file with Space</translation>
     </message>
     <message>
+        <source>文件夹也预览</source>
+        <translation>Preview folders too</translation>
+    </message>
+    <message>
+        <source>不预览的文件类型</source>
+        <translation>File types not previewed</translation>
+    </message>
+    <message>
         <source>自动遮住密钥和令牌</source>
         <translation>Hide keys and tokens automatically</translation>
     </message>
@@ -1888,6 +1896,10 @@
     <message>
         <source>鼠标停在历史按钮上就展开</source>
         <translation>Open search history when the pointer rests on its button</translation>
+    </message>
+    <message>
+        <source>也搜索 Win顺 自己的数据文件夹</source>
+        <translation>Also search WinShun&apos;s own data folder</translation>
     </message>
 </context>
 <context>
@@ -3948,7 +3960,27 @@
     </message>
     <message>
         <source>把 Windows 的顺手带到 Mac</source>
-        <translation>Windows ease, now on the Mac</translation>
+        <translation>Windows shortcuts on your Mac</translation>
+    </message>
+    <message>
+        <source>开源</source>
+        <translation>Open source</translation>
+    </message>
+    <message>
+        <source>付费</source>
+        <translation>Paid</translation>
+    </message>
+    <message>
+        <source>打开访达</source>
+        <translation>Open Finder</translation>
+    </message>
+    <message>
+        <source>切换应用</source>
+        <translation>Switch apps</translation>
+    </message>
+    <message>
+        <source>查看剪贴板历史</source>
+        <translation>Show clipboard history</translation>
     </message>
 </context>
 <context>
@@ -3960,14 +3992,6 @@
     <message>
         <source>新</source>
         <translation>New</translation>
-    </message>
-    <message>
-        <source>开源</source>
-        <translation>Open source</translation>
-    </message>
-    <message>
-        <source>付费</source>
-        <translation>Paid</translation>
     </message>
     <message>
         <source>正在使用</source>
@@ -4684,6 +4708,33 @@
     </message>
 </context>
 <context>
+    <name>NewWorkDialog</name>
+    <message>
+        <source>打扰一下</source>
+        <translation>Got a moment?</translation>
+    </message>
+    <message>
+        <source>我做了几款新软件，想请你看看。</source>
+        <translation>I made a few new apps I’d love to show you.</translation>
+    </message>
+    <message>
+        <source>我做了一款新软件，想请你看看。</source>
+        <translation>I made a new app I’d love to show you.</translation>
+    </message>
+    <message>
+        <source>只在发布新作品时弹窗，每款一次，不会反复打扰。</source>
+        <translation>You’ll only see this once for each new app I release.</translation>
+    </message>
+    <message>
+        <source>知道了</source>
+        <translation>Got it</translation>
+    </message>
+    <message>
+        <source>去官网看看</source>
+        <translation>Visit the website</translation>
+    </message>
+</context>
+<context>
     <name>OcrLanguageRow</name>
     <message>
         <source>识别其他语言</source>
@@ -5249,6 +5300,18 @@
 </context>
 <context>
     <name>PluginCard</name>
+    <message>
+        <source>关键字（多个用空格分开）；快捷键在任何地方按下就直接开始，点它到插件的设置里改</source>
+        <translation>Keywords (several: put spaces between). A shortcut, pressed anywhere, starts it at once; click it to change it in the plugin’s settings</translation>
+    </message>
+    <message>
+        <source>以前在这里录的 %1 也还能用</source>
+        <translation>%1, recorded here before, works too</translation>
+    </message>
+    <message>
+        <source>清除</source>
+        <translation>Clear</translation>
+    </message>
     <message>
         <source>作者：%1</source>
         <translation>Author: %1</translation>
@@ -6451,6 +6514,14 @@ Installing first renames it to %2, left beside the plugin; no file is deleted.</
 <context>
     <name>PreviewWindow</name>
     <message>
+        <source>看源码</source>
+        <translation>Show the source</translation>
+    </message>
+    <message>
+        <source>按排版显示</source>
+        <translation>Show it laid out</translation>
+    </message>
+    <message>
         <source>再按空格或 Esc 关闭，方向键看别的文件</source>
         <translation>Space or Esc closes it; the arrows show other files</translation>
     </message>
@@ -7424,6 +7495,42 @@ Double-click grip: expand/collapse search panel</translation>
     <message>
         <source>按空格预览文件</source>
         <translation>Preview a file with Space</translation>
+    </message>
+    <message>
+        <source>文件夹也预览</source>
+        <translation>Preview folders too</translation>
+    </message>
+    <message>
+        <source>不预览的文件类型</source>
+        <translation>File types not previewed</translation>
+    </message>
+    <message>
+        <source>关掉后，选中文件夹按空格不弹预览</source>
+        <translation>Off: Space on a selected folder opens no preview</translation>
+    </message>
+    <message>
+        <source>只管按空格打开：预览已经开着时，方向键换到文件夹上照样显示</source>
+        <translation>Only affects opening with Space: an open preview still shows the folders you move to with the arrows</translation>
+    </message>
+    <message>
+        <source>这些扩展名的文件按空格不弹预览，例如 exe、lnk</source>
+        <translation>Space opens no preview for files with these extensions, such as exe or lnk</translation>
+    </message>
+    <message>
+        <source>只管按空格打开：预览已经开着时，方向键换到这些文件上照样显示</source>
+        <translation>Only affects opening with Space: an open preview still shows these files when you move to them with the arrows</translation>
+    </message>
+    <message>
+        <source>例如 exe, lnk</source>
+        <translation>e.g. exe, lnk</translation>
+    </message>
+    <message>
+        <source>文件夹;目录;空格;预览;不弹;folder;preview</source>
+        <translation>folder;directory;Space;preview</translation>
+    </message>
+    <message>
+        <source>类型;扩展名;后缀;格式;排除;空格;预览;不弹;type;extension;preview</source>
+        <translation>type;extension;format;exclude;skip;Space;preview</translation>
     </message>
     <message>
         <source>空格;预览;快速预览;预览窗格;固定;看一眼;资源管理器;桌面;Directory Opus;DOpus;QuickLook;Seer;Quick Look;preview;space;peek</source>
@@ -8618,8 +8725,8 @@ Double-click grip: expand/collapse search panel</translation>
         <translation>Nothing in these folders appears in results; manual input and environment variables like %TEMP% are supported</translation>
     </message>
     <message>
-        <source>Win顺 自己的数据文件夹本来就不收录；要找里面的文件，在搜索框里输入它的路径，临时搜一次</source>
-        <translation>WinShun&apos;s own data folder is not indexed either; to find a file in it, type its path in the search box and search it once</translation>
+        <source>Win顺 自己的数据文件夹默认不收录：可以打开上面的开关，或在搜索框里输入它的路径临时搜一次</source>
+        <translation>WinShun&apos;s own data folder is left out unless asked: turn on the switch above, or type its path in the search box to search it once</translation>
     </message>
     <message>
         <source>选择不需要搜索的文件夹</source>
@@ -12930,6 +13037,18 @@ Double-click grip: expand/collapse search panel</translation>
         <source>停在搜索框右上角的时钟图标上列出搜索历史，移开就收起；点一下图标则一直开着</source>
         <translation>Rest the pointer on the clock icon at the top right of the search box to list your search history; move away and it closes. Click the icon to keep it open.</translation>
     </message>
+    <message>
+        <source>也搜索 Win顺 自己的数据文件夹</source>
+        <translation>Also search WinShun&apos;s own data folder</translation>
+    </message>
+    <message>
+        <source>数据目录;data;日志;剪贴板;设置文件</source>
+        <translation>data folder;data;logs;clipboard;settings file</translation>
+    </message>
+    <message>
+        <source>剪贴板图片、日志、设置和索引都在里面。打开后按名称能搜到，排在后面；不按内容搜，什么都没输入时的列表里也不出现</source>
+        <translation>Clipboard pictures, logs, settings and the index are in it. On: they are found by name and listed after other results; their contents are not searched, and they do not show while nothing is typed</translation>
+    </message>
 </context>
 <context>
     <name>ShareCard</name>
@@ -13932,8 +14051,60 @@ Double-click grip: expand/collapse search panel</translation>
 <context>
     <name>ws::App</name>
     <message>
-        <source>先在资源管理器、桌面或 Directory Opus 里选中要放的文件，再按这个快捷键。</source>
-        <translation>Select the files in Explorer, on the desktop or in Directory Opus first, then press the shortcut.</translation>
+        <source>“呼出搜索框”</source>
+        <translation>“Open the search box”</translation>
+    </message>
+    <message>
+        <source>“搜索面板”</source>
+        <translation>“Search panel”</translation>
+    </message>
+    <message>
+        <source>“打开设置”</source>
+        <translation>“Open settings”</translation>
+    </message>
+    <message>
+        <source>“收藏圆盘”</source>
+        <translation>“Favorites pie”</translation>
+    </message>
+    <message>
+        <source>“剪贴板”</source>
+        <translation>“Clipboard”</translation>
+    </message>
+    <message>
+        <source>“文件夹菜单”</source>
+        <translation>“Folder menu”</translation>
+    </message>
+    <message>
+        <source>“粘贴为纯文本”</source>
+        <translation>“Paste as plain text”</translation>
+    </message>
+    <message>
+        <source>剪贴板的数字粘贴</source>
+        <translation>the clipboard’s number keys</translation>
+    </message>
+    <message>
+        <source>剪贴板里的一条内容</source>
+        <translation>a clipboard entry</translation>
+    </message>
+    <message>
+        <source>Win顺 的另一项功能</source>
+        <translation>another WinShun feature</translation>
+    </message>
+    <message>
+        <source>收藏“%1”</source>
+        <translation>the favorite “%1”</translation>
+    </message>
+    <message>
+        <source>插件“%1”</source>
+        <translation>the plugin “%1”</translation>
+    </message>
+    <message>
+        <source>“%1” 已用于%2，请换一个。</source>
+        <translation>“%1” is already used by %2. Please choose another.</translation>
+    </message>
+    <message>
+        <source>先在文件夹里选中文件，再按快捷键</source>
+        <translation>Select files in a folder first, then press the shortcut</translation>
     </message>
     <message>
         <source>收藏圆盘还没准备好，请稍后再按一次。</source>
@@ -22475,6 +22646,13 @@ Run it with normal rights to preview this file</translation>
     <message>
         <source>请按下组合键…</source>
         <translation>Press a key combination…</translation>
+    </message>
+</context>
+<context>
+    <name>WorkShortcuts</name>
+    <message>
+        <source>换一招</source>
+        <translation>Next tip</translation>
     </message>
 </context>
 <context>

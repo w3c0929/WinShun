@@ -816,6 +816,7 @@ private:
     Q_INVOKABLE void settingsAnswered(int answer, bool always);
     // The small notice shown after a change was made, in either mode (batch.toVariant()).
     void showSettingsChangedNotice(const SettingsBatch& batch);
+    void showPointerNote(const QString& words); // PointerNote.qml, by the pointer for a moment
     // Hotkeys, Win+V, PrtScn: what the last apply of a setting reported, by
     // the setting's key, for the answer to change_settings.
     void noteApplyProblem(const QString& key, const QString& problem);
@@ -1208,6 +1209,10 @@ private:
     pictureedit::Sessions m_pictureEdits;
     std::map<QString, QStringList> m_pluginHotkeys; // the shortcuts plugins register themselves (winshun/hotkeys)
     std::map<QString, QStringList> m_pluginTapActions; // register_hotkeys: plugins that accept host notifications
+    // plugin -> command -> the shortcut the plugin keeps for it in its own
+    // settings (winshun/hotkeys `commands`; "": none set).
+    QHash<QString, QHash<QString, QString>> m_pluginCommandKeys;
+    void setPluginCommandKeys(const QString& id, const QHash<QString, QString>& commands);
     struct ScreenshotAsk { // take_screenshot waiting for the user's answer: one at a time
         std::function<void(mcp::ScreenshotTaken)> done;
         HMONITOR monitor = nullptr;
@@ -1224,6 +1229,7 @@ private:
     std::unique_ptr<SettingsAskSlot> m_settingsAsk;
     std::unique_ptr<WindowFrame> m_noticeFrame; // the notice after an AI changed settings: made once, kept
     QPointer<QQuickWindow> m_noticeWindow;
+    QPointer<QQuickWindow> m_pointerNote; // showPointerNote: made once, kept
     std::optional<SettingsBatch> m_settingsBatch;
     quint64 m_settingsBatchIds = 0;
     QHash<QString, QString> m_applyProblems; // noteApplyProblem
@@ -1258,6 +1264,10 @@ private:
     // (register_hotkeys) does not work; shown under its setting (GitHub #518).
     QHash<QString, QString> m_settingHotkeyErrors;
     void setPluginHotkeyErrors(const QString& owner, const QJsonObject& errors);
+    // What of Win顺's these keys are registered as; empty: nothing of its own.
+    QString hotkeyHolder(const QString& keys) const;
+    // Why Windows refused them: who has them, when that is Win顺 itself.
+    QString hotkeyTakenMessage(const QString& keys) const;
     QHash<qint64, QString> m_entryHotkeyErrors; // an entry -> why its keys do not work
     // Keys refused as they were recorded (another entry's, Win顺's own): the
     // entry and why, shown beside it until the next keys.

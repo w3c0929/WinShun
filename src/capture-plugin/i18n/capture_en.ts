@@ -4,8 +4,8 @@
 <context>
     <name>AnnotateLayer</name>
     <message>
-        <source>再按一次关掉 · [ ] 改粗细 · H 隐藏工具条</source>
-        <translation>Press the key again to turn it off · [ ] changes the size · H hides the toolbar</translation>
+        <source>再按一次关掉 · 滚轮或 [ ] 改粗细 · H 隐藏工具条</source>
+        <translation>Press the key again to turn it off · wheel or [ ] changes the size · H hides the toolbar</translation>
     </message>
     <message>
         <source>按 H 显示工具条</source>
@@ -4149,6 +4149,10 @@ Original video kept at: %2</translation>
 </context>
 <context>
     <name>ws::captureplugin::CaptureApp</name>
+    <message>
+        <source>“%1” 已用于另一个截图快捷键，请换一个。</source>
+        <translation>“%1” is already used by another screenshot shortcut. Please choose another.</translation>
+    </message>
     <message>
         <source>截当前窗口</source>
         <translation>Capture current window</translation>

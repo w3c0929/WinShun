@@ -67,6 +67,15 @@ const std::vector<BuiltinInfo> kBuiltins = {
     {Builtin::FindInWinShun, "findwinshun", Category::Text, L"用 Win顺 搜", L"Find with WinShun"},
     {Builtin::Translate, "translate", Category::Text, L"翻译", L"Translate"},
     {Builtin::QrCode, "qrcode", Category::Text, L"生成二维码", L"Show a QR code"},
+    {Builtin::LeftClick, "leftclick", Category::Mouse, L"左键单击", L"Left click"},
+    {Builtin::RightClick, "rightclick", Category::Mouse, L"右键单击", L"Right click"},
+    {Builtin::MiddleClick, "middleclick", Category::Mouse, L"中键单击", L"Middle click"},
+    {Builtin::MouseBack, "mouseback", Category::Mouse, L"鼠标后退键", L"Back button"},
+    {Builtin::MouseForward, "mouseforward", Category::Mouse, L"鼠标前进键", L"Forward button"},
+    {Builtin::WheelUp, "wheelup", Category::Mouse, L"滚轮向上一格", L"Wheel up one notch"},
+    {Builtin::WheelDown, "wheeldown", Category::Mouse, L"滚轮向下一格", L"Wheel down one notch"},
+    {Builtin::ScrollUp, "scrollup", Category::Mouse, L"向上滚五格", L"Scroll up five notches"},
+    {Builtin::ScrollDown, "scrolldown", Category::Mouse, L"向下滚五格", L"Scroll down five notches"},
     {Builtin::Search, "search", Category::WinShun, L"Win顺 搜索框", L"WinShun search"},
     {Builtin::Screenshot, "screenshot", Category::WinShun, L"截图", L"Screenshot"},
     {Builtin::PinPicture, "pin", Category::WinShun, L"贴图", L"Pin a picture"},
@@ -582,6 +591,7 @@ const wchar_t* categoryTitle(Category category, bool chinese)
     case Category::Tabs: return chinese ? L"标签页" : L"Tabs";
     case Category::Window: return chinese ? L"窗口" : L"Windows";
     case Category::Text: return chinese ? L"文字" : L"Text";
+    case Category::Mouse: return chinese ? L"鼠标" : L"Mouse";
     case Category::WinShun: return L"Win顺";
     case Category::System: return chinese ? L"系统" : L"System";
     }
@@ -592,6 +602,17 @@ bool takesSelection(Builtin builtin)
 {
     return builtin == Builtin::WebSearch || builtin == Builtin::FindInWinShun || builtin == Builtin::Translate
         || builtin == Builtin::QrCode;
+}
+
+int wheelNotches(Builtin builtin)
+{
+    switch (builtin) {
+    case Builtin::WheelUp: return 1;
+    case Builtin::WheelDown: return -1;
+    case Builtin::ScrollUp: return 5;
+    case Builtin::ScrollDown: return -5;
+    default: return 0;
+    }
 }
 
 const char* screenshotItem(Builtin builtin)
@@ -2313,6 +2334,47 @@ void GestureSession::reset()
     m_swallowedButtons = 0;
     m_wheelDelta = 0;
     m_chordsSet = false;
+}
+
+void WindowDrag::press(int x, int y, int startDistance) noexcept
+{
+    m_state = State::Pressed;
+    m_x = x;
+    m_y = y;
+    m_start = startDistance;
+}
+
+WindowDrag::Step WindowDrag::move(int x, int y) noexcept
+{
+    if (m_state == State::Moving)
+        return Step::Move;
+    if (m_state != State::Pressed || (std::abs(x - m_x) < m_start && std::abs(y - m_y) < m_start))
+        return Step::None;
+    m_state = State::Moving;
+    return Step::Begin;
+}
+
+WindowDrag::Step WindowDrag::release() noexcept
+{
+    const State was = std::exchange(m_state, State::Idle);
+    return was == State::Moving ? Step::End : was == State::Pressed ? Step::Click : Step::None;
+}
+
+Grab grabAt(int x, int y, const Rect& window, int width, int height)
+{
+    const auto share = [](int from, int side, int newSide) {
+        return side <= 0 ? 0 : static_cast<int>(std::lround(static_cast<double>(std::clamp(from, 0, side)) * newSide / side));
+    };
+    const int w = std::max(width, 1);
+    const int h = std::max(height, 1);
+    return {share(x - window.left, window.right - window.left, w), share(y - window.top, window.bottom - window.top, h), w, h};
+}
+
+Rect draggedTo(const Grab& grab, int x, int y, int width, int height)
+{
+    const int left = x - static_cast<int>(std::lround(static_cast<double>(grab.x) * width / grab.width));
+    const int top = y - static_cast<int>(std::lround(static_cast<double>(grab.y) * height / grab.height));
+    return {left, top, left + width, top + height};
 }
 
 } // namespace gestures

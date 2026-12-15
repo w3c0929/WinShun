@@ -383,6 +383,13 @@ add_test(NAME tst_wsplugin COMMAND $<TARGET_FILE:WinShun>
 set_tests_properties(tst_wsplugin PROPERTIES RUN_SERIAL TRUE TIMEOUT 180
     ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
 
+# The 插件 page's 更新 and 卸载 answered while the plugin's program takes its
+# time to leave (GitHub #715): the real App, isolated, its window cloaked.
+add_test(NAME tst_pluginexit COMMAND $<TARGET_FILE:WinShun>
+    --probe-runtime "${CMAKE_CURRENT_BINARY_DIR}/plugin-exit" --plugin-exit-check $<TARGET_FILE:plugin_fake>)
+set_tests_properties(tst_pluginexit PROPERTIES RUN_SERIAL TRUE TIMEOUT 90
+    ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
+
 # The settings pages are made when needed: opening makes the page on show only
 # (and does not eagerly fill other pages in the background), each way in from
 # elsewhere makes its own, and a word typed builds all of them (results in page
@@ -521,6 +528,16 @@ set_target_properties(tst_previewplacement PROPERTIES WIN32_EXECUTABLE FALSE)
 add_test(NAME tst_previewplacement COMMAND tst_previewplacement -o -,txt)
 set_tests_properties(tst_previewplacement PROPERTIES
     ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
+
+# A Markdown file's preview (GitHub #691): no picture from the internet, the
+# document styled.
+qt_add_executable(tst_markdownpreview tst_markdownpreview.cpp ${PROJECT_SOURCE_DIR}/src/app/MarkdownPreview.cpp)
+target_include_directories(tst_markdownpreview PRIVATE ${PROJECT_SOURCE_DIR}/src/app)
+target_link_libraries(tst_markdownpreview PRIVATE winshun_options Qt6::Gui Qt6::Test)
+set_target_properties(tst_markdownpreview PROPERTIES WIN32_EXECUTABLE FALSE)
+add_test(NAME tst_markdownpreview COMMAND tst_markdownpreview -o -,txt)
+set_tests_properties(tst_markdownpreview PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+    ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>;QT_PLUGIN_PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>/../plugins")
 
 # The preview's name for a kind of file, a type left behind by a removed
 # program among them (types of the test's own under HKCU, taken out again).
@@ -849,6 +866,8 @@ set_tests_properties(tst_shelllaunch PROPERTIES
 # Folder-menu commands use the production shell worker and temporary files.
 qt_add_executable(tst_foldermenu tst_foldermenu.cpp
     ${PROJECT_SOURCE_DIR}/src/app/FolderMenu.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/PointerAim.cpp ${PROJECT_SOURCE_DIR}/src/app/PointerAim.h
+    ${PROJECT_SOURCE_DIR}/src/app/PieGeometry.cpp
     ${PROJECT_SOURCE_DIR}/src/app/WindowFrame.cpp
     ${PROJECT_SOURCE_DIR}/src/app/FileIconProvider.cpp
     ${PROJECT_SOURCE_DIR}/src/app/ThumbnailProvider.cpp
@@ -1472,6 +1491,7 @@ target_include_directories(tst_clipremote PRIVATE ${PROJECT_SOURCE_DIR}/src/app)
 target_link_libraries(tst_clipremote PRIVATE winshun_options wscore wscapture Qt6::Gui Qt6::Test
     wsonnx windowsapp user32 gdi32 shell32 ole32 version)
 set_target_properties(tst_clipremote PROPERTIES WIN32_EXECUTABLE FALSE)
+target_compile_definitions(tst_clipremote PRIVATE WINSHUN_TEST_DATA="${CMAKE_CURRENT_SOURCE_DIR}/data")
 add_test(NAME tst_clipremote COMMAND tst_clipremote)
 set_tests_properties(tst_clipremote PROPERTIES TIMEOUT 150 RUN_SERIAL TRUE
     ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
@@ -1608,9 +1628,11 @@ set_tests_properties(tst_everything PROPERTIES
 
 # The drop pie (DropPie): its chips round the middle, the direction that
 # chooses one, and the folders' names shortened to fit.
-qt_add_executable(tst_piegeometry tst_piegeometry.cpp ${PROJECT_SOURCE_DIR}/src/app/PieGeometry.cpp)
+qt_add_executable(tst_piegeometry tst_piegeometry.cpp ${PROJECT_SOURCE_DIR}/src/app/PieGeometry.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/PointerAim.cpp)
 target_include_directories(tst_piegeometry PRIVATE ${PROJECT_SOURCE_DIR}/src/app)
-target_link_libraries(tst_piegeometry PRIVATE winshun_options Qt6::Core Qt6::Test)
+target_link_libraries(tst_piegeometry PRIVATE winshun_options Qt6::Gui Qt6::Qml Qt6::Test)
+set_target_properties(tst_piegeometry PROPERTIES QT_QML_MODULE_NO_IMPORT_SCAN TRUE)
 qt_add_executable(tst_pielabels tst_pielabels.cpp ${PROJECT_SOURCE_DIR}/src/app/PieLabels.cpp)
 target_include_directories(tst_pielabels PRIVATE ${PROJECT_SOURCE_DIR}/src/app)
 target_link_libraries(tst_pielabels PRIVATE winshun_options Qt6::Gui Qt6::Test)

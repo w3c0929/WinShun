@@ -4,8 +4,8 @@
 <context>
     <name>AnnotateLayer</name>
     <message>
-        <source>再按一次关掉 · [ ] 改粗细 · H 隐藏工具条</source>
-        <translation>Нажмите клавишу снова, чтобы выключить · [ ] изменение толщины · H скрывает панель инструментов</translation>
+        <source>再按一次关掉 · 滚轮或 [ ] 改粗细 · H 隐藏工具条</source>
+        <translation>Нажмите клавишу снова, чтобы выключить · колесо или [ ] — толщина · H скрывает панель инструментов</translation>
     </message>
     <message>
         <source>按 H 显示工具条</source>
@@ -950,7 +950,7 @@
     </message>
     <message>
         <source>细一档 / 粗一档</source>
-        <translation>Тончее / густое</translation>
+        <translation>Тоньше / толще</translation>
     </message>
     <message>
         <source>字号小一档 / 大一档</source>
@@ -4149,6 +4149,10 @@
 </context>
 <context>
     <name>ws::captureplugin::CaptureApp</name>
+    <message>
+        <source>“%1” 已用于另一个截图快捷键，请换一个。</source>
+        <translation>«%1» уже занято другой горячей клавишей снимка экрана. Выберите другое.</translation>
+    </message>
     <message>
         <source>截当前窗口</source>
         <translation>Сделать снимок текущего окна</translation>

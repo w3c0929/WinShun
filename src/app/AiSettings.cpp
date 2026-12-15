@@ -356,6 +356,12 @@ std::vector<Entry> buildCatalog()
                     "Space on a file selected in File Explorer, Directory Opus or on the desktop shows it in a preview window (as macOS Quick Look); "
                     "Space or Esc closes it, the arrows move through the files. Left to QuickLook or Seer while one runs. On by default."},
         &Settings::spacePreview));
+    add(boolean({"Launcher/SpacePreviewFolders", QT_TRANSLATE_NOOP("AiSettings", "文件夹也预览"), "files_and_dialogs", 1,
+                    "Off: Space on a selected folder opens no preview. An open preview still follows the selection onto folders. On by default."},
+        &Settings::spacePreviewFolders));
+    add(list({"Launcher/SpacePreviewSkipTypes", QT_TRANSLATE_NOOP("AiSettings", "不预览的文件类型"), "files_and_dialogs", 1,
+                 "File extensions (without dot, like exe or lnk) Space opens no preview for. An open preview still follows the selection onto them. Empty by default."},
+        &Settings::spacePreviewSkipTypes, ListKind::Extensions));
     add(boolean({"Launcher/OpusTyping",QT_TRANSLATE_NOOP("AiSettings", "在 Directory Opus 里直接打字搜索"),
                     "files_and_dialogs", 1,
                     "In a Directory Opus file display, letters and digits open Win顺 to search that tab's folder. "
@@ -725,6 +731,9 @@ std::vector<Entry> buildCatalog()
     add(recording({"Index/IncludeRemovableDrives", QT_TRANSLATE_NOOP("AiSettings", "包括 U 盘和移动硬盘"), "scope", 2,
                     "Also indexes USB sticks and external drives while they are plugged in. Turning it on makes their files searchable, so that asks the user."},
         &Settings::includeRemovableDrives));
+    add(recording({"Index/SearchOwnData", QT_TRANSLATE_NOOP("AiSettings", "也搜索 Win顺 自己的数据文件夹"), "scope", 0,
+                    "Also finds by name what is in Win顺's own data folder (clipboard pictures, logs, settings, the index). Its files are never searched by content. Turning it on makes those names searchable, so that asks the user."},
+        &Settings::searchOwnData));
     add(boolean({"Index/RescanOnStartup", QT_TRANSLATE_NOOP("AiSettings", "启动时检查文件变化"), "scope", 2,
                     "Checks for files changed while Win顺 was not running, each time it starts."},
         &Settings::rescanOnStartup));

@@ -51,6 +51,8 @@ enum : UINT {
     kLook,
     kShortcuts, // the rules, paused or recording changed: the shortcuts registered again
     kMask, // a press taken with Ctrl, Alt or Shift held: their lone release is masked (maskHeldKeys)
+    kDragBegin, // w: where the middle button went down; l: the window now dragged (dragBegan)
+    kDragMove, // the dragged window goes to m_dragAt
     // To the hook thread.
     kAbort, // Esc while drawing
 };
@@ -183,6 +185,14 @@ bool shellWindow(HWND root)
 {
     const std::wstring c = className(root);
     return c == L"Progman" || c == L"WorkerW" || c == L"Shell_TrayWnd" || c == L"Shell_SecondaryTrayWnd";
+}
+
+// Windows' own panels (Start, search, the notification centre, task view):
+// not windows a user moves.
+bool shellFlyout(HWND root)
+{
+    const std::wstring c = className(root);
+    return c == L"Windows.UI.Core.CoreWindow" || c == L"XamlExplorerHostIslandWindow";
 }
 
 // Whether the pointer is the one for text, the I-beam: over words in nearly
@@ -673,14 +683,25 @@ bool Engine::eligible(POINT pt, MouseButton button, HWND& under, std::wstring& p
     if (m_paused || winDown())
         return false;
     modifiers = heldModifiers();
+    const HWND root = takeableAt(pt, under, program);
+    if (!root)
+        return false;
+    const std::shared_ptr<const Shared> s = shared();
+    if (!s->settings.fullScreen && root == ::GetForegroundWindow() && fullScreen(root))
+        return false;
+    return modifiers == 0 || modifiersMatter(s->settings.rules, modifiers, button, program);
+}
+
+HWND Engine::takeableAt(POINT pt, HWND& under, std::wstring& program)
+{
     under = ::WindowFromPoint(pt);
     const HWND root = under ? ::GetAncestor(under, GA_ROOT) : nullptr;
     if (!root)
-        return false;
+        return nullptr;
     DWORD pid = 0;
     ::GetWindowThreadProcessId(root, &pid);
     if (pid == 0 || pid == ::GetCurrentProcessId() || pid == m_ownProcess)
-        return false;
+        return nullptr;
     const std::shared_ptr<const Shared> s = shared();
     const HANDLE process = ::OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
     const bool above = aboveUs(process);
@@ -692,7 +713,7 @@ bool Engine::eligible(POINT pt, MouseButton button, HWND& under, std::wstring& p
     if (above && std::exchange(m_aboveSaid, pid) != pid)
         post([this, pid] { m_options.log("press left alone: pid " + std::to_string(pid) + " runs with higher rights than this plugin"); });
     if (above || (!s->settings.excluded.empty() && listed(s->settings.excluded, program)))
-        return false;
+        return nullptr;
     // The window in front counts too, wherever the pointer is: while one run
     // with higher rights is there (an administrator's, Task Manager), Windows
     // drops what this plugin sends and says it was sent. A press held back
@@ -701,11 +722,79 @@ bool Engine::eligible(POINT pt, MouseButton button, HWND& under, std::wstring& p
     if (const DWORD front = aboveInFront()) {
         if (std::exchange(m_aboveSaid, front) != front)
             post([this, front] { m_options.log("press left alone: pid " + std::to_string(front) + ", in front, runs with higher rights than this plugin"); });
-        return false;
+        return nullptr;
     }
-    if (!s->settings.fullScreen && root == ::GetForegroundWindow() && fullScreen(root))
-        return false;
-    return modifiers == 0 || modifiersMatter(s->settings.rules, modifiers, button, program);
+    return root;
+}
+
+// ---- Alt + the middle button moves the window under the pointer ----
+
+// Null: not a press this moves a window with, or a window it leaves alone
+// (those gestures leave alone, and those nobody drags about).
+HWND Engine::movableAt(POINT pt)
+{
+    if (m_paused || winDown() || heldModifiers() != kModAlt || buttonPhysicallyDown(MouseButton::Left)
+        || buttonPhysicallyDown(MouseButton::Right))
+        return nullptr;
+    HWND under = nullptr;
+    std::wstring program;
+    const HWND root = takeableAt(pt, under, program);
+    if (!root || shellWindow(root) || shellFlyout(root) || (!shared()->settings.fullScreen && fullScreen(root)) || ::IsHungAppWindow(root))
+        return nullptr;
+    return root;
+}
+
+void Engine::dragPointerTo(POINT pt)
+{
+    m_dragAt = static_cast<std::uint64_t>(packPoint(pt));
+    if (!m_dragPosted.exchange(true) && !::PostMessageW(m_window, kDragMove, 0, 0))
+        m_dragPosted = false;
+}
+
+std::optional<bool> Engine::dragWindow(WPARAM message, const MSLLHOOKSTRUCT& info)
+{
+    if (message == WM_MOUSEMOVE) {
+        if (m_drag.state() == WindowDrag::State::Idle)
+            return std::nullopt;
+        const WindowDrag::Step step = m_drag.move(info.pt.x, info.pt.y);
+        if (step == WindowDrag::Step::Begin)
+            ::PostMessageW(m_window, kDragBegin, packPoint(m_dragDown), reinterpret_cast<LPARAM>(m_dragRoot));
+        if (step == WindowDrag::Step::Begin || step == WindowDrag::Step::Move)
+            dragPointerTo(info.pt);
+        return false; // the pointer goes on; no gesture, corner or edge meanwhile
+    }
+    bool isDown = false;
+    const auto button = mouseButtonOf(message, info, &isDown);
+    if (!button)
+        return std::nullopt;
+    if (m_drag.state() != WindowDrag::State::Idle) {
+        if (*button == MouseButton::Middle && !isDown) {
+            if (m_drag.release() == WindowDrag::Step::Click)
+                ::PostMessageW(m_window, kClick, static_cast<WPARAM>(MouseButton::Middle), 0);
+            else
+                dragPointerTo(info.pt);
+            // Let go in a corner: not the pointer coming into it.
+            if (const std::optional<Screen> screen = screenAt(info.pt))
+                m_cornerWatch.move(info.pt.x, info.pt.y, *screen, static_cast<std::int64_t>(::GetTickCount64()));
+            return true;
+        }
+        if (!isDown)
+            return std::nullopt;
+        m_drag.drop(); // the release was missed, or another button: the window stays put
+    }
+    if (*button != MouseButton::Middle || !isDown || !shared()->settings.altDrag || m_session.state() != GestureSession::State::Idle)
+        return std::nullopt;
+    const HWND root = movableAt(info.pt);
+    if (!root)
+        return std::nullopt;
+    m_dragRoot = root;
+    m_dragDown = info.pt;
+    m_drag.press(info.pt.x, info.pt.y, static_cast<int>(std::lround(kStartDistance * scaleAt(info.pt))));
+    m_cornerWatch.reset();
+    m_rubWatch.reset();
+    touchEdge(-1, info.pt);
+    ::PostMessageW(m_window, kMask, 0, 0); // Alt let go afterwards must not open the program's menu
+    return true;
 }
 
 // Whether a corner or an edge may do its rule over the window in front.
@@ -807,6 +896,8 @@ bool Engine::onMouse(WPARAM message, const MSLLHOOKSTRUCT& info)
     if ((m_bubbleShown || m_barShown)
         && (message == WM_LBUTTONDOWN || message == WM_RBUTTONDOWN || message == WM_MBUTTONDOWN || message == WM_XBUTTONDOWN))
         ::PostMessageW(m_window, kPressed, packPoint(info.pt), 0);
+    if (const std::optional<bool> held = dragWindow(message, info))
+        return *held;
     // The left button on its own (with a trigger button held it is that gesture's).
     if ((message == WM_LBUTTONDOWN || message == WM_LBUTTONUP) && m_session.state() == GestureSession::State::Idle)
         watchSelect(message == WM_LBUTTONDOWN, info);
@@ -1224,6 +1315,13 @@ LRESULT Engine::onWindowMessage(HWND window, UINT message, WPARAM wParam, LPARAM
         }
         return 0;
     }
+    case kDragBegin:
+        dragBegan(reinterpret_cast<HWND>(lParam), unpackPoint(wParam));
+        return 0;
+    case kDragMove:
+        m_dragPosted = false; // before reading: a later move posts again
+        dragTo(unpackPoint(static_cast<WPARAM>(m_dragAt.load())));
+        return 0;
     case kClick:
         replayButton(static_cast<MouseButton>(wParam), true);
         return 0;
@@ -1315,6 +1413,7 @@ void Engine::began(POINT down, HWND under, MouseButton button, Modifiers modifie
     m_target.under = under;
     m_target.root = under ? ::GetAncestor(under, GA_ROOT) : nullptr;
     m_target.at = down;
+    m_target.from = down;
     m_target.context.program = programOfWindow(m_target.root);
     m_target.context.button = button;
     m_target.context.modifiers = modifiers;
@@ -1687,12 +1786,51 @@ void Engine::render()
     }
 }
 
+// The window the pointer holds from here on. A maximized one is restored
+// first, as a drag by its title restores it.
+void Engine::dragBegan(HWND root, POINT down)
+{
+    m_moving = nullptr;
+    RECT box {};
+    if (!::IsWindow(root) || !::GetWindowRect(root, &box))
+        return;
+    SIZE size {box.right - box.left, box.bottom - box.top};
+    const bool maximized = ::IsZoomed(root);
+    if (maximized) {
+        WINDOWPLACEMENT placement {sizeof placement};
+        if (!::GetWindowPlacement(root, &placement))
+            return;
+        const RECT& normal = placement.rcNormalPosition;
+        size = {normal.right - normal.left, normal.bottom - normal.top};
+    }
+    m_grab = grabAt(down.x, down.y, {box.left, box.top, box.right, box.bottom}, size.cx, size.cy);
+    m_moving = root;
+    // Brought up as a drag by the title brings it, where it takes focus at all.
+    if (!(::GetWindowLongPtrW(root, GWL_EXSTYLE) & WS_EX_NOACTIVATE))
+        bringToFront(root);
+    if (maximized)
+        ::ShowWindowAsync(root, SW_RESTORE);
+}
+
+void Engine::dragTo(POINT at)
+{
+    RECT box {};
+    if (!m_moving || !::GetWindowRect(m_moving, &box))
+        return;
+    // Still maximized: its restore is on the way, and its size is the one to come.
+    const bool restoring = ::IsZoomed(m_moving);
+    const Rect to = draggedTo(m_grab, at.x, at.y, restoring ? m_grab.width : box.right - box.left,
+        restoring ? m_grab.height : box.bottom - box.top);
+    ::SetWindowPos(m_moving, nullptr, to.left, to.top, 0, 0,
+        SWP_NOSIZE | SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS);
+}
+
 // A button pressed and let go as a hand does it, the release a moment after
 // the press (kClickHoldMs); `up` 0 for the press alone. Both at the same
 // instant, the desktop and the taskbar of Windows 11 26H2 opened no menu for
 // a right click, while programs' own menus came (GitHub #588). Waited for on
 // the window thread; the mouse hook has its own.
-void Engine::sendButton(DWORD down, DWORD up, DWORD data)
+void Engine::sendButton(DWORD down, DWORD up, DWORD data, bool replayed)
 {
     const auto send = [&](DWORD flag) -> UINT {
         if (!flag)
@@ -1710,8 +1848,35 @@ void Engine::sendButton(DWORD down, DWORD up, DWORD data)
     if (down && up)
         ::Sleep(kClickHoldMs);
     const UINT sentUp = send(up);
-    if (down == MOUSEEVENTF_RIGHTDOWN && up)
+    if (replayed && down == MOUSEEVENTF_RIGHTDOWN && up)
         noteReplay(sentDown, sentUp, sentDown ? 0 : downError);
+}
+
+void Engine::sendWheel(int notches)
+{
+    for (int i = 0; i < std::abs(notches); ++i) {
+        INPUT in {};
+        in.type = INPUT_MOUSE;
+        in.mi.dwFlags = MOUSEEVENTF_WHEEL;
+        in.mi.mouseData = static_cast<DWORD>(notches > 0 ? WHEEL_DELTA : -WHEEL_DELTA);
+        in.mi.dwExtraInfo = kOwnInput;
+        ::SendInput(1, &in, sizeof in);
+    }
+}
+
+// A mouse action is for what the gesture was drawn from (GitHub #721): the
+// pointer goes back there, the buttons or the wheel are sent as a hand's, and
+// it returns to where the hand left it once the click has been taken.
+void Engine::whereBegun(const Target& target, const std::function<void()>& act)
+{
+    const POINT to = target.from.value_or(target.at);
+    POINT was {};
+    const bool moved = ::GetCursorPos(&was) && (was.x != to.x || was.y != to.y) && ::SetCursorPos(to.x, to.y);
+    act();
+    if (moved) {
+        ::Sleep(kClickHoldMs);
+        ::SetCursorPos(was.x, was.y);
+    }
 }
 
 // The press held back, sent again: with its release (a click), or alone
@@ -1720,7 +1885,7 @@ void Engine::replayButton(MouseButton button, bool click)
 {
     switch (button) {
     case MouseButton::Right:
-        sendButton(MOUSEEVENTF_RIGHTDOWN, click ? MOUSEEVENTF_RIGHTUP : 0, 0);
+        sendButton(MOUSEEVENTF_RIGHTDOWN, click ? MOUSEEVENTF_RIGHTUP : 0, 0, true);
         break;
     case MouseButton::Middle:
         sendButton(MOUSEEVENTF_MIDDLEDOWN, click ? MOUSEEVENTF_MIDDLEUP : 0, 0);
@@ -2203,6 +2368,15 @@ void Engine::performBuiltin(Builtin builtin, const Target& target)
         break;
     }
     case Builtin::Refresh: keysTo(root, {VK_F5}); break;
+    case Builtin::LeftClick: whereBegun(target, [&] { sendButton(MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, 0); }); break;
+    case Builtin::RightClick: whereBegun(target, [&] { sendButton(MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP, 0); }); break;
+    case Builtin::MiddleClick: whereBegun(target, [&] { sendButton(MOUSEEVENTF_MIDDLEDOWN, MOUSEEVENTF_MIDDLEUP, 0); }); break;
+    case Builtin::MouseBack: whereBegun(target, [&] { sendButton(MOUSEEVENTF_XDOWN, MOUSEEVENTF_XUP, XBUTTON1); }); break;
+    case Builtin::MouseForward: whereBegun(target, [&] { sendButton(MOUSEEVENTF_XDOWN, MOUSEEVENTF_XUP, XBUTTON2); }); break;
+    case Builtin::WheelUp:
+    case Builtin::WheelDown:
+    case Builtin::ScrollUp:
+    case Builtin::ScrollDown: whereBegun(target, [&] { sendWheel(wheelNotches(builtin)); }); break;
     case Builtin::Top: keysTo(root, {VK_CONTROL, VK_HOME}); break;
     case Builtin::Bottom: keysTo(root, {VK_CONTROL, VK_END}); break;
     case Builtin::NewTab: keysTo(root, {VK_CONTROL, 'T'}); break;

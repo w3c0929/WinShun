@@ -306,11 +306,11 @@
     </message>
     <message>
         <source>关着时，游戏、放幻灯片、全屏看视频时鼠标按键和平常一样，角落和屏幕边也不触发</source>
-        <translation>Выключено: в играх, слайд-шоу и полноэкранных видео кнопки мыши работают normally, а углы и края экрана не вызывают действий</translation>
+        <translation>Выключено: в играх, слайд-шоу и полноэкранных видео кнопки мыши работают как обычно, а углы и края экрана не вызывают действий</translation>
     </message>
     <message>
         <source>暂停后鼠标按键、角落和屏幕边都和平常一样；在 Win顺 里输入“手势”也能暂停和恢复</source>
-        <translation>Пока пауза: кнопки мыши, углы и края экрана работают normally; в WinShun введите «жесты», чтобы приостановить или возобновить</translation>
+        <translation>Пока пауза: кнопки мыши, углы и края экрана работают как обычно; в WinShun введите «жесты», чтобы приостановить или возобновить</translation>
     </message>
     <message>
         <source>暂停鼠标手势</source>
@@ -387,6 +387,14 @@
     <message>
         <source>恢复默认</source>
         <translation>Восстановить стандартные настройки</translation>
+    </message>
+    <message>
+        <source>Alt + 中键拖动移动窗口</source>
+        <translation>Alt + средняя кнопка перемещает окно</translation>
+    </message>
+    <message>
+        <source>按住 Alt 和鼠标中键拖动，指针下面的窗口跟着走，最大化的先还原；只点一下不拖，仍是原来的点击。开着时 Alt + 中键拖动不再画手势。不少 3D 软件用它转视角，可以加进下面的排除名单</source>
+        <translation>Зажмите Alt и тяните средней кнопкой, чтобы переместить окно под указателем; развёрнутое сначала восстанавливается, а нажатие без перетаскивания остаётся обычным щелчком. Alt + средняя кнопка тогда не рисует жесты. Многие 3D-программы вращают так вид: добавьте их в список ниже</translation>
     </message>
 </context>
 <context>
@@ -664,6 +672,10 @@
     <message>
         <source>框一下就复制文字</source>
         <translation>Выделите область текстом — скопируется</translation>
+    </message>
+    <message>
+        <source>在起笔的地方</source>
+        <translation>Там, где начат жест</translation>
     </message>
     <message>
         <source>不用选中文字</source>

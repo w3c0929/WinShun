@@ -509,8 +509,9 @@ struct Settings {
     // author (DonateMoveDialog), put back by the arrow beside it there (GitHub #402).
     bool donateOnGleaningPage = false;
     // The works of the 拾穗计划 page (Gleaning.works, by id) the user has been
-    // shown there: the works not in it are new, and the page's entry in the
-    // settings' list wears a 新 until the page is opened. Bookkeeping, per
+    // shown: the works not in it are new, told of once in a card as the
+    // settings window opens (NewWorkDialog), the page's entry in the settings'
+    // list wearing a 新 until then or until the page is opened. Bookkeeping, per
     // computer. Empty until the settings window is first opened, which puts
     // the works then there into it: a new install, or an update, brings a
     // badge for what was always on the page, but not for a work added later.
@@ -536,6 +537,10 @@ struct Settings {
     // there, it is left to a name being typed or renamed, and to QuickLook or
     // Seer while one runs.
     bool spacePreview = true;
+    // What Space does not open (GitHub #691): folders when off, and files with
+    // one of these extensions (as fileExtensions keeps them).
+    bool spacePreviewFolders = true;
+    QStringList spacePreviewSkipTypes;
     // A second key that opens the result as Enter does (GitHub #293); local,
     // empty: none. Never Space, nor the preview's (previewkeys::normalizedOpen).
     QString openHotkey;
@@ -665,6 +670,9 @@ struct Settings {
     // document), as fileNamePatterns() keeps them. Search results only too.
     QStringList excludedFileNames;
     bool includeRemovableDrives = false;
+    // GitHub #714: the data folder (ownFolders) searched by name too, ranked
+    // with the program folders; its files are not read for words.
+    bool searchOwnData = false;
     std::optional<QStringList> selectedDrives; // unset: all eligible disks; empty: no local disks
     bool rescanOnStartup = true;
     // auto | service | direct | walk: where NTFS volumes are read from
@@ -974,6 +982,8 @@ struct Settings {
     // is never one (an empty drive chosen for the index): that would leave the
     // whole drive out.
     [[nodiscard]] OwnFolders ownFolders() const;
+    // Those of them the index leaves out: not the data folder with searchOwnData.
+    [[nodiscard]] OwnFolders unindexedFolders() const;
     // What the index leaves out. With everythingCompat, the folders the user
     // excluded are not left out of it but of Win顺's own searches
     // (hiddenRules; GitHub #351): the programs asking over the Everything

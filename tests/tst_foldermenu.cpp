@@ -9,6 +9,7 @@
 #include "History.h"
 #include "Phosphor.h"
 #include "PhosphorGlyph.h"
+#include "PointerAim.h"
 #include "StyleHook.h"
 #include "SystemCatalog.h"
 #include "SystemTheme.h"
@@ -341,6 +342,7 @@ private slots:
             "WinShun", 1, 0, "SystemTheme", [](QQmlEngine*, QJSEngine*) -> QObject* { return new SystemTheme; });
         qmlRegisterType<PhosphorGlyph>("WinShun", 1, 0, "PhosphorGlyph");
         qmlRegisterType<StyleHook>("WinShun", 1, 0, "StyleHook");
+        qmlRegisterType<PointerAim>("WinShun", 1, 0, "PointerAim");
         const QUrl folder = QUrl::fromLocalFile(QStringLiteral(WINSHUN_QML_DIR) + u'/');
         qmlRegisterSingletonType(folder.resolved(QUrl(u"Theme.qml"_s)), "WinShun", 1, 0, "Theme");
         QFile data(QCoreApplication::applicationDirPath() + u"/fonts/AlibabaPuHuiTi-3-55-Regular.ttf"_s);
@@ -1818,7 +1820,7 @@ private slots:
         };
         const auto aiming = [&](int row) { return value(object.get(), u"aim.running && aimRow === %1"_s.arg(row)).toBool(); };
         const auto state = [&] {
-            return value(object.get(), u"JSON.stringify({aimRow, hoverRow, pointerRow, depth, rest: restingCursor, trace})"_s)
+            return value(object.get(), u"JSON.stringify({aimRow, hoverRow, pointerRow, depth, rest: restingCursor, last: lastCursor})"_s)
                 .toString().toUtf8();
         };
 

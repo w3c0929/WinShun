@@ -200,6 +200,7 @@ constexpr QLatin1StringView kOwnDataHint("own-data");
 constexpr QLatin1StringView kExcludedSettingsHint("excluded-settings");
 constexpr QLatin1StringView kExcludedFileSettingsHint("excluded-file-settings");
 constexpr QLatin1StringView kScopeSettingsHint("scope-settings");
+constexpr QLatin1StringView kOwnDataSettingsHint("own-data-settings"); // 也搜索 Win顺 自己的数据文件夹
 
 // What a hint that walks the disk walks: a drive's root, or a folder.
 QString walkedPath(const QString& kind)
@@ -1672,9 +1673,11 @@ QVariantList Launcher::leftOutHints() const
                 else
                     add(kExcludedSettingsHint, tr("这个文件夹在排除目录里，未建索引"), tr("排除设置…"));
                 break;
-            case OutsideTarget::Kind::OwnFolder: // never indexed: no settings to send to
+            case OutsideTarget::Kind::OwnFolder: // searched always when asked for in 搜索范围 (GitHub #714)
                 if (!m_hintsTaken.contains(walkKind))
-                    add(walkKind, tr("这是 Win顺 自己的文件夹，未建索引"), tr("这次也搜它"));
+                    add(walkKind, tr("这是 Win顺 自己的文件夹，未建索引"), tr("这次也搜它"), kOwnDataSettingsHint, tr("搜索范围…"));
+                else
+                    add(kOwnDataSettingsHint, tr("这是 Win顺 自己的文件夹，未建索引"), tr("搜索范围…"));
                 break;
             case OutsideTarget::Kind::NotChosen:
                 if (!m_hintsTaken.contains(walkKind))
@@ -1697,7 +1700,7 @@ QVariantList Launcher::leftOutHints() const
             if (countData)
                 std::erase_if(excluded, [](const ExcludedFolder* entry) { return entry->own(); });
             if (excluded.size() == 1 && excluded.front()->own()) {
-                add(kExcludedFoldersHint, tr("Win顺 自己的数据文件夹没搜"), tr("这次也搜它"));
+                add(kExcludedFoldersHint, tr("Win顺 自己的数据文件夹没搜"), tr("这次也搜它"), kOwnDataSettingsHint, tr("搜索范围…"));
             } else if (excluded.size() == 1) {
                 add(kExcludedFoldersHint, tr("排除目录 %1 没搜").arg(excluded.front()->label), tr("这次也搜它"),
                     kExcludedSettingsHint, tr("排除设置…"));
@@ -1705,7 +1708,9 @@ QVariantList Launcher::leftOutHints() const
                 const QString text = excluded.front()->priority == 0
                     ? tr("%1 等 %Ln 个排除目录没搜", nullptr, static_cast<int>(excluded.size())).arg(excluded.front()->label)
                     : tr("另有 %Ln 个排除目录没搜", nullptr, static_cast<int>(excluded.size()));
-                add(kExcludedFoldersHint, text, tr("也搜这些"), kExcludedSettingsHint, tr("排除设置…"));
+                // The data folder among them: its switch is first in 排除目录, the list below it.
+                const bool own = std::ranges::any_of(excluded, [](const ExcludedFolder* entry) { return entry->own(); });
+                add(kExcludedFoldersHint, text, tr("也搜这些"), own ? kOwnDataSettingsHint : kExcludedSettingsHint, tr("排除设置…"));
             }
         }
         // Nothing found, and one of the computer's own disks is not in the
@@ -1864,6 +1869,10 @@ void Launcher::searchLeftOut(const QString& kind)
     }
     if (kind == kScopeSettingsHint) {
         emit folderSettingsRequested();
+        return;
+    }
+    if (kind == kOwnDataSettingsHint) {
+        emit ownDataSettingsRequested();
         return;
     }
     if (kind == kFoldersHint || kind == kFoldersDismissHint) {
@@ -7548,6 +7557,12 @@ void Launcher::previewHover(int row)
         m_contentPane->setResultPreview(true, previewItem(m_results.at(row)));
     else if (m_previewFollowsPointer && m_preview && m_preview->isOpen() && row >= 0 && row < m_results.count())
         m_preview->follow(previewItem(m_results.at(row)));
+}
+
+QRectF Launcher::previewWindowArea() const
+{
+    const QQuickWindow* window = m_preview && m_preview->isOpen() ? m_preview->window() : nullptr;
+    return window && window->isVisible() ? QRectF(window->geometry()) : QRectF();
 }
 
 void Launcher::previewPointerMoved()

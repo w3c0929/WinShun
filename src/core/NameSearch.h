@@ -80,6 +80,8 @@ struct TypeCounts {
     std::vector<std::size_t> types; // as TypeTally::types
 };
 
+struct OwnFolders;
+
 struct NameSearchOptions {
     std::size_t limit = 100;
     bool foldersOnly = false;
@@ -130,6 +132,9 @@ struct NameSearchOptions {
     // Asked: NameSearchOutput::ids — every entry the query matched, shown or
     // skipped, up to kMaxCollectedIds, for the next key's scanIds.
     bool collectIds = false;
+    // Win顺's own folders (UnderOwn), left out: a list with nothing typed
+    // would be its clipboard pictures and logs. Not owned; null: none.
+    const OwnFolders* leaveOut = nullptr;
 };
 
 // With NameSearchOptions::collectIds: the most ids one search collects (a

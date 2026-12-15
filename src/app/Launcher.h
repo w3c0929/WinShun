@@ -1109,6 +1109,8 @@ public:
     // The mouse went on to another row: the file followed last, if its
     // handler has not started yet, did not stay (FilePreview::postponeHandler).
     Q_INVOKABLE void previewPointerMoved();
+    // The preview window on the screen (menu aim); empty with none up.
+    Q_INVOKABLE QRectF previewWindowArea() const;
     // Ctrl+C with text picked in the preview: true when it was copied.
     Q_INVOKABLE bool copyPreviewSelection();
     Q_INVOKABLE bool closePreview();
@@ -1323,6 +1325,7 @@ signals:
     void uiSizeNotified(const QString& message, int level); // for pureEmpty where Footer is hidden
     void folderSettingsRequested(); // the settings' page of the chosen folders
     void excludedSettingsRequested(); // the settings' section of excluded folders
+    void ownDataSettingsRequested(); // the switch that searches Win顺's data folder
     void excludedFilesSettingsRequested(); // the settings' section of skipped file types & names
     void shareSettingsRequested(); // the settings' section of network and WSL folders (GitHub #114)
     void folderAddRequested(const QString& path); // a folder not indexed, to be (the app adds it as the settings do)

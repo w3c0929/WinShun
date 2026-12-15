@@ -451,6 +451,14 @@
         <translation>Предпросмотр файла по пробелу</translation>
     </message>
     <message>
+        <source>文件夹也预览</source>
+        <translation>Предпросмотр и для папок</translation>
+    </message>
+    <message>
+        <source>不预览的文件类型</source>
+        <translation>Типы файлов без предпросмотра</translation>
+    </message>
+    <message>
         <source>自动遮住密钥和令牌</source>
         <translation>Автоматически скрывать ключи и токены</translation>
     </message>
@@ -1889,6 +1897,10 @@
     <message>
         <source>鼠标停在历史按钮上就展开</source>
         <translation>Открывать историю поиска при наведении на кнопку</translation>
+    </message>
+    <message>
+        <source>也搜索 Win顺 自己的数据文件夹</source>
+        <translation>Искать и в папке данных самого WinShun</translation>
     </message>
 </context>
 <context>
@@ -3958,6 +3970,26 @@
         <source>把 Windows 的顺手带到 Mac</source>
         <translation>Удобство Windows теперь на Mac</translation>
     </message>
+    <message>
+        <source>开源</source>
+        <translation>Открытый код</translation>
+    </message>
+    <message>
+        <source>付费</source>
+        <translation>Платно</translation>
+    </message>
+    <message>
+        <source>打开访达</source>
+        <translation>Открыть Finder</translation>
+    </message>
+    <message>
+        <source>切换应用</source>
+        <translation>Сменить приложение</translation>
+    </message>
+    <message>
+        <source>查看剪贴板历史</source>
+        <translation>История буфера обмена</translation>
+    </message>
 </context>
 <context>
     <name>GleaningPage</name>
@@ -3968,14 +4000,6 @@
     <message>
         <source>新</source>
         <translation>Новое</translation>
-    </message>
-    <message>
-        <source>开源</source>
-        <translation>Открытый код</translation>
-    </message>
-    <message>
-        <source>付费</source>
-        <translation>Платно</translation>
     </message>
     <message>
         <source>正在使用</source>
@@ -4695,6 +4719,33 @@
     </message>
 </context>
 <context>
+    <name>NewWorkDialog</name>
+    <message>
+        <source>打扰一下</source>
+        <translation>Можно на минутку?</translation>
+    </message>
+    <message>
+        <source>我做了几款新软件，想请你看看。</source>
+        <translation>Хочу показать вам мои новые программы.</translation>
+    </message>
+    <message>
+        <source>我做了一款新软件，想请你看看。</source>
+        <translation>Хочу показать вам мою новую программу.</translation>
+    </message>
+    <message>
+        <source>只在发布新作品时弹窗，每款一次，不会反复打扰。</source>
+        <translation>О каждой новой программе я расскажу только один раз.</translation>
+    </message>
+    <message>
+        <source>知道了</source>
+        <translation>Понятно</translation>
+    </message>
+    <message>
+        <source>去官网看看</source>
+        <translation>Открыть сайт</translation>
+    </message>
+</context>
+<context>
     <name>OcrLanguageRow</name>
     <message>
         <source>识别其他语言</source>
@@ -5260,6 +5311,18 @@
 </context>
 <context>
     <name>PluginCard</name>
+    <message>
+        <source>关键字（多个用空格分开）；快捷键在任何地方按下就直接开始，点它到插件的设置里改</source>
+        <translation>Ключевые слова (через пробел). Горячая клавиша запускает плагин мгновенно из любого места; щёлкните по ней, чтобы изменить в настройках плагина</translation>
+    </message>
+    <message>
+        <source>以前在这里录的 %1 也还能用</source>
+        <translation>%1, записанное здесь раньше, тоже работает</translation>
+    </message>
+    <message>
+        <source>清除</source>
+        <translation>Очистить</translation>
+    </message>
     <message>
         <source>作者：%1</source>
         <translation>Автор: %1</translation>
@@ -6465,6 +6528,14 @@
 <context>
     <name>PreviewWindow</name>
     <message>
+        <source>看源码</source>
+        <translation>Показать исходный текст</translation>
+    </message>
+    <message>
+        <source>按排版显示</source>
+        <translation>Показать с оформлением</translation>
+    </message>
+    <message>
         <source>再按空格或 Esc 关闭，方向键看别的文件</source>
         <translation>Закрыть Space или Esc; стрелки показывают другие файлы</translation>
     </message>
@@ -7439,6 +7510,42 @@
     <message>
         <source>按空格预览文件</source>
         <translation>Предварительный просмотр файла с помощью Space</translation>
+    </message>
+    <message>
+        <source>文件夹也预览</source>
+        <translation>Предпросмотр и для папок</translation>
+    </message>
+    <message>
+        <source>不预览的文件类型</source>
+        <translation>Типы файлов без предпросмотра</translation>
+    </message>
+    <message>
+        <source>关掉后，选中文件夹按空格不弹预览</source>
+        <translation>Если выключено, пробел на выбранной папке не открывает предпросмотр</translation>
+    </message>
+    <message>
+        <source>只管按空格打开：预览已经开着时，方向键换到文件夹上照样显示</source>
+        <translation>Касается только открытия пробелом: уже открытый предпросмотр покажет и папку, на которую вы перейдёте стрелками</translation>
+    </message>
+    <message>
+        <source>这些扩展名的文件按空格不弹预览，例如 exe、lnk</source>
+        <translation>Пробел не открывает предпросмотр для файлов с этими расширениями, например exe или lnk</translation>
+    </message>
+    <message>
+        <source>只管按空格打开：预览已经开着时，方向键换到这些文件上照样显示</source>
+        <translation>Касается только открытия пробелом: уже открытый предпросмотр покажет и эти файлы, когда вы перейдёте к ним стрелками</translation>
+    </message>
+    <message>
+        <source>例如 exe, lnk</source>
+        <translation>например: exe, lnk</translation>
+    </message>
+    <message>
+        <source>文件夹;目录;空格;预览;不弹;folder;preview</source>
+        <translation>папка;каталог;пробел;предпросмотр;folder;preview</translation>
+    </message>
+    <message>
+        <source>类型;扩展名;后缀;格式;排除;空格;预览;不弹;type;extension;preview</source>
+        <translation>тип;расширение;формат;исключить;пробел;предпросмотр;type;preview</translation>
     </message>
     <message>
         <source>空格;预览;快速预览;预览窗格;固定;看一眼;资源管理器;桌面;Directory Opus;DOpus;QuickLook;Seer;Quick Look;preview;space;peek</source>
@@ -8629,8 +8736,8 @@
         <translation>Ничего из этих папок не появляется в результатах; поддерживаются ручной ввод и переменные среды вроде %TEMP%</translation>
     </message>
     <message>
-        <source>Win顺 自己的数据文件夹本来就不收录；要找里面的文件，在搜索框里输入它的路径，临时搜一次</source>
-        <translation>Собственная папка данных WinShun тоже не индексируется; чтобы найти в ней файл, введите её путь в строке поиска и выполните разовый поиск</translation>
+        <source>Win顺 自己的数据文件夹默认不收录：可以打开上面的开关，或在搜索框里输入它的路径临时搜一次</source>
+        <translation>Папка данных WinShun по умолчанию не индексируется: включите переключатель выше или введите её путь в строке поиска, чтобы найти один раз</translation>
     </message>
     <message>
         <source>选择不需要搜索的文件夹</source>
@@ -10360,7 +10467,7 @@
     </message>
     <message>
         <source>正在移动… %1%，期间可以照常搜索</source>
-        <translation>Перемещение… %1%. Поиск работает normally в это время</translation>
+        <translation>Перемещение… %1%. Поиск в это время работает как обычно</translation>
     </message>
     <message>
         <source>网页搜索</source>
@@ -10484,7 +10591,7 @@
     </message>
     <message>
         <source>大批文件留到几分钟没用电脑、接着电源时再读，一用电脑就停下；改过的少量文件照常更新。适合容易发热的笔记本</source>
-        <translation>Большие объемы файлов откладываются до тех пор, пока компьютер не простаивает пару минут и не будет подключен к питанию; при использовании остановка. Измененные единичные файлы обновляются normally. Идеально для ноутбуков, склонных к перегреву</translation>
+        <translation>Большие объемы файлов откладываются до тех пор, пока компьютер не простаивает пару минут и не будет подключен к питанию; при использовании остановка. Измененные единичные файлы обновляются как обычно. Идеально для ноутбуков, склонных к перегреву</translation>
     </message>
     <message>
         <source>暂停</source>
@@ -10500,7 +10607,7 @@
     </message>
     <message>
         <source>不显示搜索框，也不自动转过去；Ctrl+G 照常可用。在搜索框的“更多”菜单里添加</source>
-        <translation>Без строки поиска и автоматического переключения папок; Ctrl+G работает normally. Добавляется из меню «Еще» строки поиска</translation>
+        <translation>Без строки поиска и автоматического переключения папок; Ctrl+G работает как обычно. Добавляется из меню «Еще» строки поиска</translation>
     </message>
     <message>
         <source>密码;隐私;排除;程序;截图;exe;KeePass</source>
@@ -12944,6 +13051,18 @@
         <source>停在搜索框右上角的时钟图标上列出搜索历史，移开就收起；点一下图标则一直开着</source>
         <translation>Задержите указатель на значке часов справа вверху поля поиска, чтобы увидеть историю поиска; уведите указатель, и список закроется. Щёлкните значок, чтобы оставить его открытым.</translation>
     </message>
+    <message>
+        <source>也搜索 Win顺 自己的数据文件夹</source>
+        <translation>Искать и в папке данных самого WinShun</translation>
+    </message>
+    <message>
+        <source>数据目录;data;日志;剪贴板;设置文件</source>
+        <translation>папка данных;data;журналы;буфер обмена;файл настроек</translation>
+    </message>
+    <message>
+        <source>剪贴板图片、日志、设置和索引都在里面。打开后按名称能搜到，排在后面；不按内容搜，什么都没输入时的列表里也不出现</source>
+        <translation>В ней картинки из буфера обмена, журналы, настройки и индекс. Если включено, они находятся по имени и идут после остальных результатов; по содержимому не ищутся и не показываются, пока ничего не введено</translation>
+    </message>
 </context>
 <context>
     <name>ShareCard</name>
@@ -13946,8 +14065,60 @@
 <context>
     <name>ws::App</name>
     <message>
-        <source>先在资源管理器、桌面或 Directory Opus 里选中要放的文件，再按这个快捷键。</source>
-        <translation>Сначала выделите файлы в Проводнике, на рабочем столе или в Directory Opus, затем нажмите сочетание клавиш.</translation>
+        <source>“呼出搜索框”</source>
+        <translation>«Открыть окно поиска»</translation>
+    </message>
+    <message>
+        <source>“搜索面板”</source>
+        <translation>«Панель поиска»</translation>
+    </message>
+    <message>
+        <source>“打开设置”</source>
+        <translation>«Открыть настройки»</translation>
+    </message>
+    <message>
+        <source>“收藏圆盘”</source>
+        <translation>«Круг избранного»</translation>
+    </message>
+    <message>
+        <source>“剪贴板”</source>
+        <translation>«Буфер обмена»</translation>
+    </message>
+    <message>
+        <source>“文件夹菜单”</source>
+        <translation>«Меню папок»</translation>
+    </message>
+    <message>
+        <source>“粘贴为纯文本”</source>
+        <translation>«Вставить как обычный текст»</translation>
+    </message>
+    <message>
+        <source>剪贴板的数字粘贴</source>
+        <translation>цифровые клавиши буфера обмена</translation>
+    </message>
+    <message>
+        <source>剪贴板里的一条内容</source>
+        <translation>запись буфера обмена</translation>
+    </message>
+    <message>
+        <source>Win顺 的另一项功能</source>
+        <translation>другая функция WinShun</translation>
+    </message>
+    <message>
+        <source>收藏“%1”</source>
+        <translation>избранное «%1»</translation>
+    </message>
+    <message>
+        <source>插件“%1”</source>
+        <translation>плагин «%1»</translation>
+    </message>
+    <message>
+        <source>“%1” 已用于%2，请换一个。</source>
+        <translation>«%1» уже занято: %2. Выберите другое сочетание.</translation>
+    </message>
+    <message>
+        <source>先在文件夹里选中文件，再按快捷键</source>
+        <translation>Сначала выделите файлы в папке, затем нажмите сочетание клавиш</translation>
     </message>
     <message>
         <source>收藏圆盘还没准备好，请稍后再按一次。</source>
@@ -15301,7 +15472,7 @@
     </message>
     <message>
         <source>Win顺 现在是用另一个账户（管理员）运行的，PATH 是那个账户的，不是你登录的这个。请先退出 Win顺，再正常打开它，然后在这里启用。</source>
-        <translation>WinShun запущен от другого аккаунта (администратора), а PATH — от того аккаунта, а не от того, от которого вы вошли в систему. Выйдите из WinShun, откройте его normally (обычно), затем включите здесь.</translation>
+        <translation>WinShun запущен от другого аккаунта (администратора), а PATH — от того аккаунта, а не от того, от которого вы вошли в систему. Выйдите из WinShun, откройте его обычным образом, затем включите здесь.</translation>
     </message>
     <message>
         <source>连接已打开，但没找到 ws.exe（应在 %1）。重新安装 Win顺 就有了。</source>
@@ -22616,6 +22787,13 @@
     <message>
         <source>请按下组合键…</source>
         <translation>Нажмите комбинацию клавиш…</translation>
+    </message>
+</context>
+<context>
+    <name>WorkShortcuts</name>
+    <message>
+        <source>换一招</source>
+        <translation>Ещё совет</translation>
     </message>
 </context>
 <context>

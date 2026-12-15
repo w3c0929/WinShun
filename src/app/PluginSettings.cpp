@@ -835,7 +835,9 @@ PluginListModel::Card PluginSettings::cardFor(const QString& id) const
             if (kept != config->hotkeys.cend())
                 hotkey = kept->second;
         }
+        const QHash<QString, QString> own = m_ownShortcuts.value(id);
         c.keywords.push_back(QVariantMap {{u"command"_s, command.id}, {u"title"_s, title},
+            {u"own"_s, own.contains(command.id)}, {u"ownHotkey"_s, own.value(command.id)},
             {u"keyword"_s, overridden ? user : command.keywords.join(u' ')}, {u"defaults"_s, command.keywords.join(u' ')},
             {u"inUse"_s, catalog.keywordsOf(id, command.id).join(u' ')}, {u"conflict"_s, conflict}, {u"user"_s, overridden},
             {u"hotkey"_s, hotkey}, {u"runs"_s, !command.shortcutRuns.isEmpty()}, // its shortcut: runs at once
@@ -1177,6 +1179,14 @@ void PluginSettings::setCommandHotkey(const QString& id, const QString& command,
     rebuild();
 }
 
+void PluginSettings::setOwnShortcuts(QHash<QString, QHash<QString, QString>> shortcuts)
+{
+    if (m_ownShortcuts == shortcuts)
+        return;
+    m_ownShortcuts = std::move(shortcuts);
+    rebuild();
+}
+
 void PluginSettings::setCommandHotkeyErrors(QHash<QString, QString> errors)
 {
     if (m_commandHotkeyErrors == errors)
@@ -1259,23 +1269,27 @@ void PluginSettings::pickFileSetting(const QString& id, const QString& key)
 
 void PluginSettings::installFromFolder()
 {
-    const HWND owner = m_editor->m_window ? reinterpret_cast<HWND>(m_editor->m_window->winId()) : nullptr;
-    const QString folder = shell::pickFolder(owner, tr("选择插件文件夹（里面有 plugin.json）"));
-    if (!folder.isEmpty())
-        install(folder);
+    afterTheHandler([this] {
+        const HWND owner = m_editor->m_window ? reinterpret_cast<HWND>(m_editor->m_window->winId()) : nullptr;
+        const QString folder = shell::pickFolder(owner, tr("选择插件文件夹（里面有 plugin.json）"));
+        if (!folder.isEmpty())
+            installFrom(folder, {}, {});
+    });
 }
 
 void PluginSettings::installFromArchive()
 {
-    const HWND owner = m_editor->m_window ? reinterpret_cast<HWND>(m_editor->m_window->winId()) : nullptr;
-    const QString file = shell::pickFile(owner, tr("选择插件压缩包"), {{tr("插件压缩包"), u"*.zip;*.wsplugin"_s}, {tr("所有文件"), u"*.*"_s}});
-    if (!file.isEmpty())
-        install(file);
+    afterTheHandler([this] {
+        const HWND owner = m_editor->m_window ? reinterpret_cast<HWND>(m_editor->m_window->winId()) : nullptr;
+        const QString file = shell::pickFile(owner, tr("选择插件压缩包"), {{tr("插件压缩包"), u"*.zip;*.wsplugin"_s}, {tr("所有文件"), u"*.*"_s}});
+        if (!file.isEmpty())
+            installFrom(file, {}, {});
+    });
 }
 
 void PluginSettings::install(const QString& given)
 {
-    installFrom(given, {}, {});
+    afterTheHandler([this, given] { installFrom(given, {}, {}); });
 }
 
 PluginInstalled PluginSettings::notInstalled(const QString& id, const QString& message)
@@ -1366,6 +1380,11 @@ void PluginSettings::openPendingFolder()
 }
 
 void PluginSettings::confirmInstall()
+{
+    afterTheHandler([this] { installPending(); });
+}
+
+void PluginSettings::installPending()
 {
     if (!m_pendingInstall)
         return;
@@ -1494,6 +1513,11 @@ void PluginSettings::uninstall(const QString& id)
 
 void PluginSettings::confirmUninstall(const QString& id, bool withData)
 {
+    afterTheHandler([this, id, withData] { uninstallNow(id, withData); });
+}
+
+void PluginSettings::uninstallNow(const QString& id, bool withData)
+{
     if (!m_host)
         return;
     const plugin::Entry* e = m_host->catalog().find(id);
@@ -1510,13 +1534,7 @@ void PluginSettings::confirmUninstall(const QString& id, bool withData)
             m_updates->release(id);
     });
     m_host->stop(id);
-    const QDeadlineTimer deadline(2500);
-    while (!deadline.hasExpired()) {
-        const plugin::Host::State::Status s = m_host->state(id).status;
-        if (s != plugin::Host::State::Status::Running && s != plugin::Host::State::Status::Starting)
-            break;
-        QCoreApplication::processEvents(QEventLoop::AllEvents, 50);
-    }
+    plugin::updates::waitForExit(*m_host, id, 2500);
     const QString error = plugin::install::remove(m_userDir, m_dataRoot, id, withData);
     if (m_updates && error.isEmpty())
         m_updates->forget(id);
@@ -1932,7 +1950,8 @@ void PluginSettings::loadPreview(bool elevated, int logPlugins, bool hostNormal)
     const QVariantMap strict = permission({}, tr("在严格沙箱里运行：低完整性，不是管理员，写不了你的文件（只能写它自己的数据文件夹）；内存上限 %1 MB").arg(64), true);
     const auto keyword = [](const QString& command, const QString& title, const QString& kw, const QString& defaults, const QString& conflict, bool user) {
         return QVariantMap {{u"command"_s, command}, {u"title"_s, title}, {u"keyword"_s, kw}, {u"defaults"_s, defaults}, {u"inUse"_s, conflict.isEmpty() ? kw : QString()},
-            {u"conflict"_s, conflict}, {u"user"_s, user}, {u"hotkey"_s, QString()}, {u"hotkeyError"_s, QString()}};
+            {u"conflict"_s, conflict}, {u"user"_s, user}, {u"hotkey"_s, QString()}, {u"hotkeyError"_s, QString()},
+            {u"own"_s, false}, {u"ownHotkey"_s, QString()}};
     };
     std::vector<PluginListModel::Card> cards;
     {

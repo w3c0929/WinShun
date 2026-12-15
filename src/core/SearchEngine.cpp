@@ -1932,6 +1932,10 @@ void SearchEngine::runNameSearch(const Job& job)
                 }
             }
             const bool countNow = counting && types.empty() && typeFolders.empty() && !foldersOnly;
+            // Nothing typed and no folder chosen: Win顺's own files are not listed.
+            const OwnFolders unasked = query.isEmpty() && filter.folders.empty() && typeFolders.empty()
+                ? m_index->contentIndexer()->options().unread
+                : OwnFolders {};
             // Typed key by key: a plain query grown by plain characters looks
             // only at what the shorter one matched, not at the whole index
             // again. Everything else about the search must be as it was.
@@ -1963,7 +1967,8 @@ void SearchEngine::runNameSearch(const Job& job)
                 .trustedUntil = trustedUntil(),
                 .preferred = preferred,
                 .skipMode = skipMode,
-                .tally = countNow ? &tally : nullptr};
+                .tally = countNow ? &tally : nullptr,
+                .leaveOut = unasked.data.empty() ? nullptr : &unasked};
             options.collectIds = plainSearch;
             if (scanNarrowed)
                 options.scanIds = &m_narrow->ids;
@@ -3149,6 +3154,7 @@ void SearchEngine::runContentSearch(const Job& job)
     };
     const auto personalFolders = win32::userFolders();
     const auto localFolders = m_index->contentIndexer()->options().localFolders;
+    const OwnFolders unread = m_index->contentIndexer()->options().unread;
     if (set == ContentSet::Given) {
         // The files asked for, as they are now; none as the content index
         // knows it (as too large, or as it was when it fit the limit).
@@ -3197,6 +3203,7 @@ void SearchEngine::runContentSearch(const Job& job)
             std::vector<NameMatcher::Folders> conditionFolders(conditions.size());
             NameMatcher::Folders onlyFilesFolders;
             HiddenFolders::Memo hiddenMemo;
+            UnderOwn own(*index, unread);
             const auto first = static_cast<EntryId>(c << FileIndex::kChunkBits);
             auto k = static_cast<std::size_t>(std::lower_bound(lookup.known.begin(), lookup.known.end(), first,
                 [](std::uint32_t known, EntryId id) { return (known & ~kMatch) < id; }) - lookup.known.begin());
@@ -3213,6 +3220,9 @@ void SearchEngine::runContentSearch(const Job& job)
                 const bool aside = within == UnderFolders::Where::InsideAside; // a system folder named: read
                 if (set == ContentSet::LowPriority && (aside || !(e.flags & EntryFlag::LowPriority)))
                     continue; // only those: the rest were read
+                // Win顺's own files are read only where their folder is named.
+                if (!aside && (e.flags & EntryFlag::LowPriority) && own(id))
+                    continue;
                 std::string_view name;
                 std::size_t extLength = 0;
                 bool remote = false;

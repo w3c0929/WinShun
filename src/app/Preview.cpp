@@ -551,8 +551,12 @@ bool checkPluginTexts(QQuickWindow* window, const QString& pluginId, const QStri
     return ok;
 }
 
+void applyPreviewLanguage(QTranslator& translator, const QStringList& args); // below
+
 int runPlugins(const QStringList& args)
 {
+    QTranslator translator;
+    applyPreviewLanguage(translator, args);
     const QString out = valueAfter(args, kFlag);
     const bool dark = args.contains(u"--dark"_s);
     const bool dialog = args.contains(u"--dialog"_s);
@@ -836,6 +840,8 @@ int runPlugins(const QStringList& args)
     QTimer watchdog;
     armWatchdog(watchdog, 60);
     showOffScreen(window);
+    if (const int width = valueAfter(args, u"--width").toInt(); width > 0 && width >= window->minimumWidth())
+        window->resize(width, window->height()); // narrower than usual, down to the window's least
     settle(window);
     say(u"showing %1x%2"_s.arg(window->width()).arg(window->height()));
     pump(500); // the bindings settle (sizes, the asynchronous icons)
@@ -1313,6 +1319,36 @@ int runPlugins(const QStringList& args)
             editor->plugins()->setCommandHotkeyErrors({});
             record(u"Ctrl+Alt+Shift+F12"_s); // the longest a chord gets, for the picture
             check("the longest chord", u"Ctrl+Alt+Shift+F12"_s, QString());
+        }
+        // A command whose shortcut the plugin keeps itself (the screenshot's,
+        // setOwnShortcuts): that one is shown and takes no recording; the keys
+        // recorded on the card above stay, on a line of their own that clears
+        // them.
+        {
+            editor->plugins()->setOwnShortcuts({{wordsPlugin, {{u"main"_s, u"Ctrl+1"_s}}}});
+            pump(200);
+            const auto part = [&](const QString& name) { return visualNamed(window->contentItem(), name + key); };
+            const auto check = [&](const char* what, bool other) {
+                QQuickItem* r = part(u"pluginCommandHotkey-"_s);
+                QQuickItem* old = part(u"pluginCommandOtherHotkey-"_s);
+                if (r)
+                    r->forceActiveFocus();
+                const bool ok = r && old && r->property("hotkey").toString() == u"Ctrl+1" && r->property("opensElsewhere").toBool()
+                    && !r->property("recording").toBool() && !editor->plugins()->recordingHotkey() && old->isVisible() == other;
+                say(u"the plugin's own shortcut, %1: box [%2], recording %3, the other keys' line %4: %5"_s
+                        .arg(QString::fromUtf8(what), r ? r->property("hotkey").toString() : u"?"_s,
+                            r && r->property("recording").toBool() ? u"yes"_s : u"no"_s,
+                            old && old->isVisible() ? u"shown"_s : u"gone"_s, ok ? u"passed"_s : u"FAILED"_s));
+                keywords = keywords && ok;
+            };
+            check("with other keys recorded before", true);
+            keywords = saveGrab(window, out + u"-own.png"_s) && keywords;
+            if (QQuickItem* clear = part(u"pluginCommandOtherHotkeyClear-"_s))
+                QMetaObject::invokeMethod(clear, "clicked");
+            pump(200);
+            check("those cleared", false);
+            editor->plugins()->setOwnShortcuts({});
+            pump(200);
         }
         // A shortcut of its own setting Windows would not give the plugin
         // (GitHub #518; App's to say: setSettingHotkeyErrors): why, in red
@@ -2963,6 +2999,8 @@ bool checkSettingsSearch(QQuickWindow* window, QQuickItem* input, QObject* setti
         // "Favorites" also matches the opening-menu option; use this page's exact setting title.
         {QCoreApplication::translate("FavoritesSection", "拖文件时按 ` 键，弹出收藏圆盘"), favoritesPage, 0},
         {QCoreApplication::translate("SettingsWindow", "网络与 WSL 文件夹"), scopePage, 3},
+        // Where the search box's link to the data folder lands (GitHub #714).
+        {QCoreApplication::translate("SettingsWindow", "也搜索 Win顺 自己的数据文件夹"), scopePage, 0},
         // Under 建立内容索引, which brings it up while the index is off.
         {QCoreApplication::translate("SettingsWindow", "只在电脑空闲时建立索引"), scopePage, 4},
         {QCoreApplication::translate("SettingsWindow", "排序"), resultsPage, 0},
@@ -3723,6 +3761,8 @@ int runSettings(const QStringList& args)
         return finish(window, checkDonatePlace(window, editor, out));
     if (args.contains(u"--gleaning-new"_s)) // the badge and the pulse for a work the 拾穗计划 page has not shown
         return finish(window, checkGleaningNew(window, editor, out));
+    if (args.contains(u"--gleaning-announce"_s)) // a work new on the 拾穗计划 page told of once (NewWorkDialog)
+        return finish(window, checkGleaningAnnounce(window, editor, out));
     if (args.contains(u"--update-failed"_s)) // the update dialog after a failed install
         return finish(window, checkUpdateFailed(window, updater, out));
     if (args.contains(u"--update-notes"_s)) { // <release-notes.md>: the update dialog as it shows that version
@@ -19583,13 +19623,14 @@ bool checkExcludedRecovery(QQmlEngine* qml, const QDir& output, bool countData)
         const auto textOf = [&](const QString& kind) { return findHint(kind).value(u"text"_s).toString(); };
         const QString ownMissing = u"Win顺 自己的数据文件夹没搜"_s;
 
-        // Nothing excluded by the user: the data folder alone, no settings to go to.
+        // Nothing excluded by the user: the data folder alone, its switch a click away (GitHub #714).
         launcher.setExcludedFolders({}, {}, false, std::nullopt, own);
         launcher.setQuery(u"shot-673.png"_s);
         check(u"own_only_hint"_s, waitFor([&] {
             return !launcher.searching() && textOf(u"excluded-folders"_s) == ownMissing;
         }));
-        check(u"own_only_no_settings"_s, findHint(u"excluded-folders"_s).value(u"kind2"_s).toString().isEmpty());
+        check(u"own_only_settings"_s, findHint(u"excluded-folders"_s).value(u"kind2"_s).toString() == u"own-data-settings"_s
+            && findHint(u"excluded-folders"_s).value(u"action2"_s).toString() == u"搜索范围…"_s);
         wait(60);
         check(u"own_screenshot"_s, saveGrab(window, output.filePath(u"own-folder-empty.png"_s)));
         launcher.searchLeftOut(u"excluded-folders"_s);
@@ -19601,11 +19642,19 @@ bool checkExcludedRecovery(QQmlEngine* qml, const QDir& output, bool countData)
         check(u"own_typed_hint"_s, waitFor([&] {
             return !launcher.searching() && textOf(ownHint) == u"这是 Win顺 自己的文件夹，未建索引"_s;
         }));
-        check(u"own_typed_no_settings"_s, findHint(ownHint).value(u"kind2"_s).toString().isEmpty());
+        // The switch that keeps it searched (GitHub #714): a link to it.
+        const QString ownSettings = u"own-data-settings"_s;
+        check(u"own_typed_settings"_s, findHint(ownHint).value(u"kind2"_s).toString() == ownSettings);
         wait(60);
         check(u"own_typed_screenshot"_s, saveGrab(window, output.filePath(u"own-folder-typed.png"_s)));
         launcher.searchLeftOut(ownHint);
         check(u"own_typed_walk_finds"_s, waitFor([&] { return !launcher.busy() && hasPath(ownTarget); }));
+        int ownSettingsCalls = 0;
+        const auto ownConnection = QObject::connect(&launcher, &Launcher::ownDataSettingsRequested, &launcher, [&] { ++ownSettingsCalls; });
+        check(u"own_typed_settings_stays"_s, waitFor([&] { return !findHint(ownSettings).isEmpty(); }));
+        launcher.searchLeftOut(ownSettings);
+        check(u"own_settings_asked"_s, ownSettingsCalls == 1);
+        QObject::disconnect(ownConnection);
 
         // Explorer's 用 Win顺 搜索此处 on it: walked at once, nothing to click.
         launcher.setQuery({});
@@ -19625,8 +19674,10 @@ bool checkExcludedRecovery(QQmlEngine* qml, const QDir& output, bool countData)
         check(u"own_with_others_counted"_s, waitFor([&] {
             return !launcher.searching() && textOf(u"excluded-folders"_s).contains(u" 等 2 个"_s);
         }));
+        // Among others: 排除设置… lands on the switch, the list right below it.
         check(u"own_with_others_settings"_s,
-            findHint(u"excluded-folders"_s).value(u"kind2"_s).toString() == u"excluded-settings"_s);
+            findHint(u"excluded-folders"_s).value(u"kind2"_s).toString() == u"own-data-settings"_s
+                && findHint(u"excluded-folders"_s).value(u"action2"_s).toString() == u"排除设置…"_s);
 
         // Everything's way of showing exclusions: theirs are indexed, this one is not.
         launcher.setQuery({});
@@ -23447,8 +23498,10 @@ bool probeWsPlugin(App& app, const QStringList& args, const QDir& out, QJsonObje
         if (!window || !window->isVisible())
             return nullptr;
         settle(window, 2);
-        QQuickItem* card = visualNamed(window->contentItem(), u"pluginDialogCard"_s);
-        QQuickItem* dialog = card ? card->parentItem() : nullptr;
+        // Above its card: the dialog itself (its content is loaded on demand).
+        QQuickItem* dialog = visualNamed(window->contentItem(), u"pluginDialogCard"_s);
+        while (dialog && !dialog->property("kind").isValid())
+            dialog = dialog->parentItem();
         return dialog && dialog->property("open").toBool() ? dialog : nullptr;
     };
     const auto questionKind = [&] {
@@ -24453,6 +24506,113 @@ QJsonObject guiThreadIdle(int ms)
     const double cpu = cpuMs() - before;
     QObject::disconnect(counting);
     return {{u"ms"_s, ms}, {u"wakes"_s, wakes}, {u"gui_cpu_ms"_s, cpu}};
+}
+
+// --plugin-exit-check <plugin_fake.exe> (GitHub #715): the 插件 page's
+// questions answered while the plugin's program takes its time to leave.
+// --exit-plugin <id> --exit-newer <package>: with a real one instead, put there
+// by --runtime-plugins (an older capture plugin, say), updated to that package.
+constexpr QStringView kSlowExitPlugin = u"probe.slowexit";
+
+bool writeSlowExitPlugin(const QString& folder, const QString& fake, const QString& version)
+{
+    QDir().mkpath(folder);
+    QFile::remove(folder + u"/fake.exe"_s);
+    if (!QFile::copy(fake, folder + u"/fake.exe"_s))
+        return false;
+    const QJsonObject manifest {{u"manifest"_s, 1}, {u"id"_s, kSlowExitPlugin.toString()}, {u"version"_s, version},
+        {u"name"_s, QJsonObject {{u"zh"_s, u"退出慢的探针插件"_s}}},
+        {u"runtime"_s, QJsonObject {{u"mode"_s, u"resident"_s}, {u"program"_s, u"fake.exe"_s},
+            {u"args"_s, QJsonArray {u"--serve"_s, u"--slow-shutdown"_s, u"800"_s}}}},
+        {u"commands"_s, QJsonArray {QJsonObject {{u"id"_s, u"main"_s}, {u"title"_s, u"慢退出"_s},
+            {u"keyword"_s, QJsonArray {u"slowexit"_s}}}}}};
+    QFile file(folder + u"/plugin.json"_s);
+    return file.open(QIODevice::WriteOnly) && file.write(QJsonDocument(manifest).toJson()) > 0;
+}
+
+bool checkPluginExit(App& app, const QStringList& args, const QDir& out)
+{
+    // A Qt fatal message ends the program: no box of Windows' on the screen.
+    ::SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);
+    _set_abort_behavior(0, _WRITE_ABORT_MSG | _CALL_REPORTFAULT);
+    bool passed = true;
+    const auto check = [&](bool ok, const QString& what) {
+        say((ok ? u"ok: "_s : u"FAILED: "_s) + what);
+        passed &= ok;
+        return ok;
+    };
+    const auto wait = [](const auto& done) {
+        QElapsedTimer timer;
+        timer.start();
+        while (!done() && timer.elapsed() < 8000)
+            pump(20);
+        return done();
+    };
+    const QString id = valueAfter(args, u"--exit-plugin", kSlowExitPlugin.toString());
+    const QString folder = QDir(Settings::profile() + u"/plugins"_s).filePath(id);
+    const QString within = QDir::toNativeSeparators(folder + u"/"_s);
+    const auto running = [&] { // a program of its folder
+        const win32::UniqueHandle snapshot(CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0));
+        PROCESSENTRY32W entry {sizeof(entry)};
+        for (BOOL more = Process32FirstW(snapshot.get(), &entry); more; more = Process32NextW(snapshot.get(), &entry)) {
+            const win32::UniqueHandle process(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, entry.th32ProcessID));
+            wchar_t path[1024];
+            DWORD length = DWORD(std::size(path));
+            if (process.valid() && QueryFullProcessImageNameW(process.get(), 0, path, &length)
+                && QString::fromWCharArray(path, int(length)).startsWith(within, Qt::CaseInsensitive))
+                return true;
+        }
+        return false;
+    };
+    const auto installed = [&]() -> QString {
+        QFile file(folder + u"/plugin.json"_s);
+        return file.open(QIODevice::ReadOnly) ? QJsonDocument::fromJson(file.readAll()).object().value(u"version"_s).toString()
+                                              : QString();
+    };
+    app.showLauncher(u"slowexit go"_s);
+    if (!check(wait(running), u"the slow plugin runs"_s))
+        return false;
+    app.showSettings();
+    if (!check(wait([] { return productionSettingsWindow() != nullptr; }), u"the settings window opens"_s))
+        return false;
+    QQuickWindow* window = productionSettingsWindow();
+    win::setCloaked(window, true); // nothing on the user's screen
+    pump(500);
+    auto* editor = window->property("editor").value<SettingsEditor*>();
+    // Its button pressed as a click does, once the question has faded in.
+    const auto accept = [&](const QString& what) {
+        QQuickItem* button = nullptr;
+        const bool there = wait([&] {
+            button = visualNamed(window->contentItem(), u"pluginDialogAccept"_s);
+            return button && button->isVisible();
+        });
+        if (!check(there, what + u": its question"_s))
+            return;
+        pump(300);
+        QMetaObject::invokeMethod(button, "clicked");
+    };
+    QString newer = valueAfter(args, u"--exit-newer");
+    if (newer.isEmpty()) {
+        newer = out.filePath(u"slowexit-1.0.1"_s);
+        check(writeSlowExitPlugin(newer, valueAfter(args, u"--plugin-exit-check"), u"1.0.1"_s), u"the newer version"_s);
+    }
+    std::optional<plugin::install::Candidate> candidate = plugin::install::inspect(newer);
+    if (!check(candidate && candidate->manifest, u"the newer version reads"_s))
+        return false;
+    const QString version = candidate->manifest->version;
+    plugin::install::discard(*candidate);
+    const QString before = installed();
+    editor->plugins()->install(newer);
+    accept(u"update"_s);
+    const bool updated = wait([&] { return installed() == version; }); // the words below after it
+    check(updated, u"updated while its program ran: "_s + before + u" -> "_s + installed());
+    app.showLauncher(u"slowexit again"_s);
+    check(wait(running), u"the new version runs"_s);
+    editor->plugins()->uninstall(id);
+    accept(u"uninstall"_s);
+    check(wait([&] { return !QFileInfo::exists(folder); }), u"uninstalled while its program ran"_s);
+    pump(500);
+    return passed;
 }
 
 bool probeSettingsReopen(App& app, const QStringList& args, const QDir& out, QJsonObject& report)
@@ -25557,6 +25717,12 @@ int runRuntime(const QStringList& args)
         }
     }
 
+    if (args.contains(u"--plugin-exit-check"_s)) { // a plugin slow to leave (GitHub #715)
+        if (!writeSlowExitPlugin(Settings::profile() + u"/plugins/"_s + kSlowExitPlugin.toString(),
+                valueAfter(args, u"--plugin-exit-check"), u"1.0.0"_s))
+            return 4;
+        settings.pluginConfig(kSlowExitPlugin.toString()).enabled = true;
+    }
     const QDir plugins(valueAfter(args, u"--runtime-plugins"));
     if (args.contains(u"--runtime-plugins"_s)) {
         for (const QFileInfo& folder : plugins.entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot)) {
@@ -25812,7 +25978,7 @@ int runRuntime(const QStringList& args)
                     || args.contains(u"--search-shadow-check"_s) || args.contains(u"--paste-plain-check"_s)
                     || args.contains(u"--activation-paste-check"_s) || args.contains(u"--entry-hotkey-check"_s)
                     || args.contains(u"--command-hotkey-check"_s) || args.contains(u"--favorite-keys-check"_s)
-                    || args.contains(u"--capture-shortcut-check"_s)
+                    || args.contains(u"--capture-shortcut-check"_s) || args.contains(u"--capture-card-key-check"_s)
                     || args.contains(u"--favorite-hotkey-check"_s)
                     || args.contains(u"--favorite-tiles-check"_s) || args.contains(u"--live-keys-check"_s)
                     || args.contains(u"--dialog-live-check"_s) || args.contains(u"--drop-pie-live-check"_s)
@@ -25823,7 +25989,8 @@ int runRuntime(const QStringList& args)
                     || args.contains(u"--select-all-check"_s)
                     || args.contains(u"--launcher-settings-check"_s) || args.contains(u"--launcher-open-check"_s)
                     || args.contains(u"--settings-memory-check"_s) || args.contains(u"--settings-reopen-check"_s)
-                    || args.contains(u"--pinned-stacking-check"_s) || args.contains(u"--panel-fill-check"_s))
+                    || args.contains(u"--pinned-stacking-check"_s) || args.contains(u"--panel-fill-check"_s)
+                    || args.contains(u"--plugin-exit-check"_s))
                 && profile.fileName().startsWith(u"WinShun-preview-")
                 && QDir::cleanPath(profile.absolutePath()).compare(QDir::cleanPath(QDir::tempPath()), Qt::CaseInsensitive) == 0)
                 QDir(profile.absoluteFilePath()).removeRecursively();
@@ -25843,10 +26010,14 @@ int runRuntime(const QStringList& args)
         since.start();
         if (!app.start({.background = true, .clipboardDisplayProbe = args.contains(u"--clipboard-display-probe"_s),
                 .settingsProbe = args.contains(u"--settings-reopen-check"_s) || args.contains(u"--settings-motion-check"_s)
-                    || args.contains(u"--settings-memory-check"_s)}))
+                    || args.contains(u"--settings-memory-check"_s) || args.contains(u"--plugin-exit-check"_s)}))
             return 4;
+        if (args.contains(u"--plugin-exit-check"_s))
+            return checkPluginExit(app, args, out) ? 0 : 4;
         if (args.contains(u"--live"_s))
             return runLive(app, out); // its profile: probeProfile
+        if (args.contains(u"--capture-card-key-check"_s))
+            return checkCaptureCardKey(app, out) ? 0 : 4;
         if (compareCapture) {
             const bool passed = probeCaptureHotkeys(app, probeHotkey, true, out, report);
             QFile result(out.filePath(u"capture-shortcut.json"_s));

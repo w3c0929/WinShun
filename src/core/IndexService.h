@@ -344,6 +344,18 @@ public:
     };
     std::vector<Reading> readingVolumes() const;
 
+    // Without `wait`, a save that would have to wait for the files (being
+    // moved, or saved by another thread) is left to the next one. True when
+    // the file was written.
+    bool saveSnapshot(bool wait = true);
+    // The self-build's: a start that finds the index exactly as its file
+    // holds it writes scope.json alone (journal positions, chosen folders,
+    // links), never the 25 MB snapshot again.
+    void saveScope();
+    // What the index holds that its file does not (SaveDue.h), the content
+    // index's part taken from it now. GUI thread, or the last one at shutdown.
+    savedue::Unsaved unsaved();
+
 signals:
     void contentScopeChanged();
     void stateChanged();
@@ -499,17 +511,7 @@ private:
     std::vector<ContentIndexer::Volume> contentVolumes() const;
     static std::shared_ptr<const std::vector<std::wstring>> contentSharesOf(const ShareIndexer::Options& shares);
     void compactIfWasteful(bool always = false); // drops removed items once they add up
-    // Without `wait`, a save that would have to wait for the files (being
-    // moved, or saved by another thread) is left to the next one. True when
-    // the file was written.
-    bool saveSnapshot(bool wait = true);
-    // Writes scope.json alone (the snapshot left as it is): the journal
-    // positions reached, the chosen folders and their states, the links.
-    // Only when the index itself is what its file holds (FileIndex::revision).
-    void saveScope();
-    // What the index holds that its file does not (SaveDue.h), the content
-    // index's part taken from it now. GUI thread, or the last one at shutdown.
-    savedue::Unsaved unsaved();
+
     enum class Save { Written, Skipped, Failed };
     // m_filesMutex held. `segments`: the content index's files it refers to.
     Save writeSnapshot(const QString& path, std::vector<std::uint64_t>& segments);
@@ -603,6 +605,8 @@ private:
     std::shared_ptr<ContentIndex> m_content;
     std::atomic<bool> m_watchWrites {false}; // local content indexing is on: watch non-USN volumes for writes
     std::atomic<std::shared_ptr<const ContentFilter>> m_contentFilter;
+    // Win顺's own folders (content.unread), for the watcher's thread.
+    std::atomic<std::shared_ptr<const OwnFolders>> m_own;
     // The shares whose contents are indexed (ShareConfig::content): for
     // contentVolumes(), on the indexer's and searches' threads.
     std::atomic<std::shared_ptr<const std::vector<std::wstring>>> m_contentShares;

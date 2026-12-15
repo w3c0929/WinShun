@@ -197,6 +197,29 @@ bool checkPreviewInteractions(QQmlEngine* engine, const QDir& output)
     QMetaObject::invokeMethod(page, "togglePreview", Q_ARG(QVariant, 0));
     wait(70);
     check(page->property("previewOpen").toBool() && !hoverWindow(), u"manual preview remains available and dismisses the transient one"_s);
+    // Menu aim (GitHub #713): on its way to the preview beside the rows the
+    // pointer passes them; the preview stays with the row it came from.
+    {
+        wait(200);
+        QRectF area;
+        check(QMetaObject::invokeMethod(page, "previewArea", Q_RETURN_ARG(QRectF, area)) && !area.isEmpty(),
+            u"the preview beside the rows has a place on the screen"_s);
+        const auto shown = [&] { return page->property("previewIndex").toInt(); };
+        QPointF at(area.left() - 300, area.top() + 40);
+        hover(0, at);
+        check(shown() == 0, u"the preview starts with the current row"_s);
+        hover(1, at += {30, 6});
+        for (int step = 0; step < 4; ++step) { // 240 ms over two rows, past the 120 ms dwell
+            wait(60);
+            hover(1 + step / 2, at += {40, 8});
+        }
+        check(shown() == 0, u"rows passed on the way to the preview do not take it"_s);
+        wait(350);
+        check(shown() == 2, u"stopped on one of them, it is taken after all"_s);
+        hover(1, at += {0, 40});
+        wait(200);
+        check(shown() == 1, u"moving down the list follows as before"_s);
+    }
     window->hide();
     clipboard.handleHidden();
     window->show();
@@ -314,6 +337,28 @@ bool checkPreviewInteractions(QQmlEngine* engine, const QDir& output)
     launcher.setScope(Launcher::Content);
     check(!filePreview.isOpen() && launcher.contentPane()->tab() == ContentPane::PreviewTab,
         u"entering content details still hands the floating preview to its embedded tab"_s);
+    // GitHub #687: the few words by the pointer, whole, taking neither the
+    // focus nor the mouse, and gone by themselves.
+    {
+        QQmlComponent noteComponent(engine, u"WinShun"_s, u"PointerNote"_s);
+        std::unique_ptr<QObject> noteRoot(noteComponent.create());
+        auto* note = qobject_cast<QQuickWindow*>(noteRoot.get());
+        check(note, u"the pointer note loads: "_s + noteComponent.errorString());
+        if (note) {
+            const QString words = QCoreApplication::translate("ws::App", "先在文件夹里选中文件，再按快捷键");
+            QMetaObject::invokeMethod(note, "present", Q_ARG(QString, words));
+            note->show();
+            wait(80);
+            check(note->grabWindow().save(output.filePath(u"pointer-note.png"_s)), u"pointer note screenshot"_s);
+            const auto* label = note->contentItem()->childItems().value(0);
+            check(label && label->x() >= 8 && label->x() + label->width() <= note->width() - 8,
+                u"the pointer note shows its words whole"_s);
+            check(note->flags().testFlag(Qt::WindowDoesNotAcceptFocus) && note->flags().testFlag(Qt::WindowTransparentForInput),
+                u"the pointer note takes neither focus nor mouse"_s);
+            wait(2000);
+            check(!note->isVisible(), u"the pointer note goes by itself"_s);
+        }
+    }
     // 空格预览's 打开, pressed in its window: the preview closes, and the file
     // it showed is what gets opened.
     {
@@ -355,6 +400,80 @@ bool checkPreviewInteractions(QQmlEngine* engine, const QDir& output)
         }
         check(opened == QStringList {file}, u"打开 asks for the file shown, got: "_s + opened.join(u'|'));
         check(!look->isOpen(), u"and closes the preview"_s);
+
+        // GitHub #691: put aside, it opens there again, in the next run too.
+        {
+            const auto openOn = [&](FilePreview* preview) {
+                preview->show({.path = file, .name = u"打开 me.txt"_s});
+                for (int i = 0; i < 100 && (preview->reading() || !lookWindow->isVisible()); ++i)
+                    wait(20);
+                wait(50);
+            };
+            const auto rect = [](const QRect& r) {
+                return u"%1,%2 %3×%4"_s.arg(r.x()).arg(r.y()).arg(r.width()).arg(r.height());
+            };
+            openOn(look);
+            const QRect middle = lookWindow->geometry();
+            lookWindow->setPosition(middle.topLeft() + QPoint(40, 30)); // as its user drags it
+            wait(50);
+            const QRect aside = lookWindow->geometry();
+            check(aside != middle, u"#691: the window moved"_s);
+            quickLook.close(); // Space again, nothing asked of the window in between
+            openOn(look);
+            check(lookWindow->geometry() == aside,
+                u"#691: opens where it was put: %1, got %2"_s.arg(rect(aside), rect(lookWindow->geometry())));
+            quickLook.close();
+
+            QuickLook again(profile.filePath(u"quicklook-state.ini"_s));
+            again.preview()->setBuiltInOnly(true);
+            again.preview()->setWindowFactory([lookWindow] { return lookWindow; });
+            openOn(again.preview());
+            check(lookWindow->geometry() == aside,
+                u"#691: the next run opens it there: %1, got %2"_s.arg(rect(aside), rect(lookWindow->geometry())));
+            again.close();
+        }
+
+        // GitHub #691: a Markdown file laid out, its source a button away.
+        {
+            const QString notes = QDir::toNativeSeparators(profile.filePath(u"说明.md"_s));
+            QFile written(notes);
+            check(written.open(QIODevice::WriteOnly)
+                    && written.write("# 发版清单\n\n周五前做完这几件事。安装**只要一行命令**，细节见[使用说明](https://example.com)，"
+                                     "配置在 `WinShun.ini` 里。\n\n<img src=\"https://img.shields.io/badge/x-y-green\">\n\n"
+                                     "- 更新界面截图\n- 写发布说明\n\n"
+                                     "| 安装包 | 适合 |\n| --- | --- |\n| 安装版 | 大多数人 |\n| 便携版 | 解压即用 |\n\n"
+                                     "```sh\nwinget install LingCore.WinShun\n```\n") > 0,
+                u"a Markdown file to preview"_s);
+            written.close();
+            look->show({.path = notes, .name = u"说明.md"_s});
+            for (int i = 0; i < 100 && (look->reading() || !lookWindow->isVisible()); ++i)
+                wait(20);
+            wait(150);
+            // A window the whole page fits in (the steps above left it small).
+            lookWindow->resize(660, 440);
+            wait(150);
+            auto* page = named(lookWindow->contentItem(), u"previewMarkdownText");
+            check(look->markdownRendered() && page && page->isVisible(), u"#691: a .md is laid out"_s);
+            check(!look->markdownText().contains(u"shields.io"), u"#691: no picture from the internet"_s);
+            check(lookWindow->grabWindow().save(output.filePath(u"markdown.png"_s)), u"markdown screenshot"_s);
+            if (page) {
+                QMetaObject::invokeMethod(page, "selectAll");
+                wait(50);
+                const QString picked = look->selectedText();
+                check(picked.contains(u"发版清单") && picked.contains(u"winget install LingCore.WinShun") && !picked.contains(u'#'),
+                    u"#691: what is picked is the words as laid out, got: "_s + picked.left(60));
+            }
+            auto* source = named(lookWindow->contentItem(), u"previewSource");
+            check(source && source->isVisible(), u"#691: a button shows the source"_s);
+            if (source)
+                QMetaObject::invokeMethod(source, "clicked");
+            wait(100);
+            check(!look->markdownRendered() && look->lineCount() > 0 && !look->hasSelection(), u"#691: the source"_s);
+            check(lookWindow->grabWindow().save(output.filePath(u"markdown-source.png"_s)), u"markdown source screenshot"_s);
+            look->toggleMarkdownSource();
+            check(look->markdownRendered(), u"#691: laid out again"_s);
+            quickLook.close();
+        }
 
         // A background Arke window, without launching Arke or taking the focus.
         WNDCLASSW arke {};

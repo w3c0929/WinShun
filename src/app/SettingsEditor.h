@@ -107,6 +107,8 @@ class SettingsEditor : public QObject {
     Q_PROPERTY(bool explorerTypingFrame READ explorerTypingFrame WRITE setExplorerTypingFrame NOTIFY changed FINAL)
     Q_PROPERTY(bool desktopTyping READ desktopTyping WRITE setDesktopTyping NOTIFY changed FINAL)
     Q_PROPERTY(bool spacePreview READ spacePreview WRITE setSpacePreview NOTIFY changed FINAL)
+    Q_PROPERTY(bool spacePreviewFolders READ spacePreviewFolders WRITE setSpacePreviewFolders NOTIFY changed FINAL)
+    Q_PROPERTY(QStringList spacePreviewSkipTypes READ spacePreviewSkipTypes NOTIFY changed FINAL)
     Q_PROPERTY(bool opusTyping READ opusTyping WRITE setOpusTyping NOTIFY changed FINAL)
     Q_PROPERTY(bool oneCommanderTyping READ oneCommanderTyping WRITE setOneCommanderTyping NOTIFY changed FINAL)
     Q_PROPERTY(bool arkeTyping READ arkeTyping WRITE setArkeTyping NOTIFY changed FINAL)
@@ -176,6 +178,7 @@ class SettingsEditor : public QObject {
     Q_PROPERTY(bool pasteFileCtrlV READ pasteFileCtrlV WRITE setPasteFileCtrlV NOTIFY changed FINAL)
     Q_PROPERTY(bool pasteFileMenu READ pasteFileMenu WRITE setPasteFileMenu NOTIFY changed FINAL)
     Q_PROPERTY(bool includeRemovableDrives READ includeRemovableDrives WRITE setIncludeRemovableDrives NOTIFY changed FINAL)
+    Q_PROPERTY(bool searchOwnData READ searchOwnData WRITE setSearchOwnData NOTIFY changed FINAL)
     Q_PROPERTY(bool rescanOnStartup READ rescanOnStartup WRITE setRescanOnStartup NOTIFY changed FINAL)
     // 索引方式 (Settings::indexAccess, GitHub #21): auto | service | direct |
     // walk, and, as the app has it (setIndexAccessState): the way in use
@@ -636,6 +639,11 @@ public:
     void setDesktopTyping(bool on);
     bool spacePreview() const { return m_settings.spacePreview; }
     void setSpacePreview(bool on);
+    bool spacePreviewFolders() const { return m_settings.spacePreviewFolders; }
+    void setSpacePreviewFolders(bool on);
+    QStringList spacePreviewSkipTypes() const { return m_settings.spacePreviewSkipTypes; }
+    Q_INVOKABLE bool addSpacePreviewSkipTypes(const QString& text); // "exe, .lnk *.url"
+    Q_INVOKABLE void removeSpacePreviewSkipType(int index);
     bool opusTyping() const { return m_settings.opusTyping; }
     void setOpusTyping(bool on);
     bool oneCommanderTyping() const { return m_settings.oneCommanderTyping; }
@@ -754,6 +762,8 @@ public:
     Q_INVOKABLE void setOpusFolderMenu(bool on);
     bool includeRemovableDrives() const { return m_settings.includeRemovableDrives; }
     void setIncludeRemovableDrives(bool on);
+    bool searchOwnData() const { return m_settings.searchOwnData; }
+    void setSearchOwnData(bool on);
     bool rescanOnStartup() const { return m_settings.rescanOnStartup; }
     void setRescanOnStartup(bool on);
     QString indexAccess() const { return m_settings.indexAccess; }

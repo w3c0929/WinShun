@@ -203,7 +203,7 @@ QVariantList GestureEditor::categories() const
 {
     QVariantList out;
     for (const gestures::Category category : {gestures::Category::Page, gestures::Category::Tabs, gestures::Category::Window,
-             gestures::Category::Text, gestures::Category::WinShun, gestures::Category::System}) {
+             gestures::Category::Text, gestures::Category::Mouse, gestures::Category::WinShun, gestures::Category::System}) {
         QVariantList items;
         QString icon;
         for (const gestures::BuiltinInfo& b : gestures::builtins()) {
@@ -213,7 +213,8 @@ QVariantList GestureEditor::categories() const
             if (icon.isEmpty())
                 icon = actionIcon(action);
             items.append(QVariantMap {{u"id"_s, QString::fromLatin1(b.id)}, {u"title"_s, qstr(m_chinese ? b.zh : b.en)},
-                {u"note"_s, builtinNote(b.builtin)}});
+                // Where a mouse action goes is said on its row, not on every line here.
+                {u"note"_s, category == gestures::Category::Mouse ? QString() : builtinNote(b.builtin)}});
         }
         out.append(QVariantMap {{u"title"_s, qstr(gestures::categoryTitle(category, m_chinese))}, {u"icon"_s, icon}, {u"items"_s, items}});
     }
@@ -356,6 +357,16 @@ void GestureEditor::setCornersInExcluded(bool on)
     emit saveRequested({{u"cornersInExcluded"_s, on}});
 }
 
+void GestureEditor::setAltDrag(bool on)
+{
+    if (m_altDrag == on)
+        return;
+    m_altDrag = on;
+    remember(m_pendingAltDrag, onOff(on));
+    emit altDragChanged();
+    emit saveRequested({{u"altDrag"_s, on}});
+}
+
 void GestureEditor::setCornerDelay(int ms)
 {
     const int clamped = gestures::clampCornerDwell(ms);
@@ -451,6 +462,7 @@ void GestureEditor::applyState(const QJsonObject& state, bool first)
     flag("paused", m_paused, m_pendingPaused, m_heardPaused, &GestureEditor::pausedChanged);
     flag("cornersInExcluded", m_cornersInExcluded, m_pendingCornersInExcluded, m_heardCornersInExcluded,
         &GestureEditor::cornersInExcludedChanged);
+    flag("altDrag", m_altDrag, m_pendingAltDrag, m_heardAltDrag, &GestureEditor::altDragChanged);
     if (state.value(u"cornerDelay"_s).isDouble()) {
         const int incoming = gestures::clampCornerDwell(state.value(u"cornerDelay"_s).toInt(gestures::kDefaultCornerDwellMs));
         const QString text = QString::number(incoming);

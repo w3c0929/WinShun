@@ -1225,6 +1225,9 @@ void Settings::load()
     explorerTypingFrame = readOrDefault(s, u"Launcher/ExplorerTypingFrame"_s, d.explorerTypingFrame);
     desktopTyping = readOrDefault(s, u"Launcher/DesktopTyping"_s, d.desktopTyping);
     spacePreview = readOrDefault(s, u"Launcher/SpacePreview"_s, d.spacePreview);
+    spacePreviewFolders = readOrDefault(s, u"Launcher/SpacePreviewFolders"_s, d.spacePreviewFolders);
+    spacePreviewSkipTypes =
+        fileExtensions(readOrDefault(s, u"Launcher/SpacePreviewSkipTypes"_s, d.spacePreviewSkipTypes).join(u' '));
     opusTyping = readOrDefault(s, u"Launcher/OpusTyping"_s, d.opusTyping);
     oneCommanderTyping = readOrDefault(s, u"Launcher/OneCommanderTyping"_s, d.oneCommanderTyping);
     arkeTyping = readOrDefault(s, u"Launcher/ArkeTyping"_s, d.arkeTyping);
@@ -1486,6 +1489,7 @@ void Settings::load()
     excludedTypes = fileExtensions(readOrDefault(s, u"Index/ExcludedTypes"_s, d.excludedTypes).join(u' '));
     excludedFileNames = fileNamePatterns(readOrDefault(s, u"Index/ExcludedFileNames"_s, d.excludedFileNames).join(u';'));
     includeRemovableDrives = readOrDefault(s, u"Index/IncludeRemovableDrives"_s, d.includeRemovableDrives);
+    searchOwnData = readOrDefault(s, u"Index/SearchOwnData"_s, d.searchOwnData);
     selectedDrives.reset();
     if (s.contains(u"Index/Drives"_s)) {
         selectedDrives = QStringList{};
@@ -1862,6 +1866,8 @@ void Settings::writeTo(QSettings& s) const
     s.setValue(u"Launcher/ExplorerTypingFrame"_s, explorerTypingFrame);
     s.setValue(u"Launcher/DesktopTyping"_s, desktopTyping);
     s.setValue(u"Launcher/SpacePreview"_s, spacePreview);
+    s.setValue(u"Launcher/SpacePreviewFolders"_s, spacePreviewFolders);
+    s.setValue(u"Launcher/SpacePreviewSkipTypes"_s, spacePreviewSkipTypes);
     s.setValue(u"Launcher/OpusTyping"_s, opusTyping);
     s.setValue(u"Launcher/OneCommanderTyping"_s, oneCommanderTyping);
     s.setValue(u"Launcher/ArkeTyping"_s, arkeTyping);
@@ -2023,6 +2029,7 @@ void Settings::writeTo(QSettings& s) const
     s.setValue(u"Index/ExcludedTypes"_s, excludedTypes);
     s.setValue(u"Index/ExcludedFileNames"_s, excludedFileNames);
     s.setValue(u"Index/IncludeRemovableDrives"_s, includeRemovableDrives);
+    s.setValue(u"Index/SearchOwnData"_s, searchOwnData);
     if (selectedDrives)
         s.setValue(u"Index/Drives"_s, *selectedDrives);
     else
@@ -2172,6 +2179,14 @@ OwnFolders Settings::ownFolders() const
     return own;
 }
 
+OwnFolders Settings::unindexedFolders() const
+{
+    OwnFolders own = ownFolders();
+    if (searchOwnData)
+        own.data.clear();
+    return own;
+}
+
 CrawlRules Settings::crawlRules() const
 {
     CrawlRules rules;
@@ -2184,12 +2199,15 @@ CrawlRules Settings::crawlRules() const
     // Our own files churn constantly (OwnFolders). But not the plugins
     // installed there (GitHub #406): found by name, as anything of the
     // user's, ranked with the program folders. Each one's .data folder too:
-    // a plugin's own files, written now and then.
+    // a plugin's own files, written now and then. With searchOwnData the data
+    // folder is found by name as well, ranked the same.
     const OwnFolders own = ownFolders();
-    for (const std::wstring& path : {own.data, own.index}) {
+    for (const std::wstring& path : {unindexedFolders().data, own.index}) {
         if (!path.empty())
             rules.excludedPaths.push_back(path);
     }
+    if (searchOwnData && !own.data.empty())
+        rules.lowPriorityPaths.push_back(own.data);
     rules.keptPaths.push_back(own.plugins);
     rules.lowPriorityPaths.push_back(own.plugins);
     for (const QString& n : excludedNames) {

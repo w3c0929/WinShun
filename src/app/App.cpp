@@ -318,6 +318,7 @@ IndexService::Options indexOptions(const Settings& settings, bool folders)
     options.content.includeLowPriority = settings.contentInLowPriority;
     options.content.documents = settings.contentDocuments;
     options.content.hidden = options.hidden;
+    options.content.unread = settings.ownFolders();
     for (const QString& path : settings.contentFolders)
         options.content.localFolders.push_back(Settings::indexFolderPath(path));
     if (folders)
@@ -624,6 +625,7 @@ App::~App()
     m_mcpContentEngine.reset();
     delete m_noticeWindow.data();
     m_noticeFrame.reset();
+    delete m_pointerNote.data();
     delete m_folderMenuWindow; // before its view-model and the QML engine
     m_folderMenu.reset();
     delete m_dropPieWindow; // likewise
@@ -977,6 +979,9 @@ bool App::startRuntime(const StartOptions& options, bool firstRun, bool clipboar
         = std::make_unique<Launcher>(m_index.get(), m_apps.get(), m_places.get(), m_engine.get(), m_history.get());
     m_launcher->setFavorites(m_favorites.get());
     m_launcher->setSwitches(nullptr, statePath());
+    // Markdown laid out or as source, as last chosen in any preview (GitHub #691).
+    FilePreview::setMarkdownSource(ini::Store::of(statePath()).value(u"Preview/MarkdownSource"_s).toBool(),
+        [](bool source) { ini::Store::of(statePath()).setValue(u"Preview/MarkdownSource"_s, source); });
     m_preview = std::make_unique<FilePreview>();
     m_preview->setWindowFactory([this] { return createPreviewWindow(); });
     m_launcher->setPreview(m_preview.get());
@@ -1061,6 +1066,7 @@ bool App::startRuntime(const StartOptions& options, bool firstRun, bool clipboar
     // Only the chosen folders are indexed (GitHub #52): the notes under the results.
     connect(m_launcher.get(), &Launcher::folderSettingsRequested, this, [this] { showSettingsFor(u"Index/Folders"_s); });
     connect(m_launcher.get(), &Launcher::excludedSettingsRequested, this, [this] { showSettingsFor(u"Index/ExcludedPaths"_s); });
+    connect(m_launcher.get(), &Launcher::ownDataSettingsRequested, this, [this] { showSettingsFor(u"Index/SearchOwnData"_s); });
     connect(m_launcher.get(), &Launcher::excludedFilesSettingsRequested, this, [this] { showSettingsFor(u"Index/ExcludedTypes"_s); });
     // Not a setting the AI settings know of: the section, by its row's title (SettingsWindow.qml).
     connect(m_launcher.get(), &Launcher::shareSettingsRequested, this, [this] {
@@ -1829,6 +1835,15 @@ bool App::createWindow()
     // Its width is its user's: dragged at the left or right edge, both edges
     // move (the centre stays); a double click there goes back to 760.
     m_placement->rememberWidth(760, 640);
+    // Off the middle, it was dragged there: said in the diagnostics, for a
+    // report of a window that comes up off centre (GitHub #712).
+    const auto noteSpot = [this](const QString& by) {
+        const QPointF spot = m_placement->spot();
+        if (spot.x() != 0.5)
+            diagnostics::record(u"launcher-spot"_s, {{u"by"_s, by}, {u"x"_s, spot.x()}, {u"top"_s, spot.y()}});
+    };
+    noteSpot(u"saved"_s);
+    connect(m_placement.get(), &Placement::userMoved, this, [noteSpot] { noteSpot(u"drag"_s); });
     m_frame->setSideSizing(true);
     connect(m_frame.get(), &WindowFrame::sideGrabbed, m_placement.get(), &Placement::beginSizing);
     connect(m_frame.get(), &WindowFrame::sideDoubleClicked, m_placement.get(), &Placement::resetWidth);
@@ -2846,7 +2861,7 @@ void App::applyHotkey()
             UINT modifiers = 0;
             UINT vk = 0;
             error = MessageWindow::parseHotkey(chord, &modifiers, &vk)
-                ? tr("“%1” 已被其他程序或系统占用，请换一个。").arg(chord)
+                ? hotkeyTakenMessage(chord)
                 : tr("无法识别“%1”，请重新设置。").arg(chord);
         }
         noteApplyProblem(settingKey, error);
@@ -2912,8 +2927,8 @@ void App::dropPieForSelection()
                 return;
             }
             qInfo().noquote() << u"Drop pie: its shortcut with %1"_s.arg(files ? u"nothing selected"_s : u"no file window in front"_s);
-            self->m_messages->showNotification(tr("收藏圆盘"),
-                tr("先在资源管理器、桌面或 Directory Opus 里选中要放的文件，再按这个快捷键。"));
+            // Not a balloon: a gesture drawn without selecting left one up for long (GitHub #687).
+            self->showPointerNote(tr("先在文件夹里选中文件，再按快捷键"));
         }, Qt::QueuedConnection);
     }).detach();
 }
@@ -2957,7 +2972,7 @@ void App::applyFolderMenuHotkey()
         UINT modifiers = 0;
         UINT vk = 0;
         hotkeyError = MessageWindow::parseHotkey(hotkey, &modifiers, &vk)
-            ? tr("“%1” 已被其他程序或系统占用，请换一个。").arg(hotkey)
+            ? hotkeyTakenMessage(hotkey)
             : tr("无法识别“%1”，请重新设置。").arg(hotkey);
     }
     noteApplyProblem(u"Launcher/FolderMenuHotkey"_s, hotkeyError);
@@ -2979,7 +2994,7 @@ void App::applyPastePlainHotkey()
         UINT modifiers = 0;
         UINT vk = 0;
         hotkeyError = MessageWindow::parseHotkey(hotkey, &modifiers, &vk)
-            ? tr("“%1” 已被其他程序或系统占用，请换一个。").arg(hotkey)
+            ? hotkeyTakenMessage(hotkey)
             : tr("无法识别“%1”，请重新设置。").arg(hotkey);
     }
     noteApplyProblem(u"Clipboard/PastePlainHotkey"_s, hotkeyError);
@@ -3365,6 +3380,12 @@ void App::setUpAppTools()
             // A key not allowed is reported in errors; the others still register.
             const QJsonObject errors = m_pluginKeyRelay->replace(owner, keys);
             setPluginHotkeyErrors(owner, errors);
+            // For a plugin that shows its own errors: who, when it is Win顺.
+            QJsonObject reasons;
+            for (auto it = errors.constBegin(); it != errors.constEnd(); ++it) {
+                if (it->toInt() == int(ERROR_HOTKEY_ALREADY_REGISTERED) && !hotkeyHolder(it.key()).isEmpty())
+                    reasons.insert(it.key(), hotkeyTakenMessage(it.key()));
+            }
             // Only plugins using the host's hotkey notification contract can
             // be double-tap targets. A legacy plugin's informational list
             // alone does not mean that it understands the `hotkey` message.
@@ -3375,7 +3396,7 @@ void App::setUpAppTools()
             else
                 m_pluginTapActions[owner] = keys;
             updateDoubleTapActions();
-            done({{{u"errors"_s, errors}}});
+            done({{{u"errors"_s, errors}, {u"reasons"_s, reasons}}});
         }});
     // A picture into the clipboard history: the plugin's file in its own
     // data folder (and the annotations beside it), read off the GUI thread
@@ -4016,7 +4037,7 @@ void App::applyClipboardHotkeys()
         UINT modifiers = 0;
         UINT vk = 0;
         hotkeyError = MessageWindow::parseHotkey(hotkey, &modifiers, &vk)
-            ? tr("“%1” 已被其他程序或系统占用，请换一个。").arg(hotkey)
+            ? hotkeyTakenMessage(hotkey)
             : tr("无法识别“%1”，请重新设置。").arg(hotkey);
     }
     m_winVState = state;
@@ -4226,7 +4247,7 @@ void App::applyEntryHotkeys()
             UINT modifiers = 0;
             UINT vk = 0;
             errors.insert(clip, MessageWindow::parseHotkey(keys, &modifiers, &vk)
-                    ? tr("“%1” 已被其他程序或系统占用，请换一个。").arg(keys)
+                    ? hotkeyTakenMessage(keys)
                     : tr("无法识别“%1”，请重新设置。").arg(keys));
             continue;
         }
@@ -4294,6 +4315,11 @@ void App::applyCommandHotkeys()
                 continue;
             const QString row = h.plugin + u'/' + h.command;
             const QString keys = normalizedKeys(h);
+            // The plugin keeps these very keys for this command itself: one
+            // shortcut, not two asking Windows for the same keys.
+            if (const auto kept = m_pluginCommandKeys.constFind(h.plugin);
+                    kept != m_pluginCommandKeys.cend() && !keys.isEmpty() && hotkeys::normalized(kept->value(h.command)) == keys)
+                continue;
             const qsizetype holder = std::ranges::find(wanted, keys, normalizedKeys) - wanted.begin();
             if (command->shortcutRuns.isEmpty() && catalog.keywordsOf(h.plugin, h.command).isEmpty())
                 errors.insert(row, tr("这个命令现在没有可用的关键字，快捷键打不开它，请先设好关键字。"));
@@ -4325,7 +4351,7 @@ void App::applyCommandHotkeys()
             return false;
         errors.insert(h.plugin + u'/' + h.command, code->toInt() == int(ERROR_INVALID_PARAMETER)
                 ? tr("无法识别“%1”，请重新设置。").arg(h.keys)
-                : tr("“%1” 已被其他程序或系统占用，请换一个。").arg(h.keys));
+                : hotkeyTakenMessage(h.keys));
         return true;
     });
     m_commandHotkeys = std::move(wanted);
@@ -4421,7 +4447,7 @@ void App::applyFavoriteHotkeys()
             return false;
         errors.insert(h.path.toCaseFolded(), code->toInt() == int(ERROR_INVALID_PARAMETER)
                 ? tr("无法识别“%1”，请重新设置。").arg(h.keys)
-                : tr("“%1” 已被其他程序或系统占用，请换一个。").arg(h.keys));
+                : hotkeyTakenMessage(h.keys));
         return true;
     });
     m_favoriteHotkeys = std::move(wanted);
@@ -4506,10 +4532,109 @@ void App::setPluginHotkeyErrors(const QString& owner, const QJsonObject& errors)
         const QString key = hotkeys::normalized(it.key());
         m_settingHotkeyErrors.insert(prefix + (key.isEmpty() ? it.key().trimmed() : key), it->toInt() == int(ERROR_INVALID_PARAMETER)
                 ? tr("无法识别“%1”，请重新设置。").arg(it.key())
-                : tr("“%1” 已被其他程序或系统占用，请换一个。").arg(it.key()));
+                : hotkeyTakenMessage(it.key()));
     }
     if (m_settingsEditor)
         m_settingsEditor->plugins()->setSettingHotkeyErrors(m_settingHotkeyErrors);
+}
+
+QString App::hotkeyHolder(const QString& keys) const
+{
+    if (const int id = m_messages ? m_messages->hotkeyHolder(keys) : 0) {
+        if (id == kHotkeyId)
+            return tr("“呼出搜索框”");
+        if (id == kPanelHotkeyId)
+            return tr("“搜索面板”");
+        if (id == kSettingsHotkeyId)
+            return tr("“打开设置”");
+        if (id == kDropPieHotkeyId)
+            return tr("“收藏圆盘”");
+        if (id == kWinVHotkeyId || id == kClipboardHotkeyId)
+            return tr("“剪贴板”");
+        if (id == kFolderMenuHotkeyId)
+            return tr("“文件夹菜单”");
+        if (id == kPastePlainHotkeyId)
+            return tr("“粘贴为纯文本”");
+        if (id > kQuickPasteHotkeyId && id <= kQuickPasteHotkeyId + 9)
+            return tr("剪贴板的数字粘贴");
+        if (id >= kEntryHotkeyId && id < kEntryHotkeyId + kEntryHotkeys)
+            return tr("剪贴板里的一条内容");
+        return tr("Win顺 的另一项功能");
+    }
+    const QString owner = m_pluginKeyRelay ? m_pluginKeyRelay->holder(keys) : QString();
+    if (owner.isEmpty() || !m_pluginHost)
+        return {};
+    const QString normal = hotkeys::normalized(keys);
+    if (owner == kFavoriteKeysOwner) {
+        for (const FavoriteHotkey& h : m_favoriteHotkeys) {
+            if (const qsizetype at = m_favorites ? m_favorites->indexOf(h.path) : -1; at >= 0 && hotkeys::normalized(h.keys) == normal)
+                return tr("收藏“%1”").arg(m_favorites->items()[at].name);
+        }
+        return tr("Win顺 的另一项功能");
+    }
+    // A command's name: a shortcut of its own, or one its plugin keeps.
+    const auto commandNamed = [&](const QString& id, const QString& commandId) {
+        const plugin::Entry* entry = m_pluginHost->catalog().find(id);
+        if (!entry || !entry->manifest)
+            return QString();
+        const auto command = std::ranges::find(entry->manifest->commands, commandId, &plugin::Command::id);
+        if (command == entry->manifest->commands.end())
+            return QString();
+        const QString title = command->title.pick(m_language);
+        return u"“%1”"_s.arg(title.isEmpty() ? entry->manifest->name.pick(m_language) : title);
+    };
+    if (owner == kCommandKeysOwner) {
+        for (const Settings::CommandHotkey& h : m_commandHotkeys) {
+            if (hotkeys::normalized(h.keys) == normal)
+                return commandNamed(h.plugin, h.command);
+        }
+        return tr("Win顺 的另一项功能");
+    }
+    if (const auto kept = m_pluginCommandKeys.constFind(owner); kept != m_pluginCommandKeys.cend()) {
+        for (auto it = kept->cbegin(); it != kept->cend(); ++it) {
+            if (hotkeys::normalized(it.value()) == normal)
+                return commandNamed(owner, it.key());
+        }
+    }
+    const plugin::Entry* entry = m_pluginHost->catalog().find(owner);
+    return entry && entry->manifest ? tr("插件“%1”").arg(entry->manifest->name.pick(m_language)) : QString();
+}
+
+QString App::hotkeyTakenMessage(const QString& keys) const
+{
+    const QString who = hotkeyHolder(keys);
+    return who.isEmpty() ? tr("“%1” 已被其他程序或系统占用，请换一个。").arg(keys)
+                         : tr("“%1” 已用于%2，请换一个。").arg(keys, who);
+}
+
+void App::setPluginCommandKeys(const QString& id, const QHash<QString, QString>& commands)
+{
+    const auto had = m_pluginCommandKeys.constFind(id);
+    if (had == m_pluginCommandKeys.cend() ? commands.isEmpty() : *had == commands)
+        return;
+    if (commands.isEmpty())
+        m_pluginCommandKeys.remove(id);
+    else
+        m_pluginCommandKeys.insert(id, commands);
+    // A copy of those keys recorded on the plugin's card says nothing more,
+    // and kept, would be a second shortcut once the plugin's own is changed.
+    bool dropped = false;
+    for (PluginConfig& config : m_settings.plugins) {
+        if (config.id != id)
+            continue;
+        dropped = config.hotkeys.removeIf([&](const std::pair<QString, QString>& h) {
+            const QString own = hotkeys::normalized(commands.value(h.first));
+            return !own.isEmpty() && own == hotkeys::normalized(h.second);
+        }) > 0 || dropped;
+    }
+    if (dropped) {
+        m_settings.save();
+        if (m_settingsEditor)
+            m_settingsEditor->setSettings(m_settings);
+    }
+    if (m_settingsEditor)
+        m_settingsEditor->plugins()->setOwnShortcuts(m_pluginCommandKeys);
+    applyCommandHotkeys();
 }
 
 void App::commandHotkey(const QString& keys)
@@ -4687,9 +4812,12 @@ void App::applyQuickLook()
         }
         return;
     }
-    if (m_quickLook)
+    if (m_quickLook) {
+        m_quickLook->setSkipped(m_settings.spacePreviewFolders, m_settings.spacePreviewSkipTypes);
         return;
+    }
     m_quickLook = std::make_unique<QuickLook>(statePath());
+    m_quickLook->setSkipped(m_settings.spacePreviewFolders, m_settings.spacePreviewSkipTypes);
     FilePreview* preview = m_quickLook->preview();
     preview->setWindowFactory([this] { return createQuickLookWindow(); });
     preview->setDark(isDarkMode());
@@ -6137,6 +6265,7 @@ void App::showSettingsNow(const std::function<void(QQuickWindow*)>& at)
         connect(editor, &SettingsEditor::pagesWentAway, this, &App::settingsPagesWentAway);
         connect(editor, &SettingsEditor::recordingHotkeyChanged, this, &App::applyRecordingHotkey);
         editor->favorites()->setHotkeyErrors(m_favoriteHotkeyErrors);
+        editor->plugins()->setOwnShortcuts(m_pluginCommandKeys);
         editor->plugins()->setCommandHotkeyErrors(m_commandHotkeyErrors);
         editor->plugins()->setSettingHotkeyErrors(m_settingHotkeyErrors);
         // Queued: the recorder that sent the keys stops first, then its list is made again.
@@ -6786,7 +6915,7 @@ void App::giveMemoryBack()
     QPixmapCache::clear();
     win::trimD3d11Device(m_window);
     win::trimD3d11Device(m_clipWindow);
-    for (QQuickWindow* secondary : {m_barWindow.data(), m_folderMenuWindow.data(), m_dropPieWindow.data(), m_noticeWindow.data()})
+    for (QQuickWindow* secondary : {m_barWindow.data(), m_folderMenuWindow.data(), m_dropPieWindow.data(), m_noticeWindow.data(), m_pointerNote.data()})
         win::releaseWindowGraphics(secondary);
     if (m_qml) {
         m_qml->collectGarbage();
@@ -7473,6 +7602,7 @@ void App::applyDialogs()
                 if (m_dialogJump)
                     m_dialogJump->go(dialog, std::move(path), destination);
             });
+        m_dialogBar->setStateFile(Settings::dataDir() + u"\\state.ini"_s);
         connect(m_dialogBar.get(), &DialogBar::excludeAppRequested, this, &App::excludeFromDialogBar);
         connect(m_dialogBar.get(), &DialogBar::typingDialogChanged, this, &App::tellTypingDialog);
         connect(m_dialogBar.get(), &DialogBar::hoverRequested, this, [this](bool on) {
@@ -11319,7 +11449,7 @@ void App::tellLauncherFolders()
         chosen.push_back(QString::fromStdWString(path));
     m_launcher->setChosenFolders(m_foldersInEffect, chosen, m_settings.folderHintDismissed);
     m_launcher->setExcludedFolders(m_settings.excludedPaths, m_settings.excludedNames, m_settings.everythingCompat,
-        m_settings.selectedDrives, m_settings.ownFolders());
+        m_settings.selectedDrives, m_settings.unindexedFolders());
 }
 
 void App::addFolderFromLauncher(const QString& path)
@@ -12127,7 +12257,11 @@ void App::createPluginHost()
     setUpAppTools();
     // The shortcuts a plugin registers itself (the screenshot's): Win+Shift+S
     // and the global digits are left to it (applyTaskbarHotkeys, applyQuickPasteHotkeys).
-    connect(m_pluginHost.get(), &plugin::Host::hotkeysChanged, this, [this](const QString& id, const QStringList& keys) {
+    connect(m_pluginHost.get(), &plugin::Host::hotkeysChanged, this, [this](const QString& id, const QStringList& keys,
+                const QHash<QString, QString>& commands) {
+        // Before the plugin's register_hotkeys, next in its messages: a card's
+        // copy of its own keys is let go of first.
+        setPluginCommandKeys(id, commands);
         const auto had = m_pluginHotkeys.find(id);
         if (had == m_pluginHotkeys.end() ? keys.isEmpty() : had->second == keys)
             return;
@@ -13032,6 +13166,39 @@ void App::settingsAnswered(int answer, bool always)
                       << (how == mcp::SettingsAnswer::Allowed ? "allowed" : how == mcp::SettingsAnswer::Refused ? "refused" : "no answer in time");
     if (ask->done)
         ask->done(how, always);
+}
+
+void App::showPointerNote(const QString& words)
+{
+    if (!m_pointerNote) {
+        QQmlComponent component(m_qml.get(), u"WinShun"_s, u"PointerNote"_s);
+        QObject* object = component.create();
+        auto* window = qobject_cast<QQuickWindow*>(object);
+        if (!window) {
+            qWarning().noquote() << component.errorString();
+            delete object;
+            return;
+        }
+        window->create();
+        styleWindow(window);
+        m_pointerNote = window;
+    }
+    QQuickWindow* window = m_pointerNote;
+    win::setDarkFrame(window, isDarkMode());
+    QMetaObject::invokeMethod(window, "present", Q_ARG(QString, words));
+    // Below and right of the pointer, on the other side of it at a screen's edge.
+    QScreen* screen = screenWithMouse();
+    const QRect area = screen->availableGeometry();
+    const QPoint at = QCursor::pos();
+    constexpr int kAway = 16;
+    const int x = at.x() + kAway + window->width() <= area.right() ? at.x() + kAway : at.x() - kAway - window->width();
+    const int y = at.y() + kAway + window->height() <= area.bottom() ? at.y() + kAway : at.y() - kAway - window->height();
+    window->setScreen(screen);
+    window->setPosition(x, y);
+    window->setProperty("_q_showWithoutActivating", true);
+    window->show();
+    window->setProperty("_q_showWithoutActivating", QVariant());
+    ::SetWindowPos(reinterpret_cast<HWND>(window->winId()), HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
 }
 
 // SettingsNotice.qml: the batch said in the corner of the work area (of the
