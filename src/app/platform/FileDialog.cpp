@@ -501,9 +501,12 @@ void showFileHighlight(HWND dialog, HWND view, RECT row, RECT viewport, DWORD in
         ::SetWindowPos(frame, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
         auto* timer = new QTimer(qApp);
         QObject::connect(timer, &QObject::destroyed, [frame] { ::DestroyWindow(frame); });
+        // Only the clock, the foreground and the list's place end it: the rest
+        // of the gesture that asked for it (letting Ctrl go) is not "the next
+        // input" this frame was to give way to.
         QObject::connect(timer, &QTimer::timeout, timer, [=, end = QDeadlineTimer(lifetimeMs)] {
             RECT now {};
-            if (end.hasExpired() || ::GetForegroundWindow() != dialog || lastInput() != input
+            if (end.hasExpired() || ::GetForegroundWindow() != dialog
                 || !::GetWindowRect(view, &now) || !::EqualRect(&now, &viewport))
                 timer->deleteLater();
         });
