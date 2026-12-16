@@ -515,6 +515,10 @@
         <translation>Check for updates automatically</translation>
     </message>
     <message>
+        <source>有新版本时弹出通知</source>
+        <translation>Notify me about new versions</translation>
+    </message>
+    <message>
         <source>自动更新插件</source>
         <translation>Update plugins automatically</translation>
     </message>
@@ -799,8 +803,8 @@
         <translation>The folder menu has “Show WinShun Settings at the end of the menu”</translation>
     </message>
     <message>
-        <source>拖文件时按 ` 键，弹出收藏圆盘</source>
-        <translation>Press ` while dragging files to bring up the favorites pie</translation>
+        <source>拖文件时按 ` 键或点中键，弹出收藏圆盘</source>
+        <translation>Press ` or the middle button while dragging files to bring up the favorites pie</translation>
     </message>
     <message>
         <source>搜索框的位置</source>
@@ -3194,6 +3198,26 @@
         <source>创建</source>
         <translation>Create</translation>
     </message>
+    <message>
+        <source>网址</source>
+        <translation>Address</translation>
+    </message>
+    <message>
+        <source>从浏览器地址栏复制过来即可，只写域名也行</source>
+        <translation>Copy it from your browser’s address bar; a domain alone will do</translation>
+    </message>
+    <message>
+        <source>不填就用网页标题</source>
+        <translation>Empty: the page’s title</translation>
+    </message>
+    <message>
+        <source>可选，例如 zh</source>
+        <translation>Optional, e.g. zh</translation>
+    </message>
+    <message>
+        <source>自动使用网站自己的图标；也可选择 PNG、ICO、SVG，或从其他程序、快捷方式提取</source>
+        <translation>Uses the site’s own icon; or choose a PNG, ICO or SVG, or take one from a program or shortcut</translation>
+    </message>
 </context>
 <context>
     <name>FavoriteGroupStrip</name>
@@ -3248,15 +3272,15 @@
         <translation>Pie for the selected files</translation>
     </message>
     <message>
-        <source>什么都不输入时，收藏排在最前（可切换为图标平铺）；只输入关键词再按 Enter 就打开。支持应用、文件、文件夹、命令、系统位置和单层分组，也可以把文件或文件夹拖到这里。</source>
-        <translation>Favorites come first when nothing is typed (can switch to icon tiles). Type a keyword and press Enter to open it. Supports apps, files, folders, commands, system locations and lightweight single-level groups, or drop files and folders here.</translation>
+        <source>什么都不输入时，收藏排在最前（可切换为图标平铺）；只输入关键词再按 Enter 就打开。支持应用、文件、文件夹、网址、命令、系统位置和单层分组。</source>
+        <translation>With nothing typed, favorites are listed first (or shown as icon tiles); type just a keyword and press Enter to open one. Apps, files, folders, web addresses, commands, system locations and one level of groups.</translation>
     </message>
     <message>
-        <source>在文件上按住左键（不用拖动），再按数字 1 左边那个键（一般是 `，中文输入法下是 ·）。朝文件夹的方向拖，松开就放进去：同一个盘里移动，到别的盘复制，按住 Ctrl 复制、按住 Shift 移动。拖到“收藏”上，就把它们加进收藏（都已收藏时是取消收藏）</source>
-        <translation>Hold the left button on files (no need to drag), then press the key left of 1 (usually `). Drag toward a folder and let go to drop the files there: within a drive they move, to another drive they are copied; hold Ctrl to copy, Shift to move. Drop them on Favorite to add them to your favorites (Unfavorite when they all are already)</translation>
+        <source>在文件上按住左键（不用拖动），再按数字 1 左边那个键（一般是 `，中文输入法下是 ·），或点一下鼠标中键。朝文件夹的方向拖，松开就放进去：同一个盘里移动，到别的盘复制，按住 Ctrl 复制、按住 Shift 移动。拖到“收藏”上，就把它们加进收藏（都已收藏时是取消收藏）</source>
+        <translation>Hold the left button on files (no need to drag), then press the key left of 1 (usually `), or click the middle button. Drag toward a folder and let go to drop the files there: within a drive they move, to another drive they are copied; hold Ctrl to copy, Shift to move. Drop them on Favorite to add them to your favorites (Unfavorite when they all are already)</translation>
     </message>
     <message>
-        <source>拖放;拖动;拖拽;圆盘;按键;移动;复制;收藏;drag;drop;pie;key;favorite</source>
+        <source>拖放;拖动;拖拽;圆盘;按键;中键;移动;复制;收藏;drag;drop;pie;key;middle;favorite</source>
         <translation>drag;drop;drag and drop;pie;key;move;copy;favorite;favorites</translation>
     </message>
     <message>
@@ -3424,20 +3448,20 @@
         <translation>Choose again</translation>
     </message>
     <message>
-        <source>在搜索结果上右键“加入收藏夹”，或点“添加应用”“添加文件夹”，或把文件、文件夹拖到这里</source>
-        <translation>Right-click a search result → Add to favorites, click “Add app” or “Add folder”, or drop files and folders here</translation>
+        <source>在搜索结果上右键“加入收藏夹”，或点“添加应用”“添加网址”，或把文件、文件夹、浏览器里的链接拖到这里</source>
+        <translation>Right-click a search result and choose “Add to favorites”, click “Add app” or “Add web address”, or drag files, folders and browser links here</translation>
     </message>
     <message>
-        <source>拖文件时按 ` 键，弹出收藏圆盘</source>
-        <translation>Press ` while dragging files to bring up the favorites pie</translation>
+        <source>拖文件时按 ` 键或点中键，弹出收藏圆盘</source>
+        <translation>Press ` or the middle button while dragging files to bring up the favorites pie</translation>
     </message>
     <message>
         <source>%1。文件夹收藏每 8 个一页（现有 %2 个）：按 Tab 翻到下一页，Shift+Tab 翻回上一页</source>
         <translation>%1. Folder favorites go 8 to a page (you have %2): Tab turns to the next page, Shift+Tab back to the one before</translation>
     </message>
     <message>
-        <source>命令和插件功能</source>
-        <translation>Commands and plugin functions</translation>
+        <source>命令、网址和插件功能</source>
+        <translation>Commands, web addresses and plugin features</translation>
     </message>
     <message numerus="yes">
         <source>%n 项，拖动把手或点列头排序</source>
@@ -3491,8 +3515,8 @@
         <translation>Add command</translation>
     </message>
     <message>
-        <source>收藏;常用;书签;固定;分组;分类;关键词;自定义命令;命令;参数;命令图标;自定义图标;快捷键;组合键;按键;command;favorites;bookmark;pin;group;category;icon;shortcut;keys</source>
-        <translation>favorites;bookmark;pin;group;category;keyword;custom command;command;arguments;command icon;custom icon;icon;shortcut;key combination;keys</translation>
+        <source>收藏;常用;书签;网址;链接;网站;固定;分组;分类;关键词;自定义命令;命令;参数;命令图标;自定义图标;快捷键;组合键;按键;command;favorites;bookmark;url;link;website;pin;group;category;icon;shortcut;keys</source>
+        <translation>favorites;bookmark;web address;link;website;url;pin;group;category;keyword;custom command;command;arguments;command icon;custom icon;icon;shortcut;key combination;keys</translation>
     </message>
     <message>
         <source>添加快捷键</source>
@@ -3569,6 +3593,22 @@
     <message>
         <source>“%1”分组里还没有收藏。点上方按钮添加或拖入文件会自动归入此分组，也可在“全部”中编辑已有收藏并选择分组</source>
         <translation>No favorites in “%1” yet. Items added or dropped here join this group automatically, or edit existing favorites under All to assign them.</translation>
+    </message>
+    <message>
+        <source>文件、文件夹和浏览器里的链接都可以拖到这里。</source>
+        <translation> Files, folders and links from your browser can be dragged here.</translation>
+    </message>
+    <message>
+        <source>文件和文件夹可以拖到这里；Win顺 以管理员身份运行时，Windows 不让浏览器里的链接拖进来，用“添加网址”粘贴。</source>
+        <translation> Files and folders can be dragged here. While Win顺 runs as administrator, Windows does not let links be dragged in from a browser: paste them with “Add web address”.</translation>
+    </message>
+    <message>
+        <source>添加网址</source>
+        <translation>Add web address</translation>
+    </message>
+    <message>
+        <source>在搜索结果上右键“加入收藏夹”，或点“添加应用”“添加网址”，或把文件、文件夹拖到这里</source>
+        <translation>Right-click a search result and choose “Add to favorites”, click “Add app” or “Add web address”, or drag files and folders here</translation>
     </message>
 </context>
 <context>
@@ -4246,11 +4286,11 @@
         <translation>Double-click empty space in File Explorer or on the desktop to get a folder menu</translation>
     </message>
     <message>
-        <source>拖文件时按 ` 键，扔进收藏的文件夹</source>
-        <translation>Press ` while dragging a file to drop it into a favorite folder</translation>
+        <source>拖文件时按 ` 键或点中键，扔进收藏的文件夹</source>
+        <translation>Press ` or the middle button while dragging a file to drop it into a favorite folder</translation>
     </message>
     <message>
-        <source>就是 Esc 下面那个键。弹出一圈文件夹，往哪个方向松手就放进哪个</source>
+        <source>键就是 Esc 下面那个。弹出一圈文件夹，往哪个方向松手就放进哪个</source>
         <translation>The key under Esc. Your folders appear in a ring; let go toward the one you want</translation>
     </message>
 </context>
@@ -5369,6 +5409,10 @@
         <translation>Keywords (several: put spaces between). A shortcut, pressed anywhere, opens the search box with the keyword typed (Backspace while recording clears it)</translation>
     </message>
     <message>
+        <source>关键字（多个用空格分开）；快捷键在任何地方按下，直接打开搜索框并填好关键字，选中了文字就一起带进来（录制时按 Backspace 清除）</source>
+        <translation>Keywords (separate several with spaces); a shortcut pressed anywhere opens the search box with the keyword typed, and the selected text comes along (Backspace clears it while recording)</translation>
+    </message>
+    <message>
         <source>官方</source>
         <translation>Official</translation>
     </message>
@@ -6309,8 +6353,8 @@ Installing first renames it to %2, left beside the plugin; no file is deleted.</
         <translation>Typing while the file list has the focus searches with WinShun, in place of Explorer’s jump to a name by its first letters</translation>
     </message>
     <message>
-        <source>按住文件时按数字 1 左边那个键，收藏的文件夹围着指针弹出，朝哪个拖就放进哪个</source>
-        <translation>While holding files, press the key left of 1: your favorite folders come up round the pointer, and the files go into the one you drag toward</translation>
+        <source>按住文件时按数字 1 左边那个键或点鼠标中键，收藏的文件夹围着指针弹出，朝哪个拖就放进哪个</source>
+        <translation>While holding files, press the key left of 1 or click the middle button: your favorite folders come up round the pointer, and the files go into the one you drag toward</translation>
     </message>
     <message>
         <source>已安装的插件</source>
@@ -7945,6 +7989,22 @@ Double-click grip: expand/collapse search panel</translation>
         <translation>Checks for new versions of WinShun at startup and every 10 minutes and shows them in the tray and at the bottom of the search box</translation>
     </message>
     <message>
+        <source>有新版本时弹出通知</source>
+        <translation>Notify me about new versions</translation>
+    </message>
+    <message>
+        <source>通知;弹窗;提醒;频繁;打扰;更新;新版本;notification;update</source>
+        <translation>notification;popup;reminder;too often;disturb;update;new version</translation>
+    </message>
+    <message>
+        <source>打开后最多 3 天弹一次；关着时只在托盘图标和搜索框底部提示</source>
+        <translation>On: a notification at most once in 3 days. Off: only a mark on the tray icon and at the bottom of the search box</translation>
+    </message>
+    <message>
+        <source>重要更新不受这个开关限制，照样弹出通知</source>
+        <translation>An important update is notified even when this is off</translation>
+    </message>
+    <message>
         <source>自动更新插件</source>
         <translation>Update plugins automatically</translation>
     </message>
@@ -9236,6 +9296,10 @@ Double-click grip: expand/collapse search panel</translation>
         <translation>PowerToys&apos; Find My Mouse also comes on a double right Ctrl: both show up together.</translation>
     </message>
     <message>
+        <source>Pulse 的全局搜索也是双击 Ctrl，两边会一起出来。可在 Pulse 设置里关掉“连按两次 Ctrl 呼出”，或给 Win顺 换个键。</source>
+        <translation>Pulse&apos;s quick search also comes on a double Ctrl: both show up together. Turn off “Press Ctrl twice to open” in Pulse&apos;s settings, or give WinShun another key.</translation>
+    </message>
+    <message>
         <source>Win顺 改用右 Ctrl</source>
         <translation>Use the right Ctrl for WinShun</translation>
     </message>
@@ -10256,8 +10320,24 @@ Double-click grip: expand/collapse search panel</translation>
         <translation>backup;sync;cloud;WebDAV;Nutstore;OneDrive;export;save settings</translation>
     </message>
     <message>
-        <source>设置有变化时自动备份到你选的文件夹，保留最近 10 份</source>
-        <translation>When settings change, a backup goes to a folder you choose; the latest 10 are kept</translation>
+        <source>设置有变化时自动备份到你选的文件夹</source>
+        <translation>When settings change, a backup goes to a folder you choose</translation>
+    </message>
+    <message>
+        <source>保留几份</source>
+        <translation>Copies kept</translation>
+    </message>
+    <message>
+        <source>每台电脑各留最新的几份，多出来的在下次备份时删掉。一小时内改了好几次，只留这一小时的第一份和最后一份</source>
+        <translation>The newest of each PC&apos;s; older ones go at the next backup. Of several changes within an hour, only the first and the last are kept</translation>
+    </message>
+    <message>
+        <source>备份;份数;数量;保留;backup;keep;copies</source>
+        <translation>backup;copies;count;keep;retention</translation>
+    </message>
+    <message>
+        <source>%1 份</source>
+        <translation>%1</translation>
     </message>
     <message>
         <source>正在备份…</source>
@@ -11523,8 +11603,8 @@ Double-click grip: expand/collapse search panel</translation>
         <translation>folder menu;favorites;types;hide;filter;folders;files;apps;system settings;custom commands;plugin functions;plugins;collapse;expand;fold</translation>
     </message>
     <message>
-        <source>命令和插件功能</source>
-        <translation>Commands and plugin functions</translation>
+        <source>命令、网址和插件功能</source>
+        <translation>Commands, web addresses and plugin features</translation>
     </message>
     <message>
         <source>在 Directory Opus 的空白处也弹出</source>
@@ -15155,6 +15235,10 @@ Double-click grip: expand/collapse search panel</translation>
         <translation>Could not add it to the index</translation>
     </message>
     <message>
+        <source>没能排除这个文件夹</source>
+        <translation>Could not leave this folder out of the search</translation>
+    </message>
+    <message>
         <source>你在这台电脑上没有管理员权限，装不了索引服务。Win顺 会索引你选的文件夹，并定时核对。</source>
         <translation>You have no administrator rights on this computer, so the index service cannot be installed. WinShun indexes the folders you choose and checks them regularly.</translation>
     </message>
@@ -15495,6 +15579,10 @@ Double-click grip: expand/collapse search panel</translation>
 </context>
 <context>
     <name>ws::ClipModel</name>
+    <message>
+        <source>空白表格</source>
+        <translation>Blank table</translation>
+    </message>
     <message>
         <source>已遮住</source>
         <translation>hidden</translation>
@@ -16644,6 +16732,18 @@ Content index: %5</translation>
 <context>
     <name>ws::DialogBar</name>
     <message>
+        <source>没找到</source>
+        <translation>Not found</translation>
+    </message>
+    <message>
+        <source>下面是相近的：</source>
+        <translation>these are close:</translation>
+    </message>
+    <message>
+        <source>下面是读音相近的：</source>
+        <translation>these sound similar:</translation>
+    </message>
+    <message>
         <source>输入的路径</source>
         <translation>Typed path</translation>
     </message>
@@ -16961,8 +17061,8 @@ Content index: %5</translation>
         <translation>Favorites pie cannot open</translation>
     </message>
     <message>
-        <source>Esc 下面的 ` 键被另一个程序设成了快捷键，拖动文件时按它打不开圆盘。请在那个程序里换掉这个快捷键。</source>
-        <translation>Another program uses the ` key (below Esc) as its shortcut, so pressing it while dragging files cannot open the pie. Change that shortcut in the other program.</translation>
+        <source>Esc 下面的 ` 键被另一个程序设成了快捷键，拖动文件时按它打不开圆盘。请在那个程序里换掉这个快捷键；点鼠标中键也能打开。</source>
+        <translation>Another program uses the ` key (below Esc) as its shortcut, so pressing it while dragging files cannot open the pie. Change that shortcut in the other program; a middle click opens the pie too.</translation>
     </message>
 </context>
 <context>
@@ -17296,6 +17396,18 @@ Content index: %5</translation>
     <message>
         <source>请点“快捷键”框，再按下要按的组合键</source>
         <translation>Click the “Shortcut” box, then press the key combination</translation>
+    </message>
+    <message>
+        <source>请填写网址，例如 %1</source>
+        <translation>Enter a web address, for example %1</translation>
+    </message>
+    <message>
+        <source>这个网址已经收藏过了：%1</source>
+        <translation>This address is already in the favorites: %1</translation>
+    </message>
+    <message>
+        <source>只能收藏网页链接、文件和文件夹</source>
+        <translation>Only web links, files and folders can be added</translation>
     </message>
 </context>
 <context>
@@ -18241,12 +18353,16 @@ Run it with normal rights to preview this file</translation>
         <translation>Don&apos;t show again</translation>
     </message>
     <message>
-        <source>没有叫“%1”的，按读音找到：</source>
-        <translation>Nothing is named “%1”; found by how it sounds:</translation>
+        <source>没找到</source>
+        <translation>Not found</translation>
     </message>
     <message>
-        <source>没有直接匹配“%1”的结果，按模糊匹配找到：</source>
-        <translation>No direct match for “%1”; found with fuzzy matching:</translation>
+        <source>叫“%1”的，下面是读音相近的：</source>
+        <translation>named “%1”; these sound similar:</translation>
+    </message>
+    <message>
+        <source>“%1”，下面是相近的：</source>
+        <translation>“%1”; these are close:</translation>
     </message>
     <message>
         <source>已始终开启模糊匹配（常规结果仍排在前面）</source>
@@ -19153,6 +19269,30 @@ Run it with normal rights to preview this file</translation>
     <message>
         <source>从最近使用中移除</source>
         <translation>Remove from recent</translation>
+    </message>
+    <message>
+        <source>不再搜索此文件夹</source>
+        <translation>Stop searching this folder</translation>
+    </message>
+    <message>
+        <source>不再搜索所在文件夹</source>
+        <translation>Stop searching the folder it is in</translation>
+    </message>
+    <message>
+        <source>已不再搜索“%1”</source>
+        <translation>No longer searching “%1”</translation>
+    </message>
+    <message>
+        <source>撤销</source>
+        <translation>Undo</translation>
+    </message>
+    <message>
+        <source>改成上一级</source>
+        <translation>Use the folder above</translation>
+    </message>
+    <message>
+        <source>已恢复搜索“%1”，几秒后就能搜到</source>
+        <translation>Searching “%1” again; its files can be found in a few seconds</translation>
     </message>
     <message>
         <source>已从最近使用中移除</source>
@@ -20742,6 +20882,10 @@ Run it with normal rights to preview this file</translation>
         <source>能做什么、怎么做，点一下就试</source>
         <translation>What it can do and how, with a click to try</translation>
     </message>
+    <message>
+        <source>网址 · %1</source>
+        <translation>Web address · %1</translation>
+    </message>
 </context>
 <context>
     <name>ws::SettingsSync</name>
@@ -21918,6 +22062,10 @@ Run it with normal rights to preview this file</translation>
     <message>
         <source>PowerToys 的“查找鼠标”也是双击这个键，两边会一起出来</source>
         <translation>PowerToys' Find My Mouse uses this double tap too: both will come up.</translation>
+    </message>
+    <message>
+        <source>Pulse 的全局搜索也是双击 Ctrl，两边会一起出来</source>
+        <translation>Pulse's quick search comes on a double Ctrl too: both will come up.</translation>
     </message>
     <message>
         <source>单按 Win 键会打开开始菜单，换一个</source>

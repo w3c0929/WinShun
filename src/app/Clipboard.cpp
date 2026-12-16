@@ -19,8 +19,8 @@
 #include "platform/DragOut.h"
 #include "platform/FileDialog.h"
 #include "platform/FileManagers.h"
-#include "platform/Http.h"
 #include "platform/Integrity.h"
+#include "platform/PageRead.h"
 #include "platform/Paster.h"
 #include "platform/ServicePaste.h"
 #include "platform/Shell.h"
@@ -77,50 +77,6 @@ constexpr qsizetype kPreviewChars = 20000; // a preview shows no more; pasting t
 constexpr int kPreviewFiles = 50;
 constexpr std::size_t kFileHeadBytes = 64 * 1024; // of a copied text file, for its preview
 constexpr std::size_t kFileHeads = 8;
-// A link's page (linkpage::read): its title is in the head, which is all
-// that is read of it (the rest of a page can take many seconds to come),
-// and no more than this much of a page that never ends its head; a site that
-// does not answer in this time is not waited for.
-constexpr qsizetype kPageBytes = 512 * 1024;
-constexpr int kPageTimeoutMs = 8000;
-
-// The page at `address`, as a browser would be given it: sites answer a
-// program that names itself otherwise with a page that says nothing (微信's
-// articles: a check for robots). No cookies, nothing of the user's.
-linkpage::Page readPage(const QString& address)
-{
-    QElapsedTimer clock;
-    clock.start();
-    QByteArray body;
-    // Enough of it has come: the head has ended, or both of what is looked
-    // for first are there whole (微信's articles: 18 KB into a head of 470 KB).
-    const auto enough = [&body] {
-        const QByteArray came = body.toLower();
-        if (came.contains("</head") || came.contains("<body"))
-            return true;
-        const qsizetype title = came.indexOf("og:title");
-        const qsizetype summary = came.indexOf("og:description");
-        return title >= 0 && summary >= 0 && came.indexOf('>', std::max(title, summary)) >= 0;
-    };
-    const http::Response r = http::stream(address,
-        {{u"User-Agent"_s, u"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) "
-                           u"Chrome/131.0.0.0 Safari/537.36"_s},
-            {u"Accept"_s, u"text/html,application/xhtml+xml;q=0.9,*/*;q=0.5"_s},
-            {u"Accept-Language"_s, QLocale().uiLanguages().value(0, u"zh-CN"_s) + u",zh;q=0.8,en;q=0.6"_s}},
-        kPageTimeoutMs, [&](const char* data, qsizetype size) {
-            body.append(data, size);
-            return body.size() < kPageBytes && !enough(); // false: the read ends here
-        });
-    const bool html = r.contentType.isEmpty() || r.contentType.contains(u"html", Qt::CaseInsensitive);
-    const linkpage::Page page = r.status == 200 && html ? linkpage::read(body, r.contentType) : linkpage::Page();
-    // Never the address, nor what the page says: how it went.
-    qInfo().noquote() << u"Clipboard: a link's page read in %1 ms (%2, %3 bytes, title %4, summary %5)"_s.arg(clock.elapsed())
-            .arg(r.status != 0 ? u"HTTP %1"_s.arg(r.status) : u"error %1"_s.arg(r.error))
-            .arg(body.size())
-            .arg(page.title.isEmpty() ? u"no"_s : u"yes"_s, page.summary.isEmpty() ? u"no"_s : u"yes"_s);
-    return page;
-}
-
 const QStringList kSeparators {u"newline"_s, u"space"_s, u"comma"_s, u"tab"_s, u"none"_s};
 
 qint64 now()
@@ -477,7 +433,7 @@ bool Clipboard::pageReading(const Clip& link) const
     m_pagesAsked.insert(link.id, link.hash);
     m_pagesReading.insert(link.id);
     std::thread([self = QPointer<Clipboard>(const_cast<Clipboard*>(this)), id = link.id, hash = link.hash, address,
-                    reader = m_pageReader ? m_pageReader : PageReader(readPage)] {
+                    reader = m_pageReader ? m_pageReader : PageReader([](const QString& page) { return linkpage::fetch(page, "Clipboard"); })] {
         const linkpage::Page page = reader(address);
         QMetaObject::invokeMethod(qApp, [self, id, hash, page] {
             if (self)
@@ -1711,7 +1667,8 @@ void Clipboard::onWritten(std::optional<DWORD> sequence)
     }
     if (m_into == Into::Clipboard || m_into == Into::ClipboardThenGo) {
         m_pasting = false;
-        emit copied();
+        if (!m_write.quiet)
+            emit copied();
         // Copied only (Ctrl+C on an entry, 复制 in its menu) while Photoshop
         // is in front, the clipboard over it without the focus: it has not
         // left the front, its own Ctrl+V would paste what it read as it came
@@ -2281,14 +2238,14 @@ void Clipboard::copyFormula(const QString& text, ClipFormula formula, const QByt
 }
 
 void Clipboard::copyImage(const QImage& image, bool remember, bool screenshot, QByteArray project, QString imageOrigin,
-    std::optional<QString> words)
+    std::optional<QString> words, bool quiet)
 {
     if (image.isNull())
         return;
     // Its encoding comes before the write, a whole screen taking a moment:
     // announced from here, that wait is part of the write for a pin meanwhile.
     emit clipboardWriteStarted();
-    encodeImage(image, remember, screenshot, std::move(project), true, std::move(imageOrigin), std::move(words));
+    encodeImage(image, remember, screenshot, std::move(project), true, std::move(imageOrigin), std::move(words), quiet);
 }
 
 void Clipboard::recordImage(const QImage& image, QByteArray project, bool screenshot, std::optional<QString> words)
@@ -2299,7 +2256,7 @@ void Clipboard::recordImage(const QImage& image, QByteArray project, bool screen
 }
 
 void Clipboard::encodeImage(const QImage& image, bool remember, bool screenshot, QByteArray project, bool toClipboard, QString imageOrigin,
-    std::optional<QString> words)
+    std::optional<QString> words, bool quiet)
 {
     if (image.isNull())
         return;
@@ -2311,7 +2268,7 @@ void Clipboard::encodeImage(const QImage& image, bool remember, bool screenshot,
     if (m_recognizer.engine() == u"windows")
         words.reset();
     m_imageEncoder = std::jthread([this, image, remember, screenshot, project = std::move(project), toClipboard,
-                                      imageOrigin = std::move(imageOrigin), words = std::move(words)]() mutable {
+                                      imageOrigin = std::move(imageOrigin), words = std::move(words), quiet]() mutable {
         // A code's content with the words, as a reading here adds it (GitHub #305).
         if (words)
             words = capture::withQrCodes(*words, image);
@@ -2324,19 +2281,22 @@ void Clipboard::encodeImage(const QImage& image, bool remember, bool screenshot,
         // made, to write them, cost a second copy of a full screen and its time.
         QMetaObject::invokeMethod(this,
             [this, png, pixels = toClipboard ? image : QImage(), hash, size = image.size(), remember, screenshot, project, toClipboard,
-                imageOrigin, words] { storeImage(png, pixels, hash, size, remember, screenshot, project, toClipboard, imageOrigin, words); },
+                imageOrigin, words, quiet] {
+                storeImage(png, pixels, hash, size, remember, screenshot, project, toClipboard, imageOrigin, words, quiet);
+            },
             Qt::QueuedConnection);
     });
 }
 
 void Clipboard::storeImage(const QByteArray& png, const QImage& image, const QByteArray& hash, QSize size, bool remember,
-    bool screenshot, const QByteArray& project, bool toClipboard, const QString& imageOrigin, const std::optional<QString>& words)
+    bool screenshot, const QByteArray& project, bool toClipboard, const QString& imageOrigin, const std::optional<QString>& words,
+    bool quiet)
 {
     if (png.isEmpty())
         return;
     if (toClipboard && m_pasting) { // a paste from the window still under way: right after it
-        QTimer::singleShot(50ms, this, [this, png, image, hash, size, remember, screenshot, project, imageOrigin, words] {
-            storeImage(png, image, hash, size, remember, screenshot, project, true, imageOrigin, words);
+        QTimer::singleShot(50ms, this, [this, png, image, hash, size, remember, screenshot, project, imageOrigin, words, quiet] {
+            storeImage(png, image, hash, size, remember, screenshot, project, true, imageOrigin, words, quiet);
         });
         return;
     }
@@ -2344,6 +2304,7 @@ void Clipboard::storeImage(const QByteArray& png, const QImage& image, const QBy
     write.imageData = png;
     write.image = image;
     write.imageOrigin = imageOrigin;
+    write.quiet = quiet;
     if (remember && m_recording && !m_paused) { // a copy like any other: in the history, on top
         ClipCapture capture;
         capture.kind = ClipKind::Image;

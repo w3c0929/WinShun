@@ -6,6 +6,7 @@
 #include <QList>
 #include <QString>
 
+#include <functional>
 #include <optional>
 
 // What a backup of the settings holds and how it is written (GitHub #17):
@@ -17,7 +18,7 @@
 // Qt Core and miniz only: the backup service (Backup.h) and the tests use it.
 namespace ws::backupfiles {
 
-inline constexpr int kKept = 10; // backups kept in the folder; older ones go
+inline constexpr int kKept = 10; // backups kept in the folder unless asked otherwise; older ones go
 inline constexpr qint64 kMaxFileBytes = 16 << 20; // a plugin's data file larger than this is left out
 
 // The parts a restore takes or leaves (GitHub #502). Every key of the
@@ -55,6 +56,10 @@ QList<File> collect(const QString& settingsFile, const QString& dataFolder);
 struct Packed {
     QByteArray zip;
     QString hash;
+    // The same without what only remembers how something was last used (a
+    // plugin's window sizes, the screenshot's last drawing tool): another
+    // backup is made when this differs.
+    QString changes;
 };
 // A transfer leaves out this computer's backup/index locations and saved
 // Windows integration state. On import, those are kept from the target PC.
@@ -62,8 +67,9 @@ struct Packed {
 // "secrets.bin", and the backup is then of format 2: a Win顺 from before
 // 0.54.0 says it is too old for it instead of calling it damaged.
 // `computer`: whose it is, empty for this one (the tests make others').
+// `asked`: the user asked for this one (立即备份), so it is not thinned out.
 Packed pack(const QList<File>& files, const QString& version, const QDateTime& when, bool forTransfer = false,
-    const QByteArray& sealedSecrets = {}, const QString& computer = {});
+    const QByteArray& sealedSecrets = {}, const QString& computer = {}, bool asked = false);
 
 struct Found {
     QString path;
@@ -73,6 +79,11 @@ struct Found {
 QList<Found> list(const QString& folder);
 // The hash the backup at `path` was written with; empty when it is no backup of ours.
 QString hashOf(const QString& path);
+// Its Packed::changes; a backup made before that was recorded answers its hash.
+QString changesOf(const QString& path);
+// The files of `packed` that the backup at `path` does not have as they are,
+// and those it has that are gone: for the log, to tell why another was made.
+QStringList differences(const QString& path, const Packed& packed);
 // The computer that made the backup at `path`; empty when it does not say.
 QString computerOf(const QString& path);
 // The newest backup in `folder` that `computer` made: two computers may back
@@ -81,13 +92,27 @@ std::optional<Found> newestOf(const QString& folder, const QString& computer);
 // "WinShun-2026-10-13-194700.zip"
 QString fileName(const QDateTime& when);
 
+// How a write thins the folder: of each computer's backups the newest `keep`
+// stay. With `coalesce` (the user's own folder, GitHub #728), of three of the
+// writer's within an hour the middle one goes, unless the user asked for it.
+struct Retention {
+    int keep = kKept;
+    bool coalesce = false;
+};
+
 // Writes `packed` atomically into `folder` as the backup of `when`, using
-// the next free second on a name collision, then removes all but the newest
-// kKept of each computer. Empty on success, else why.
-QString write(const QString& folder, const Packed& packed, const QDateTime& when);
+// the next free second on a name collision, then thins it as `retention`
+// says. Empty on success, else why.
+QString write(const QString& folder, const Packed& packed, const QDateTime& when, Retention retention = {});
 
 // `path` is a file inside `folder` (a plugin's data folder).
 bool insideFolder(const QString& path, const QString& folder);
+
+// Windows refuses to rename, delete or replace what was written a moment ago
+// while something else has it open (the antivirus reading a new file). Tries
+// `attempt`, which says whether it did it, again for up to two seconds. Not
+// for the GUI thread once a window is up.
+bool patiently(const std::function<bool()>& attempt);
 
 // A single, user-named export, saved atomically without pruning its folder.
 QString exportTo(const QString& path, const Packed& packed);

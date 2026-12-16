@@ -13,6 +13,8 @@
 #include "Crawler.h"
 #include "Details.h"
 #include "FavoritesSettings.h"
+#include "WebFavorites.h"
+#include "platform/SiteIcons.h"
 #include "FileIconProvider.h"
 #include "FileIndex.h"
 #include "FilePreview.h"
@@ -198,6 +200,9 @@ constexpr QLatin1StringView kExcludedFilesHint("excluded-files");
 constexpr QLatin1StringView kExcludedFoldersHint("excluded-folders");
 constexpr QLatin1StringView kOwnDataHint("own-data");
 constexpr QLatin1StringView kExcludedSettingsHint("excluded-settings");
+// 不再搜索此文件夹 done (excludeFolder): the note's 撤销, and its 改成上一级.
+constexpr QLatin1StringView kExcludedNowHint("excluded-now");
+constexpr QLatin1StringView kExcludedWiderHint("excluded-wider");
 constexpr QLatin1StringView kExcludedFileSettingsHint("excluded-file-settings");
 constexpr QLatin1StringView kScopeSettingsHint("scope-settings");
 constexpr QLatin1StringView kOwnDataSettingsHint("own-data-settings"); // 也搜索 Win顺 自己的数据文件夹
@@ -1617,6 +1622,13 @@ QVariantList Launcher::leftOutHints() const
         add(m_hintRunning, text, tr("停止"));
         return hints;
     }
+    // 不再搜索此文件夹 just done: the way back, and a folder up when there is one
+    // that is no root. First, and while the search settles too.
+    if (!m_excludedNow.isEmpty()) {
+        const bool wider = !pathtext::excludeAbove(m_excludedNow).isEmpty();
+        add(kExcludedNowHint, tr("已不再搜索“%1”").arg(folderLabel(m_excludedNow)), tr("撤销"),
+            wider ? QString(kExcludedWiderHint) : QString(), wider ? tr("改成上一级") : QString());
+    }
     if (!hintsSettled())
         return hints;
     // Typed in a folder's window, only that folder searched (GitHub #110):
@@ -1819,16 +1831,27 @@ QVariantList Launcher::leftOutHints() const
     return hints;
 }
 
-QString Launcher::approximateHeading() const
+QString Launcher::approximateLead() const
+{
+    if (!m_approximate || !m_haveResults || m_shownText.isEmpty())
+        return {};
+    return tr("没找到");
+}
+
+QString Launcher::approximateRest() const
 {
     if (!m_approximate || !m_haveResults || m_shownText.isEmpty())
         return {};
     // What was typed, on one line (as Main.qml shows it when nothing is found).
     static const QRegularExpression kSpaces(u"\\s+"_s);
     const QString shown = QString(m_shownText).replace(kSpaces, u" "_s);
-    return m_approximateFuzzy
-        ? tr("没有直接匹配“%1”的结果，按模糊匹配找到：").arg(shown)
-        : tr("没有叫“%1”的，按读音找到：").arg(shown);
+    return m_approximateFuzzy ? tr("“%1”，下面是相近的：").arg(shown) : tr("叫“%1”的，下面是读音相近的：").arg(shown);
+}
+
+QString Launcher::approximateHeading() const
+{
+    const QString lead = approximateLead();
+    return lead.isEmpty() ? QString() : lead + u' ' + approximateRest();
 }
 
 // A hint taken up: the same query over that part alone. The content parts
@@ -1865,6 +1888,14 @@ void Launcher::searchLeftOut(const QString& kind)
     }
     if (kind == kExcludedFileSettingsHint) {
         emit excludedFilesSettingsRequested();
+        return;
+    }
+    if (kind == kExcludedNowHint) {
+        restoreExcludedFolder();
+        return;
+    }
+    if (kind == kExcludedWiderHint) {
+        widenExcludedFolder();
         return;
     }
     if (kind == kScopeSettingsHint) {
@@ -2155,6 +2186,17 @@ void Launcher::openWebAddress(const QString& url) const
         shell::openUrl(url);
     else
         shell::openUrlWith(m_webBrowser, url);
+}
+
+void Launcher::openWebPage(const QString& url, bool suggestion) const
+{
+    // WINSHUN_WEB_DRYRUN (tests): said in the log (WINSHUN_LOG_INFO), not opened.
+    static const bool dryRun = qEnvironmentVariableIsSet("WINSHUN_WEB_DRYRUN");
+    qInfo().noquote() << (dryRun ? u"Web: would open %1%2%3"_s : u"Web: open %1%2%3"_s)
+                             .arg(url, suggestion ? u" (a suggestion)"_s : QString(),
+                                 m_webBrowser.isEmpty() ? QString() : u" in "_s + m_webBrowser);
+    if (!dryRun)
+        openWebAddress(url);
 }
 
 void Launcher::setWebFallback(bool on)
@@ -4194,6 +4236,7 @@ void Launcher::handleHidden()
     }
     m_hintRunning.clear(); // whatever was asked is over; the hint is not offered again (m_hintsTaken)
     m_hereFolder.clear();
+    m_excludedNow.clear(); // its note is for the window it was said in
     if (m_plugins)
         m_plugins->cancelAll(); // nobody is looking: whatever they were asked is moot
     m_pluginPending.clear();
@@ -4327,6 +4370,7 @@ void Launcher::search(bool more)
         m_nameLeftOut = {};
         m_webFallbackOnly = false;
         m_drives.clear();
+        m_excludedNow.clear(); // a search of its own: the folder is out of it, the note has said it
         m_hintsTaken.clear();
         m_leftOutFound.clear();
         m_extraNames = 0;
@@ -4593,7 +4637,17 @@ void Launcher::showRows(SearchResults rows, QStringList highlights, QStringList 
         const bool named = !rows.isEmpty() && !rows.first().isWeb()
             && rows.first().name.compare(address->name, Qt::CaseInsensitive) == 0;
         rows.removeIf([&](const SearchResult& r) { return r.path == address->path; });
-        rows.insert(named ? 1 : 0, std::move(*address));
+        const qsizetype kept = m_favorites ? indexOfRow(m_favorites->items(), *address) : -1;
+        const bool listed = kept >= 0 && std::ranges::any_of(rows, [&](const SearchResult& r) {
+            return r.path == m_favorites->items()[kept].path; // its favorite stands for it
+        });
+        if (!listed) {
+            if (kept >= 0) {
+                address->favorite = true;
+                address->favoriteKeyword = m_favorites->items()[kept].keyword;
+            }
+            rows.insert(named ? 1 : 0, std::move(*address));
+        }
     }
     // The site's suggestions under its search's row, as they were: a new
     // list for the next word typed keeps them until the site answers for it
@@ -5219,8 +5273,9 @@ void Launcher::onResults(quint64 id, const SearchResults& results, qint64 total,
     // fallback: the heading says so (approximateHeading). Homophone highlights
     // are expanded to pinyin; fuzzy fallback keeps the typed query terms for
     // discrete FZF character highlighting.
-    m_approximate = std::ranges::any_of(results, [](const SearchResult& r) { return r.approximate; });
-    m_approximateFuzzy = std::ranges::any_of(results, [](const SearchResult& r) { return r.approximate && r.fuzzy; });
+    const Approximation approximation = approximationOf(results);
+    m_approximate = approximation != Approximation::None;
+    m_approximateFuzzy = approximation == Approximation::Fuzzy;
     const ParsedQuery query = ws::parseQuery(nameText(), regexTerms()); // typed in a folder, its words each (GitHub #110)
     const auto byType = [](const ParsedQuery& part) {
         return !part.extensions.empty() || std::ranges::any_of(part.terms, [](const QueryTerm& term) {
@@ -6310,6 +6365,8 @@ void Launcher::refreshKeyHints()
             enter = tr("清空");
         } else if (r->isCommand() && keychord::isCommand(r->target)) {
             enter = tr("按下快捷键"); // which one, the row says (快捷键 · Ctrl+Shift+N)
+        } else if (r->isCommand() && isWebAddress(r->target)) {
+            enter = tr("打开网站");
         } else if (runline::isPath(r->path)) {
             enter = r->workingDirectory.isEmpty() ? tr("运行") : tr("在此文件夹运行");
         } else {
@@ -8104,6 +8161,11 @@ void Launcher::perform(const SearchResult& result, Action action, bool fileCheck
         performApp(r, action, fromSearch);
         return;
     }
+    if (action == ExcludeFolder) {
+        if (const QString folder = excludableFolder(r); !folder.isEmpty())
+            excludeFolder(folder, {});
+        return;
+    }
     const bool needsFile
         = action == Open || action == Reveal || action == RunAsAdmin || action == Recycle
         || action == OpenTerminal || action == OpenTerminalAdmin || action == OpenWithProgram;
@@ -8414,6 +8476,8 @@ void Launcher::performPlace(const SearchResult& place, Action action, bool fromS
         }
         if (place.isCommand() && keychord::isCommand(place.target)) // a shortcut: as administrator means nothing
             emit keysRequested(place.target, place.name);
+        else if (place.isCommand() && isWebAddress(place.target)) // a web favorite: as its site's row opens
+            openWebPage(place.target);
         else if (runline::isPath(place.path))
             shell::runLine(place.target, place.runAsAdmin || action == RunAsAdmin, reportFailure(place.name), place.workingDirectory);
         else if (place.isCommand())
@@ -8435,6 +8499,11 @@ void Launcher::performPlace(const SearchResult& place, Action action, bool fromS
         if (own) { // as a winshun:// link opens it (WinShunUri)
             copyText(u"winshun://"_s + place.target.mid(place.target.indexOf(u':') + 1));
             flash(tr("已复制链接"));
+            break;
+        }
+        if (place.isCommand() && isWebAddress(place.target)) {
+            copyText(place.target);
+            flash(tr("已复制网址"));
             break;
         }
         if (place.isCommand() && keychord::isCommand(place.target)) {
@@ -8602,17 +8671,10 @@ void Launcher::performWeb(const SearchResult& web, Action action)
 {
     switch (action) {
     case Open:
-    case RunAsAdmin: {
-        // WINSHUN_WEB_DRYRUN (tests): said in the log (WINSHUN_LOG_INFO), not opened.
-        static const bool dryRun = qEnvironmentVariableIsSet("WINSHUN_WEB_DRYRUN");
-        qInfo().noquote() << (dryRun ? u"Web: would open %1%2%3"_s : u"Web: open %1%2%3"_s)
-                                 .arg(web.target, web.suggestion ? u" (a suggestion)"_s : QString(),
-                                     m_webBrowser.isEmpty() ? QString() : u" in "_s + m_webBrowser);
-        if (!dryRun)
-            openWebAddress(web.target);
+    case RunAsAdmin:
+        openWebPage(web.target, web.suggestion);
         emit dismissRequested();
         break;
-    }
     case Reveal:
         flash(tr("“%1”没有可以打开的位置").arg(web.name));
         break;
@@ -8639,6 +8701,21 @@ void Launcher::performWeb(const SearchResult& web, Action action)
     }
 }
 
+namespace {
+
+// A site's row kept with the picture its user gave the site (网页搜索);
+// without one, a web favorite shows the site's own.
+void keepSiteIcon(Favorite& favorite, const SearchResult& row)
+{
+    if (!favorite.opensAddress() || !row.icon.startsWith(u"custom:"))
+        return;
+    const QString icon = u"data:image/png;base64,"_s + QString::fromLatin1(siteicons::customPng(row.icon.mid(7)).toBase64());
+    if (!favoriteIconPng(icon).isEmpty())
+        favorite.icon = icon;
+}
+
+} // namespace
+
 // The favorites: a row in or out, the folder a file is in, or the row's
 // favorite in the settings. The rows refresh on their own (setFavorites);
 // the footer says what was done after that (a search clears it).
@@ -8648,18 +8725,27 @@ void Launcher::performFavorite(const SearchResult& result, Action action)
         return;
     switch (action) {
     case AddFavorite:
-        if (std::optional<Favorite> f = favoriteOf(result)) {
+        if (indexOfRow(m_favorites->items(), result) >= 0) {
+            flash(tr("已在收藏夹里"));
+        } else if (std::optional<Favorite> f = favoriteOf(result)) {
+            keepSiteIcon(*f, result);
             const QString groupId = activeEmptyAddGroup();
             f->group = groupId;
-            if (m_favorites->add(*f))
+            if (m_favorites->add(*f)) {
                 flash(groupId.isEmpty() ? tr("已加入收藏夹") : tr("已加入“%1”").arg(m_favorites->groupName(groupId)));
-            else
+                if (result.isWeb() && result.keyword.isEmpty()) // an address typed out: named by its page
+                    webfavorites::nameByPage(m_favorites, f->path);
+            } else {
                 flash(tr("已在收藏夹里"));
+            }
         }
         break;
     case RemoveFavorite:
-        if (m_favorites->remove(result.path))
-            flash(tr("已从收藏夹移除"));
+        if (const qsizetype at = indexOfRow(m_favorites->items(), result); at >= 0) {
+            const QString path = m_favorites->items()[at].path;
+            if (m_favorites->remove(path))
+                flash(tr("已从收藏夹移除"));
+        }
         break;
     case FavoriteFolder: {
         Favorite f;
@@ -8677,7 +8763,8 @@ void Launcher::performFavorite(const SearchResult& result, Action action)
         break;
     }
     case EditFavorite:
-        emit favoriteSettingsRequested(result.path);
+        if (const qsizetype at = indexOfRow(m_favorites->items(), result); at >= 0)
+            emit favoriteSettingsRequested(m_favorites->items()[at].path);
         break;
     default:
         break;
@@ -8736,13 +8823,20 @@ void Launcher::performMany(const SearchResults& items, Action action, const Serv
     if (action == AddFavorite && m_favorites) {
         const QString groupId = activeEmptyAddGroup();
         FavoriteList favorites;
+        QStringList typedAddresses; // to be named by their pages once kept
         for (const SearchResult& r : items) {
-            if (std::optional<Favorite> f = favoriteOf(r)) {
-                f->group = groupId;
-                favorites.append(std::move(*f));
-            }
+            std::optional<Favorite> f = indexOfRow(m_favorites->items(), r) < 0 ? favoriteOf(r) : std::nullopt;
+            if (!f || (f->opensAddress() && indexOfAddress(favorites, f->command) >= 0))
+                continue;
+            keepSiteIcon(*f, r);
+            f->group = groupId;
+            if (r.isWeb() && r.keyword.isEmpty())
+                typedAddresses.append(f->path);
+            favorites.append(std::move(*f));
         }
         const int added = m_favorites->addAll(favorites);
+        for (const QString& path : std::as_const(typedAddresses))
+            webfavorites::nameByPage(m_favorites, path);
         flash(added > 0
                 ? (groupId.isEmpty() ? tr("已加入收藏夹 %Ln 项", nullptr, added)
                                      : tr("已加入“%1” %2 项").arg(m_favorites->groupName(groupId)).arg(added))
@@ -8751,8 +8845,10 @@ void Launcher::performMany(const SearchResults& items, Action action, const Serv
     }
     if (action == RemoveFavorite && m_favorites) {
         QStringList paths;
-        for (const SearchResult& r : items)
-            paths.append(r.path);
+        for (const SearchResult& r : items) {
+            if (const qsizetype at = indexOfRow(m_favorites->items(), r); at >= 0)
+                paths.append(m_favorites->items()[at].path);
+        }
         if (const int removed = m_favorites->removeAll(paths); removed > 0)
             flash(tr("已从收藏夹移除 %Ln 项", nullptr, removed));
         return;
@@ -8777,12 +8873,12 @@ void Launcher::performMany(const SearchResults& items, Action action, const Serv
                 ++started;
                 continue;
             }
-            if (r.isWeb()) {
+            if (r.isWeb() || (r.isCommand() && isWebAddress(r.target))) {
                 if (admin)
                     continue;
-                openWebAddress(r.target);
+                openWebPage(r.target);
                 ++started;
-                continue; // not remembered (see performWeb)
+                continue; // a site's row is not remembered (see performWeb)
             }
             if (r.isPlace()) {
                 if (admin || drawsSwitch(r) || ws::comesWithSwitches(r.target) || r.target == ws::kRestartElevatedCommand
@@ -9308,19 +9404,79 @@ void Launcher::forgetRow(const SearchResult& result)
 {
     m_history->remove(result.path);
     emit historyChanged();
+    removeRowsOf(result.path);
+}
+
+void Launcher::removeRowsOf(const QString& path)
+{
     // Content search can list multiple line matches for the same file path.
-    for (int rowIndex = m_results.indexOf(result.path); rowIndex >= 0; rowIndex = m_results.indexOf(result.path)) {
+    for (int rowIndex = m_results.indexOf(path); rowIndex >= 0; rowIndex = m_results.indexOf(path)) {
         const SearchResult* row = m_results.at(rowIndex);
         const bool contentRow = row && row->line > 0;
-        if (m_results.remove(result.path) && m_scope != Content) {
+        if (m_results.remove(path) && m_scope != Content) {
             if (contentRow)
                 --m_contentHits;
-            else if (m_leftOutFound.remove(result.path) && m_extraNames > 0)
+            else if (m_leftOutFound.remove(path) && m_extraNames > 0)
                 --m_extraNames;
             else if (m_totalMatches > 0)
                 --m_totalMatches;
         }
     }
+}
+
+// 不再搜索此文件夹 (the menu of a file's or folder's row): the folder it would
+// leave out of the search, empty when it may not be. A root is left to the
+// settings; a folder left out already (a row shown by 这次也显示, or inside
+// one) and Win顺's own data folder have nothing to add.
+QString Launcher::excludableFolder(const SearchResult& r) const
+{
+    if (r.path.isEmpty() || r.isApp() || r.isPlugin() || r.isWeb() || r.isPlace() || r.clipId > 0)
+        return {};
+    const QString folder = pathtext::excludeTarget(r.path, r.isDir);
+    const std::wstring key = folder.isEmpty() ? std::wstring() : Settings::excludedCompareKey(folder);
+    if (key.empty() || m_ownFolders.holds(key) || (m_excludedCrawler && m_excludedCrawler->isExcludedPath(key)))
+        return {};
+    return folder;
+}
+
+// `folder` is left out of the search as the settings leave one out (the app
+// does that, and the index drops it a moment later: the list is searched
+// again then). Its rows go from the list now, and the note under the rows
+// offers the way back (撤销) and a folder up (改成上一级: `replacing` is the
+// one it takes the place of).
+void Launcher::excludeFolder(const QString& folder, const QString& replacing)
+{
+    m_excludedNow = folder;
+    QStringList gone;
+    for (int row = 0; row < m_results.count(); ++row) {
+        const SearchResult* r = m_results.at(row);
+        if (r && !r->path.isEmpty() && !r->isApp() && !r->isPlugin() && !r->isWeb() && !r->isPlace() && r->clipId == 0
+            && pathtext::inChosenFolders({folder}, r->path) && !gone.contains(r->path))
+            gone.append(r->path);
+    }
+    for (const QString& path : std::as_const(gone))
+        removeRowsOf(path);
+    m_results.setSelection({});
+    flash(tr("已不再搜索“%1”").arg(folderLabel(folder))); // the note under the rows says it too, and has the way back
+    emit excludeFolderRequested(folder, replacing);
+    refreshStatus();
+}
+
+void Launcher::restoreExcludedFolder()
+{
+    const QString folder = std::exchange(m_excludedNow, {});
+    if (folder.isEmpty())
+        return;
+    flash(tr("已恢复搜索“%1”，几秒后就能搜到").arg(folderLabel(folder)), std::chrono::seconds(4));
+    emit restoreFolderRequested(folder);
+    refreshStatus();
+}
+
+void Launcher::widenExcludedFolder()
+{
+    const QString was = m_excludedNow;
+    if (const QString above = pathtext::excludeAbove(was); !above.isEmpty())
+        excludeFolder(above, was);
 }
 
 // 设置全局快捷键 (GitHub #678): over a row, or an app of the home row, the
@@ -9330,7 +9486,7 @@ std::optional<Favorite> Launcher::hotkeyFavorite(const std::optional<Favorite>& 
 {
     if (!of || !m_favorites)
         return std::nullopt;
-    const qsizetype at = m_favorites->indexOf(of->path);
+    const qsizetype at = of->opensAddress() ? indexOfAddress(m_favorites->items(), of->command) : m_favorites->indexOf(of->path);
     const Favorite favorite = at < 0 ? *of : m_favorites->items()[at];
     return favorite.pressesKeys() ? std::nullopt : std::optional(favorite);
 }
@@ -9417,6 +9573,8 @@ bool Launcher::finishHotkey(const QString& keys)
             return false;
         }
     }
+    if (added)
+        webfavorites::nameByPage(m_favorites, favorite.path); // nothing unless a page named after its site
     m_hotkeyFor.reset();
     flash(pressed.isEmpty() ? tr("已去掉“%1”的快捷键").arg(favorite.name)
             : added         ? tr("按 %1 打开“%2”（已加入收藏夹）").arg(pressed, favorite.name)
@@ -9541,7 +9699,7 @@ QVariantList Launcher::menuItems(int row) const
             int kept = 0;
             for (const SearchResult& s : selection) {
                 if (favoriteOf(s))
-                    ++(m_favorites->contains(s.path) ? kept : addable);
+                    ++(indexOfRow(m_favorites->items(), s) >= 0 ? kept : addable);
             }
             if (addable > 0 || kept > 0)
                 items.append(separator);
@@ -9576,7 +9734,7 @@ QVariantList Launcher::menuItems(int row) const
         if (!m_favorites || !favoriteOf(*r))
             return;
         items.append(separator);
-        if (m_favorites->contains(r->path)) {
+        if (indexOfRow(m_favorites->items(), *r) >= 0) {
             items.append(entry(RemoveFavorite, tr("从收藏夹移除"), QString(), u"\uE8D9"_s)); // Unfavorite
             items.append(entry(EditFavorite, tr("编辑收藏（名称、关键词）…"), QString(), u"\uE70F"_s)); // Edit
         } else {
@@ -9659,6 +9817,7 @@ QVariantList Launcher::menuItems(int row) const
         items.append(separator);
         items.append(entry(CopyPath, tr("复制网址"), u"Ctrl+Shift+C"_s, u"copyPath"_s));
         items.append(entry(CopyName, tr("复制名称"), QString(), u"\uE8AC"_s));
+        favoriteItems(); // the page itself (not a search for words)
         items.append(separator);
         items.append(entry(EditWebShortcuts, tr("编辑网页搜索…"), QString(), u"\uE70F"_s)); // Edit
         return items;
@@ -9709,6 +9868,18 @@ QVariantList Launcher::menuItems(int row) const
         items.append(separator);
         items.append(entry(CopyName, tr("复制名称"), QString(), u"\uE8AC"_s));
         favoriteItems();
+        return items;
+    }
+    if (r->isCommand() && isWebAddress(r->target)) { // a web favorite (添加网址)
+        items.append(entry(Open, tr("打开网站"), u"Enter"_s, u"\uE774"_s)); // Globe
+        items.append(separator);
+        items.append(entry(CopyPath, tr("复制网址"), u"Ctrl+Shift+C"_s, u"copyPath"_s));
+        items.append(entry(CopyName, tr("复制名称"), QString(), u"\uE8AC"_s));
+        favoriteItems();
+        if (r->recent) {
+            items.append(separator);
+            items.append(entry(ForgetRecent, tr("从最近使用中移除"), QString(), u"\uE711"_s));
+        }
         return items;
     }
     if (r->isPlace()) {
@@ -9804,6 +9975,15 @@ QVariantList Launcher::menuItems(int row) const
     if (r->recent) {
         items.append(separator);
         items.append(entry(ForgetRecent, tr("从最近使用中移除"), QString(), u"\uE711"_s));
+    }
+    // Out of the search: the folder the row is in (or is), with the groups that take a row out of lists.
+    if (m_results.selectedCount() <= 1) {
+        if (const QString excludable = excludableFolder(*r); !excludable.isEmpty()) {
+            if (!r->recent)
+                items.append(separator);
+            items.append(entry(ExcludeFolder, r->isDir ? tr("不再搜索此文件夹") : tr("不再搜索所在文件夹"), QString(),
+                u"ph:folder-simple-minus"_s));
+        }
     }
     if (recyclable(*r)) {
         items.append(separator);

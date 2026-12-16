@@ -16,6 +16,7 @@
 #include <mutex>
 #include <shared_mutex>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <vector>
 
@@ -42,6 +43,14 @@ struct Hit {
     float score = 0; // cosine similarity of the best passage
     int passages = 0; // how many of the file's passages were among the best
 };
+
+// The memory limit Win顺 gave this process (the manifest's memoryMB, a job
+// object's), in MB; 0 when there is none to read.
+std::size_t memoryLimitMB();
+
+// What the card and the row say when the index does not fit in that memory:
+// the limit (when known) and what to do about it.
+std::string outOfMemoryText(std::size_t limitMB, bool chinese);
 
 class Store {
 public:
@@ -71,28 +80,27 @@ public:
 
 private:
     struct Segment;
+    // What is held on the heap for a file: where its record is. Its passages
+    // (where, snippet, vector) are read from the mapped record when they are
+    // wanted (a search), not copied into structures of their own: those were
+    // a third of a kilobyte a file and more, in a plugin that has a memory
+    // limit and an index that grows with every document.
     struct File {
-        std::string path;
+        std::string_view path; // in the mapped record, as long as the segment is
         std::uint32_t stamp = 0;
         std::uint32_t segment = 0;
         std::size_t offset = 0; // the record in the segment
         std::size_t size = 0;
-        std::uint32_t firstPassage = 0;
         std::uint32_t passages = 0;
         bool live = true;
-    };
-    struct Passage {
-        const std::int8_t* vector;
-        float scale;
-        std::uint32_t file;
-        std::string_view where;
-        std::string_view snippet;
     };
 
     bool load(); // the segments in the folder, in order
     bool mapSegment(const std::wstring& path);
     void unmapAll();
-    bool writeSegment(const std::vector<std::string>& records, std::uint32_t& number);
+    // `records` are written as they are (views: of the pending strings, or of
+    // mapped segments being compacted); `dims`: the vector size they have.
+    bool writeSegment(const std::vector<std::string_view>& records, std::uint32_t& number, std::uint32_t dims);
     std::uint32_t nextNumber() const;
     void kill(const std::string& key);
 
@@ -101,8 +109,8 @@ private:
     std::uint32_t m_dims = 0;
     std::vector<Segment*> m_segments;
     std::vector<File> m_files;
-    std::vector<Passage> m_passages;
     std::unordered_map<std::string, std::uint32_t> m_byPath; // lower-case path -> live file
+    std::size_t m_passageCount = 0; // of all the records in m_files, dead ones too
     std::size_t m_deadPassages = 0;
     std::vector<std::string> m_pending; // records to write
     std::uint32_t m_pendingDims = 0;

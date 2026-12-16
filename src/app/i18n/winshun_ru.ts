@@ -515,6 +515,10 @@
         <translation>Автоматически проверять обновления</translation>
     </message>
     <message>
+        <source>有新版本时弹出通知</source>
+        <translation>Уведомлять о новых версиях</translation>
+    </message>
+    <message>
         <source>自动更新插件</source>
         <translation>Автоматически обновлять плагины</translation>
     </message>
@@ -799,8 +803,8 @@
         <translation>Пункт «Настройки WinShun» в конце меню папок</translation>
     </message>
     <message>
-        <source>拖文件时按 ` 键，弹出收藏圆盘</source>
-        <translation>Клавиша ` при перетаскивании: круговое меню избранного</translation>
+        <source>拖文件时按 ` 键或点中键，弹出收藏圆盘</source>
+        <translation>Клавиша ` или средняя кнопка при перетаскивании: круговое меню избранного</translation>
     </message>
     <message>
         <source>搜索框的位置</source>
@@ -3201,6 +3205,26 @@
         <source>创建</source>
         <translation>Создать</translation>
     </message>
+    <message>
+        <source>网址</source>
+        <translation>Адрес</translation>
+    </message>
+    <message>
+        <source>从浏览器地址栏复制过来即可，只写域名也行</source>
+        <translation>Скопируйте из адресной строки браузера; достаточно и домена</translation>
+    </message>
+    <message>
+        <source>不填就用网页标题</source>
+        <translation>Пусто — заголовок страницы</translation>
+    </message>
+    <message>
+        <source>可选，例如 zh</source>
+        <translation>Необязательно, напр. zh</translation>
+    </message>
+    <message>
+        <source>自动使用网站自己的图标；也可选择 PNG、ICO、SVG，或从其他程序、快捷方式提取</source>
+        <translation>Используется значок самого сайта; можно выбрать PNG, ICO, SVG или взять значок из программы или ярлыка</translation>
+    </message>
 </context>
 <context>
     <name>FavoriteGroupStrip</name>
@@ -3255,15 +3279,15 @@
         <translation>Круг для выделенных файлов</translation>
     </message>
     <message>
-        <source>什么都不输入时，收藏排在最前（可切换为图标平铺）；只输入关键词再按 Enter 就打开。支持应用、文件、文件夹、命令、系统位置和单层分组，也可以把文件或文件夹拖到这里。</source>
-        <translation>Когда ничего не введено, избранное отображается первым (можно переключить на плитки иконок). Введите ключевое слово и нажмите Enter для открытия. Поддерживаются приложения, файлы, папки, команды, системные папки и одноуровневые группы; также можно перетащить файлы или папки сюда.</translation>
+        <source>什么都不输入时，收藏排在最前（可切换为图标平铺）；只输入关键词再按 Enter 就打开。支持应用、文件、文件夹、网址、命令、系统位置和单层分组。</source>
+        <translation>Пока ничего не введено, избранное показывается первым (можно плитками значков); введите только ключевое слово и нажмите Enter, чтобы открыть. Приложения, файлы, папки, веб-адреса, команды, системные расположения и один уровень групп.</translation>
     </message>
     <message>
-        <source>在文件上按住左键（不用拖动），再按数字 1 左边那个键（一般是 `，中文输入法下是 ·）。朝文件夹的方向拖，松开就放进去：同一个盘里移动，到别的盘复制，按住 Ctrl 复制、按住 Shift 移动。拖到“收藏”上，就把它们加进收藏（都已收藏时是取消收藏）</source>
-        <translation>Удерживайте левую кнопку мыши на файлах (не двигая), затем нажмите клавишу слева от «1» (обычно ` или ё). Тяните в сторону папки и отпустите: в пределах диска — перемещение, на другой диск — копирование; удерживайте Ctrl для копирования, Shift для перемещения. Перетащите на «Избранное», чтобы добавить их (или удалить, если они уже там)</translation>
+        <source>在文件上按住左键（不用拖动），再按数字 1 左边那个键（一般是 `，中文输入法下是 ·），或点一下鼠标中键。朝文件夹的方向拖，松开就放进去：同一个盘里移动，到别的盘复制，按住 Ctrl 复制、按住 Shift 移动。拖到“收藏”上，就把它们加进收藏（都已收藏时是取消收藏）</source>
+        <translation>Удерживайте левую кнопку мыши на файлах (не двигая), затем нажмите клавишу слева от «1» (обычно ` или ё) или щёлкните средней кнопкой. Тяните в сторону папки и отпустите: в пределах диска — перемещение, на другой диск — копирование; удерживайте Ctrl для копирования, Shift для перемещения. Перетащите на «Избранное», чтобы добавить их (или удалить, если они уже там)</translation>
     </message>
     <message>
-        <source>拖放;拖动;拖拽;圆盘;按键;移动;复制;收藏;drag;drop;pie;key;favorite</source>
+        <source>拖放;拖动;拖拽;圆盘;按键;中键;移动;复制;收藏;drag;drop;pie;key;middle;favorite</source>
         <translation>перетаскивание;перетащить;drag;drop;круг;меню;клавиша;переместить;копировать;избранное;favorite;favorites</translation>
     </message>
     <message>
@@ -3431,20 +3455,20 @@
         <translation>Выбрать заново</translation>
     </message>
     <message>
-        <source>在搜索结果上右键“加入收藏夹”，或点“添加应用”“添加文件夹”，或把文件、文件夹拖到这里</source>
-        <translation>ПКМ на результате → «В избранное», кнопки «Добавить...» или просто перетащите файлы сюда</translation>
+        <source>在搜索结果上右键“加入收藏夹”，或点“添加应用”“添加网址”，或把文件、文件夹、浏览器里的链接拖到这里</source>
+        <translation>Щёлкните результат поиска правой кнопкой и выберите «Добавить в избранное», нажмите «Добавить приложение» или «Добавить веб-адрес» либо перетащите сюда файлы, папки и ссылки из браузера</translation>
     </message>
     <message>
-        <source>拖文件时按 ` 键，弹出收藏圆盘</source>
-        <translation>Нажмите ` при перетаскивании файлов для вызова кругового меню избранного</translation>
+        <source>拖文件时按 ` 键或点中键，弹出收藏圆盘</source>
+        <translation>Нажмите ` или среднюю кнопку при перетаскивании файлов для вызова кругового меню избранного</translation>
     </message>
     <message>
         <source>%1。文件夹收藏每 8 个一页（现有 %2 个）：按 Tab 翻到下一页，Shift+Tab 翻回上一页</source>
         <translation>%1. Папки отображаются по 8 на странице (всего %2): Tab — вперед, Shift+Tab — назад</translation>
     </message>
     <message>
-        <source>命令和插件功能</source>
-        <translation>Команды и функции плагинов</translation>
+        <source>命令、网址和插件功能</source>
+        <translation>Команды, веб-адреса и функции плагинов</translation>
     </message>
     <message numerus="yes">
         <source>%n 项，拖动把手或点列头排序</source>
@@ -3499,8 +3523,8 @@
         <translation>Добавить команду</translation>
     </message>
     <message>
-        <source>收藏;常用;书签;固定;分组;分类;关键词;自定义命令;命令;参数;命令图标;自定义图标;快捷键;组合键;按键;command;favorites;bookmark;pin;group;category;icon;shortcut;keys</source>
-        <translation>избранное;закладки;закрепить;группа;категория;ключевое слово;команда;аргументы;иконка;ярлык;горячие клавиши;сочетание клавиш;favorites;bookmark;pin;group;category;keyword;custom command;command;arguments;icon;shortcut;keys</translation>
+        <source>收藏;常用;书签;网址;链接;网站;固定;分组;分类;关键词;自定义命令;命令;参数;命令图标;自定义图标;快捷键;组合键;按键;command;favorites;bookmark;url;link;website;pin;group;category;icon;shortcut;keys</source>
+        <translation>избранное;закладки;адрес;ссылка;сайт;url;закрепить;группа;категория;ключевое слово;команда;аргументы;значок;сочетание клавиш;клавиши;command;favorites;bookmark;shortcut</translation>
     </message>
     <message>
         <source>添加快捷键</source>
@@ -3577,6 +3601,22 @@
     <message>
         <source>“%1”分组里还没有收藏。点上方按钮添加或拖入文件会自动归入此分组，也可在“全部”中编辑已有收藏并选择分组</source>
         <translation>В группе «%1» пока нет элементов. Добавьте или перетащите файлы сюда, чтобы они попали в эту группу, либо измените группу для существующих элементов во вкладке «Все».</translation>
+    </message>
+    <message>
+        <source>文件、文件夹和浏览器里的链接都可以拖到这里。</source>
+        <translation> Сюда можно перетаскивать файлы, папки и ссылки из браузера.</translation>
+    </message>
+    <message>
+        <source>文件和文件夹可以拖到这里；Win顺 以管理员身份运行时，Windows 不让浏览器里的链接拖进来，用“添加网址”粘贴。</source>
+        <translation> Сюда можно перетаскивать файлы и папки. Пока Win顺 работает от имени администратора, Windows не даёт перетащить ссылку из браузера: вставьте её через «Добавить веб-адрес».</translation>
+    </message>
+    <message>
+        <source>添加网址</source>
+        <translation>Добавить веб-адрес</translation>
+    </message>
+    <message>
+        <source>在搜索结果上右键“加入收藏夹”，或点“添加应用”“添加网址”，或把文件、文件夹拖到这里</source>
+        <translation>Щёлкните результат поиска правой кнопкой и выберите «Добавить в избранное», нажмите «Добавить приложение» или «Добавить веб-адрес» либо перетащите сюда файлы и папки</translation>
     </message>
 </context>
 <context>
@@ -4257,12 +4297,12 @@
         <translation>Дважды кликните по пустому месту в Проводнике или на рабочем столе, чтобы вызвать меню избранных папок</translation>
     </message>
     <message>
-        <source>拖文件时按 ` 键，扔进收藏的文件夹</source>
-        <translation>Нажмите ` при перетаскивании файла для перемещения в папку</translation>
+        <source>拖文件时按 ` 键或点中键，扔进收藏的文件夹</source>
+        <translation>Нажмите ` или среднюю кнопку при перетаскивании файла для перемещения в папку</translation>
     </message>
     <message>
-        <source>就是 Esc 下面那个键。弹出一圈文件夹，往哪个方向松手就放进哪个</source>
-        <translation>Клавиша под Esc. Появится круг из папок: просто отпустите файл в сторону нужной папки</translation>
+        <source>键就是 Esc 下面那个。弹出一圈文件夹，往哪个方向松手就放进哪个</source>
+        <translation>Клавиша — та, что под Esc. Появится круг из папок: просто отпустите файл в сторону нужной папки</translation>
     </message>
 </context>
 <context>
@@ -5380,6 +5420,10 @@
         <translation>Ключевые слова (через пробел). Горячая клавиша открывает строку поиска с уже введенным ключевым словом (Backspace для очистки)</translation>
     </message>
     <message>
+        <source>关键字（多个用空格分开）；快捷键在任何地方按下，直接打开搜索框并填好关键字，选中了文字就一起带进来（录制时按 Backspace 清除）</source>
+        <translation>Ключевые слова (через пробел); сочетание клавиш в любом месте открывает строку поиска с этим словом и добавляет выделенный текст (Backspace при записи убирает сочетание)</translation>
+    </message>
+    <message>
         <source>官方</source>
         <translation>Официальный</translation>
     </message>
@@ -6322,8 +6366,8 @@
         <translation>Поиск с помощью WinShun при наличии фокуса на списке файлов, вместо перехода в Проводнике по первому букву файла</translation>
     </message>
     <message>
-        <source>按住文件时按数字 1 左边那个键，收藏的文件夹围着指针弹出，朝哪个拖就放进哪个</source>
-        <translation>Удерживая файлы, нажмите клавишу лево от 1: избранные папки появятся вокруг указателя, и файлы попадут в ту, на которую вы перетащите</translation>
+        <source>按住文件时按数字 1 左边那个键或点鼠标中键，收藏的文件夹围着指针弹出，朝哪个拖就放进哪个</source>
+        <translation>Удерживая файлы, нажмите клавишу слева от 1 или среднюю кнопку: избранные папки появятся вокруг указателя, и файлы попадут в ту, на которую вы перетащите</translation>
     </message>
     <message>
         <source>已安装的插件</source>
@@ -7952,6 +7996,22 @@
         <translation>При запуске и каждые 10 минут проверяется наличие новых версий WinShun, а также отображается в системном трее и внизу поисковой строки</translation>
     </message>
     <message>
+        <source>有新版本时弹出通知</source>
+        <translation>Уведомлять о новых версиях</translation>
+    </message>
+    <message>
+        <source>通知;弹窗;提醒;频繁;打扰;更新;新版本;notification;update</source>
+        <translation>уведомление;всплывающее окно;напоминание;часто;мешает;обновление;новая версия</translation>
+    </message>
+    <message>
+        <source>打开后最多 3 天弹一次；关着时只在托盘图标和搜索框底部提示</source>
+        <translation>Вкл.: уведомление не чаще раза в 3 дня. Выкл.: только отметка на значке в трее и внизу строки поиска</translation>
+    </message>
+    <message>
+        <source>重要更新不受这个开关限制，照样弹出通知</source>
+        <translation>О важном обновлении вы получите уведомление, даже если переключатель выключен</translation>
+    </message>
+    <message>
         <source>自动更新插件</source>
         <translation>Автоматическое обновление плагинов</translation>
     </message>
@@ -8665,7 +8725,7 @@
     </message>
     <message>
         <source>当前界面风格的窗口不透明；可切换到精修原生、品牌色彩或液态玻璃</source>
-        <translation>Окна непрозрачны в этом стиле; переключитесь на Нативный refined, Цвета бренда или Живое стекло для прозрачности</translation>
+        <translation>Окна непрозрачны в этом стиле; переключитесь на «Улучшенный нативный», Цвета бренда или Живое стекло для прозрачности</translation>
     </message>
     <message>
         <source>使用系统亚克力模糊窗口背后的内容；关闭后保留实色玻璃质感</source>
@@ -9213,7 +9273,7 @@
     </message>
     <message>
         <source>隐藏的不显示，搜索还能找到，仍占条数上限；清理的会删掉，不占条数。U 盘拔了、网络盘断了不算</source>
-        <translation>Скрытые не отображаются, но поиск их находит, они считаются в лимите; очищенные удаляются и не считаются. Флешку вытащили или сетевой диск отключился — это не считается gone</translation>
+        <translation>Скрытые не отображаются, но поиск их находит, они считаются в лимите; очищенные удаляются и не считаются. Флешку вытащили или сетевой диск отключился — это не считается удалением</translation>
     </message>
     <message>
         <source>不处理</source>
@@ -9246,6 +9306,10 @@
     <message>
         <source>PowerToys 的“查找鼠标”也是双击右 Ctrl，两边会一起出来。</source>
         <translation>PowerToys&apos; Find My Mouse также активируется двойным нажатием правого Ctrl: оба появляются сразу</translation>
+    </message>
+    <message>
+        <source>Pulse 的全局搜索也是双击 Ctrl，两边会一起出来。可在 Pulse 设置里关掉“连按两次 Ctrl 呼出”，或给 Win顺 换个键。</source>
+        <translation>Быстрый поиск Pulse тоже вызывается двойным нажатием Ctrl: появляются оба окна. Отключите «Press Ctrl twice to open» в настройках Pulse или назначьте WinShun другую клавишу.</translation>
     </message>
     <message>
         <source>Win顺 改用右 Ctrl</source>
@@ -9845,7 +9909,7 @@
     </message>
     <message>
         <source>无结果时：常规搜索完全不变，仅在无匹配时自动兜底（≥3 字符），零额外开销；始终开启：常规结果优先，模糊结果排后，搜索框旁显示 fz。关闭后仍可用 fz: 前缀按需触发（如 fz:rpt）</source>
-        <translation>При отсутствии результатов: обычный поиск остается без изменений, ноль издержек, и только при отсутствии совпадений автоматически переходит к FZF (&gt;=3 символа). Всегда включено: обычные результаты имеют более высокий ранг, fuzzy — ниже, рядом с поисковой строкой показывается значок fz. Даже при выключении можно включить по термину с помощью fz: (например, fz:rpt)</translation>
+        <translation>При отсутствии результатов: обычный поиск остается без изменений, ноль издержек, и только при отсутствии совпадений автоматически переходит к FZF (&gt;=3 символа). Всегда включено: обычные результаты имеют более высокий ранг, неточные — ниже, рядом с поисковой строкой показывается значок fz. Даже при выключении можно включить по термину с помощью fz: (например, fz:rpt)</translation>
     </message>
     <message>
         <source>无结果时</source>
@@ -10037,7 +10101,7 @@
     </message>
     <message>
         <source>搜索框和最新的条目都挨着光标，越往上越早</source>
-        <translation>Поле поиска и newest запись рядом с курсором, старее — выше</translation>
+        <translation>Поле поиска и самая новая запись рядом с курсором, старее — выше</translation>
     </message>
     <message>
         <source>搜索框位置</source>
@@ -10268,8 +10332,24 @@
         <translation>резервная копия;синхронизация;облако;WebDAV;Nutstore;OneDrive;экспорт;backup;sync</translation>
     </message>
     <message>
-        <source>设置有变化时自动备份到你选的文件夹，保留最近 10 份</source>
-        <translation>При изменении настроек создается резервная копия в выбранную папку; сохраняются последние 10 версий</translation>
+        <source>设置有变化时自动备份到你选的文件夹</source>
+        <translation>При изменении настроек резервная копия создаётся в выбранной папке</translation>
+    </message>
+    <message>
+        <source>保留几份</source>
+        <translation>Сколько копий хранить</translation>
+    </message>
+    <message>
+        <source>每台电脑各留最新的几份，多出来的在下次备份时删掉。一小时内改了好几次，只留这一小时的第一份和最后一份</source>
+        <translation>Новейшие копии каждого компьютера; лишние удаляются при следующем копировании. Из нескольких изменений за час остаются только первая и последняя</translation>
+    </message>
+    <message>
+        <source>备份;份数;数量;保留;backup;keep;copies</source>
+        <translation>резервная копия;копии;количество;хранить;backup;keep</translation>
+    </message>
+    <message>
+        <source>%1 份</source>
+        <translation>%1</translation>
     </message>
     <message>
         <source>正在备份…</source>
@@ -10776,7 +10856,7 @@
     </message>
     <message>
         <source>按 %1+1 打开当前可见的第 1 行，依此类推到第 9 行（随列表滚动更新）</source>
-        <translation>%1+1 открывает первую видимую строку, до ninth (обновляется при прокрутке)</translation>
+        <translation>%1+1 открывает первую видимую строку и так далее до девятой (обновляется при прокрутке)</translation>
     </message>
     <message>
         <source>序号提示</source>
@@ -10844,7 +10924,7 @@
     </message>
     <message>
         <source>启动器、剪贴板和对话框搜索栏共用；关闭数字键时提前预览各行字母，轻按直达键后高亮触发</source>
-        <translation>Общий для launcher, clipboard и dialog search bar; при выключенном номерном клавише — превью каждой строки букв, подсветка после нажатия клавиши перехода</translation>
+        <translation>Общий для окна поиска, буфера обмена и строки поиска в диалогах; при выключенном номерном клавише — превью каждой строки букв, подсветка после нажатия клавиши перехода</translation>
     </message>
     <message>
         <source>启动器、剪贴板和对话框搜索栏共用；隐藏提示不影响数字快捷键，关闭数字键时也用于预览字母直达</source>
@@ -11308,7 +11388,7 @@
     </message>
     <message>
         <source>如 ^IMG_d{4}；ext:、!排除、“ | ”照常可用。在搜索框里按 Ctrl+R 开关，开着时搜索框旁显示 .*。不开时也可在单个词前加 regex:</source>
-        <translation>Например ^IMG_d{4}; ext:, !exclude и « | » работают как обычно. Нажмите Ctrl+R в строке поиска, чтобы включить; при включении рядом со строкой поиска отображается .*. Когда выключено, все равно можно поставить regex: перед отдельным словом</translation>
+        <translation>Например ^IMG_d{4}; ext:, !слово (исключить) и « | » работают как обычно. Нажмите Ctrl+R в строке поиска, чтобы включить; при включении рядом со строкой поиска отображается .*. Когда выключено, все равно можно поставить regex: перед отдельным словом</translation>
     </message>
     <message>
         <source>收藏的样式</source>
@@ -11536,8 +11616,8 @@
         <translation>меню папки;избранное;типы;скрыть;фильтр;папки;файлы;приложения;параметры системы;команды;плагины;свернуть;развернуть;favorites;apps;plugins;hide;fold;collapse</translation>
     </message>
     <message>
-        <source>命令和插件功能</source>
-        <translation>Команды и функции плагинов</translation>
+        <source>命令、网址和插件功能</source>
+        <translation>Команды, веб-адреса и функции плагинов</translation>
     </message>
     <message>
         <source>在 Directory Opus 的空白处也弹出</source>
@@ -15181,6 +15261,10 @@
         <translation>Не удалось добавить в индекс</translation>
     </message>
     <message>
+        <source>没能排除这个文件夹</source>
+        <translation>Не удалось исключить эту папку из поиска</translation>
+    </message>
+    <message>
         <source>你在这台电脑上没有管理员权限，装不了索引服务。Win顺 会索引你选的文件夹，并定时核对。</source>
         <translation>У вас нет прав администратора на этом компьютере, поэтому индексную службу нельзя установить. WinShun индексирует выбранные вами папки и периодически проверяет их.</translation>
     </message>
@@ -15522,6 +15606,10 @@
 <context>
     <name>ws::ClipModel</name>
     <message>
+        <source>空白表格</source>
+        <translation>Пустая таблица</translation>
+    </message>
+    <message>
         <source>已遮住</source>
         <translation>скрыт</translation>
     </message>
@@ -15703,7 +15791,7 @@
     </message>
     <message>
         <source>全部按时间排列，最新的在前</source>
-        <translation>Все по времени, newest first</translation>
+        <translation>Все по времени, сначала новые</translation>
     </message>
     <message>
         <source>全部</source>
@@ -16271,7 +16359,7 @@
     </message>
     <message>
         <source>剪贴板里没有文字，无法粘贴为纯文本</source>
-        <translation>В буфере обмена нет текста, невозможно вставить как plain text</translation>
+        <translation>В буфере обмена нет текста, невозможно вставить как обычный текст</translation>
     </message>
     <message>
         <source>不再只看“%1”</source>
@@ -16697,6 +16785,18 @@
 <context>
     <name>ws::DialogBar</name>
     <message>
+        <source>没找到</source>
+        <translation>Не найдено</translation>
+    </message>
+    <message>
+        <source>下面是相近的：</source>
+        <translation>вот близкие варианты:</translation>
+    </message>
+    <message>
+        <source>下面是读音相近的：</source>
+        <translation>вот похожие по звучанию:</translation>
+    </message>
+    <message>
         <source>输入的路径</source>
         <translation>Введенный путь</translation>
     </message>
@@ -17019,8 +17119,8 @@
         <translation>Круг избранного не может открыться</translation>
     </message>
     <message>
-        <source>Esc 下面的 ` 键被另一个程序设成了快捷键，拖动文件时按它打不开圆盘。请在那个程序里换掉这个快捷键。</source>
-        <translation>Клавиша ` (под Esc) назначена как горячая клавиша в другой программе, поэтому при перетаскивании файлов круг не открывается. Смените эту горячую клавишу в этой программе.</translation>
+        <source>Esc 下面的 ` 键被另一个程序设成了快捷键，拖动文件时按它打不开圆盘。请在那个程序里换掉这个快捷键；点鼠标中键也能打开。</source>
+        <translation>Клавиша ` (под Esc) назначена как горячая клавиша в другой программе, поэтому при перетаскивании файлов круг не открывается. Смените эту горячую клавишу в этой программе; круг открывается и средней кнопкой.</translation>
     </message>
 </context>
 <context>
@@ -17364,6 +17464,18 @@
     <message>
         <source>请点“快捷键”框，再按下要按的组合键</source>
         <translation>Нажмите поле «Комбинация клавиш», затем нажмите нужную комбинацию клавиш</translation>
+    </message>
+    <message>
+        <source>请填写网址，例如 %1</source>
+        <translation>Введите веб-адрес, например %1</translation>
+    </message>
+    <message>
+        <source>这个网址已经收藏过了：%1</source>
+        <translation>Этот адрес уже есть в избранном: %1</translation>
+    </message>
+    <message>
+        <source>只能收藏网页链接、文件和文件夹</source>
+        <translation>Добавить можно только веб-ссылки, файлы и папки</translation>
     </message>
 </context>
 <context>
@@ -18328,12 +18440,16 @@
         <translation>Не показывать снова</translation>
     </message>
     <message>
-        <source>没有叫“%1”的，按读音找到：</source>
-        <translation>Ничего не называется «%1»; найдено по звучанию:</translation>
+        <source>没找到</source>
+        <translation>Не найдено</translation>
     </message>
     <message>
-        <source>没有直接匹配“%1”的结果，按模糊匹配找到：</source>
-        <translation>Нет прямого совпадения «%1»; найдено по частичному совпадению:</translation>
+        <source>叫“%1”的，下面是读音相近的：</source>
+        <translation>с названием «%1»; вот похожие по звучанию:</translation>
+    </message>
+    <message>
+        <source>“%1”，下面是相近的：</source>
+        <translation>«%1»; вот близкие варианты:</translation>
     </message>
     <message>
         <source>已始终开启模糊匹配（常规结果仍排在前面）</source>
@@ -19260,6 +19376,30 @@
     <message>
         <source>从最近使用中移除</source>
         <translation>Удалить из недавних</translation>
+    </message>
+    <message>
+        <source>不再搜索此文件夹</source>
+        <translation>Не искать в этой папке</translation>
+    </message>
+    <message>
+        <source>不再搜索所在文件夹</source>
+        <translation>Не искать в папке, где он лежит</translation>
+    </message>
+    <message>
+        <source>已不再搜索“%1”</source>
+        <translation>Папка «%1» исключена из поиска</translation>
+    </message>
+    <message>
+        <source>撤销</source>
+        <translation>Отменить</translation>
+    </message>
+    <message>
+        <source>改成上一级</source>
+        <translation>Взять папку выше</translation>
+    </message>
+    <message>
+        <source>已恢复搜索“%1”，几秒后就能搜到</source>
+        <translation>Папка «%1» снова ищется; файлы найдутся через несколько секунд</translation>
     </message>
     <message>
         <source>已从最近使用中移除</source>
@@ -20675,7 +20815,7 @@
     </message>
     <message>
         <source>取消静音</source>
-        <translation>Отменить mute</translation>
+        <translation>Включить звук</translation>
     </message>
     <message>
         <source>静音</source>
@@ -20768,12 +20908,12 @@
     <message>
         <source>M月d日</source>
         <extracomment>A date this year, as QLocale::toString formats it: &quot;Oct 3&quot;</extracomment>
-        <translation>МММ д</translation>
+        <translation>d MMM</translation>
     </message>
     <message>
         <source>yyyy年M月d日</source>
         <extracomment>An earlier date, as QLocale::toString formats it: &quot;Mar 5, 2024&quot;</extracomment>
-        <translation>МММ д, гггг</translation>
+        <translation>d MMM yyyy</translation>
     </message>
     <message>
         <source>修改于 %1</source>
@@ -20782,7 +20922,7 @@
     </message>
     <message>
         <source>yyyy年M月d日 HH:mm</source>
-        <translation>МММ д, гггг, ч:mm AM</translation>
+        <translation>d MMM yyyy, HH:mm</translation>
     </message>
     <message>
         <source>第 %1 行</source>
@@ -20859,6 +20999,10 @@
     <message>
         <source>能做什么、怎么做，点一下就试</source>
         <translation>Что умеет и как, попробуйте нажатием</translation>
+    </message>
+    <message>
+        <source>网址 · %1</source>
+        <translation>Веб-адрес · %1</translation>
     </message>
 </context>
 <context>
@@ -22056,6 +22200,10 @@
     <message>
         <source>PowerToys 的“查找鼠标”也是双击这个键，两边会一起出来</source>
         <translation>В PowerToys «Найти мышь» также срабатывает двойной нажатие этой клавиши: оба вызовутся.</translation>
+    </message>
+    <message>
+        <source>Pulse 的全局搜索也是双击 Ctrl，两边会一起出来</source>
+        <translation>Быстрый поиск Pulse тоже вызывается двойным нажатием Ctrl: появятся оба окна.</translation>
     </message>
     <message>
         <source>单按 Win 键会打开开始菜单，换一个</source>

@@ -2,7 +2,7 @@
   "manifest": 1,
   "id": "winshun.localmodel",
   "name": {"zh": "本地模型", "en": "Local models"},
-  "version": "1.2.4",
+  "version": "1.2.5",
   "description": {"zh": "离线的 AI 模型，内容不出本机。下好模型后：翻译、截图翻译、AI 词典选“本地模型”就离线用（翻译没填密钥时自动用它）；按意思找也能用；选 Qwen 就能在浏览器里聊天；别的软件可以连它的接口（OpenAI 兼容）。也能用自己的 .gguf 模型；有显卡就用显卡，不用时自动释放内存", "en": "An AI model that works offline, nothing leaving this PC. Once a model is downloaded: Translate, screenshot translation and the AI dictionary use it as their Local model service (Translate does on its own until it has a key); Search by meaning can too; choose Qwen to chat in your browser; other programs can use its OpenAI-compatible API. A .gguf model of your own works too; the GPU when there is one, the memory freed when idle"},
   "author": "LingCore",
   "homepage": "https://github.com/LingCore/WinShun",
@@ -33,7 +33,7 @@
       {"value": "file", "title": {"zh": "自己的模型文件（.gguf）", "en": "My own model file (.gguf)"}}
     ], "default": "qwen3.5-2b"},
     {"key": "modelFile", "type": "file", "extensions": ["gguf"], "showWhen": {"model": ["file"]}, "title": {"zh": "模型文件（.gguf）", "en": "Model file (.gguf)"}, "hint": {"zh": "要对话模型（文件名常带 Instruct、Chat 或 it），2B–8B、Q4_K_M 的较合适；mmproj 文件不行，嵌入模型选到下面的“嵌入模型文件”里", "en": "A chat model (Instruct, Chat or it in the name); 2B–8B at Q4_K_M suits most PCs. Not an mmproj file; an embedding model goes under Embedding model file below"}},
-    {"key": "gpu", "type": "choice", "title": {"zh": "显卡", "en": "GPU"}, "hint": {"zh": "NVIDIA、AMD、Intel 显卡都行（Vulkan）；显存不够时自动改用 CPU", "en": "NVIDIA, AMD or Intel (Vulkan); the CPU instead when the GPU has too little memory"}, "options": [
+    {"key": "gpu", "type": "choice", "title": {"zh": "显卡", "en": "GPU"}, "hint": {"zh": "NVIDIA、AMD、Intel 显卡都行（Vulkan）；显卡用不上时自动改用 CPU", "en": "NVIDIA, AMD or Intel (Vulkan); the CPU instead when the GPU cannot"}, "options": [
       {"value": "auto", "title": {"zh": "有显卡就用（更快）", "en": "Use it when there is one (faster)"}},
       {"value": "off", "title": {"zh": "只用 CPU", "en": "The CPU only"}}
     ], "default": "auto"},

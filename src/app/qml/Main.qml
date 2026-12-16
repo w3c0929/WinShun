@@ -270,10 +270,10 @@ Window {
                 view.currentIndex = Math.min(rowsBeforeHints, view.count - 1)
         }
     }
-    // Nothing is named as typed, and these rows sound like it: a heading over
-    // them (Launcher.approximateHeading), above the list so the rows stay
-    // where the number keys count them.
-    readonly property int headingHeight: launcher.approximateHeading.length > 0 && view.count > 0 ? Theme.labelRowHeight : 0
+    // Nothing is named as typed, and these rows are guesses: a note over them
+    // (Launcher.approximateHeading), above the list so the rows stay where
+    // the number keys count them. A hint row's height: it must be seen.
+    readonly property int headingHeight: launcher.approximateHeading.length > 0 && view.count > 0 ? Theme.hintRowHeight : 0
     // Opened from the taskbar (its button, Win+S), the window stands on the
     // taskbar: the list area keeps the height of all the rows that fit, so
     // the search box stays where it is as results come and go.
@@ -1935,18 +1935,64 @@ Window {
                 dpr: window.dpr
             }
 
-            Text { // nothing is named as typed: these rows sound like it (window.headingHeight)
+            Item { // nothing is named as typed: the rows are guesses (window.headingHeight). A note in the body's size and colour on a tag's fill, the answer with a colour under it: a gray caption was read past, the rows taken for hits
                 id: readingHeading
-                x: 20
-                width: parent.width - 40
+                objectName: "launcherApproximateNote"
+                width: parent.width
                 height: window.headingHeight
                 visible: height > 0
-                verticalAlignment: Text.AlignVCenter
-                elide: Text.ElideMiddle // a long query keeps its start and its end
-                text: window.launcher.approximateHeading
-                textFormat: Text.PlainText // holds what was typed
-                color: Theme.subtext
-                font.pixelSize: Theme.uiCaption
+                Accessible.role: Accessible.StaticText
+                Accessible.name: window.launcher.approximateHeading
+
+                Rectangle {
+                    anchors.fill: parent
+                    anchors.leftMargin: Theme.rowInset
+                    anchors.rightMargin: Theme.rowInset
+                    anchors.topMargin: 2
+                    anchors.bottomMargin: 2
+                    radius: Theme.smallControlRadius
+                    color: Theme.tagFill
+                }
+
+                Rectangle { // the answer (没找到) with a colour under it: white words on accentFill
+                    id: readingLead
+                    objectName: "launcherApproximateLead"
+                    anchors.left: parent.left
+                    anchors.leftMargin: Theme.rowInset + 5
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: readingLeadText.implicitWidth + 16
+                    height: Math.min(parent.height - 8, readingLeadText.implicitHeight + 6)
+                    radius: Theme.smallControlRadius
+                    color: Theme.accentFill
+
+                    Text {
+                        id: readingLeadText
+                        objectName: "launcherApproximateLeadText"
+                        anchors.centerIn: parent
+                        text: window.launcher.approximateLead
+                        textFormat: Text.PlainText
+                        color: Theme.accentText
+                        font.pixelSize: Theme.uiBody
+                        font.weight: Theme.fontStrong
+                        Accessible.ignored: true
+                    }
+                }
+
+                Text {
+                    id: readingText
+                    objectName: "launcherApproximateText"
+                    anchors.left: readingLead.right
+                    anchors.leftMargin: 8
+                    anchors.right: parent.right
+                    anchors.rightMargin: Theme.rowInset + 10
+                    anchors.verticalCenter: parent.verticalCenter
+                    elide: Text.ElideMiddle // a long query keeps its start and its end
+                    text: window.launcher.approximateRest
+                    textFormat: Text.PlainText // holds what was typed
+                    color: Theme.text
+                    font.pixelSize: Theme.uiBody
+                    Accessible.ignored: true
+                }
             }
 
             MouseArea { // a right click on the row of apps, off the apps: the row's menu

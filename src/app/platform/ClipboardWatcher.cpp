@@ -61,6 +61,12 @@ constexpr qsizetype kMaxText = 2 * 1024 * 1024; // characters: 4 MB, Windows' ow
 // Word may build a whole second representation on its UI thread when asked
 // for HTML, RTF or an OLE descriptor. The byte limit only applies afterwards.
 constexpr qsizetype kFormattedUpTo = 64 * 1024; // UTF-16 units; longer copies keep just their text
+// Word's formats cost more than the text: measured with Word 16, a table of
+// 2640 cells took 0.43 s to save as "Native" and 0.14 s as RTF, beside 0.19 s
+// for its text (docs/validation/word-table-formats). Only a small selection
+// keeps them; a larger one keeps its text, as every Word copy did before.
+constexpr qsizetype kWordFormattedUpTo = 8 * 1024; // UTF-16 units
+constexpr SIZE_T kMaxWordNativeBytes = 1024 * 1024;
 constexpr SIZE_T kMaxWordsFromHtml = 4 * 1024 * 1024; // of HTML read for its words (no text copied)
 constexpr SIZE_T kMaxFormatBytes = 16 * 1024 * 1024;
 constexpr qsizetype kMaxObjectBytes = 32 * 1024 * 1024; // an equation's or an object's formats all together
@@ -110,8 +116,13 @@ struct Formats {
     UINT objectDescriptor = ::RegisterClipboardFormatW(L"Object Descriptor");
     UINT embeddedObject = ::RegisterClipboardFormatW(L"Embedded Object");
     UINT embedSource = ::RegisterClipboardFormatW(L"Embed Source");
+    // Word's selection saved as a document (a compound file round a .docx):
+    // read only to see whether the selection holds a picture (GitHub #729).
+    UINT native = ::RegisterClipboardFormatW(L"Native");
     // WPS's own copy of what was copied (GitHub #367).
     UINT wpsDocument = ::RegisterClipboardFormatW(L"Kingsoft WPS 9.0 Format");
+    // PowerPoint's copy of table cells or a table (GitHub #711, #729).
+    UINT officeTable = ::RegisterClipboardFormatW(L"Art::Table ClipFormat");
     // What a web page puts beside the text in formats of its own (GitHub #698):
     // Chrome, Edge and every program built on Chromium, and Firefox.
     UINT chromiumData = ::RegisterClipboardFormatW(L"Chromium Web Custom MIME Data Format");
@@ -154,7 +165,8 @@ QJsonArray diagnosticFormats(const Formats& f, bool& truncated, DWORD& error)
         {f.html, "HTML Format"}, {f.rtf, "Rich Text Format"}, {f.png, "PNG"}, {f.pngMime, "image/png"},
         {f.dropEffect, "Preferred DropEffect"}, {f.mathMl, "MathML"}, {f.objectDescriptor, "Object Descriptor"},
         {f.embeddedObject, "Embedded Object"}, {f.embedSource, "Embed Source"},
-        {f.wpsDocument, "Kingsoft WPS 9.0 Format"}, {f.chromiumData, "Chromium Web Custom MIME Data Format"},
+        {f.wpsDocument, "Kingsoft WPS 9.0 Format"}, {f.officeTable, "Art::Table ClipFormat"},
+        {f.chromiumData, "Chromium Web Custom MIME Data Format"},
         {f.firefoxData, "application/x-moz-custom-clipdata"}, {f.excludeMonitoring, "ExcludeClipboardContentFromMonitorProcessing"},
         {f.canIncludeInHistory, "CanIncludeInClipboardHistory"}, {f.viewerIgnore, "Clipboard Viewer Ignore"},
         {f.ours, "WinShun.ClipboardEntry"},
@@ -363,6 +375,41 @@ bool isObject(const Formats& f)
         return false;
     return ::IsClipboardFormatAvailable(f.embeddedObject)
         || (::IsClipboardFormatAvailable(f.embedSource) && equationClass(readBytes(f.objectDescriptor, 64 * 1024)));
+}
+
+// A picture in Word's text is one space where it stands, so a line or a table
+// cell of nothing else is a picture of its own, a large one more often than
+// not: no reason to ask Word anything about it (GitHub #729).
+bool hasPicturePlaceholder(QStringView text)
+{
+    for (QStringView line : text.tokenize(u'\n')) {
+        if (line.endsWith(u'\r'))
+            line.chop(1);
+        for (const QStringView cell : line.tokenize(u'\t')) {
+            if (!cell.isEmpty() && std::ranges::all_of(cell, [](QChar c) { return c == u' '; }))
+                return true;
+        }
+    }
+    return false;
+}
+
+// Whether Word's copy (on the open clipboard) holds nothing that makes its RTF
+// large. RTF writes every picture again as a bitmap (a 1280 x 720 photo: 6 MiB
+// of it), so a few pictures keep the clipboard for seconds and freeze Word's
+// window (docs/validation/word-clipboard-f19). "Native" is the selection saved
+// as a document, small even then, and the names of its parts are plain bytes:
+// a picture, an embedded object, a chart or a diagram each has one. Not
+// recognised, or too big to look at, counts as a picture.
+bool wordHoldsNoPicture(const Formats& f)
+{
+    if (!::IsClipboardFormatAvailable(f.native))
+        return false;
+    const QByteArray saved = readBytes(f.native, kMaxWordNativeBytes);
+    if (!saved.contains("word/document.xml"))
+        return false;
+    constexpr std::array<QByteArrayView, 7> parts {"word/media/", "word/embeddings/", "word/charts/", "word/diagrams/",
+        "word/drawings/", "word/activeX/", "word/ink/"};
+    return std::ranges::none_of(parts, [&saved](QByteArrayView part) { return saved.contains(part); });
 }
 
 // The picture formats read, in order: an original (an animated GIF, a
@@ -601,9 +648,13 @@ QString htmlWords(const QByteArray& copied, bool& table)
     document.setHtml(html);
     QStringList lines;
     appendWords(document.rootFrame(), lines, table);
-    while (!lines.isEmpty() && lines.constFirst().trimmed().isEmpty())
+    // Blank lines at either end are not the words. With nothing but blanks, an
+    // empty table's rows (their cells' tabs) are kept.
+    const bool anyWords = std::ranges::any_of(lines, [](const QString& line) { return !line.trimmed().isEmpty(); });
+    const auto edge = [anyWords](const QString& line) { return anyWords ? line.trimmed().isEmpty() : line.isEmpty(); };
+    while (!lines.isEmpty() && edge(lines.constFirst()))
         lines.removeFirst();
-    while (!lines.isEmpty() && lines.constLast().trimmed().isEmpty())
+    while (!lines.isEmpty() && edge(lines.constLast()))
         lines.removeLast();
     return lines.join(u'\n');
 }
@@ -1191,7 +1242,9 @@ void ClipboardWatcher::read()
     bool refused = false; // something offered was not given (delayed rendering)
     const bool hasText = ::IsClipboardFormatAvailable(CF_UNICODETEXT) != FALSE; // or ANSI text, which becomes it
     // A Word document selection can generate hundreds of MiB of RTF for only
-    // a few words. Its advertised formats and text length do not reveal that.
+    // a few words. Its advertised formats and text length do not reveal that,
+    // so its RTF is read only once a look at the selection has found no
+    // picture in it (wordHoldsNoPicture); otherwise it is kept as text.
     // Check the owner under the lock: it may have changed during OpenClipboard retries.
     const DWORD openedOwner = windowProcess(::GetClipboardOwner());
     const QString openedOwnerExe = openedOwner == pid ? sourceExe : executableName(processPath(openedOwner));
@@ -1215,9 +1268,26 @@ void ClipboardWatcher::read()
         QString text = timedRead(u"unicode_text", [&] { return readText(&tooBig, metadata, &refused); }, CF_UNICODETEXT);
         diagnostic[u"unicode_text"_s] = metadata;
         readRichFormats = readRichFormats && text.size() <= kFormattedUpTo;
-        if (!text.trimmed().isEmpty()) {
+        // Word's RTF of a small selection without a picture (GitHub #729): a
+        // table pastes back as a table, words as they looked. Its HTML is not
+        // read: Word 16 gave none on a real desktop or an unattended one, by
+        // GetClipboardData or OLE, to a program's copy or a real Ctrl+C
+        // (docs/validation/word-table-formats). The pictures and objects of
+        // Word's other formats stay unread (readRichFormats).
+        QByteArray wordRtf;
+        if (wordDocument && text.size() <= kWordFormattedUpTo && !hasPicturePlaceholder(text)
+            && ::IsClipboardFormatAvailable(f.rtf)
+            && timedRead(u"word_pictures", [&] { return wordHoldsNoPicture(f); }, f.native)) {
+            wordRtf = withoutTrailingNuls(timedRead(u"rtf", [&] { return readBytes(f.rtf, kMaxFormatBytes); }, f.rtf));
+            diagnostic[u"word_plain_text"_s] = wordRtf.isEmpty();
+        }
+        // A table with every cell empty has only tabs and line ends for its
+        // text: kept, when Word's RTF says it is a table.
+        const bool blankTable = text.trimmed().isEmpty() && wordRtf.contains("\\trowd");
+        if (!text.trimmed().isEmpty() || blankTable) {
             capture.kind = kindOfText(text);
             capture.text = std::move(text);
+            capture.rtf = std::move(wordRtf);
             if (readRichFormats) {
                 if (::IsClipboardFormatAvailable(f.html))
                     capture.html = withoutTrailingNuls(timedRead(u"html", [&] { return readBytes(f.html, kMaxFormatBytes); }, f.html));
@@ -1233,8 +1303,10 @@ void ClipboardWatcher::read()
         }
     }
     // No text at all, only HTML: PowerPoint's table cells, or a whole table of
-    // its (GitHub #711). Recorded by its words, as a table copy from Excel is.
-    // HTML round a picture (a browser's "copy image") stays the picture.
+    // its (GitHub #711). Recorded by its words, as a table copy from Excel is;
+    // PowerPoint's table with every cell empty too (GitHub #729), its text the
+    // cells' tabs. HTML round a picture (a browser's "copy image") stays the
+    // picture.
     if (capture.text.isEmpty() && !hasText && ::IsClipboardFormatAvailable(f.html)) {
         QByteArray html = withoutTrailingNuls(
             timedRead(u"html", [&] { return readBytes(f.html, kMaxWordsFromHtml, nullptr, &refused); }, f.html));
@@ -1242,7 +1314,10 @@ void ClipboardWatcher::read()
         QString words = timedRead(u"html_words", [&] { return htmlWords(html, table); });
         const bool pictured = ::IsClipboardFormatAvailable(CF_ENHMETAFILE)
             || std::ranges::any_of(imageFormats(), [](UINT format) { return ::IsClipboardFormatAvailable(format) != FALSE; });
-        if (!words.trimmed().isEmpty() && (table || !pictured)) {
+        const bool officeTable = table && ::IsClipboardFormatAvailable(f.officeTable);
+        if (officeTable || (!words.trimmed().isEmpty() && (table || !pictured))) {
+            if (words.isEmpty())
+                words = u" "_s; // one empty cell: still an entry
             diagnostic[u"words_from_html"_s] = true;
             capture.kind = kindOfText(words);
             capture.text = std::move(words);

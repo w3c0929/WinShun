@@ -1654,6 +1654,24 @@ std::wstring explorerAddressFolder(HWND frame)
     return {};
 }
 
+// Clover 3.5.6, as measured: each tab is a holder (Clover_WidgetWin_1) with a
+// File Explorer window in it that has no WS_CHILD, so no top-level window,
+// and the shell's list tells them in the order the tabs were opened. The
+// shown tab's holder is a child of Clover's window (Clover_WidgetWin_0); the
+// others are taken out to the desktop, hidden. Minimized, Clover hides the
+// shown one too, so visibility tells nothing: its place does.
+HWND cloverShownTab(HWND frame)
+{
+    if (!frame) // FindWindowEx would search the desktop's own, where the holders taken out are
+        return nullptr;
+    for (HWND holder = ::FindWindowExW(frame, nullptr, L"Clover_WidgetWin_1", nullptr); holder;
+        holder = ::FindWindowExW(frame, holder, L"Clover_WidgetWin_1", nullptr)) {
+        if (const HWND tab = ::FindWindowExW(holder, nullptr, L"CabinetWClass", nullptr))
+            return tab;
+    }
+    return nullptr;
+}
+
 namespace {
 std::atomic<HWND> g_usedLast {nullptr};
 }
@@ -1686,12 +1704,15 @@ std::vector<Folder> openFolders()
     } search {frames.hung ? std::vector<ExplorerTab>() : explorerTabs(&listing), opusTabs(), pulseShown(), {}, {}, {}, {}};
     // Top-level windows come front to back, and so do a window's children.
     ::EnumWindows(
-        [](HWND hwnd, LPARAM param) -> BOOL {
+        [](HWND top, LPARAM param) -> BOOL {
             auto& search = *reinterpret_cast<Search*>(param);
-            const auto noteFirst = qScopeGuard([&search, hwnd, had = search.onTop.size()] {
+            const auto noteFirst = qScopeGuard([&search, top, had = search.onTop.size()] {
                 if (had == 0 && !search.onTop.empty())
-                    search.first = hwnd;
+                    search.first = top;
             });
+            // Clover: the Explorer window it shows stands for it, in its place.
+            const HWND held = cloverShownTab(top);
+            const HWND hwnd = held ? held : top;
             // Explorer: Windows 11 has a child per tab (all of them visible), the tab on top first.
             bool first = true;
             bool told = false;
@@ -1775,9 +1796,9 @@ std::vector<Folder> openFolders()
             return TRUE;
         },
         reinterpret_cast<LPARAM>(&search));
-    // Explorer windows held in another window's tabs (Clover: frameOf) are
-    // no top-level windows: theirs after all the others (the list drops the
-    // ones already in it).
+    // Explorer windows held in another window's tabs and not the one shown
+    // there (Clover's tabs behind) are no top-level windows: theirs after all
+    // the others (the list drops the ones already in it).
     for (const ExplorerTab& tab : search.explorer)
         search.behind.push_back({tab.path, Kind::Explorer});
     if (frames.shown > 0
@@ -1818,8 +1839,10 @@ std::vector<Folder> openFolders()
         HWND gone = used;
         g_usedLast.compare_exchange_strong(gone, nullptr, std::memory_order_relaxed); // closed: a handle may be given out again
     } else if (used != search.first && (::IsIconic(used) || !::IsWindowVisible(used))) {
-        if (const std::optional<Kind> kind = kindOf(used)) {
-            if (std::wstring front = frontFolder(used); isFolder(front))
+        const HWND held = cloverShownTab(used); // Clover's: the tab it shows by now
+        const HWND window = held ? held : used;
+        if (const std::optional<Kind> kind = kindOf(window)) {
+            if (std::wstring front = frontFolder(window); isFolder(front))
                 return jumptargets::ordered(Folder {std::move(front), *kind}, folders, &Folder::path);
         }
     }

@@ -984,7 +984,7 @@ void FolderMenu::populate(const QString& folder, const QStringList& recent, cons
                 icon = FileIconProvider::iconUrl(f.path, f.kind == Favorite::Kind::Folder);
                 break;
             case Favorite::Kind::Command:
-                glyph = f.pressesKeys() ? u"\uE765"_s : u"\uE756"_s; // Keyboard : CommandPrompt
+                glyph = f.pressesKeys() ? u"\uE765"_s : f.opensAddress() ? u"\uE774"_s : u"\uE756"_s; // Keyboard : Globe : CommandPrompt
                 tooltip = f.pressesKeys() ? f.command.mid(keychord::kCommandPrefix.size()) : f.command;
                 icon = FileIconProvider::commandIconUrl(f.command, f.workingDirectory.isEmpty() ? folder : f.workingDirectory,
                     f.icon, dark);
@@ -1326,6 +1326,10 @@ void FolderMenu::runEntry(const Entry& entry)
         case Favorite::Kind::Command:
             if (favorite.pressesKeys()) { // in the window under the menu, which kept the front
                 emit keysRequested(favorite.command, favorite.name, reinterpret_cast<quintptr>(m_hit.root));
+                break;
+            }
+            if (favorite.opensAddress()) {
+                emit webPageRequested(favorite.command);
                 break;
             }
             shell::runCustom(favorite.command, favorite.workingDirectory.isEmpty() ? m_folder : favorite.workingDirectory,

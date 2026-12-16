@@ -46,6 +46,14 @@ QString stagedFolder()
     return QDir(Settings::dataDir()).filePath(u"restore"_s);
 }
 
+// The folder `from` renamed to `to`, whatever was at `to` removed first; both
+// patiently (backupfiles::patiently): `from` was written a moment ago.
+bool replaceFolder(const QString& from, const QString& to)
+{
+    return backupfiles::patiently([&] { return !QFileInfo::exists(to) || QDir(to).removeRecursively(); })
+        && backupfiles::patiently([&] { return QDir().rename(from, to); });
+}
+
 // The parts as the settings page names them.
 constexpr std::pair<const char16_t*, backupfiles::Part> kPartNames[] {{u"settings", backupfiles::Part::Settings},
     {u"places", backupfiles::Part::Places}, {u"favorites", backupfiles::Part::Favorites},
@@ -114,7 +122,7 @@ void Backup::soon()
 
 void Backup::backUpNow()
 {
-    run();
+    run({}, std::nullopt, true);
 }
 
 void Backup::exportBackup(QWindow* window)
@@ -155,10 +163,10 @@ void Backup::exportFor(const QString& file, const QString& unlessHash, std::func
         result.when = QDateTime::currentDateTime();
         const backupfiles::Packed packed = backupfiles::pack(
             backupfiles::collect(settingsFile, dataFolder), version, result.when, true, backupsecrets::sealedNow());
-        result.hash = packed.hash;
+        result.hash = packed.changes; // nothing to upload again while only the remembered differs
         if (packed.zip.isEmpty())
             result.problem = Backup::tr("有文件读不出来");
-        else if (packed.hash != unlessHash) {
+        else if (packed.changes != unlessHash) {
             result.problem = backupfiles::exportTo(file, packed);
             result.written = result.problem.isEmpty();
         }
@@ -178,8 +186,7 @@ bool Backup::offer(const QString& file, const QString& from, std::function<void(
     const QString pending = pendingFolder();
     QThreadPool::globalInstance()->start([self = QPointer(this), file, from, part, pending, done = std::move(done)]() mutable {
         QString problem = backupfiles::unpack(file, part);
-        if (problem.isEmpty()
-            && ((QFileInfo::exists(pending) && !QDir(pending).removeRecursively()) || !QDir().rename(part, pending)))
+        if (problem.isEmpty() && !replaceFolder(part, pending))
             problem = Backup::tr("写不进 %1").arg(QDir::toNativeSeparators(QFileInfo(pending).path()));
         QVariantMap offered;
         if (problem.isEmpty()) {
@@ -283,7 +290,7 @@ void Backup::restoreTool(const QString& dataDir, const QJsonObject& arguments, c
         (*answer)({}, tr("另一个备份正在进行，稍后再试"));
 }
 
-void Backup::run(const QString& exporting, std::optional<Restoring> restoring)
+void Backup::run(const QString& exporting, std::optional<Restoring> restoring, bool asked)
 {
     if (m_busy)
         return;
@@ -300,8 +307,11 @@ void Backup::run(const QString& exporting, std::optional<Restoring> restoring)
     const QString version = QCoreApplication::applicationVersion();
     const QString pending = pendingFolder();
     const QString staged = stagedFolder();
+    // The safety copy before a restore is kept as ever.
+    const backupfiles::Retention retention = restoring ? backupfiles::Retention {}
+                                                       : backupfiles::Retention {.keep = m_keep, .coalesce = true};
     QThreadPool::globalInstance()->start([self = QPointer(this), folder, settingsFile, dataFolder, version, exporting,
-                                             restoring, pending, staged]() mutable {
+                                             restoring, pending, staged, retention, asked]() mutable {
         QString problem;
         QString message;
         // The passwords chosen, opened before anything is written: a wrong
@@ -328,7 +338,7 @@ void Backup::run(const QString& exporting, std::optional<Restoring> restoring)
         const QDateTime now = QDateTime::currentDateTime();
         if (problem.isEmpty()) {
             const backupfiles::Packed packed = backupfiles::pack(backupfiles::collect(settingsFile, dataFolder), version, now,
-                !exporting.isEmpty(), backupsecrets::sealedNow());
+                !exporting.isEmpty(), backupsecrets::sealedNow(), {}, asked);
             if (packed.zip.isEmpty())
                 problem = Backup::tr("有文件读不出来");
             else if (!exporting.isEmpty()) {
@@ -336,8 +346,13 @@ void Backup::run(const QString& exporting, std::optional<Restoring> restoring)
                 message = Backup::tr("备份已导出：%1").arg(QDir::toNativeSeparators(exporting));
             } else {
                 const auto newest = backupfiles::newestOf(folder, backupfiles::computerName());
-                if (!newest || backupfiles::hashOf(newest->path) != packed.hash)
-                    problem = backupfiles::write(folder, packed, now);
+                if (!newest || backupfiles::changesOf(newest->path) != packed.changes) {
+                    if (newest) {
+                        qInfo().noquote() << u"Backup: another one, changed since the last: "_s
+                                + backupfiles::differences(newest->path, packed).join(u", "_s);
+                    }
+                    problem = backupfiles::write(folder, packed, now, retention);
+                }
                 message = Backup::tr("备份已保存到：%1").arg(QDir::toNativeSeparators(folder));
             }
         }
@@ -347,13 +362,12 @@ void Backup::run(const QString& exporting, std::optional<Restoring> restoring)
         bool restart = false;
         if (restoring && problem.isEmpty()) {
             problem = backupfiles::choose(pending, parts);
-            if (problem.isEmpty()
-                && ((QFileInfo::exists(staged) && !QDir(staged).removeRecursively()) || !QDir().rename(pending, staged)))
+            if (problem.isEmpty() && !replaceFolder(pending, staged))
                 problem = Backup::tr("写不进 %1").arg(QDir::toNativeSeparators(dataFolder));
             if (problem.isEmpty() && secrets) {
                 problem = backupsecrets::write(*secrets);
                 if (!problem.isEmpty())
-                    QDir().rename(staged, pending);
+                    replaceFolder(staged, pending);
             }
             restart = problem.isEmpty();
         }

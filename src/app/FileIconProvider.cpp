@@ -797,6 +797,8 @@ QString FileIconProvider::knownFolderIconReference(const GUID& id)
 
 QString FileIconProvider::commandIconUrl(const QString& command, const QString& directory, const QString& icon, bool dark)
 {
+    if (icon.isEmpty() && isWebAddress(command)) // a web favorite: its site's own icon
+        return webIconUrl(command, dark);
     return u"image://fileicon/command/"_s + encode(command) + u'/' + encode(directory) + u'/' + encode(icon)
         + (dark ? u"/dark"_s : u"/light"_s);
 }

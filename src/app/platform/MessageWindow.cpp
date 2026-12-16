@@ -226,14 +226,15 @@ void MessageWindow::removeTrayIcon()
     m_trayVisible = false;
 }
 
-void MessageWindow::showNotification(const QString& title, const QString& text, std::function<void()> onClick, const QString& owner)
+void MessageWindow::showNotification(
+    const QString& title, const QString& text, std::function<void()> onClick, const QString& owner, bool silent)
 {
     const std::uint64_t now = ::GetTickCount64();
     if (!owner.isEmpty()) {
         if (const std::uint64_t until = m_turns.ownUpUntil(now)) {
             // Win顺's own is up: this one waits (the newest of those waiting).
             qInfo() << "Notification: a plugin's waits for Win顺's own to go";
-            m_held = Held {title, text, std::move(onClick), owner, now};
+            m_held = Held {title, text, std::move(onClick), owner, now, silent};
             holdUntil(until, now);
             return;
         }
@@ -250,7 +251,7 @@ void MessageWindow::showNotification(const QString& title, const QString& text, 
     nid.hWnd = m_hwnd;
     nid.uID = kTrayId;
     nid.uFlags = NIF_INFO;
-    nid.dwInfoFlags = NIIF_INFO | NIIF_RESPECT_QUIET_TIME;
+    nid.dwInfoFlags = NIIF_INFO | NIIF_RESPECT_QUIET_TIME | (silent ? NIIF_NOSOUND : 0);
     copyTruncated(nid.szInfoTitle, std::size(nid.szInfoTitle), title);
     // No text would take the balloon away instead (hideNotification): the title then.
     copyTruncated(nid.szInfo, std::size(nid.szInfo), text.trimmed().isEmpty() ? title : text);
@@ -284,7 +285,7 @@ void MessageWindow::showHeld()
     ::KillTimer(m_hwnd, kHeldTimer);
     Held held = std::move(*m_held);
     m_held.reset();
-    showNotification(held.title, held.text, std::move(held.onClick), held.owner);
+    showNotification(held.title, held.text, std::move(held.onClick), held.owner, held.silent);
 }
 
 void MessageWindow::dropHeld()
@@ -341,6 +342,22 @@ int MessageWindow::hotkeyHolder(const QString& shortcut) const
 {
     const QString wanted = hotkeys::normalized(shortcut);
     return wanted.isEmpty() ? 0 : m_hotkeys.key(wanted, 0);
+}
+
+std::vector<MessageWindow::HotkeyCheck> MessageWindow::recheckHotkeys()
+{
+    std::vector<HotkeyCheck> checks;
+    for (auto it = m_hotkeys.cbegin(); it != m_hotkeys.cend(); ++it) {
+        UINT modifiers = 0;
+        UINT vk = 0;
+        if (!parseHotkey(it.value(), &modifiers, &vk))
+            continue;
+        HotkeyCheck& check = checks.emplace_back();
+        check.id = it.key();
+        check.shortcut = it.value();
+        check.state = hotkeycheck::recheck(m_hwnd, check.id, modifiers, vk, &check.error);
+    }
+    return checks;
 }
 
 bool MessageWindow::sendToRunningInstance(const QString& command)

@@ -313,6 +313,88 @@ private slots:
         QCOMPARE(barTopUnder(1072, 1000, 1072, 6, 66), std::nullopt); // down to the screen's edge
     }
 
+    // The line that asks under the bar ("以后自动转到资源管理器的文件夹？"): a
+    // dialog low on the screen left it room only above the bar, over the
+    // dialog's buttons. At 150% as above, the line 60 px. The bar and the line
+    // go in the work area or over the taskbar; the bar comes up over the
+    // dialog's edge for the line by a quarter of itself at most; else nothing
+    // (place() then puts the bar alone, still under the dialog, and does not
+    // ask this time: the bar does not leave the buttons for a side).
+    void theLineThatAsksHasRoomUnderTheBar()
+    {
+        using namespace ws::dialogbar;
+        QCOMPARE(barTopUnder(800, 1000, 1072, 6, 66, 60), std::optional<int>(806)); // all in the work area
+        QCOMPARE(barTopUnder(900, 1000, 1072, 6, 66, 60), std::optional<int>(906)); // the line over the taskbar
+        QCOMPARE(barTopUnder(950, 1000, 1072, 6, 66, 60), std::optional<int>(946)); // a little over the dialog's edge
+        QCOMPARE(barTopUnder(970, 1000, 1072, 6, 66, 60), std::nullopt); // would cover its buttons
+        QCOMPARE(barTopUnder(1000, 1000, 1072, 6, 66, 60), std::nullopt); // against the taskbar: no room for the line
+        QCOMPARE(barTopUnder(970, 1000, 1072, 6, 66, 0), std::optional<int>(976)); // the bar alone: still under it
+        QCOMPARE(barTopUnder(1000, 1000, 1072, 6, 66, 0), std::optional<int>(1006));
+        QVERIFY(fitsUnder(970, 1000, 1072, 6, 66, false)); // the side is chosen by the bar alone
+
+        // Beside a dialog (the line goes below the bar in the work area, else above it).
+        QVERIFY(!askGoesAbove(300, 60, 1000));
+        QVERIFY(askGoesAbove(960, 60, 1000));
+    }
+
+    // Beside a dialog the bar is level with the dialog's bottom edge, by its
+    // buttons and the file name (150%: bar 66, work area 0 to 1000): the
+    // shortest way from them, not at the top, across the dialog's height.
+    void theBarBesideTheDialogIsByItsButtons()
+    {
+        using ws::dialogbar::barTopBeside;
+        QCOMPARE(barTopBeside(900, 0, 1000, 66), 834); // its bottom on the dialog's
+        QCOMPARE(barTopBeside(1000, 0, 1000, 66), 934); // a dialog against the taskbar
+        QCOMPARE(barTopBeside(1100, 0, 1000, 66), 934); // reaching past the work area: kept in it
+        QCOMPARE(barTopBeside(40, 0, 1000, 66), 0); // a dialog higher than the bar is: kept in the work area
+        QCOMPARE(barTopBeside(500, 30, 1000, 66), 434);
+    }
+
+    // Another program's strip against the dialog (Pulse's jump bar, topmost as
+    // ours and put up after it) hid the bar: the room it takes is left to it.
+    // As measured with Pulse 1.0.62 at 150 %: the dialog's frame to 1462, the
+    // strip right under it down to the work area's 1528, a screen to 1600.
+    void anotherProgramsStripIsGoneAround()
+    {
+        using namespace ws::dialogbar;
+        const Box dialog {1149, 424, 2551, 1462};
+        const auto taken = [&](const Box& strip) {
+            const Taken t = takenByStrip(dialog, strip, 12);
+            return std::pair(t.above, t.below);
+        };
+        QCOMPARE(taken({1158, 1462, 2551, 1528}), std::pair(0, 66)); // under it
+        QCOMPARE(taken({1158, 1470, 2551, 1536}), std::pair(0, 74)); // a little off it
+        QCOMPARE(taken({1158, 358, 2551, 424}), std::pair(66, 0)); // flipped over it
+        QCOMPARE(taken({1158, 1400, 2551, 1466}), std::pair(0, 4)); // held up by the screen's edge
+        QCOMPARE(taken({1158, 1500, 2551, 1566}), std::pair(0, 0)); // apart from it
+        QCOMPARE(taken({0, 1462, 1100, 1528}), std::pair(0, 0)); // beside it
+        QCOMPARE(taken({1158, 440, 2551, 506}), std::pair(0, 0)); // inside its top edge
+
+        // Kept while the strip is down, and as it lags behind a moving dialog;
+        // gone over to the other side, the first is free again.
+        Taken kept;
+        const auto after = [&](const Taken& now) {
+            keepTaken(kept, now);
+            return std::pair(kept.above, kept.below);
+        };
+        QCOMPARE(after({0, 66}), std::pair(0, 66));
+        QCOMPARE(after({0, 0}), std::pair(0, 66));
+        QCOMPARE(after({0, 40}), std::pair(0, 66));
+        QCOMPARE(after({66, 0}), std::pair(66, 0));
+
+        // Under the strip only the taskbar is left: a bar free to pick its side
+        // goes beside the dialog instead of over the taskbar.
+        QVERIFY(fitsUnder(1528, 1528, 1600, 6, 66, false)); // #362, as before
+        QVERIFY(!fitsUnder(1528, 1528, 1600, 6, 66, true));
+        QVERIFY(fitsUnder(1300, 1528, 1600, 6, 66, true)); // room under the strip
+        QVERIFY(!fitsUnder(1600, 1528, 1600, 6, 66, false)); // none anywhere under it
+
+        // The line that asks, under the bar: it takes a little of the taskbar
+        // before it would go up over that strip (measured: 4 px short).
+        QVERIFY(!askGoesAbove(1472, 60, 1600));
+        QVERIFY(askGoesAbove(1560, 60, 1600)); // not even on the screen
+    }
+
     // Never owned by the dialog: an owner on another thread joins the input of
     // the two (#95). Topmost while it follows a dialog, whichever band that one
     // is in, and not after; the dialog untouched.

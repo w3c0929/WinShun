@@ -158,7 +158,7 @@
 | **Scoop** | `scoop bucket add winshun https://github.com/LingCore/WinShun`，再 `scoop install winshun` |
 | **WinGet** | `winget install LingCore.WinShun` |
 
-**更新**：有新版本时托盘会提醒，点“下载并安装”，Win顺 自己下载、核对 SHA-256 后装好并重新打开，设置和索引都保留。卸载在 Windows 的“设置 → 应用”里。
+**更新**：有新版本时托盘图标和搜索框底部会标出来（想弹通知可在设置里打开），点“下载并安装”，Win顺 自己下载、核对 SHA-256 后装好并重新打开，设置和索引都保留。卸载在 Windows 的“设置 → 应用”里。
 
 <details>
 <summary><b>安装细节</b>：便携版、Scoop、WinGet、增强文字识别、AI 工具连着时升级</summary>
@@ -204,6 +204,13 @@ winget install LingCore.WinShun
 
 ### 最近更新
 
+**0.96.0**
+
+- 🌐 **收藏夹可以直接收藏网址**；搜出来的东西不想再看到，**右键排除它所在的文件夹**。
+- ⌨️ **快捷键能录 Ctrl+] 这类标点键**；拖着文件时点**鼠标中键**也能弹出收藏圆盘（#723）。
+- 💾 备份可选保留 3、5、10 份（#728）；翻译插件能查**中文词典**（#731）；截图可选**快门声**（#727）。
+
+详见 [0.96.0 发布说明](docs/release-notes/v0.96.0.md)。
 **0.95.1**（自用构建）
 
 - 🖱️ **对话框旁：网格单击文件夹重新直接进入**（单击/回车进入，`Ctrl+单击` 定位）；**“定位到上级”的高亮框保持 8 秒**，不再被同一手势松开的 Ctrl 立即取消。
@@ -233,15 +240,9 @@ winget install LingCore.WinShun
 - ✂️ **划词工具条可以单独用**，不必开鼠标手势（#707）；按类型统计能算上 Win顺 数据目录（#705）。
 - 📌 **Arke 里的空格预览能固定住**；以管理员身份运行时，网络盘上的文件也能预览（#702）。
 
-详见 [0.94.0 发布说明](docs/release-notes/v0.94.0.md)。
+详见 [0.94.0 发布说明](docs/release-notes/v0.94.0.md)。以往版本见 [Releases](https://github.com/LingCore/WinShun/releases)。
 
-**0.93.0**
 
-- 📋 **网页编辑器里的 #话题、@提及能原样粘回**，不再只剩空格（#698）。
-- 📁 **按大小排序时文件夹也一起排**，行上显示估算大小（#701）。
-- 🛠️ **安装和卸载不再卡在最后一步**（#699）；插件页被省略号截掉的文字整段显示（#693）。
-
-详见 [0.93.0 发布说明](docs/release-notes/v0.93.0.md)。以往版本见 [Releases](https://github.com/w3c0929/WinShun/releases)。
 
 ### 常见问题
 
@@ -383,7 +384,7 @@ Some plugins come with WinShun; the rest are installed when you want them from *
 | [Screenshot and recording](docs/features.en.md#screenshots-and-recording) | Capture, mark up, redact, spotlight, scrolling screenshots, pins (in groups), translating a capture in place, MP4 and GIF recording, presenter and whiteboard | Comes with the setup; updated from the plugin library |
 | Image text search | Search the words in pictures and scans, or `ocr words` | Plugin library |
 | Search by meaning | `? last year's expense rules` | Plugin library |
-| Translate | `tr sentence` to translate, `dict word` and `dict ねこ` for offline English and Japanese dictionaries, `aidict word` for AI explanations; screenshot translation uses the configured translation service | Plugin library |
+| Translate | `tr sentence` to translate, `dict word`, `dict 银行` and `dict ねこ` for offline English, Chinese and Japanese dictionaries, `aidict word` for AI explanations; screenshot translation uses the configured translation service | Plugin library |
 | Local models | Runs an AI model on this PC: Translate and Search by meaning work offline with it and nothing leaves the computer; `llm` shows its state | Plugin library |
 | Web search | `baidu 天气`, `zhihu 显卡` | Plugin library |
 | Browser bookmarks | `bm words` searches Chrome and Edge bookmarks, pinyin too; once turned on, `bh words` searches the browsing history | Plugin library |
@@ -498,6 +499,13 @@ Standard and portable packages install enhanced text recognition on demand. Open
 
 ### What's new
 
+**0.96.0**
+
+- 🌐 **Web addresses can be favorites**; **leave a folder out** from a result's right-click menu.
+- ⌨️ **Shortcuts can use keys like Ctrl+]**; the middle button also brings up the favorites pie while you drag (#723).
+- 💾 Keep 3, 5 or 10 backups (#728); a **Chinese dictionary** in Translate (#731); an optional **shutter sound** (#727).
+
+See the [0.96.0 release notes](docs/release-notes/v0.96.0.md).
 **0.95.1** (a personal build)
 
 - 🖱️ **Beside a dialog: a click in the results grid enters a folder again** (a click or Enter enters; `Ctrl+click` shows the parent), and the **parent's frame stays its 8 seconds** — the same gesture's Ctrl release no longer ends it.
@@ -533,15 +541,9 @@ See the [0.94.1 release notes](docs/release-notes/v0.94.1.md).
 - ✂️ **The word-selection toolbar works alone**, without gestures (#707); type counts include the WinShun data folder (#705).
 - 📌 **Space preview pins in Arke**; a network drive's files preview while running as administrator (#702).
 
-See the [0.94.0 release notes](docs/release-notes/v0.94.0.md).
+See the [0.94.0 release notes](docs/release-notes/v0.94.0.md). Earlier versions are on [Releases](https://github.com/LingCore/WinShun/releases).
 
-**0.93.0**
 
-- 📋 **Web editors' #tags and @mentions paste back as they were** (#698).
-- 📁 **Folders sort by size among the files**, with an estimate on the row (#701).
-- 🛠️ **Installing and uninstalling no longer hang at the last step** (#699); plugin pages show cut text in full (#693).
-
-See the [0.93.0 release notes](docs/release-notes/v0.93.0.md). Earlier versions are on [Releases](https://github.com/w3c0929/WinShun/releases).
 
 ### FAQ
 

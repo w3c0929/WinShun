@@ -632,6 +632,7 @@ struct Settings {
 
     // [Update]
     bool autoUpdate = true; // look for new versions of Win顺 now and then, and remind (see Updater)
+    bool updateNotify = false; // ... with a notification too, not only the badge (GitHub #722)
     // Plugin updates that ask for nothing new put in place by themselves, and
     // taken along when Win顺 updates (PluginUpdates). Unset: as autoUpdate,
     // which covered both before 0.56.0.
@@ -640,6 +641,7 @@ struct Settings {
 
     // [Backup]
     QString backupFolder; // where the settings are backed up (see Backup); empty: not
+    int backupKeep = 10; // Keep=: this computer's backups the folder keeps (3, 5 or 10)
 
     // [Sync] Enabled=: 多台电脑同步, the settings and favorites kept the same
     // with other computers' (see SettingsSync).

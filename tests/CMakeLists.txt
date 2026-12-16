@@ -530,13 +530,15 @@ set_tests_properties(tst_previewplacement PROPERTIES
     ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
 
 # A Markdown file's preview (GitHub #691): no picture from the internet, the
-# document styled.
-qt_add_executable(tst_markdownpreview tst_markdownpreview.cpp ${PROJECT_SOURCE_DIR}/src/app/MarkdownPreview.cpp)
+# document styled, a table's lines even as a TextEdit draws them (GitHub #732:
+# Direct3D, on the real platform, the window off the screen).
+qt_add_executable(tst_markdownpreview tst_markdownpreview.cpp ${PROJECT_SOURCE_DIR}/src/app/MarkdownPreview.cpp
+    ${PROJECT_SOURCE_DIR}/src/app/ReadingStyle.cpp ${PROJECT_SOURCE_DIR}/src/app/ReadingStyle.h)
 target_include_directories(tst_markdownpreview PRIVATE ${PROJECT_SOURCE_DIR}/src/app)
-target_link_libraries(tst_markdownpreview PRIVATE winshun_options Qt6::Gui Qt6::Test)
-set_target_properties(tst_markdownpreview PROPERTIES WIN32_EXECUTABLE FALSE)
+target_link_libraries(tst_markdownpreview PRIVATE winshun_options Qt6::Quick Qt6::Test)
+set_target_properties(tst_markdownpreview PROPERTIES WIN32_EXECUTABLE FALSE QT_QML_MODULE_NO_IMPORT_SCAN TRUE)
 add_test(NAME tst_markdownpreview COMMAND tst_markdownpreview -o -,txt)
-set_tests_properties(tst_markdownpreview PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+set_tests_properties(tst_markdownpreview PROPERTIES ENVIRONMENT "QSG_RHI_BACKEND=d3d11;QT_QUICK_BACKEND="
     ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>;QT_PLUGIN_PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>/../plugins")
 
 # The preview's name for a kind of file, a type left behind by a removed
@@ -700,6 +702,17 @@ set_tests_properties(tst_liverefreshstress PROPERTIES RUN_SERIAL TRUE TIMEOUT 18
 add_test(NAME tst_pluginfavoritereopen COMMAND $<TARGET_FILE:WinShun>
     --preview-results "${CMAKE_CURRENT_BINARY_DIR}/plugin-favorite-reopen" --plugin-favorite-reopen --renderer d3d11)
 set_tests_properties(tst_pluginfavoritereopen PROPERTIES RUN_SERIAL TRUE TIMEOUT 90
+    ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
+
+# Web pages in the favorites (添加网址): an address typed kept from its row's
+# menu and named by its page, a site's row listed once, its favorite; then
+# the settings page, its form and dropped links. Titles are stand-ins; the
+# sites' icons are the real ones.
+add_test(NAME tst_webfavorite COMMAND $<TARGET_FILE:WinShun>
+    --preview-results "${CMAKE_CURRENT_BINARY_DIR}/web-favorite" --web-favorite --renderer d3d11)
+add_test(NAME tst_webfavorites_page COMMAND $<TARGET_FILE:WinShun>
+    --preview-settings "${CMAKE_CURRENT_BINARY_DIR}/web-favorites-page" --web-favorites --renderer d3d11)
+set_tests_properties(tst_webfavorite tst_webfavorites_page PROPERTIES RUN_SERIAL TRUE TIMEOUT 120
     ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
 
 # 设置全局快捷键 from a result's row (GitHub #678): recorded over the row in
@@ -1552,7 +1565,8 @@ set_tests_properties(tst_displaypulse PROPERTIES
 # pacing switches, the System log's graphics events, read from this PC.
 qt_add_executable(tst_displaysetup tst_displaysetup.cpp ${PROJECT_SOURCE_DIR}/src/app/platform/DisplaySetup.cpp)
 target_include_directories(tst_displaysetup PRIVATE ${PROJECT_SOURCE_DIR}/src/app/platform)
-target_link_libraries(tst_displaysetup PRIVATE winshun_options Qt6::Core Qt6::Test advapi32 setupapi user32 wevtapi)
+target_link_libraries(tst_displaysetup PRIVATE winshun_options Qt6::Core Qt6::Test advapi32 setupapi user32 wevtapi
+    windowsapp) # windowEffects: Windows.UI.Composition and ViewManagement, through C++/WinRT
 set_target_properties(tst_displaysetup PROPERTIES WIN32_EXECUTABLE FALSE)
 add_test(NAME tst_displaysetup COMMAND tst_displaysetup -o -,txt)
 set_tests_properties(tst_displaysetup PROPERTIES
@@ -1657,6 +1671,12 @@ add_test(NAME tst_droppiefavorite COMMAND $<TARGET_FILE:WinShun>
     --preview-results "${CMAKE_CURRENT_BINARY_DIR}/drop-pie-favorite" --drop-pie-favorite --renderer d3d11)
 set_tests_properties(tst_droppiefavorite PROPERTIES RUN_SERIAL TRUE TIMEOUT 90
     ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
+# A drop on the drop pie from a source that deletes its files once Drop returns
+# (a mail program's attachments), and from an asynchronous one (File Explorer).
+add_test(NAME tst_droppiesources COMMAND $<TARGET_FILE:WinShun>
+    --preview-results "${CMAKE_CURRENT_BINARY_DIR}/drop-pie-sources" --drop-pie-sources --renderer d3d11)
+set_tests_properties(tst_droppiesources PROPERTIES RUN_SERIAL TRUE TIMEOUT 90
+    ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
 # Whether Windows takes every point over the pie's window for the pie's
 # (GitHub #150): a drag reaches it only there. By both renderers, revealed
 # and as it waits for a drag with nothing of it drawn. Each shows the real
@@ -1680,6 +1700,16 @@ endforeach()
 # The favorites: their file, the store, and the search's list with nothing typed.
 qt_add_executable(tst_favorites tst_favorites.cpp)
 target_link_libraries(tst_favorites PRIVATE wscore Qt6::Test)
+
+# What is read of a drag onto the settings (platform/DropData): a browser's
+# link, Explorer's files.
+qt_add_executable(tst_dropdata tst_dropdata.cpp ${PROJECT_SOURCE_DIR}/src/app/platform/DropData.cpp)
+target_include_directories(tst_dropdata PRIVATE ${PROJECT_SOURCE_DIR}/src/app)
+target_link_libraries(tst_dropdata PRIVATE wscore Qt6::Test ole32 shell32)
+set_target_properties(tst_dropdata PROPERTIES WIN32_EXECUTABLE FALSE)
+add_test(NAME tst_dropdata COMMAND tst_dropdata)
+set_tests_properties(tst_dropdata PROPERTIES
+    ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>")
 
 # How a custom command is started without a console window (GitHub #112): the
 # kinds of program, the command lines, and real runs of a .bat and a .ps1.

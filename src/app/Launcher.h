@@ -128,10 +128,15 @@ class Launcher : public QObject {
     // computer's own disks too). While one runs, it alone, with how far it is
     // and 停止 (searchLeftOut, stopLeftOut).
     Q_PROPERTY(QVariantList leftOutHints READ leftOutHints NOTIFY statusChanged FINAL)
-    // The rows were found by how their names read, not as typed
-    // (SearchResult::approximate): the heading over them, "没有叫“年度报高”的，
-    // 按读音找到："; empty otherwise.
+    // The rows are guesses, not what was typed (SearchResult::approximate;
+    // approximationOf): the note over them, in two parts so that Main.qml can
+    // put a colour under the first, the answer ("没找到"), and leave the rest
+    // plain ("叫“年度报高”的，下面是读音相近的："); both empty otherwise.
+    // approximateHeading is the two together, for a screen reader and for
+    // "is there one".
     Q_PROPERTY(QString approximateHeading READ approximateHeading NOTIFY statusChanged FINAL)
+    Q_PROPERTY(QString approximateLead READ approximateLead NOTIFY statusChanged FINAL)
+    Q_PROPERTY(QString approximateRest READ approximateRest NOTIFY statusChanged FINAL)
     // How far the content scan is, 0–1 (the footer's divider fills); -1 while
     // that is not known (busy: the divider shows work going on).
     Q_PROPERTY(qreal progress READ progress NOTIFY statusChanged FINAL)
@@ -425,6 +430,7 @@ public:
         PasteInto, // 粘贴: the files on the clipboard into a folder's row, by Windows' own paste
         OpenWithProgram,
         SetHotkey, // 设置全局快捷键: its keys recorded over the row (GitHub #678; Main.qml's box, beginHotkey)
+        ExcludeFolder, // 不再搜索此文件夹: a file's or folder's row; the app adds the folder to the excluded ones (excludeFolderRequested)
         PluginAction = 100,
         PluginFileAction = 200
     };
@@ -522,6 +528,8 @@ public:
     // perhaps away: as openMenuFavorite, and what goes wrong said by a
     // notification then (unseenNotice), not in a status line nobody sees.
     void openFavoriteAway(const QString& path);
+    // A site's row, a web favorite: in the browser chosen, said in the log.
+    void openWebPage(const QString& url, bool suggestion = false) const;
     // A favorite folder by its own shortcut: the box in that folder (its
     // path typed), what is newest in it first for as long as the box stays
     // in it. The order its user chose is not changed (chosenSort), and
@@ -596,6 +604,8 @@ public:
     Q_INVOKABLE void loadMore();
     QVariantList leftOutHints() const;
     QString approximateHeading() const;
+    QString approximateLead() const;
+    QString approximateRest() const;
     // A hint taken up (its kind, as leftOutHints names it): that part
     // searched for this query, and what it holds put among the rows (content
     // matches where they rank; a drive's files after the rows, as found).
@@ -1329,6 +1339,11 @@ signals:
     void excludedFilesSettingsRequested(); // the settings' section of skipped file types & names
     void shareSettingsRequested(); // the settings' section of network and WSL folders (GitHub #114)
     void folderAddRequested(const QString& path); // a folder not indexed, to be (the app adds it as the settings do)
+    // 不再搜索此文件夹: the app adds `folder` to the excluded folders as the
+    // settings do, first taking `replacing` out when it is not empty (改成上一级:
+    // the one just added); 撤销 takes `folder` out again. Both say so with flash().
+    void excludeFolderRequested(const QString& folder, const QString& replacing);
+    void restoreFolderRequested(const QString& folder);
     void folderNoteDismissed(); // 不再提示
     void filtersChanged();
     void panelSortChanged();
@@ -1546,6 +1561,15 @@ private:
     void onRenamed(const SearchResult& was, const QString& newName, bool ok);
     void finishAlias(const SearchResult& was, const QString& name); // #505: see beginRename
     void forgetRow(const SearchResult& result); // out of the list (its count) and the history
+    void removeRowsOf(const QString& path); // every row of that path out of the list, with its count
+    // 不再搜索此文件夹: the folder a row would leave out, empty when none may be
+    // (a root, a folder left out already, Win顺's own); the folder out of the
+    // list and the app asked (`replacing`: excludeFolderRequested); the note
+    // that offers 撤销 and 改成上一级 (m_excludedNow).
+    QString excludableFolder(const SearchResult& r) const;
+    void excludeFolder(const QString& folder, const QString& replacing);
+    void restoreExcludedFolder();
+    void widenExcludedFolder();
     void forgetMissing(const SearchResult& r, Action action); // an action's file not there: said so, out of the history
     std::function<void(bool)> reportFailure(const QString& name);
     void onRecycled(const SearchResult& result, bool ok);
@@ -1768,6 +1792,7 @@ private:
     // (setExcludedFolders).
     QStringList m_excludedPathsRaw;
     QStringList m_excludedNamesRaw;
+    QString m_excludedNow; // the folder 不再搜索此文件夹 just left out: its note stays until the next search
     bool m_everythingCompat = false;
     std::optional<QStringList> m_selectedDrives;
     OwnFolders m_ownFolders;

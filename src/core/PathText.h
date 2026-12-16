@@ -91,6 +91,16 @@ QString folderFromAddress(const QString& caption);
 // Whether two paths name the same folder: case and a trailing backslash aside.
 bool sameFolder(const QString& a, const QString& b);
 
+// The folder a click on 不再搜索此文件夹 leaves out for a result: a folder's
+// own path, a file's folder, with backslashes and none at the end. Empty
+// when that is a root, which nobody means by a click on one row: a drive's
+// ("D:\"), a share's ("\\nas\docs") or a server's ("\\nas"); and for a path
+// that is no absolute path on a drive or share.
+QString excludeTarget(const QString& path, bool isDir);
+// The folder one level up from `folder`, for 改成上一级; empty when that
+// would be a root (as above) or there is no folder above.
+QString excludeAbove(const QString& folder);
+
 // Whether `path` lies directly in `folder`, one level down and no deeper
 // (the "this level only" search of a folder's window): case, a trailing
 // backslash, slashes and a \\?\ long-path prefix aside. `C:\abc` does not hold
@@ -198,6 +208,10 @@ QList<PulseWindow> pulseWindows(const QByteArray& session);
 // `name`: "乙 — Pulse". (With more windows, each is called by a name of its
 // own: the folder its panes have in common, or the user's.)
 QString pulseTitle(const QString& name);
+// Whether Pulse's preferences (its app.json) have its global search come on a
+// double Ctrl, as it is by default once that search is on: either Ctrl, so
+// taking one side only does not keep clear of it.
+bool pulseDoubleCtrl(const QByteArray& preferences);
 
 // Arke (GitHub #542) answers requests in JSON, by WM_COPYDATA or its command
 // line (its docs/integration.md, version 1: fields are only ever added).

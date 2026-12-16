@@ -499,6 +499,10 @@ private:
     void applyPluginHotkeysSuspended();
     void applyCommandHotkeys();
     void commandHotkey(const QString& keys);
+    // The search box with a command's keyword (`typed`) and, after it and
+    // selected, the words read for it (Command::shortcutTakesSelection).
+    void openCommand(const QString& typed, const QString& words);
+    void selectWords(const QString& typed, const QString& words);
     // The favorites' own shortcuts (Favorite::hotkey, GitHub #619), through
     // the same registrar: those whose keys are nobody else's (Win顺's own, an
     // entry's, a command's, a favorite's before it); why the others do not
@@ -640,6 +644,7 @@ private:
     void showSettingsAt(const winshunuri::Request& request);
     void tryFeature(const QString& what); // 功能一览's 试一下 (SettingsEditor::tryFeature)
     void applyHotkey();
+    void recheckHotkeys(const QString& when, bool recordAlways); // registered again after a sleep (GitHub #736)
     void dropPieForSelection(); // the drop pie's own shortcut
     void applyDialogs(); // Ctrl+G, the bar and going by themselves in file dialogs
     void applyFolderMenu(); // the menu on a double click in File Explorer (GitHub #22)
@@ -696,6 +701,10 @@ private:
     // #52): whether only they are indexed, which, and whether the note was closed.
     void tellLauncherFolders();
     void addFolderFromLauncher(const QString& path); // its "加入索引": as the settings add one
+    // Its 不再搜索此文件夹 and the note's 撤销 / 改成上一级: the excluded folders as
+    // the settings change them (`replacing` taken out first).
+    void excludeFolderFromLauncher(const QString& folder, const QString& replacing);
+    void restoreFolderFromLauncher(const QString& folder);
     void applyTheme();
     void guardDarkFrames(); // the frames' dark mode back once Qt has set it light (theme or palette change)
     void applyAppearance(); // the chosen theme and language
@@ -1254,6 +1263,7 @@ private:
     std::vector<EntryHotkey> m_entryHotkeys; // registered (applyEntryHotkeys)
     QList<Settings::CommandHotkey> m_commandHotkeys; // registered (applyCommandHotkeys)
     QHash<QString, QString> m_commandHotkeyErrors; // "plugin/command" -> why its keys do not work
+    int m_selectionAsk = 0; // the selection being read for a command (openCommand)
     struct FavoriteHotkey {
         QString path; // the favorite's
         QString keys;

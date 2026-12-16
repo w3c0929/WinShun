@@ -52,6 +52,8 @@ class SettingsEditor : public QObject {
     // when that is one Win顺 listens to as well: left | right; empty when
     // none (refreshDoubleCtrlClash).
     Q_PROPERTY(QString doubleCtrlClash READ doubleCtrlClash NOTIFY doubleCtrlClashChanged FINAL)
+    // Pulse runs and takes a double Ctrl too, which Win顺 listens to.
+    Q_PROPERTY(bool pulseCtrlClash READ pulseCtrlClash NOTIFY doubleCtrlClashChanged FINAL)
     Q_PROPERTY(bool doubleCtrlPauseInGames READ doubleCtrlPauseInGames WRITE setDoubleCtrlPauseInGames NOTIFY changed FINAL)
     Q_PROPERTY(bool doubleCtrlPauseInFullScreen READ doubleCtrlPauseInFullScreen WRITE setDoubleCtrlPauseInFullScreen
             NOTIFY changed FINAL)
@@ -482,11 +484,13 @@ class SettingsEditor : public QObject {
     Q_PROPERTY(QString corners READ corners WRITE setCorners NOTIFY changed FINAL) // round | square
     Q_PROPERTY(QString uiStyle READ uiStyle WRITE setUiStyle NOTIFY changed FINAL) // fluent | brand | tactile | liquid
     Q_PROPERTY(bool autoUpdate READ autoUpdate WRITE setAutoUpdate NOTIFY changed FINAL)
+    Q_PROPERTY(bool updateNotify READ updateNotify WRITE setUpdateNotify NOTIFY changed FINAL)
     Q_PROPERTY(bool pluginAutoUpdate READ pluginAutoUpdate WRITE setPluginAutoUpdate NOTIFY changed FINAL)
     Q_PROPERTY(bool usageReport READ usageReport WRITE setUsageReport NOTIFY changed FINAL)
     Q_PROPERTY(bool settingsSync READ settingsSync WRITE setSettingsSync NOTIFY changed FINAL) // 多台电脑同步 (see SettingsSync)
     Q_PROPERTY(bool settingsSyncFavorites READ settingsSyncFavorites WRITE setSettingsSyncFavorites NOTIFY changed FINAL) // 收藏也同步
     Q_PROPERTY(QString backupFolder READ backupFolder NOTIFY changed FINAL) // empty: no backups (see Backup)
+    Q_PROPERTY(int backupKeep READ backupKeep WRITE setBackupKeep NOTIFY changed FINAL) // 保留几份: 3, 5, 10
     Q_PROPERTY(bool restartRequired READ restartRequired NOTIFY changed FINAL)
     Q_PROPERTY(bool isDefault READ isDefault NOTIFY changed FINAL)
     Q_PROPERTY(QString dataFolder READ dataFolder CONSTANT FINAL)
@@ -552,6 +556,7 @@ public:
         emit doubleTapNoteChanged();
     }
     QString doubleCtrlClash() const { return m_doubleCtrlClash; }
+    bool pulseCtrlClash() const { return m_pulseCtrlClash; }
     Q_INVOKABLE void refreshDoubleCtrlClash();
     bool doubleCtrlPauseInGames() const { return m_settings.doubleCtrlPauseInGames; }
     void setDoubleCtrlPauseInGames(bool on);
@@ -925,6 +930,8 @@ public:
     QString uiStyle() const { return m_settings.uiStyle; }
     void setUiStyle(const QString& style);
     bool autoUpdate() const { return m_settings.autoUpdate; }
+    bool updateNotify() const { return m_settings.updateNotify; }
+    void setUpdateNotify(bool on);
     bool pluginAutoUpdate() const { return m_settings.pluginAutoUpdate; }
     bool usageReport() const { return m_settings.usageReport; }
     bool settingsSync() const { return m_settings.settingsSync; }
@@ -932,6 +939,8 @@ public:
     bool settingsSyncFavorites() const { return m_settings.settingsSyncFavorites; }
     void setSettingsSyncFavorites(bool on);
     QString backupFolder() const { return QDir::toNativeSeparators(m_settings.backupFolder); }
+    int backupKeep() const { return m_settings.backupKeep; }
+    void setBackupKeep(int keep);
     void setAutoUpdate(bool on);
     void setPluginAutoUpdate(bool on);
     void setUsageReport(bool on);
@@ -1367,6 +1376,10 @@ public:
     // GitHub #421). Returns why it cannot be added, or empty once added.
     Q_INVOKABLE QString addExcludedPath(const QString& text);
     static QString addExcludedPathTo(Settings& settings, const QString& text, bool& added);
+    // The way back from the two above (撤销 under the search results): the
+    // folder as it was added, case aside. False when it is not there.
+    static bool removeExcludedPathFrom(Settings& settings, const QString& text);
+    bool removeExcludedFolder(const QString& text);
     Q_INVOKABLE void removeExcludedPath(int index);
     Q_INVOKABLE bool addExcludedName(const QString& name);
     Q_INVOKABLE void removeExcludedName(int index);
@@ -1654,6 +1667,7 @@ private:
     QString m_clipboardNumberKeysNote;
     QString m_clipboardQuickPasteError;
     QString m_doubleCtrlClash;
+    bool m_pulseCtrlClash = false;
     QVariantList m_doubleTapPluginActions;
     QString m_doubleTapNote;
     QString m_folderMenuHotkeyError;

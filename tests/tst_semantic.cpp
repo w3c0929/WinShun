@@ -8,16 +8,21 @@
 #include "Embedder.h"
 #include "Store.h"
 
+#include <QFile>
 #include <QProcess>
 #include <QTcpServer>
 #include <QTcpSocket>
 #include <QTemporaryDir>
 #include <QTest>
 
+#include <psapi.h>
+
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <future>
 #include <random>
+#include <thread>
 
 using namespace Qt::StringLiterals;
 using namespace semantic;
@@ -62,6 +67,14 @@ NewFile file(const std::string& path, std::uint32_t stamp, std::vector<std::vect
     for (auto& v : vectors)
         f.passages.push_back({"[page " + std::to_string(++n) + "]", "passage " + std::to_string(n) + " of " + path, std::move(v)});
     return f;
+}
+
+// What this process has committed (the memory a job's limit counts).
+std::size_t processCommit()
+{
+    PROCESS_MEMORY_COUNTERS_EX counters {sizeof counters};
+    ::GetProcessMemoryInfo(::GetCurrentProcess(), reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&counters), sizeof counters);
+    return static_cast<std::size_t>(counters.PagefileUsage);
 }
 
 } // namespace
@@ -200,6 +213,205 @@ private slots:
         QCOMPARE(store.passages(), std::size_t {50});
         QCOMPARE(store.stamps().at("C:\\f7.docx"), 29u);
         QCOMPARE(store.search(unit(32, 29 * 100 + 7), 1).front().path, std::string("C:\\f7.docx"));
+    }
+
+    // Compacting reads the records straight from the mapped segments. It used
+    // to copy the whole index into memory first: hundreds of MB for tens of
+    // thousands of files, in a plugin that lives under a 512 MB limit
+    // (memoryMB), so std::bad_alloc ended the process with c0000409, on every
+    // start, until Win顺 switched it off (a report, 2026-12-15).
+    void storeCompactsWithoutCopyingTheIndex()
+    {
+        QTemporaryDir dir;
+        const std::wstring folder = dir.path().toStdWString() + L"\\semantic";
+        Store store(folder);
+        QVERIFY(store.open("m"));
+        std::vector<std::vector<float>> some; // vectors of a real model's size, a few reused: only the bytes count here
+        for (unsigned i = 0; i < 16; ++i)
+            some.push_back(unit(1024, i));
+        for (unsigned f = 0; f < 6000; ++f) {
+            std::vector<std::vector<float>> vectors;
+            for (unsigned k = 0; k < 8; ++k)
+                vectors.push_back(some[(f + k) % some.size()]);
+            store.add(file("C:\\docs\\f" + std::to_string(f) + ".docx", 1, std::move(vectors)));
+            if (f % 20 == 19)
+                QVERIFY(store.flush());
+        }
+        QVERIFY(store.flush());
+
+        const std::size_t before = processCommit();
+        std::atomic<bool> done {false};
+        std::atomic<std::size_t> peak {before};
+        std::thread sampler([&] {
+            while (!done) {
+                const std::size_t now = processCommit();
+                std::size_t seen = peak;
+                while (now > seen && !peak.compare_exchange_weak(seen, now)) {
+                }
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            }
+        });
+        const bool compacted = store.compactIfWorth();
+        done = true;
+        sampler.join();
+        QVERIFY(compacted);
+
+        qint64 indexBytes = 0;
+        WIN32_FIND_DATAW found;
+        const HANDLE find = ::FindFirstFileW((folder + L"\\seg-*.bin").c_str(), &found);
+        int segments = 0;
+        for (BOOL more = find != INVALID_HANDLE_VALUE; more; more = ::FindNextFileW(find, &found)) {
+            indexBytes += (static_cast<qint64>(found.nFileSizeHigh) << 32) | found.nFileSizeLow;
+            ++segments;
+        }
+        ::FindClose(find);
+        QCOMPARE(segments, 1);
+        QVERIFY(indexBytes > 40 * 1024 * 1024);
+        const qint64 grew = static_cast<qint64>(peak.load()) - static_cast<qint64>(before);
+        QVERIFY2(grew < indexBytes / 4, qPrintable(u"commit grew by %1 MB while compacting an index of %2 MB"_s.arg(grew >> 20).arg(indexBytes >> 20)));
+        QCOMPARE(store.files(), std::size_t {6000});
+        QCOMPARE(store.search(some[3], 1).size(), std::size_t {1});
+    }
+
+    // Memory runs out while the index is read (the plugin lives under a limit,
+    // memoryMB, and a big enough index does not fit): the exception goes to the
+    // caller, and what was half read must not stay behind pointing into a
+    // segment that is gone (the next search read freed pages), nor stop the
+    // index from loading once there is memory again.
+    void storeStaysConsistentWhenMemoryRunsOut()
+    {
+        QTemporaryDir dir;
+        const std::wstring folder = dir.path().toStdWString() + L"\\semantic";
+        const auto a = unit(8, 1); // vectors are mapped, not on the heap: small ones make the heap the part that matters
+        {
+            Store store(folder);
+            QVERIFY(store.open("m"));
+            for (unsigned f = 0; f < 80000; ++f) {
+                store.add(file("C:\\docs\\f" + std::to_string(f) + ".docx", 1, {a}));
+                if (f % 2000 == 1999)
+                    QVERIFY(store.flush());
+            }
+            QVERIFY(store.flush());
+        }
+        const HANDLE job = ::CreateJobObjectW(nullptr, nullptr);
+        if (!job || !::AssignProcessToJobObject(job, ::GetCurrentProcess()))
+            QSKIP("this process cannot be given a memory limit here");
+        const auto limit = [job](std::size_t bytes) { // 0: none
+            JOBOBJECT_EXTENDED_LIMIT_INFORMATION info {};
+            if (bytes) {
+                info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_PROCESS_MEMORY;
+                info.ProcessMemoryLimit = bytes;
+            }
+            return ::SetInformationJobObject(job, JobObjectExtendedLimitInformation, &info, sizeof info) != 0;
+        };
+
+        Store store(folder);
+        bool threw = false;
+        QVERIFY(limit(processCommit() + (3 << 20))); // the index needs about 20 MB of heap
+        try {
+            store.open("m");
+        } catch (const std::bad_alloc&) {
+            threw = true;
+        }
+        QVERIFY(limit(0));
+        QVERIFY(threw);
+        QCOMPARE(store.files(), std::size_t {0});
+        QCOMPARE(store.passages(), std::size_t {0});
+        QVERIFY(store.search(a, 5).empty()); // reads nothing that is gone
+
+        // Memory is there again: the index on disk is whole, and loads.
+        QVERIFY(store.open("m"));
+        QCOMPARE(store.files(), std::size_t {80000});
+        QCOMPARE(store.search(a, 1).size(), std::size_t {1});
+        ::CloseHandle(job);
+    }
+
+    // What the card says when the index does not fit in the plugin's memory:
+    // the limit when it is known, and the one thing to do about it.
+    void outOfMemoryTextNamesTheLimitAndTheWay()
+    {
+        const std::string zh = outOfMemoryText(512, true);
+        QVERIFY2(zh.find("512 MB") != std::string::npos, zh.c_str());
+        QVERIFY2(zh.find("只看这些文件夹") != std::string::npos, zh.c_str());
+        const std::string en = outOfMemoryText(512, false);
+        QVERIFY2(en.find("512 MB") != std::string::npos, en.c_str());
+        QVERIFY2(en.find("Only these folders") != std::string::npos, en.c_str());
+        // No limit to read: no "0 MB".
+        QVERIFY(outOfMemoryText(0, true).find("0 MB") == std::string::npos);
+        QVERIFY(outOfMemoryText(0, false).find("0 MB") == std::string::npos);
+        QVERIFY(outOfMemoryText(0, true).find("只看这些文件夹") != std::string::npos);
+    }
+
+    // The limit is read from the job the process is in, as Win顺 sets it.
+    void memoryLimitIsReadFromTheJob()
+    {
+        const HANDLE job = ::CreateJobObjectW(nullptr, nullptr);
+        if (!job || !::AssignProcessToJobObject(job, ::GetCurrentProcess()))
+            QSKIP("this process cannot be given a memory limit here");
+        const auto limit = [job](std::size_t bytes) {
+            JOBOBJECT_EXTENDED_LIMIT_INFORMATION info {};
+            if (bytes) {
+                info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_PROCESS_MEMORY;
+                info.ProcessMemoryLimit = bytes;
+            }
+            return ::SetInformationJobObject(job, JobObjectExtendedLimitInformation, &info, sizeof info) != 0;
+        };
+        QVERIFY(limit(std::size_t {1536} << 20));
+        QCOMPARE(memoryLimitMB(), std::size_t {1536});
+        QVERIFY(limit(0));
+        QCOMPARE(memoryLimitMB(), std::size_t {0});
+        ::CloseHandle(job);
+    }
+
+    // A segment damaged part-way (power cut after the rename, a disk that
+    // lied): the records before the bad one stay searchable and the ones it
+    // cut off are read again. The segment is never unmapped under records
+    // that still point into it (that was a crash in the first search).
+    void storeKeepsWhatPrecedesADamagedRecord()
+    {
+        QTemporaryDir dir;
+        const std::wstring folder = dir.path().toStdWString() + L"\\semantic";
+        const auto a = unit(64, 1);
+        const auto b = unit(64, 2);
+        {
+            Store store(folder);
+            QVERIFY(store.open("m"));
+            store.add(file("C:\\docs\\a.docx", 1, {a}));
+            store.add(file("C:\\docs\\b.pdf", 1, {b}));
+            QVERIFY(store.flush());
+        }
+        // A record is its type byte, the path's length (2 bytes), the path…
+        QFile segment(dir.path() + u"/semantic/seg-00000001.bin"_s);
+        QVERIFY(segment.open(QIODevice::ReadWrite));
+        QByteArray bytes = segment.readAll();
+        const qsizetype at = bytes.indexOf("C:\\docs\\b.pdf");
+        QVERIFY(at > 3);
+        bytes[at - 3] = 0x7F; // a type no record has
+        QVERIFY(segment.seek(0));
+        QCOMPARE(segment.write(bytes), bytes.size());
+        segment.close();
+
+        {
+            Store store(folder);
+            QVERIFY(store.open("m"));
+            QCOMPARE(store.files(), std::size_t {1});
+            QVERIFY(!store.stamps().contains("C:\\docs\\b.pdf")); // read again by the next pass
+            const std::vector<Hit> hits = store.search(a, 5); // reads the mapped segment
+            QCOMPARE(hits.size(), std::size_t {1});
+            QCOMPARE(hits.front().path, std::string("C:\\docs\\a.docx"));
+            QVERIFY(hits.front().score > 0.98f);
+            // Read again: written after the damaged one, found beside the first.
+            store.add(file("C:\\docs\\b.pdf", 2, {b}));
+            QVERIFY(store.flush());
+            QCOMPARE(store.files(), std::size_t {2});
+            QCOMPARE(store.search(b, 1).front().path, std::string("C:\\docs\\b.pdf"));
+            QCOMPARE(store.search(a, 1).front().path, std::string("C:\\docs\\a.docx"));
+        }
+        Store store(folder);
+        QVERIFY(store.open("m"));
+        QCOMPARE(store.files(), std::size_t {2});
+        QCOMPARE(store.search(b, 1).front().path, std::string("C:\\docs\\b.pdf"));
+        QCOMPARE(store.search(a, 1).front().path, std::string("C:\\docs\\a.docx"));
     }
 
     void providers()

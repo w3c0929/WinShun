@@ -10,7 +10,10 @@
 #include <QSettings>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QThread>
 #include <QUuid>
+
+#include <memory>
 
 #include <miniz.h>
 #include <windows.h>
@@ -242,6 +245,48 @@ private slots:
         QVERIFY(QFile::exists(folder + u"/notes.txt"_s));
     }
 
+    // 保留几份, and a burst of changes (GitHub #728): of three backups within
+    // an hour the middle one goes, so a few kept copies reach back further
+    // than the last few minutes. One the user asked for (立即备份) stays.
+    void keepsWhatIsAsked()
+    {
+        const QDateTime start(QDate(2026, 10, 13), QTime(10, 0, 0));
+        const QList<File> files = collect(m_ini, m_data);
+        const Packed automatic = pack(files, u"0.7.3"_s, start);
+        const Packed byHand = pack(files, u"0.7.3"_s, start, false, {}, {}, true);
+        const auto times = [](const QString& folder) {
+            QStringList out;
+            for (const Found& found : list(folder))
+                out.prepend(found.when.toString(u"HH:mm"_s));
+            return out.join(u' ');
+        };
+
+        const QString three = m_tmp.filePath(u"three"_s);
+        for (int hour = 0; hour < 5; ++hour)
+            QCOMPARE(write(three, automatic, start.addSecs(hour * 3600), {.keep = 3, .coalesce = true}), QString());
+        QCOMPARE(times(three), u"12:00 13:00 14:00"_s);
+
+        const QString burst = m_tmp.filePath(u"burst"_s);
+        const auto at = [&](int minutes, const Packed& packed) {
+            return write(burst, packed, start.addSecs(minutes * 60), {.keep = 10, .coalesce = true});
+        };
+        for (const int minutes : {0, 5, 10, 15})
+            QCOMPARE(at(minutes, automatic), QString());
+        QCOMPARE(times(burst), u"10:00 10:15"_s);
+        QCOMPARE(at(65, automatic), QString()); // an hour after the first: the last of that hour stays
+        QCOMPARE(times(burst), u"10:00 10:15 11:05"_s);
+        QCOMPARE(at(70, byHand), QString()); // 10:15, 11:05, 11:10 are within an hour
+        QCOMPARE(times(burst), u"10:00 10:15 11:10"_s);
+        QCOMPARE(at(74, automatic), QString()); // the one asked for stays in the middle
+        QCOMPARE(times(burst), u"10:00 10:15 11:10 11:14"_s);
+
+        // The safety copies made before a restore are not thinned out.
+        const QString safety = m_tmp.filePath(u"safety"_s);
+        for (const int minutes : {0, 5, 10})
+            QCOMPARE(write(safety, automatic, start.addSecs(minutes * 60)), QString());
+        QCOMPARE(times(safety), u"10:00 10:05 10:10"_s);
+    }
+
     // Two computers backing up into one synced folder: each keeps its own
     // newest, and one writing often does not push the other's out.
     void keepsEachComputersOwn()
@@ -286,6 +331,31 @@ private slots:
         QVERIFY(QFile::exists(m_data + u"/plugins/me.later/plugin.json"_s)); // what the backup lacks stays
         QCOMPARE(readFile(m_data + u"/index.bin"_s), QByteArray("index"));
         QVERIFY(!QFileInfo::exists(staged));
+    }
+
+    // Windows refuses to replace a file something else has open for a moment
+    // (the antivirus reading what was just written): waited for, not given up.
+    void waitsForAFileBrieflyHeld()
+    {
+        const QString folder = m_tmp.filePath(u"backups"_s);
+        const QDateTime when(QDate(2026, 10, 13), QTime(19, 47, 0));
+        QCOMPARE(write(folder, pack(collect(m_ini, m_data), u"0.7.3"_s, when), when), QString());
+        writeFile(m_ini, "[Launcher]\nHotkey=Ctrl+Space\n");
+        const QString staged = m_data + u"/restore"_s;
+        QCOMPARE(unpack(list(folder).first().path, staged), QString());
+        // Readable, but not to be replaced or deleted while this is open.
+        const HANDLE held = ::CreateFileW(reinterpret_cast<LPCWSTR>(QDir::toNativeSeparators(m_ini).utf16()), GENERIC_READ,
+            FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+        QVERIFY(held != INVALID_HANDLE_VALUE);
+        const std::unique_ptr<QThread> release(QThread::create([held] {
+            QThread::msleep(300);
+            ::CloseHandle(held);
+        }));
+        release->start();
+        const QString problem = apply(staged, m_ini, m_data);
+        QVERIFY(release->wait());
+        QCOMPARE(problem, QString());
+        QCOMPARE(readFile(m_ini), QByteArray("[Launcher]\nHotkey=Alt+Space\n"));
     }
 
     void refusesOthers()

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "HotkeyRecheck.h"
 #include "NotificationTurns.h"
 
 #include <QHash>
@@ -10,6 +11,7 @@
 #include <cstdint>
 #include <functional>
 #include <optional>
+#include <vector>
 
 namespace ws {
 
@@ -93,7 +95,8 @@ public:
     // most; the newest waiting; after kHeldMostMs it is dropped). A click
     // right after a plugin's replaced another owner's runs nothing, as which
     // one was clicked cannot be told. Runs on the GUI thread.
-    void showNotification(const QString& title, const QString& text, std::function<void()> onClick = {}, const QString& owner = {});
+    void showNotification(const QString& title, const QString& text, std::function<void()> onClick = {}, const QString& owner = {},
+        bool silent = false);
     // The one on the screen, if any; a plugin's waiting is dropped too (it
     // goes before a screenshot or a recording).
     void hideNotification();
@@ -109,6 +112,17 @@ public:
     void unregisterHotkey(int id);
     // The id these keys are registered under here (however spelled); 0: none.
     int hotkeyHolder(const QString& shortcut) const;
+
+    // What became of the hotkeys registered here: each is registered again
+    // (hotkeycheck::recheck), and the ones Windows had let go are told. Not
+    // to be called while the keys are being recorded (they are let go then).
+    struct HotkeyCheck {
+        int id = 0;
+        QString shortcut; // as hotkeys::normalized spells it
+        hotkeycheck::State state = hotkeycheck::State::Held;
+        DWORD error = 0; // Taken: what RegisterHotKey said
+    };
+    std::vector<HotkeyCheck> recheckHotkeys();
 
     // Returns true when another instance received the command.
     static bool sendToRunningInstance(const QString& command);
@@ -141,6 +155,7 @@ private:
         std::function<void()> onClick;
         QString owner;
         std::uint64_t since = 0; // GetTickCount64
+        bool silent = false;
     };
     std::optional<Held> m_held = std::nullopt;
     void holdUntil(std::uint64_t until, std::uint64_t now); // the timer that shows it (showHeld) once Win顺's own goes

@@ -2,6 +2,7 @@
 // keystrokes or user files. serviceWorker optionally uses a real SYSTEM
 // --console service on WINSHUN_KEY_TEST_PIPE, without installing/replacing it.
 #include "KeyListener.h"
+#include "HotkeyRecheck.h"
 #include "KeyListenerProtocol.h"
 #include "LoneAlt.h"
 #include "NumberKeys.h"
@@ -523,6 +524,25 @@ private slots:
             QVERIFY2(!listsFilesClass(name), qPrintable(QString::fromWCharArray(name)));
     }
 
+    // The middle button while a file is held brings up the drop pie (GitHub
+    // #723): taken, press and release both, since Windows ends a drag on it.
+    // Not otherwise, nor Win顺's own click put back.
+    void theMiddleButtonWhileAFileIsHeld()
+    {
+        MiddleTake middle;
+        QVERIFY(!middle.take(WM_MBUTTONDOWN, true, false)); // nothing held: the program's
+        middle.wanted = true;
+        QVERIFY(!middle.take(WM_MBUTTONDOWN, false, false)); // no left button: no file held
+        QVERIFY(!middle.take(WM_MBUTTONDOWN, true, true)); // Win顺's own
+        QVERIFY(!middle.take(WM_MOUSEMOVE, true, false));
+        QVERIFY(middle.take(WM_MBUTTONDOWN, true, false));
+        middle.wanted = false; // the left button let go first
+        QVERIFY(middle.taken);
+        QVERIFY(middle.take(WM_MBUTTONUP, false, false)); // its release too
+        QVERIFY(!middle.taken);
+        QVERIFY(!middle.take(WM_MBUTTONUP, false, false)); // a release of no press taken
+    }
+
     // Registered through plainkeys: a plain function key is relayed, one with
     // a modifier is not (Windows gives it over administrators' windows too);
     // deliver() posts the WM_HOTKEY Windows would have, to its holder.
@@ -556,6 +576,49 @@ private slots:
         plainkeys::unregisterHotkey(window.hwnd, 7);
         QCOMPARE(changes, 2);
         QVERIFY(freePlainKey() != 0); // let go of
+    }
+
+    // After a sleep a registration may be gone (GitHub #736: Alt+Space did
+    // nothing, the tray icon still worked). recheck() tells one still there
+    // from one that went, puts it back when the keys are free, and says so
+    // when another program holds them by then.
+    void hotkeyRecheck()
+    {
+        using hotkeycheck::State;
+        const UINT vk = freePlainKey();
+        if (!vk)
+            QSKIP("Every function key F13-F24 is held by some program here.");
+        constexpr UINT modifiers = MOD_CONTROL | MOD_ALT | MOD_SHIFT | MOD_NOREPEAT;
+        HotkeyWindow window;
+        HotkeyWindow another; // the other program
+        QVERIFY(::RegisterHotKey(window.hwnd, 7, modifiers, vk));
+        const auto heldByWindow = [&] {
+            const bool free = ::RegisterHotKey(another.hwnd, 1, modifiers, vk);
+            if (free)
+                ::UnregisterHotKey(another.hwnd, 1);
+            return !free && ::GetLastError() == ERROR_HOTKEY_ALREADY_REGISTERED;
+        };
+
+        // Still there: told so, and not let go by the check.
+        DWORD error = 0;
+        QCOMPARE(hotkeycheck::recheck(window.hwnd, 7, modifiers, vk, &error), State::Held);
+        QCOMPARE(error, DWORD(0));
+        QVERIFY(heldByWindow());
+
+        // Let go by the system, the keys free: back, and held again.
+        QVERIFY(::UnregisterHotKey(window.hwnd, 7));
+        QVERIFY(!heldByWindow());
+        QCOMPARE(hotkeycheck::recheck(window.hwnd, 7, modifiers, vk, &error), State::Restored);
+        QVERIFY(heldByWindow());
+
+        // Let go, and another program holds the keys by now: told so, theirs untouched.
+        QVERIFY(::UnregisterHotKey(window.hwnd, 7));
+        QVERIFY(::RegisterHotKey(another.hwnd, 1, modifiers, vk));
+        QCOMPARE(hotkeycheck::recheck(window.hwnd, 7, modifiers, vk, &error), State::Taken);
+        QCOMPARE(error, DWORD(ERROR_HOTKEY_ALREADY_REGISTERED));
+        QVERIFY(::UnregisterHotKey(another.hwnd, 1)); // still theirs: it was not given up
+        QVERIFY(!::UnregisterHotKey(window.hwnd, 7)); // and nothing of ours was left behind
+        QVERIFY(freePlainKey() != 0);
     }
 
     // The UIAccess listener's word of a plain hotkey: from the listener this

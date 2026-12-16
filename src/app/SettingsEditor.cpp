@@ -1289,6 +1289,17 @@ QString findMyMouseCtrl()
     }
 }
 
+// Whether a Pulse that runs now has its quick search come on a double Ctrl,
+// by its preferences (pathtext::pulseDoubleCtrl). PulseHostWindow is there as
+// long as it runs, in the notification area too.
+bool pulseTakesDoubleCtrl()
+{
+    if (!::FindWindowW(L"PulseHostWindow", nullptr))
+        return false;
+    QFile file(qEnvironmentVariable("LOCALAPPDATA") + u"/Pulse/app.json"_s);
+    return file.open(QIODevice::ReadOnly) && pathtext::pulseDoubleCtrl(file.readAll());
+}
+
 } // namespace
 
 QString SettingsEditor::clipboardDoubleTapProblem() const
@@ -1304,6 +1315,8 @@ QString SettingsEditor::clipboardDoubleTapProblem() const
         const char16_t side = tapkey::side(key);
         if (!clash.isEmpty() && (side == 0 || (side == u'l') == (clash == u"left")))
             return tr("PowerToys 的“查找鼠标”也是双击这个键，两边会一起出来");
+        if (pulseTakesDoubleCtrl())
+            return tr("Pulse 的全局搜索也是双击 Ctrl，两边会一起出来");
     }
     return {};
 }
@@ -1316,9 +1329,11 @@ void SettingsEditor::refreshDoubleCtrlClash()
         if (m_settings.doubleTapCtrlSide != u"both" && m_settings.doubleTapCtrlSide != clash)
             clash.clear();
     }
-    if (clash == m_doubleCtrlClash)
+    const bool pulse = m_settings.doubleTapCtrl && pulseTakesDoubleCtrl();
+    if (clash == m_doubleCtrlClash && pulse == m_pulseCtrlClash)
         return;
     m_doubleCtrlClash = clash;
+    m_pulseCtrlClash = pulse;
     emit doubleCtrlClashChanged();
 }
 
@@ -2737,6 +2752,14 @@ void SettingsEditor::setAutoUpdate(bool on)
     if (m_settings.autoUpdate == on)
         return;
     m_settings.autoUpdate = on;
+    commit();
+}
+
+void SettingsEditor::setUpdateNotify(bool on)
+{
+    if (m_settings.updateNotify == on)
+        return;
+    m_settings.updateNotify = on;
     commit();
 }
 
@@ -5269,6 +5292,26 @@ QString SettingsEditor::addExcludedPathTo(Settings& settings, const QString& tex
     return {};
 }
 
+bool SettingsEditor::removeExcludedPathFrom(Settings& settings, const QString& text)
+{
+    const QString folder = folderText(text);
+    for (qsizetype i = 0; i < settings.excludedPaths.size(); ++i) {
+        if (rawDisplayPath(settings.excludedPaths[i]).compare(folder, Qt::CaseInsensitive) == 0) {
+            settings.excludedPaths.removeAt(i);
+            return true;
+        }
+    }
+    return false;
+}
+
+bool SettingsEditor::removeExcludedFolder(const QString& text)
+{
+    if (!removeExcludedPathFrom(m_settings, text))
+        return false;
+    commit();
+    return true;
+}
+
 void SettingsEditor::removeExcludedPath(int index)
 {
     if (index < 0 || index >= m_settings.excludedPaths.size())
@@ -5432,6 +5475,14 @@ bool SettingsEditor::chooseBackupFolder()
         commit();
     }
     return !m_settings.backupFolder.isEmpty();
+}
+
+void SettingsEditor::setBackupKeep(int keep)
+{
+    if (m_settings.backupKeep == keep || (keep != 3 && keep != 5 && keep != 10))
+        return;
+    m_settings.backupKeep = keep;
+    commit();
 }
 
 void SettingsEditor::stopBackups()
