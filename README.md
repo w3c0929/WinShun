@@ -204,6 +204,13 @@ winget install LingCore.WinShun
 
 ### 最近更新
 
+**0.96.1**（自用构建）
+
+- 🛠️ **对话框旁定位到上级后的高亮框**：采用上游 #730 的修复（只认新的按键/点击/滚轮，不再被松开的 Ctrl 立即取消）；网格显示下单击文件夹直接进入、`Ctrl+单击` 定位照旧。📦 上游 0.96.0：**收藏夹可收藏网址**、结果右键**排除文件夹**、标点键热键（`Ctrl+]`）、**中键弹收藏圆盘**（#723）、备份 3/5/10 份（#728）、翻译**中文词典**（#731）、截图快门声（#727）、**唤醒后重新核对全局快捷键**（#736）、Pulse 双击 Ctrl 提示。
+- 🧩 **自建功能全部保留**：运行托盘、对话框栏「应用」视图、文件夹菜单图标行与「应用」列、置顶三项、应用视图去重、开始菜单监听、自建更新源（CNB 镜像）等。
+
+详见 [0.96.1 发布说明](docs/release-notes/v0.96.1.md)。
+
 **0.96.0**
 
 - 🌐 **收藏夹可以直接收藏网址**；搜出来的东西不想再看到，**右键排除它所在的文件夹**。
@@ -498,6 +505,13 @@ Standard and portable packages install enhanced text recognition on demand. Open
 </details>
 
 ### What's new
+
+**0.96.1** (a personal build)
+
+- 🛠️ **The parent frame after Ctrl+click beside a dialog** takes upstream's #730 fix (only new presses count; the gesture's own Ctrl release no longer ends it); the grid view's click into a folder (`Ctrl+click` shows the parent) stays. 📦 Upstream 0.96.0: **web addresses as favorites**, **exclude a folder** from a result, punctuation hotkeys (`Ctrl+]`), the **middle-button pie** (#723), backups 3/5/10 (#728), a Chinese **dictionary** (#731), a shutter sound (#727), hotkeys **rechecked after resume** (#736), a Pulse notice.
+- 🧩 **Every self-build feature is kept**: the 运行 tray icons, the dialog bar's 应用 view, the folder menu's icon row and 应用 column, the three pinned start places, the app view dedup, the Start-menu watcher, the fork's own update source with the CNB mirror.
+
+See the [0.96.1 release notes](docs/release-notes/v0.96.1.md).
 
 **0.96.0**
 
