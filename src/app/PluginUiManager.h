@@ -208,6 +208,7 @@ public:
     explicit PluginUiManager(Options options, QObject* parent = nullptr);
     ~PluginUiManager() override;
 
+    static void prepareBackdrop(QQuickWindow* window);
     QJsonObject openWindow(const QString& pluginId, const QString& dataDir, const QJsonObject& arguments, QString* error);
     QJsonObject updateWindow(const QString& pluginId, const QString& dataDir, const QJsonObject& arguments, QString* error);
     QJsonObject closeWindow(const QString& pluginId, const QJsonObject& arguments, QString* error);

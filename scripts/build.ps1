@@ -81,7 +81,11 @@ try {
                 ForEach-Object { "src/$($_.Name)/all" }) + @('bundled_plugins', 'library_plugins', 'WinShunDelta')
         if (-not $Probes) { $what += 'WinShunShipped' } # the program users get (src/app/CMakeLists.txt)
     }
-    if ($Tests) { $what = @() } # tests asked: build everything (the test programs too)
+    if ($Tests) {
+        # tests asked: everything (the test programs too); a deploy also needs
+        # the shipped program, which is EXCLUDE_FROM_ALL.
+        $what = if ($Deploy -and -not $Probes) { @('--target', 'all', 'WinShunShipped') } else { @() }
+    }
     # Leave the desktop its share of the machine (the user may be working):
     # below normal priority, and a tenth of the cores short. WINSHUN_BUILD_JOBS
     # overrides the thread count (the build.ps1 -Deploy run the release script

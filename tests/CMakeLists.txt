@@ -569,7 +569,7 @@ winshun_test(tst_exitwatch INCLUDES app LIBRARIES Qt6::Core)
 # Win顺's own search, the rows from an index, the bytes of both kinds of
 # list, and the window asked as a program asks Everything's (under a class of
 # the test's own: never the real one).
-winshun_test(tst_everything SOURCES app/platform/EverythingServer.cpp INCLUDES app core LIBRARIES wscore miniz user32)
+winshun_test(tst_everything SOURCES app/platform/EverythingServer.cpp app/platform/Integrity.cpp INCLUDES app core LIBRARIES wscore miniz user32)
 
 # 粘贴为文件 (core/PasteFile): which clipboards Ctrl+V takes, the kind, CSV, names.
 winshun_test(tst_pastefile SOURCES core/PasteFile.cpp INCLUDES core LIBRARIES Qt6::Core)
