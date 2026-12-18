@@ -6,7 +6,7 @@
 //
 // For checking without a desktop or a plugin:
 //   WinShunGestures.exe --editor --preview <png> [--page 0-4] [--scale 1.5] [--dark] [--locale en] [--style fluent]
-//       [--width W --height H] [--picker menu|keys|open|url|type] [--program photoshop.exe] [--buttons x1]
+//       [--width W --height H] [--picker menu|keys|open|url|type] [--program photoshop.exe] [--buttons x1] [--on barOnly|paused]
 //       --app-dir <a Win顺's folder, or one with Qt> [--font <ttf>]
 // renders the window offscreen with sample rules and writes the PNG. (Also --draw, --then, --key,
 // --click, --name, --hover, --scroll, --click-at, --wheel: see below.)
@@ -15,8 +15,8 @@
 #include "../../app/UiLanguage.h"
 #include "EditorLink.h"
 #include "GestureEditor.h"
-#include "FontFile.h"
 #include "Phosphor.h"
+#include "PluginWindow.h"
 #include "QmlRuntime.h"
 #include "SystemTheme.h"
 #include "WindowFrame.h"
@@ -27,8 +27,6 @@
 #include <QCursor>
 #include <QDir>
 #include <QElapsedTimer>
-#include <QFile>
-#include <QFontDatabase>
 #include <QGuiApplication>
 #include <QImage>
 #include <QImageReader>
@@ -36,12 +34,8 @@
 #include <QKeySequence>
 #include <QMouseEvent>
 #include <QWheelEvent>
-#include <QJsonArray>
-#include <QJsonDocument>
-#include <QLocale>
 #include <QQmlApplicationEngine>
 #include <QQmlComponent>
-#include <QQuickImageProvider>
 #include <QQuickItem>
 #include <QQuickWindow>
 #include <QScreen>
@@ -50,8 +44,6 @@
 #include <QTranslator>
 
 #include <windows.h>
-#include <shellapi.h>
-#include <shlobj.h>
 
 #include <cmath>
 #include <numbers>
@@ -65,60 +57,15 @@ namespace {
 
 int g_warnings = 0;
 
-// Qt's own stderr logging writes the ANSI code page; the plugin host reads UTF-8.
-void logToStderrAsUtf8(QtMsgType type, const QMessageLogContext& context, const QString& text)
+void countWarningsAndLog(QtMsgType type, const QMessageLogContext& context, const QString& text)
 {
     // A window made off the screen for a picture gets its native handle again when shown: told, not a fault.
     if ((type == QtWarningMsg || type == QtCriticalMsg || type == QtFatalMsg) && !text.contains(u"new native handle"_s))
         ++g_warnings;
-    const HANDLE err = ::GetStdHandle(STD_ERROR_HANDLE);
-    if (!err || err == INVALID_HANDLE_VALUE)
-        return;
-    const QByteArray line = qFormatLogMessage(type, context, text).toUtf8() + '\n';
-    DWORD put = 0;
-    ::WriteFile(err, line.constData(), static_cast<DWORD>(line.size()), &put, nullptr);
+    ws::pluginwindow::logToStderrAsUtf8(type, context, text);
 }
 
-void say(const QString& line)
-{
-    const HANDLE err = ::GetStdHandle(STD_ERROR_HANDLE);
-    if (!err || err == INVALID_HANDLE_VALUE)
-        return;
-    const QByteArray bytes = line.toUtf8() + '\n';
-    DWORD put = 0;
-    ::WriteFile(err, bytes.constData(), static_cast<DWORD>(bytes.size()), &put, nullptr);
-}
-
-// The program's icon in the title bar: Win顺's, read from its WinShun.exe.
-class AppIcon : public QQuickImageProvider {
-public:
-    explicit AppIcon(QString path)
-        : QQuickImageProvider(Image)
-        , m_path(std::move(path))
-    {
-    }
-    QImage requestImage(const QString&, QSize* size, const QSize& requested) override
-    {
-        const int side = requested.isValid() ? std::max(requested.width(), requested.height()) : 32;
-        HICON icon = nullptr;
-        ::SHDefExtractIconW(reinterpret_cast<LPCWSTR>(m_path.utf16()), 0, 0, &icon, nullptr, MAKELONG(side, 0));
-        QImage image;
-        if (icon) {
-            image = QImage::fromHICON(icon);
-            ::DestroyIcon(icon);
-        }
-        if (image.isNull()) { // none (a preview without WinShun.exe): nothing drawn, not a failure
-            image = QImage(side, side, QImage::Format_ARGB32_Premultiplied);
-            image.fill(Qt::transparent);
-        }
-        if (size)
-            *size = image.size();
-        return image;
-    }
-
-private:
-    QString m_path;
-};
+void say(const QString& line) { ws::pluginwindow::writeToStderr(line.toUtf8() + '\n'); }
 
 void pump(int ms)
 {
@@ -198,15 +145,9 @@ QList<QPointF> gesturePoints(const QString& gesture, const QPointF& from)
 extern "C" __declspec(dllexport) int winshunGesturesEditorMain(const wchar_t* host)
 {
     const QString appDir = QString::fromWCharArray(host);
-    qInstallMessageHandler(logToStderrAsUtf8);
+    qInstallMessageHandler(countWarningsAndLog);
     ::SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOOPENFILEERRORBOX);
-    QStringList arguments;
-    int count = 0;
-    if (LPWSTR* wide = ::CommandLineToArgvW(::GetCommandLineW(), &count)) {
-        for (int i = 1; i < count; ++i)
-            arguments.append(QString::fromWCharArray(wide[i]));
-        ::LocalFree(wide);
-    }
+    const QStringList arguments = ws::pluginwindow::arguments();
     const auto option = [&](const QString& name, const QString& fallback = {}) {
         const int index = arguments.indexOf(name);
         return index >= 0 && index + 1 < arguments.size() ? arguments[index + 1] : fallback;
@@ -259,37 +200,20 @@ extern "C" __declspec(dllexport) int winshunGesturesEditorMain(const wchar_t* ho
     QImageReader::setAllocationLimit(64);
     ws::SystemTheme::setBackdropAvailable(false);
     ws::phosphor::loadFonts();
-    // Win顺's UI font, read as data (FreeType opens files through the C runtime, which a path outside the ANSI code page defeats).
-    const QString fontFile = option(u"--font"_s, QDir(appDir).filePath(u"fonts/AlibabaPuHuiTi-3-55-Regular.ttf"_s));
-    const auto families = QFontDatabase::applicationFontFamilies(ws::addFontFromFile(fontFile));
-    if (!families.isEmpty()) {
-        QFont font(families.first());
-        font.setHintingPreference(QFont::PreferVerticalHinting);
-        QGuiApplication::setFont(font);
-    } else {
-        qWarning().noquote() << "UI font: nothing loaded from" << QDir::toNativeSeparators(fontFile);
-    }
+    ws::pluginwindow::useUiFont(option(u"--font"_s, ws::pluginwindow::uiFontFile(appDir)));
 
     QTranslator translator;
     GestureEditor editor;
     QQmlApplicationEngine engine;
     engine.addImportPath(appDir + u"/qml"_s);
-    engine.addImageProvider(u"gesturesappicon"_s, new AppIcon(QDir(appDir).filePath(u"WinShun.exe"_s)));
+    engine.addImageProvider(u"gesturesappicon"_s, new ws::pluginwindow::AppIcon(QDir(appDir).filePath(u"WinShun.exe"_s)));
     ws::WindowFrame::setIcon(u"image://gesturesappicon/app"_s);
     QQuickWindow* window = nullptr;
     // Win顺's look, as it says it (init, then appearance as it changes).
     const auto applyAppearance = [&](const QJsonObject& look) {
         const QString locale = look.value(u"locale"_s).toString(u"zh"_s);
         qputenv("WS_LOCALE", locale.toUtf8());
-        const QString theme = look.value(u"themeSetting"_s).toString();
-        QGuiApplication::styleHints()->setColorScheme(theme == u"dark" ? Qt::ColorScheme::Dark
-                : theme == u"light"                                    ? Qt::ColorScheme::Light
-                                                                       : Qt::ColorScheme::Unknown);
-        ws::SystemTheme::setRoundedCorners(look.value(u"corners"_s).toString(u"round"_s) == u"round");
-        ws::SystemTheme::setUiSize(look.value(u"uiSize"_s).toString(u"standard"_s));
-        ws::SystemTheme::setUiStyle(look.value(u"uiStyle"_s).toString());
-        ws::SystemTheme::setGlassAppearance(look.value(u"glassTransparency"_s).toInt(50), look.value(u"glassClarity"_s).toInt(50));
-        ws::SystemTheme::setHoverTips(look.value(u"hoverTips"_s).toBool(true));
+        ws::pluginwindow::applyLook(look);
         ws::uiLanguage::apply(translator, u"gestures"_s, locale);
         const bool chinese = locale == u"zh";
         QGuiApplication::setApplicationDisplayName(chinese ? u"Win顺"_s : u"WinShun"_s);
@@ -307,6 +231,9 @@ extern "C" __declspec(dllexport) int winshunGesturesEditorMain(const wchar_t* ho
         // --buttons x1 (or right,middle): other trigger buttons enabled than the sample's.
         if (const QString buttons = option(u"--buttons"_s); !buttons.isEmpty())
             editor.applyState({{u"buttons"_s, buttons}}, false);
+        // --on barOnly (or paused): that switch on.
+        if (const QString on = option(u"--on"_s); !on.isEmpty())
+            editor.applyState({{on, true}}, false);
     }
 
     ws::WindowFrame frame(!preview);
@@ -367,8 +294,8 @@ extern "C" __declspec(dllexport) int winshunGesturesEditorMain(const wchar_t* ho
             if (type == u"settings") {
                 editor.applyState(message, false);
                 if (selftest) {
-                    say(u"selftest: state trail=%1 fullScreen=%2 paused=%3 buttons=%4 excluded=%5 rules=%6"_s.arg(editor.trail())
-                            .arg(editor.fullScreen()).arg(editor.paused()).arg(editor.buttons().join(u','), editor.excluded().join(u','),
+                    say(u"selftest: state trail=%1 hints=%2 fullScreen=%3 paused=%4 buttons=%5 excluded=%6 rules=%7"_s.arg(editor.trail())
+                            .arg(editor.hints()).arg(editor.fullScreen()).arg(editor.paused()).arg(editor.buttons().join(u','), editor.excluded().join(u','),
                                 QString::fromStdString(gestures::rulesJson(editor.rules()->saved()))));
                 }
             } else if (type == u"appearance") {
@@ -594,6 +521,7 @@ extern "C" __declspec(dllexport) int winshunGesturesEditorMain(const wchar_t* ho
             editor.setAction(0, u"builtin"_s, u"refresh"_s, QString());
             editor.toggleButton(u"x1"_s);
             editor.setTrail(false);
+            editor.setHints(false);
             editor.setFullScreen(true);
             editor.addExcluded(u"Notepad.EXE"_s);
             editor.setPaused(true);

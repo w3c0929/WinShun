@@ -1208,6 +1208,7 @@ Window {
                 view: list
                 viewY: list.y
                 itemY: currentHighlight.y
+                dpr: window.dpr
             }
 
             Hook {
@@ -1272,6 +1273,7 @@ Window {
                 view: list
                 viewY: list.y
                 itemY: rowItem.y
+                dpr: window.dpr
             }
             // On the current row while typing: a key that does more with it.
             tag: {

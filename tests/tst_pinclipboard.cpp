@@ -3,6 +3,7 @@
 #include "FileClip.h"
 #include "ClipImage.h"
 #include "ImageOrigin.h"
+#include "PrivateClipboard.h"
 #include "RoundedCorners.h"
 #include "platform/ClipboardBorrow.h"
 #include "platform/ClipboardWatcher.h"
@@ -434,8 +435,20 @@ private slots:
         const auto event = watcher.diagnosticStatus()[u"recent_reads"_s].toArray().last().toObject();
         QCOMPARE(event[u"outcome"_s].toString(), outcome);
         QVERIFY(!event.contains(u"unicode_text"_s));
-        QVERIFY(!event.contains(u"formats"_s));
-        QVERIFY(!event.contains(u"source_exe"_s));
+        QVERIFY(!QJsonDocument(event).toJson().contains("PRIVATE_"));
+        if (outcome == u"history-excluded"_s) {
+            // The history flag alone: whose copy it is and which formats it came with
+            // are kept (官网 ebdf7a67, uTools), the text is not.
+            QVERIFY(event.contains(u"source_exe"_s));
+            QVERIFY(event.contains(u"source_pid"_s));
+            bool sawFlag = false;
+            for (const auto entry : event[u"formats"_s].toArray())
+                sawFlag = sawFlag || entry.toObject()[u"name"_s].toString() == u"CanIncludeInClipboardHistory"_s;
+            QVERIFY(sawFlag);
+        } else {
+            QVERIFY(!event.contains(u"formats"_s));
+            QVERIFY(!event.contains(u"source_exe"_s));
+        }
         QCOMPARE(captures.load(), 0);
     }
 
@@ -621,8 +634,8 @@ private slots:
     // Word's RTF is read for a small selection with no picture in it (GitHub
     // #729), after a look at what Word saves of the selection ("Native", a
     // document whose part names are plain bytes). Its RTF writes each picture
-    // again as a bitmap, which kept every Word copy as text only
-    // (docs/validation/word-clipboard-f19): a picture, however it is found,
+    // again as a bitmap, which kept every Word copy as text only:
+    // a picture, however it is found,
     // keeps the text alone and leaves RTF unasked.
     void watcherReadsWordRtfOnlyWhenTheSelectionHasNoPicture_data()
     {
@@ -711,8 +724,51 @@ private slots:
         QCOMPARE(offer.rendered, 1); // the text
         QCOMPARE(offer.renderedOthers[nativeFormat], nativeAsked);
         QCOMPARE(offer.renderedOthers[rtfFormat], rtfAsked);
-        QCOMPARE(offer.unexpectedRenders, 0); // HTML, the object formats: never asked
+        // A table's HTML is asked for once, and not given here; the object formats never are.
+        QCOMPARE(offer.unexpectedRenders, keepsRtf && rtf.contains("\\trowd") ? 1 : 0);
         QCOMPARE(event[u"source_exe"_s].toString().toLower(), u"winword.exe"_s);
+    }
+
+    // PowerPoint makes a table of a Word table's HTML alone: from its RTF it makes a text box (#729).
+    void watcherKeepsTheHtmlOfAWordTable()
+    {
+        if (!runningAsWord()) {
+            const QString failed = runAsWord(u"watcherKeepsTheHtmlOfAWordTable"_s);
+            QVERIFY2(failed.isEmpty(), qPrintable(failed));
+            return;
+        }
+        const QByteArray rtf = "{\\rtf1\\ansi\\trowd\\cellx1000\\intbl a\\cell\\row}";
+        const QByteArray html = "Version:0.9\r\n<table><tr><td>a</td></tr></table>";
+        const UINT rtfFormat = ::RegisterClipboardFormatW(L"Rich Text Format");
+        const UINT htmlFormat = ::RegisterClipboardFormatW(L"HTML Format");
+        const UINT nativeFormat = ::RegisterClipboardFormatW(L"Native");
+        DelayedClipboardData offer {unicodeBytes(u"a\r\n"_s)};
+        offer.others.emplace_back(rtfFormat, rtf);
+        offer.others.emplace_back(htmlFormat, html);
+        offer.others.emplace_back(nativeFormat, QByteArray("Package PK word/document.xml PK"));
+        const HWND window = offer.createOwner();
+        QVERIFY(window);
+        const auto destroy = qScopeGuard([window] { ::DestroyWindow(window); });
+        std::promise<ClipCapture> promise;
+        auto heard = promise.get_future();
+        std::atomic<bool> fulfilled = false;
+        ClipboardWatcher watcher({}, {.captured = [&](ClipCapture capture) {
+            if (!fulfilled.exchange(true))
+                promise.set_value(std::move(capture));
+        }});
+        watcher.setOptions({true, true});
+        QTRY_VERIFY_WITH_TIMEOUT(watcher.listening(), 2000);
+        {
+            QVERIFY(::OpenClipboard(window));
+            const auto close = qScopeGuard([] { ::CloseClipboard(); });
+            QVERIFY(::EmptyClipboard());
+            for (const UINT format : {UINT(CF_UNICODETEXT), htmlFormat, rtfFormat, nativeFormat})
+                ::SetClipboardData(format, nullptr);
+        }
+        QTRY_VERIFY_WITH_TIMEOUT(heard.wait_for(0ms) == std::future_status::ready, 3000);
+        const ClipCapture capture = heard.get();
+        QCOMPARE(capture.rtf, rtf);
+        QCOMPARE(capture.html, html);
     }
 
     void watcherKeepsRichTextAtTheHistoryLimit()
@@ -1286,6 +1342,58 @@ private slots:
         QCOMPARE(read().status, pin::ClipboardStatus::Busy);
     }
 
+    // GitHub #768: remote-control tools (e.g. Sunlogin / 向日葵) can hold the
+    // clipboard open for several hundred milliseconds while syncing a newly
+    // copied screenshot. Both ClipboardWatcher::write and pinimage::readClipboard
+    // must wait out a ~450 ms lock instead of failing early as "busy", and a
+    // genuinely stuck write must record the blocking process in diagnostics.
+    void writeAndPinWaitOutRemoteClipboardHold()
+    {
+        const HWND holder = ::CreateWindowExW(0, L"STATIC", L"", 0, 0, 0, 0, 0,
+            HWND_MESSAGE, nullptr, ::GetModuleHandleW(nullptr), nullptr);
+        QVERIFY(holder);
+        const auto destroy = qScopeGuard([holder] { ::DestroyWindow(holder); });
+
+        // 1. Hold clipboard for 450 ms while ClipboardWatcher::write copies a screenshot.
+        QVERIFY(::OpenClipboard(holder));
+        bool closed1 = false;
+        const auto guard1 = qScopeGuard([&] { if (!closed1) ::CloseClipboard(); });
+        QTimer::singleShot(450, this, [&] { closed1 = true; ::CloseClipboard(); });
+        ClipboardWatcher writer({}, {});
+        ClipWrite data;
+        data.text = u"after-remote-sync"_s;
+        std::atomic<int> wrote = -1;
+        writer.write(std::move(data), [&](std::optional<DWORD> seq) { wrote = seq ? 1 : 0; });
+        QTRY_COMPARE_WITH_TIMEOUT(wrote.load(), 1, 3000);
+
+        // 2. Hold clipboard for 450 ms while pinimage::readClipboard runs on a worker thread.
+        QVERIFY(::OpenClipboard(holder));
+        bool closed2 = false;
+        const auto guard2 = qScopeGuard([&] { if (!closed2) ::CloseClipboard(); });
+        QTimer::singleShot(450, this, [&] { closed2 = true; ::CloseClipboard(); });
+        auto pendingPin = std::async(std::launch::async, [] { return pin::readClipboard({}); });
+        QTRY_VERIFY_WITH_TIMEOUT(pendingPin.wait_for(std::chrono::milliseconds(0)) == std::future_status::ready, 3000);
+        const pin::ClipboardPicture pic = pendingPin.get();
+        QCOMPARE(pic.status, pin::ClipboardStatus::Text);
+        QCOMPARE(pic.text, u"after-remote-sync"_s);
+
+        // 3. Permanently held clipboard fails write and records blocker diagnostics.
+        QVERIFY(::OpenClipboard(holder));
+        const auto release = qScopeGuard([] { ::CloseClipboard(); });
+        ClipWrite blocked;
+        blocked.text = u"still-held"_s;
+        std::atomic<int> failed = -1;
+        writer.write(std::move(blocked), [&](std::optional<DWORD> seq) { failed = seq ? 1 : 0; });
+        QTRY_COMPARE_WITH_TIMEOUT(failed.load(), 0, 4000);
+        const QJsonArray writes = writer.diagnosticStatus().value(u"recent_writes"_s).toArray();
+        QVERIFY(!writes.isEmpty());
+        const QJsonObject last = writes.last().toObject();
+        QCOMPARE(last.value(u"outcome"_s).toString(), u"open-failed"_s);
+        QCOMPARE(last.value(u"blocker_pid"_s).toInteger(), static_cast<qint64>(::GetCurrentProcessId()));
+        QVERIFY(!last.value(u"blocker_exe"_s).toString().isEmpty());
+        QVERIFY(last.value(u"open_attempts"_s).toInt() > 1);
+    }
+
     void placement_data()
     {
         QTest::addColumn<qreal>("scale");
@@ -1493,101 +1601,16 @@ int main(int argc, char** argv)
 {
     if (qEnvironmentVariableIsSet("WINSHUN_PIN_TEST_QT_COPY"))
         return qtCopy(argc, argv);
-    const QString requested = qEnvironmentVariable("WINSHUN_PIN_TEST_STATION");
-    if (requested.isEmpty()) {
-        QCoreApplication runner(argc, argv);
-        const HWINSTA original = ::GetProcessWindowStation();
-        QString name = u"WinShun-PinTest-%1"_s.arg(::GetCurrentProcessId());
-        HWINSTA station = ::CreateWindowStationW(qUtf16Printable(name), CWF_CREATE_ONLY, WINSTA_ALL_ACCESS, nullptr);
-        if (!station) {
-            station = ::CreateWindowStationW(nullptr, CWF_CREATE_ONLY, WINSTA_ALL_ACCESS, nullptr);
-            if (!station && ::GetLastError() == ERROR_ALREADY_EXISTS)
-                station = ::CreateWindowStationW(nullptr, 0, WINSTA_ALL_ACCESS, nullptr);
-            wchar_t generated[256] {};
-            DWORD size = 0;
-            if (station && ::GetUserObjectInformationW(station, UOI_NAME, generated, sizeof generated, &size))
-                name = QString::fromWCharArray(generated);
-        }
-        // Non-administrators share the logon session's noninteractive station.
-        // Serialize tests there, use a unique desktop, and require an empty
-        // clipboard in the child. Never borrow WinSta0 or replace existing data.
-        USEROBJECTFLAGS stationFlags {};
-        DWORD size = 0;
-        if (!station || name.compare(u"WinSta0"_s, Qt::CaseInsensitive) == 0
-            || !::GetUserObjectInformationW(station, UOI_FLAGS, &stationFlags, sizeof stationFlags, &size)
-            || (stationFlags.dwFlags & WSF_VISIBLE)) {
-            qCritical("A noninteractive clipboard station is required");
-            if (station)
-                ::CloseWindowStation(station);
-            return 2;
-        }
-        const QString mutexName = u"Local\\WinShun.PinClipboardTest.%1"_s.arg(name);
-        const HANDLE mutex = ::CreateMutexW(nullptr, FALSE, qUtf16Printable(mutexName));
-        if (!mutex)
-            return 2;
-        const DWORD waited = ::WaitForSingleObject(mutex, 5000);
-        const auto unlock = qScopeGuard([mutex, waited] {
-            if (waited == WAIT_OBJECT_0 || waited == WAIT_ABANDONED)
-                ::ReleaseMutex(mutex);
-            ::CloseHandle(mutex);
-        });
-        if (waited != WAIT_OBJECT_0 && waited != WAIT_ABANDONED)
-            return 2;
-        const QString desktopName = u"PinClipboardTest-%1"_s.arg(::GetCurrentProcessId());
-        HDESK desktop = nullptr;
-        if (station && ::SetProcessWindowStation(station))
-            desktop = ::CreateDesktopW(qUtf16Printable(desktopName), nullptr, nullptr, 0, GENERIC_ALL, nullptr);
-        ::SetProcessWindowStation(original);
-        const auto cleanup = qScopeGuard([&] {
-            if (desktop)
-                ::CloseDesktop(desktop);
-            if (station)
-                ::CloseWindowStation(station);
-        });
-        if (!desktop) {
-            qCritical() << "Test desktop creation failed:" << ::GetLastError();
-            return 2; // never fall back to the user's clipboard
-        }
-        QProcess child;
-        auto env = QProcessEnvironment::systemEnvironment();
-        env.insert(u"WINSHUN_PIN_TEST_STATION"_s, name);
-        child.setProcessEnvironment(env);
-        child.setProcessChannelMode(QProcess::ForwardedChannels);
-        const std::wstring target = (name + u'\\' + desktopName).toStdWString();
-        child.setCreateProcessArgumentsModifier([&](QProcess::CreateProcessArguments* arguments) {
-            arguments->startupInfo->lpDesktop = const_cast<wchar_t*>(target.c_str());
-        });
-        child.start(QCoreApplication::applicationFilePath(), QCoreApplication::arguments().mid(1));
-        if (!child.waitForStarted(5000) || !child.waitForFinished(60000))
-            return 2;
-        return child.exitStatus() == QProcess::NormalExit ? child.exitCode() : 2;
-    }
-    wchar_t name[256] {};
-    DWORD size = 0;
-    USEROBJECTFLAGS flags {};
-    if (!::GetUserObjectInformationW(::GetProcessWindowStation(), UOI_NAME, name, sizeof name, &size)
-        || requested != QString::fromWCharArray(name) || requested.compare(u"WinSta0"_s, Qt::CaseInsensitive) == 0
-        || !::GetUserObjectInformationW(::GetProcessWindowStation(), UOI_FLAGS, &flags, sizeof flags, &size)
-        || (flags.dwFlags & WSF_VISIBLE))
-        return 2;
+    bool isolated = false;
+    if (const int code = ws::test::runOnPrivateClipboard(argc, argv, &isolated); code >= 0)
+        return code;
+    if (!isolated)
+        return 2; // never the user's clipboard
     QGuiApplication app(argc, argv);
-    if (!::OpenClipboard(nullptr)) {
-        qCritical() << "Test clipboard unavailable:" << ::GetLastError();
-        return 2;
-    }
-    const bool empty = ::CountClipboardFormats() == 0;
-    ::CloseClipboard();
-    if (!empty) {
-        qCritical("The noninteractive clipboard contains existing data; leaving it intact");
-        return 2;
-    }
     TestPinClipboard test;
     const int result = QTest::qExec(&test, argc, argv);
     QGuiApplication::clipboard()->clear();
-    if (::OpenClipboard(nullptr)) {
-        ::EmptyClipboard();
-        ::CloseClipboard();
-    }
+    ws::test::emptyPrivateClipboard();
     return result;
 }
 

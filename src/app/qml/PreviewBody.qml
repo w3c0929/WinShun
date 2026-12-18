@@ -6,7 +6,8 @@ import WinShun
 // What a FilePreview shows, without a frame: a picture fitted in (the wheel
 // zooms, a double click goes to its own size and back), a video playing
 // (VideoPreview), the start of a text
-// file, a document through the handler Explorer's preview pane uses (a
+// file, the files inside an archive, a document through the handler
+// Explorer's preview pane uses (a
 // window of its own over the content area, see PreviewHost), or a large
 // thumbnail and what is known about the file. In the preview's own window
 // (PreviewWindow.qml) and in the search panel's 预览 tab (ContentPreviewView,
@@ -21,6 +22,16 @@ Item {
     function onPixel(v) { return Math.round(v * dpr) / dpr }
 
     clip: true
+
+    // Tracks pointer over text/Markdown so Ctrl+A in the launcher or clipboard
+    // selects preview text instead of result rows (GitHub #755).
+    HoverHandler {
+        id: textHover
+        enabled: lines.shown || markdown.shown
+        onHoveredChanged: body.preview.setPointerInText(enabled && hovered)
+        onEnabledChanged: body.preview.setPointerInText(enabled && hovered)
+    }
+    Component.onDestruction: body.preview.setPointerInText(false)
 
     // A picture: fitted in, never larger than its own size (one pixel of
     // it on one of the screen's); the wheel zooms about the pointer, a
@@ -188,6 +199,12 @@ Item {
                 if (lines.shown && row > 0)
                     Qt.callLater(() => lines.positionViewAtIndex(Math.min(row, lines.count - 1), ListView.Center))
             }
+            function onSelectAllRequested() {
+                if (lines.shown && lines.count > 0) {
+                    const last = lines.count - 1
+                    lines.pick(0, 0, last, body.preview.lineAt(last).length)
+                }
+            }
         }
 
         delegate: Item {
@@ -278,6 +295,7 @@ Item {
                 mouse.accepted = false
                 return
             }
+            body.preview.markTextInteracted()
             const at = lines.pointAt(mouse.x, mouse.y)
             if (at)
                 lines.pick(at.row, at.pos, at.row, at.pos)
@@ -319,76 +337,388 @@ Item {
         anchors.bottom: lines.bottom
     }
 
-    // A Markdown file laid out (GitHub #691), picked with the mouse as the
-    // lines are; FilePreview.styleMarkdown colours it once it has the source.
-    Flickable {
+    // A Markdown file laid out as virtualized blocks (GitHub #691): parsed off
+    // the GUI thread into Rich / Code / Image / Rule chunks so long documents
+    // with tables and local images open in milliseconds and resize/scroll smoothly.
+    ListView {
         id: markdown
         objectName: "previewMarkdown"
         readonly property bool shown: body.preview.markdownRendered
+        readonly property real ruleWidth: Theme.edge(body.dpr)
+        // Cross-block selection: anchor/focus block index and character position.
+        property int anchorBlock: 0
+        property int anchorPos: 0
+        property string anchorHeadText: ""
+        property string anchorTailText: ""
+        property int focusBlock: 0
+        property int focusPos: 0
+        property bool selectAllMode: false
+        readonly property bool backwards: focusBlock < anchorBlock || (focusBlock === anchorBlock && focusPos < anchorPos)
+        readonly property int fromBlock: backwards ? focusBlock : anchorBlock
+        readonly property int fromPos: backwards ? focusPos : anchorPos
+        readonly property int toBlock: backwards ? anchorBlock : focusBlock
+        readonly property int toPos: backwards ? anchorPos : focusPos
+
+        function clearPick() {
+            selectAllMode = false
+            anchorBlock = 0
+            anchorPos = 0
+            anchorHeadText = ""
+            anchorTailText = ""
+            focusBlock = 0
+            focusPos = 0
+            body.preview.setMarkdownSelection(0, 0, 0, 0)
+        }
+        function setAnchor(aBlock: int, aPos: int) {
+            const item = itemAtIndex(aBlock)
+            anchorHeadText = item ? item.sliceText(0, aPos) : ""
+            anchorTailText = item ? item.sliceText(aPos, item.length) : ""
+            pick(aBlock, aPos, aBlock, aPos)
+        }
+        function pick(aBlock: int, aPos: int, fBlock: int, fPos: int) {
+            selectAllMode = false
+            anchorBlock = aBlock
+            anchorPos = aPos
+            focusBlock = fBlock
+            focusPos = fPos
+            if (fromBlock === toBlock && fromPos === toPos) {
+                body.preview.setMarkdownSelection(0, 0, 0, 0)
+                return
+            }
+            const firstItem = itemAtIndex(fromBlock)
+            const lastItem = itemAtIndex(toBlock)
+            if (fromBlock === toBlock) {
+                const slice = firstItem ? firstItem.sliceText(fromPos, toPos) : ""
+                body.preview.setMarkdownSelection(fromBlock, fromPos, toBlock, toPos, slice)
+            } else {
+                const firstSlice = firstItem ? firstItem.sliceText(fromPos, firstItem.length)
+                    : (fromBlock === anchorBlock ? anchorTailText : "")
+                const lastSlice = lastItem ? lastItem.sliceText(0, toPos)
+                    : (toBlock === anchorBlock ? anchorHeadText : "")
+                body.preview.setMarkdownSelection(fromBlock, fromPos, toBlock, toPos, firstSlice, lastSlice)
+            }
+        }
+        function pointAt(x: real, y: real): var {
+            if (count === 0)
+                return null
+            const clampedY = Math.max(0, Math.min(height - 1, y))
+            const row = indexAt(Math.max(1, x), contentY + clampedY)
+            if (row < 0) {
+                const fallback = y < 0 ? 0 : count - 1
+                const item = itemAtIndex(fallback)
+                return {block: fallback, pos: y < 0 ? 0 : (item ? item.length : 0)}
+            }
+            const item = itemAtIndex(row)
+            if (!item)
+                return null
+            return {block: row, pos: y < 0 ? 0 : y >= height ? item.length : item.positionAt(x, y)}
+        }
+        function linkUnder(x: real, y: real): string {
+            if (count === 0)
+                return ""
+            const row = indexAt(Math.max(1, x), contentY + y)
+            if (row < 0)
+                return ""
+            const item = itemAtIndex(row)
+            return item ? item.linkAt(x, y) : ""
+        }
+
         visible: shown
         anchors.fill: parent
         anchors.topMargin: 8
         anchors.bottomMargin: why.visible ? why.height : 8
         clip: true
-        contentWidth: width
-        contentHeight: page.implicitHeight + 16
-        acceptedButtons: Qt.NoButton // the mouse picks words; the wheel and touch scroll
+        model: shown ? body.preview.markdownBlockCount : 0
         boundsBehavior: Flickable.StopAtBounds
+        reuseItems: true
+        cacheBuffer: 480
+        Accessible.role: Accessible.Pane
 
         Connections {
             target: body.preview
-            function onContentChanged() { markdown.contentY = 0 }
-        }
-
-        TextEdit {
-            id: page
-            objectName: "previewMarkdownText"
-            x: body.padding
-            width: markdown.width - 2 * body.padding
-            textFormat: TextEdit.MarkdownText
-            text: body.preview.markdownText
-            baseUrl: body.preview.markdownBase
-            wrapMode: TextEdit.Wrap
-            readOnly: true
-            activeFocusOnPress: false
-            selectByMouse: true
-            persistentSelection: true
-            color: Theme.text
-            selectionColor: Theme.textSelection
-            selectedTextColor: Theme.text
-            font.pixelSize: Theme.uiBody + 1
-            font.contextFontMerging: true
-
-            // A table's lines are a whole number of device pixels thick (GitHub #732).
-            readonly property real ruleWidth: Theme.edge(body.dpr)
-            function restyle() {
-                if (markdown.shown)
-                    body.preview.styleMarkdown(textDocument, width, Theme.accent, Theme.tagFill, Qt.alpha(Theme.subtext, 0.35),
-                        Theme.background, ruleWidth)
+            function onContentChanged() {
+                markdown.contentY = 0
+                markdown.clearPick()
             }
-            onTextChanged: Qt.callLater(restyle)
-            onWidthChanged: Qt.callLater(restyle)
-            onColorChanged: Qt.callLater(restyle)
-            onRuleWidthChanged: Qt.callLater(restyle) // moved to a screen of another scale
-            onSelectedTextChanged: body.preview.setPickedText(selectedText)
-            onLinkActivated: (link) => body.preview.openLink(link)
+            function onSelectAllRequested() {
+                if (markdown.shown && markdown.count > 0) {
+                    markdown.selectAllMode = true
+                    markdown.anchorBlock = 0
+                    markdown.anchorPos = 0
+                    markdown.focusBlock = markdown.count - 1
+                    markdown.focusPos = 1000000000
+                }
+            }
         }
 
-        // Held beyond the top or bottom edge, the pick runs on.
-        PointHandler {
-            id: held
-            acceptedButtons: Qt.LeftButton
+        delegate: Item {
+            id: mdBlock
+            required property int index
+            readonly property int rev: body.preview.revision
+            readonly property int blockKind: (rev, body.preview.markdownBlockKind(index))
+            readonly property string blockText: (rev, body.preview.markdownBlockText(index))
+            readonly property url imageUrl: (rev, body.preview.markdownBlockImageUrl(index))
+            readonly property size imageSize: (rev, body.preview.markdownBlockImageSize(index))
+            readonly property real topGap: (rev, body.preview.markdownBlockTopGap(index))
+            readonly property real bottomGap: (rev, body.preview.markdownBlockBottomGap(index))
+            readonly property real innerWidth: Math.max(40, markdown.width - 2 * body.padding)
+            readonly property TextEdit activeEditor: blockKind === 0 ? richText : blockKind === 1 ? codeText : null
+            readonly property int length: activeEditor ? activeEditor.length : 0
+            readonly property bool inPick: markdown.selectAllMode
+                || ((markdown.fromBlock !== markdown.toBlock || markdown.fromPos !== markdown.toPos)
+                    && index >= markdown.fromBlock && index <= markdown.toBlock)
+            readonly property int pickFrom: !inPick ? 0 : (markdown.selectAllMode || index > markdown.fromBlock) ? 0 : markdown.fromPos
+            readonly property int pickTo: !inPick ? 0 : (markdown.selectAllMode || index < markdown.toBlock) ? length : Math.min(length, markdown.toPos)
+            property bool richHasImages: false
+
+            Accessible.role: Accessible.Grouping
+            width: markdown.width
+            height: topGap + bottomGap + (blockKind === 0 ? richText.implicitHeight
+                : blockKind === 1 ? codeCard.height
+                : blockKind === 2 ? mdImage.height
+                : ruleBar.height)
+
+            function positionAt(x: real, y: real): int {
+                if (!activeEditor)
+                    return 0
+                const p = markdown.mapToItem(activeEditor, x, y)
+                return activeEditor.positionAt(Math.max(0, Math.min(activeEditor.width, p.x)),
+                                               Math.max(0, Math.min(activeEditor.height, p.y)))
+            }
+            function wordAt(pos: int): var {
+                if (!activeEditor)
+                    return {from: 0, to: 0}
+                activeEditor.cursorPosition = Math.max(0, Math.min(activeEditor.length, pos))
+                activeEditor.selectWord()
+                return {from: activeEditor.selectionStart, to: activeEditor.selectionEnd}
+            }
+            function sliceText(from: int, to: int): string {
+                if (!activeEditor)
+                    return ""
+                const a = Math.max(0, Math.min(activeEditor.length, from))
+                const b = Math.max(a, Math.min(activeEditor.length, to))
+                return b > a ? activeEditor.getText(a, b) : ""
+            }
+            function linkAt(x: real, y: real): string {
+                if (blockKind !== 0)
+                    return ""
+                const p = markdown.mapToItem(richText, x, y)
+                if (p.x < 0 || p.y < 0 || p.x > richText.width || p.y > richText.height)
+                    return ""
+                return richText.linkAt(p.x, p.y)
+            }
+            function showPick() {
+                if (blockKind === 0)
+                    richText.select(pickFrom, pickTo)
+                else if (blockKind === 1)
+                    codeText.select(pickFrom, pickTo)
+            }
+            function restyleRich() {
+                if (blockKind !== 0 || !visible)
+                    return
+                richHasImages = body.preview.styleMarkdownBlock(richText.textDocument, richText.width, Theme.accent,
+                    Theme.tagFill, Qt.alpha(Theme.subtext, 0.35), Theme.background, markdown.ruleWidth)
+                showPick()
+            }
+
+            onPickFromChanged: showPick()
+            onPickToChanged: showPick()
+            onLengthChanged: if (inPick) showPick()
+            ListView.onPooled: {
+                visible = false
+                richHasImages = false
+            }
+            ListView.onReused: {
+                visible = true
+                if (blockKind === 0)
+                    Qt.callLater(restyleRich)
+                showPick()
+            }
+            Component.onCompleted: {
+                if (blockKind === 0)
+                    Qt.callLater(restyleRich)
+                showPick()
+            }
+
+            // Kind 0: Rich Markdown chunk (heading, paragraph, list, blockquote, table)
+            TextEdit {
+                id: richText
+                visible: mdBlock.blockKind === 0
+                x: body.padding
+                y: mdBlock.topGap
+                width: mdBlock.innerWidth
+                textFormat: TextEdit.MarkdownText
+                text: mdBlock.blockKind === 0 ? mdBlock.blockText : ""
+                baseUrl: body.preview.markdownBase
+                wrapMode: TextEdit.Wrap
+                readOnly: true
+                activeFocusOnPress: false
+                selectByMouse: false
+                persistentSelection: true
+                color: Theme.text
+                selectionColor: Theme.textSelection
+                selectedTextColor: Theme.text
+                font.pixelSize: Theme.uiBody + 1
+                font.contextFontMerging: true
+
+                readonly property string styleKey: Theme.text + "|" + Theme.accent + "|" + Theme.tagFill + "|" + Theme.background + "|" + markdown.ruleWidth
+                onTextChanged: Qt.callLater(mdBlock.restyleRich)
+                onStyleKeyChanged: if (mdBlock.blockKind === 0) Qt.callLater(mdBlock.restyleRich)
+                onWidthChanged: {
+                    if (mdBlock.richHasImages)
+                        body.preview.resizeMarkdownBlockImages(textDocument, width)
+                }
+            }
+
+            // Kind 1: Fenced code block in a rounded tinted card (sliced long blocks join seamlessly)
+            Rectangle {
+                id: codeCard
+                readonly property bool joinAbove: mdBlock.blockKind === 1 && mdBlock.index > 0
+                    && mdBlock.topGap === 0 && (mdBlock.rev, body.preview.markdownBlockKind(mdBlock.index - 1)) === 1
+                readonly property bool joinBelow: mdBlock.blockKind === 1 && mdBlock.bottomGap === 0
+                visible: mdBlock.blockKind === 1
+                x: body.padding
+                y: mdBlock.topGap
+                width: mdBlock.innerWidth
+                height: codeText.implicitHeight + (joinAbove ? 0 : 8) + (joinBelow ? 0 : 8)
+                topLeftRadius: joinAbove ? 0 : 6
+                topRightRadius: joinAbove ? 0 : 6
+                bottomLeftRadius: joinBelow ? 0 : 6
+                bottomRightRadius: joinBelow ? 0 : 6
+                color: Theme.tagFill
+
+                TextEdit {
+                    id: codeText
+                    x: 12
+                    y: codeCard.joinAbove ? 0 : 8
+                    width: parent.width - 24
+                    textFormat: TextEdit.PlainText
+                    text: mdBlock.blockKind === 1 ? mdBlock.blockText : ""
+                    wrapMode: TextEdit.WrapAtWordBoundaryOrAnywhere
+                    readOnly: true
+                    activeFocusOnPress: false
+                    selectByMouse: false
+                    persistentSelection: true
+                    color: Theme.text
+                    selectionColor: Theme.textSelection
+                    selectedTextColor: Theme.text
+                    font.family: "Consolas"
+                    font.pixelSize: Theme.uiCaption + 1
+                    font.contextFontMerging: true
+                }
+            }
+
+            // Kind 2: Standalone local image (decoded asynchronously, zero GUI-thread disk I/O)
+            Image {
+                id: mdImage
+                readonly property real natW: mdBlock.imageSize.width > 0 ? mdBlock.imageSize.width : 1
+                readonly property real natH: mdBlock.imageSize.height > 0 ? mdBlock.imageSize.height : 1
+                readonly property real shownW: Math.min(natW, mdBlock.innerWidth)
+                visible: mdBlock.blockKind === 2
+                x: body.padding
+                y: mdBlock.topGap
+                width: body.onPixel(shownW)
+                height: body.onPixel(natH * shownW / natW)
+                source: mdBlock.blockKind === 2 ? mdBlock.imageUrl : ""
+                asynchronous: true
+                cache: true
+                mipmap: true
+                smooth: true
+                fillMode: Image.PreserveAspectFit
+                sourceSize.width: Math.max(1, Math.min(Math.round(natW), 1600))
+            }
+
+            // Kind 3: Crisp 1-device-pixel horizontal rule
+            Rectangle {
+                id: ruleBar
+                visible: mdBlock.blockKind === 3
+                x: body.padding
+                y: mdBlock.topGap
+                width: mdBlock.innerWidth
+                height: markdown.ruleWidth
+                color: Qt.alpha(Theme.subtext, 0.35)
+            }
         }
+    }
+    // Preserves the previewMarkdownText anchor for probes and cross-block selection/link clicks.
+    MouseArea {
+        id: mdPicker
+        objectName: "previewMarkdownText"
+        property real pressX: 0
+        property real pressY: 0
+        property real lastX: 0
+        property real lastY: 0
+        property bool dragging: false
+        property string hoveredLink: ""
+        visible: markdown.shown
+        anchors.fill: markdown
+        hoverEnabled: true
+        acceptedButtons: Qt.LeftButton
+        cursorShape: hoveredLink.length > 0 ? Qt.PointingHandCursor : Qt.IBeamCursor
+
+        ListWheelScroll {
+            view: markdown
+            logicalPixelSteps: true
+            animate: SystemTheme.animations
+        }
+
+        function extend() {
+            const at = markdown.pointAt(lastX, lastY)
+            if (at)
+                markdown.pick(markdown.anchorBlock, markdown.anchorPos, at.block, at.pos)
+        }
+        onPressed: (mouse) => {
+            if (mouse.source !== Qt.MouseEventNotSynthesized) { // touch flicks the view
+                mouse.accepted = false
+                return
+            }
+            body.preview.markTextInteracted()
+            pressX = lastX = mouse.x
+            pressY = lastY = mouse.y
+            dragging = false
+            const at = markdown.pointAt(mouse.x, mouse.y)
+            if (at)
+                markdown.setAnchor(at.block, at.pos)
+        }
+        onPositionChanged: (mouse) => {
+            if (!pressed) {
+                hoveredLink = markdown.linkUnder(mouse.x, mouse.y)
+                return
+            }
+            lastX = mouse.x
+            lastY = mouse.y
+            if (!dragging && (Math.abs(mouse.x - pressX) > 3 || Math.abs(mouse.y - pressY) > 3))
+                dragging = true
+            if (dragging)
+                extend()
+        }
+        onReleased: (mouse) => {
+            if (!dragging) {
+                const link = markdown.linkUnder(mouse.x, mouse.y)
+                if (link.length > 0)
+                    body.preview.openLink(link)
+            }
+            dragging = false
+        }
+        onExited: hoveredLink = ""
+        onDoubleClicked: (mouse) => {
+            const at = markdown.pointAt(mouse.x, mouse.y)
+            const item = at ? markdown.itemAtIndex(at.block) : null
+            if (item) {
+                const word = item.wordAt(at.pos)
+                markdown.pick(at.block, word.from, at.block, word.to)
+            }
+        }
+        // Held beyond the top or bottom edge, the selection scrolls on.
         Timer {
             interval: 30
             repeat: true
-            running: held.active && (held.point.position.y < 0 || held.point.position.y > markdown.height)
+            running: mdPicker.pressed && mdPicker.dragging && (mdPicker.lastY < 0 || mdPicker.lastY > mdPicker.height)
             onTriggered: {
-                const y = held.point.position.y
-                const step = Math.min(60, 4 + Math.abs(y < 0 ? y : y - markdown.height) / 4)
-                markdown.contentY = Math.max(0, Math.min(markdown.contentHeight - markdown.height,
-                                                         markdown.contentY + (y < 0 ? -step : step)))
-                page.moveCursorSelection(page.positionAt(held.point.position.x - page.x, y + markdown.contentY))
+                const step = Math.min(60, 4 + Math.abs(mdPicker.lastY < 0 ? mdPicker.lastY : mdPicker.lastY - mdPicker.height) / 4)
+                markdown.contentY = Math.max(markdown.originY, Math.min(markdown.originY + markdown.contentHeight - markdown.height,
+                                                                       markdown.contentY + (mdPicker.lastY < 0 ? -step : step)))
+                mdPicker.extend()
             }
         }
     }
@@ -401,6 +731,174 @@ Item {
         anchors.bottom: markdown.bottom
     }
 
+    // What is inside an archive (GitHub #739): what it holds in all, and what
+    // else there is to say of it (cut short, a password), over the tree of its
+    // folders. A click on a folder opens or closes it; the rows of an open
+    // one come in under it.
+    Item {
+        id: archive
+        objectName: "previewArchive"
+        readonly property bool shown: body.preview.kind === FilePreview.Archive
+        readonly property int rowHeight: Theme.uiBody + 14
+        visible: shown
+        anchors.fill: parent
+
+        Column {
+            id: archiveHead
+            x: body.padding
+            y: 12
+            width: parent.width - 2 * body.padding
+            spacing: 2
+
+            Text {
+                objectName: "previewArchiveSummary"
+                width: parent.width
+                text: body.preview.archiveSummary
+                textFormat: Text.PlainText
+                wrapMode: Text.Wrap
+                maximumLineCount: 2
+                elide: Text.ElideRight
+                color: Theme.text
+                font.pixelSize: Theme.uiBody
+            }
+            Text {
+                objectName: "previewArchiveNote"
+                width: parent.width
+                visible: text.length > 0
+                text: body.preview.archiveNote
+                textFormat: Text.PlainText
+                wrapMode: Text.Wrap
+                maximumLineCount: 3
+                elide: Text.ElideRight
+                color: Theme.subtext
+                font.pixelSize: Theme.uiCaption
+            }
+        }
+        Hook {
+            id: archiveRule
+            anchors.top: archiveHead.bottom
+            anchors.topMargin: 10
+            width: parent.width
+            height: Theme.edge(body.dpr)
+            part: Theme.separator
+            dpr: body.dpr
+        }
+
+        ListView {
+            id: archiveList
+            objectName: "previewArchiveRows"
+            anchors.top: archiveRule.bottom
+            anchors.topMargin: 4
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.bottom: parent.bottom
+            anchors.bottomMargin: 6
+            clip: true
+            model: archive.shown ? body.preview.archiveRows : null
+            boundsBehavior: Flickable.StopAtBounds
+            reuseItems: true
+
+            Connections {
+                target: body.preview
+                function onContentChanged() { archiveList.positionViewAtBeginning() }
+            }
+
+            delegate: Item {
+                id: row
+                required property int index
+                required property string name
+                required property int depth
+                required property bool folder
+                required property bool open
+                required property string size
+                required property string items
+                required property bool locked
+                required property bool more
+                readonly property real indent: body.padding + Math.min(row.depth, 12) * 16
+
+                width: archiveList.width
+                height: archive.rowHeight
+
+                Rectangle { // a folder is a button: it answers the pointer
+                    anchors.fill: parent
+                    anchors.leftMargin: 6
+                    anchors.rightMargin: 6
+                    radius: Theme.smallControlRadius
+                    color: Theme.hover
+                    visible: row.folder && pointer.hovered
+                }
+                HoverHandler {
+                    id: pointer
+                    cursorShape: row.folder ? Qt.PointingHandCursor : Qt.ArrowCursor
+                }
+                TapHandler {
+                    enabled: row.folder
+                    onTapped: body.preview.toggleArchiveFolder(row.index)
+                }
+
+                Glyph {
+                    id: caret
+                    x: row.indent
+                    anchors.verticalCenter: parent.verticalCenter
+                    size: 14
+                    iconName: row.open ? "caret-down" : "caret-right"
+                    color: Theme.faint
+                    visible: row.folder
+                }
+                Glyph {
+                    id: kind
+                    x: row.indent + 18
+                    anchors.verticalCenter: parent.verticalCenter
+                    size: 18
+                    iconName: row.folder ? (row.open ? "folder-open" : "folder") : "file"
+                    color: Theme.subtext
+                    visible: !row.more
+                }
+                Text {
+                    id: sizeText
+                    anchors.right: parent.right
+                    anchors.rightMargin: body.padding
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: row.folder && row.items.length > 0 ? (row.size.length > 0 ? row.items + "  ·  " + row.size : row.items) : row.size
+                    textFormat: Text.PlainText
+                    color: Theme.faint
+                    font.pixelSize: Theme.uiCaption
+                }
+                Glyph {
+                    id: lock
+                    anchors.right: sizeText.left
+                    anchors.rightMargin: 8
+                    anchors.verticalCenter: parent.verticalCenter
+                    size: 14
+                    iconName: "lock"
+                    color: Theme.faint
+                    visible: row.locked
+                }
+                Text {
+                    anchors.left: kind.right
+                    anchors.leftMargin: 8
+                    anchors.right: row.locked ? lock.left : sizeText.left
+                    anchors.rightMargin: 12
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: row.name
+                    textFormat: Text.PlainText
+                    elide: Text.ElideMiddle
+                    color: row.more ? Theme.faint : Theme.text
+                    font.italic: row.more
+                    font.pixelSize: Theme.uiBody
+                    font.contextFontMerging: true
+                }
+            }
+        }
+        ListScrollBar {
+            dpr: body.dpr
+            visible: archive.shown && archiveList.contentHeight > archiveList.height
+            flickable: archiveList
+            anchors.right: parent.right
+            anchors.top: archiveList.top
+            anchors.bottom: archiveList.bottom
+        }
+    }
     // A document through its preview handler: drawn by the handler in a
     // window of its own placed over this area (PreviewHost).
     Item {
@@ -496,7 +994,14 @@ Item {
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.bottom: parent.bottom
-        height: visible ? Math.max(44, reason.implicitHeight + 16) : 0
+        readonly property bool showRetry: body.preview.plain === FilePreview.FromInternet || body.preview.plain === FilePreview.HandlerFailed
+        readonly property bool showDiagnostics: body.preview.plain === FilePreview.HandlerFailed && body.preview.canExportDiagnostics
+        readonly property bool hasButtons: showRetry || showDiagnostics
+        readonly property real inlineRoom: hasButtons
+            ? width - body.padding - 12 - whyButtons.width - 8
+            : width - 2 * body.padding
+        readonly property bool stacked: hasButtons && reasonMetrics.width > inlineRoom && inlineRoom < 280
+        height: visible ? (stacked ? reason.implicitHeight + whyButtons.height + 20 : Math.max(44, reason.implicitHeight + 16)) : 0
 
         Hook {
             width: parent.width
@@ -504,33 +1009,60 @@ Item {
             part: Theme.separator
             dpr: body.dpr
         }
+        TextMetrics {
+            id: reasonMetrics
+            font: reason.font
+            text: reason.text
+        }
         Text {
             id: reason
-            anchors.left: parent.left
-            anchors.leftMargin: body.padding
-            anchors.right: formatButton.visible ? formatButton.left : parent.right
-            anchors.rightMargin: formatButton.visible ? 12 : body.padding
-            anchors.verticalCenter: parent.verticalCenter
+            objectName: "previewWhyReason"
+            x: body.padding
+            y: why.stacked ? 8 : body.onPixel((why.height - height) / 2)
+            width: Math.max(0, why.stacked ? why.width - 2 * body.padding : why.inlineRoom)
             text: body.preview.plain === FilePreview.FromInternet ? qsTr("网上下载的文件，解除锁定后才能按原样显示")
                 : body.preview.plain === FilePreview.StaysLocked ? qsTr("没能解除锁定：文件是只读的，或者没有权限修改它")
-                : body.preview.plain === FilePreview.HandlerFailed ? qsTr("预览程序没能打开它")
-                : qsTr("电脑上没有它的预览程序，不能按原样显示（Word、Excel、PowerPoint 文件要装 Microsoft Office）")
+                : body.preview.plain === FilePreview.HandlerFailed
+                    ? (body.preview.diagnosticsNotice.length > 0 ? body.preview.diagnosticsNotice
+                       : body.preview.plainNote.length > 0 ? body.preview.plainNote
+                       : qsTr("预览程序没能打开它"))
+                : qsTr("电脑上没有它的预览程序，不能按原样显示（Word、Excel、PowerPoint 文件要装 Microsoft Office 或较新的 WPS Office）")
             textFormat: Text.PlainText
             wrapMode: Text.Wrap
             color: Theme.subtext
             font.pixelSize: Theme.uiCaption
         }
-        FlatButton {
-            id: formatButton
-            objectName: "previewShowFormatted"
+        Row {
+            id: whyButtons
+            visible: why.hasButtons
             anchors.right: parent.right
             anchors.rightMargin: 8
-            anchors.verticalCenter: parent.verticalCenter
-            visible: body.preview.plain === FilePreview.FromInternet || body.preview.plain === FilePreview.HandlerFailed
-            dpr: body.dpr
-            height: 32
-            text: body.preview.plain === FilePreview.FromInternet ? qsTr("解除锁定") : qsTr("重试")
-            onClicked: body.preview.showFormatted()
+            anchors.bottom: parent.bottom
+            anchors.bottomMargin: why.stacked ? 6 : body.onPixel((why.height - height) / 2)
+            spacing: 4
+
+            FlatButton {
+                id: diagnosticsButton
+                objectName: "previewExportDiagnostics"
+                visible: why.showDiagnostics
+                dpr: body.dpr
+                flat: true
+                height: 32
+                enabled: !body.preview.diagnosticsBusy
+                text: body.preview.diagnosticsBusy ? qsTr("正在导出…") : qsTr("导出诊断")
+                Accessible.name: text
+                onClicked: body.preview.exportDiagnostics()
+            }
+            FlatButton {
+                id: formatButton
+                objectName: "previewShowFormatted"
+                visible: why.showRetry
+                dpr: body.dpr
+                height: 32
+                text: body.preview.plain === FilePreview.FromInternet ? qsTr("解除锁定") : qsTr("重试")
+                Accessible.name: text
+                onClicked: body.preview.showFormatted()
+            }
         }
     }
 

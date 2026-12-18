@@ -525,6 +525,31 @@ private slots:
         QCOMPARE(settings.hotkey, u"Alt+Space"_s);
     }
 
+    void openModePreference()
+    {
+        QTemporaryDir profile;
+        QVERIFY(profile.isValid());
+        ws::Settings::useProfile(profile.path());
+        ws::Settings settings;
+        settings.load();
+        QCOMPARE(settings.openMode, u"box"_s);
+        QCOMPARE(settings.autoPanelForContent, false);
+        settings.openMode = u"fullscreen"_s;
+        settings.autoPanelForContent = true;
+        QVERIFY(settings.saveChecked());
+        ws::Settings restored;
+        restored.load();
+        QCOMPARE(restored.openMode, u"fullscreen"_s);
+        QCOMPARE(restored.autoPanelForContent, true);
+        {
+            QSettings raw(ws::Settings::filePath(), QSettings::IniFormat);
+            raw.setValue(u"Launcher/OpenMode"_s, u"bogus"_s);
+            raw.sync();
+        }
+        restored.load();
+        QCOMPARE(restored.openMode, u"box"_s);
+    }
+
     // A plugin command's own shortcut (GitHub #466): kept with the plugin's
     // section as Hotkey.<command>, only while set; those of the plugins
     // that are on are the ones to register.
@@ -3215,7 +3240,7 @@ private slots:
         }
     }
 
-    // 单击一条时: a choice of three. The 单击粘贴 switch it was, left on, is "paste".
+    // 单击一条时: a choice of four (none | select | copy | paste). The 单击粘贴 switch it was, left on, is "paste".
     void clipboardClickActionAndTheOldSwitch()
     {
         QTemporaryDir profile;
@@ -3224,7 +3249,7 @@ private slots:
         ws::Settings fresh;
         fresh.load();
         QCOMPARE(fresh.clipboardClickAction, u"select"_s);
-        for (const QString& action : {u"copy"_s, u"paste"_s, u"select"_s}) {
+        for (const QString& action : {u"none"_s, u"copy"_s, u"paste"_s, u"select"_s}) {
             fresh.clipboardClickAction = action;
             QVERIFY(fresh.saveChecked());
             ws::Settings restored;

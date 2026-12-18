@@ -254,6 +254,10 @@ QVariant RulesModel::data(const QModelIndex& index, int role) const
         if (takesWords)
             return key ? QString() : Text::tr("用选中的文字");
         if (action.kind == gestures::Action::Kind::Builtin)
+            // 在起笔的地方: a corner or a side of the screen has no such place.
+            if (gestures::info(action.builtin).category == gestures::Category::Mouse
+                && gestures::triggerKind(rule.on) != gestures::TriggerKind::Gesture && gestures::triggerKind(rule.on) != gestures::TriggerKind::Wheel)
+                return QString();
             return builtinNote(action.builtin);
         if (action.kind == gestures::Action::Kind::Run && (action.hidden || action.admin))
             return action.hidden && action.admin ? Text::tr("不显示窗口，管理员身份")
@@ -464,8 +468,20 @@ void RulesModel::removeAt(int row)
     else if (m_provisional > row)
         --m_provisional;
     endRemoveRows();
+    refreshRowNumbers(row);
     if (!wasProvisional)
         emit edited();
+}
+
+// The rows from `first` on moved up or down by one: what a row's buttons hand
+// to the editor (sourceRow) is its place in this list, and a view only asks
+// again when told the role changed (官网 c9848640: after a delete, the rows
+// below deleted the wrong rule, or nothing).
+void RulesModel::refreshRowNumbers(int first)
+{
+    const int last = static_cast<int>(m_rules.size()) - 1;
+    if (first <= last)
+        emit dataChanged(index(first), index(last), {SourceRowRole});
 }
 
 void RulesModel::renumberBar()
@@ -501,6 +517,7 @@ int RulesModel::isolate(int row, const std::wstring& app)
     if (m_provisional > row)
         ++m_provisional;
     endInsertRows();
+    refreshRowNumbers(row + 2); // the rows after the new one moved down
     changed(row);
     return row + 1;
 }
@@ -580,3 +597,5 @@ bool RulesFilter::filterAcceptsRow(int sourceRow, const QModelIndex&) const
 }
 
 } // namespace ws::gestureseditor
+
+#include "moc_RuleModels.cpp"

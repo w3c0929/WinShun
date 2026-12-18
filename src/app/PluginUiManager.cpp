@@ -1,6 +1,6 @@
 #include "PluginUiManager.h"
+#include "AppParts.h"
 
-#include "Backdrop.h"
 #include "SavedWindowSize.h"
 #include "SystemTheme.h"
 #include "ToastPolicy.h"
@@ -558,21 +558,6 @@ PluginUiManager::~PluginUiManager()
     closeAll();
 }
 
-void PluginUiManager::prepareBackdrop(QQuickWindow* window)
-{
-    if (!SystemTheme::backdropAvailable() && QQuickWindow::graphicsApi() != QSGRendererInterface::Direct3D11)
-        return;
-    const auto keepAlpha = [window] {
-        QSurfaceFormat format = window->requestedFormat();
-        if (format.alphaBufferSize() < 8) {
-            format.setAlphaBufferSize(8);
-            window->setFormat(format);
-        }
-    };
-    keepAlpha();
-    QObject::connect(window, &QQuickWindow::colorChanged, window, keepAlpha);
-}
-
 QString PluginUiManager::sizeGroupFor(const QString& pluginId, const QString& windowId)
 {
     return u"PluginUi."_s + pluginId + u"."_s + windowId;
@@ -711,7 +696,7 @@ QJsonObject PluginUiManager::openWindow(const QString& pluginId, const QString& 
     window->resize(initW, initH);
 
     if (!m_options.offscreen)
-        prepareBackdrop(window);
+        appparts::prepareBackdrop(window);
     window->create();
     frame->setWindow(window);
     connect(frame, &WindowFrame::doubleClicked, controller, [controller] {
@@ -994,3 +979,5 @@ void PluginUiManager::restyleAll(bool backdropAvailable, bool dark)
 }
 
 } // namespace ws
+
+#include "moc_PluginUiManager.cpp"

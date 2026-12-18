@@ -50,6 +50,9 @@ struct Translation {
     enum class State { Ok, NoService, NoPlugin, Failed };
     State state = State::Failed;
     std::wstring text; // Ok: the translation; Failed: why; NoService: what to set, when said
+    // Ok: what the translator's dictionary says of the words (a line each, the
+    // word and its reading first), when it knows them (GitHub #731).
+    std::wstring dictionary;
 };
 
 // What the engine asks of Win顺. Called on the window thread, except where
@@ -268,6 +271,11 @@ private:
     std::atomic<std::uint64_t> m_dragAt {0};
     std::atomic_bool m_dragPosted {false};
 
+    // The pointer put elsewhere for a moment by whereBegun, and where the
+    // hand has it: a notch turned meanwhile counts as turned there.
+    std::atomic<std::uint64_t> m_handAt {0};
+    std::atomic_bool m_pointerAway {false};
+
     // Window thread only.
     SelectWatch::Span m_span; // what was last selected over, for offerBar
     HWND m_barRoot = nullptr; // the window the bar is up for
@@ -281,9 +289,9 @@ private:
     std::vector<POINT> m_points;
     std::string m_gesture; // what it reads as so far: directions or a circle
     std::string m_loose; // ... and by its long strokes alone (Recognizer::loose)
-    std::string m_slant; // ... and the slant it is, when it is one straight slanted stroke (Recognizer::slant)
-    // What it is taken as, for the hint and for doing it: `slant` where that is set, else `gesture`, or `loose` when only that is set (settled()).
-    std::string taken(const std::string& gesture, const std::string& loose, const std::string& slant) const;
+    std::string m_shape; // ... and the slant or the V it is, when the whole of it is one (Recognizer::shape)
+    // What it is taken as, for the hint and for doing it: `shape` where that is set, else `gesture`, or `loose` when only that is set (settled()).
+    std::string taken(const std::string& gesture, const std::string& loose, const std::string& shape) const;
     Target m_target; // the gesture's, from its start
     bool m_drawing = false;
     // The words selected where the gesture began: asked once it begins,
@@ -296,7 +304,7 @@ private:
     std::wstring m_selection;
     std::string m_pendingGesture; // let go before the answer came: done once it does
     std::string m_pendingLoose;
-    std::string m_pendingSlant;
+    std::string m_pendingShape;
     POINT m_pendingEnd {};
     bool m_pending = false;
     bool m_escape = false; // Esc registered while drawing

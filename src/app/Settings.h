@@ -425,6 +425,12 @@ struct Settings {
     // Each time the launcher opens, nothing is typed and the scope is 全部, as
     // at its first opening (GitHub #24); else it keeps the words, selected.
     bool clearOnOpen = false;
+    // box | panel | fullscreen: how the launcher opens by default (small box,
+    // full search panel, or full-screen search panel filling the work area).
+    QString openMode = QStringLiteral("box");
+    // Open the search panel automatically for Explorer "search here" folder
+    // searches and when switching into 内容 from the small box.
+    bool autoPanelForContent = false;
     // Opened again on the same words, on the row it was left on and as far
     // down the list (feedback 2026-11-17); off: the first row, as ever (#361).
     bool reopenWhereLeft = false;
@@ -777,8 +783,9 @@ struct Settings {
     QStringList clipboardExcludedApps; // program files whose copies are not kept, "KeePass.exe"
     QString clipboardNumberKeys = QStringLiteral("alt"); // alt | ctrl | off: Alt+1…9 pastes the nth row
     QString clipboardQuickPaste = QStringLiteral("off"); // off | ctrl | alt: the first nine of All, without opening the window
-    // What a click on a row does: select (picks and previews it, a double click
-    // pastes) | copy (onto the clipboard, and the window goes) | paste (Windows' way).
+    // What a click on a row does: none (only selects it, a double click pastes;
+    // GitHub #753) | select (picks and previews it, a double click pastes) |
+    // copy (onto the clipboard, and the window goes) | paste (Windows' way).
     QString clipboardClickAction = QStringLiteral("select");
     // The usual paste of words (a click, Enter, Alt+1…9, the quick paste keys) drops their formatting;
     // Shift+Enter and 保留格式粘贴 keep it. Off: the other way round. Files and pictures go as they are.

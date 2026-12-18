@@ -3,8 +3,8 @@
 // single-header SDK (src/plugins-sdk/winshun.h), started with Win顺 and
 // kept running: hold the right button and draw, push the pointer into a
 // corner of the screen or rub it along an edge, and its rule does what it
-// says (Gesture.h holds the rules, Engine.cpp hooks the mouse and draws;
-// docs/design-gestures.md). The keyword 手势 / gestures lists them and
+// says (Gesture.h holds the rules, Engine.cpp hooks the mouse and draws).
+// The keyword 手势 / gestures lists them and
 // pauses them.
 
 #include "winshun.h"
@@ -100,6 +100,8 @@ gestures::Settings settingsFrom(const Json& s)
     out.buttons = gestures::parseTriggerButtons(s["buttons"].toString());
     if (s["trail"].isBool())
         out.trail = s["trail"].toBool();
+    // The words had no switch of their own before #747: the trail's held both (keepOldSettings writes it).
+    out.hints = s["hints"].toBool(out.trail);
     if (s["fullScreen"].isBool())
         out.fullScreen = s["fullScreen"].toBool();
     if (s["cornersInExcluded"].isBool())
@@ -140,6 +142,7 @@ protected:
     void initialized() override
     {
         keepOldSettings(settings());
+        keepWordsSwitch(settings());
         gestures::EngineOptions o;
         o.log = [this](const std::string& text) { log("info", text); };
         o.showSearch = [this] { showSearch(); };
@@ -334,6 +337,7 @@ private:
         state.set("buttons", gestures::formatTriggerButtons(g.buttons));
         state.set("exclude", s["exclude"].toString());
         state.set("trail", g.trail);
+        state.set("hints", g.hints);
         state.set("fullScreen", g.fullScreen);
         state.set("cornersInExcluded", g.cornersInExcluded);
         state.set("altDrag", g.altDrag);
@@ -365,6 +369,14 @@ private:
             values.set(slot.key, winshun::utf8(slot.fallback));
         updateSettings(std::move(values));
         log("info", "1.0's gestures kept as rules");
+    }
+
+    // #747: the words got a switch of their own. Whoever had the trail off had the words off with it:
+    // written once from the old switch, so that turning the trail on or off later moves nothing else.
+    void keepWordsSwitch(const Json& s)
+    {
+        if (!s["hints"].isBool())
+            updateSettings(Json::Object {{"hints", s["trail"].toBool(true)}});
     }
 
     gestures::Look look() const
@@ -448,7 +460,12 @@ private:
     gestures::Translation translate(const std::string& text)
     {
         gestures::Translation t;
-        const Json answer = tool("translate_text", Json::Object {{"text", text}}, &m_stopping);
+        Json::Object arguments {{"text", text}};
+        // A word or a phrase: the dictionary's lines come with the translation
+        // (Win顺 0.97.0; one before it does not know the argument and leaves them out).
+        if (gestures::worthLookingUp(winshun::wide(text)))
+            arguments["dictionary"] = true;
+        const Json answer = tool("translate_text", std::move(arguments), &m_stopping);
         if (answer.has("error")) {
             t.text = winshun::wide(answer["error"]["message"].toString());
             return t;
@@ -457,6 +474,13 @@ private:
         if (state == "ok") {
             t.state = gestures::Translation::State::Ok;
             t.text = winshun::wide(answer["text"].toString());
+            if (answer["dictionary"].isArray()) {
+                for (const Json& line : answer["dictionary"].toArray()) {
+                    if (!t.dictionary.empty())
+                        t.dictionary += L'\n';
+                    t.dictionary += winshun::wide(line.toString());
+                }
+            }
         } else if (state == "service") {
             t.state = gestures::Translation::State::NoService;
             t.text = winshun::wide(answer["message"].toString()); // what to set, from a newer Win顺 (GitHub #444)

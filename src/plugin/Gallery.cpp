@@ -37,10 +37,12 @@ QString localPath(const QString& source)
 // A string, or {zh, en}.
 Text textOf(const QJsonValue& value)
 {
-    if (value.isString())
-        return Text {value.toString(), value.toString()};
+    if (value.isString()) {
+        const QString s = value.toString();
+        return Text {s, s, s};
+    }
     const QJsonObject o = value.toObject();
-    return Text {o.value(u"zh"_s).toString(), o.value(u"en"_s).toString()};
+    return Text {o.value(u"zh"_s).toString(), o.value(u"en"_s).toString(), o.value(u"ru"_s).toString()};
 }
 
 QStringList stringsOf(const QJsonValue& value)
@@ -394,6 +396,38 @@ QString saveTemporary(const Item& item, const QByteArray& package, QString* erro
     const QString path = QDir::toNativeSeparators(file.fileName());
     file.close();
     return path;
+}
+
+QString offlineIndexPath(const QString& programDir)
+{
+    const QString given = qEnvironmentVariable("WINSHUN_PLUGIN_OFFLINE");
+    const QString folder = given.isEmpty() ? QDir(programDir).filePath(QString(kOfflineFolder)) : given;
+    return QDir::toNativeSeparators(QDir(folder).filePath(u"index.json"_s));
+}
+
+std::optional<Index> readOffline(const QString& indexPath, QString* error)
+{
+    const auto fail = [error](const QString& why) {
+        if (error)
+            *error = why;
+        return std::nullopt;
+    };
+    QFile file(indexPath);
+    if (!file.open(QIODevice::ReadOnly))
+        return fail(file.errorString());
+    if (file.size() > kMaxIndexBytes)
+        return fail(u"too big for a list"_s);
+    std::optional<Index> index = parse(file.readAll(), indexPath, error);
+    if (!index)
+        return std::nullopt;
+    // Packages that are files, there: a list of the web's is not this one.
+    const auto gone = [&](const Item& item) { return isWeb(item.url) || !QFileInfo(item.url).isFile(); };
+    const std::size_t before = index->items.size();
+    std::erase_if(index->items, gone);
+    index->skipped += static_cast<int>(before - index->items.size());
+    if (index->items.empty())
+        return fail(u"no package of it is here"_s);
+    return index;
 }
 
 } // namespace ws::plugin::gallery

@@ -180,6 +180,8 @@ Entry hidden(const char* key)
     return e;
 }
 
+// One long table, filled once: optimizing it took the compiler twelve seconds.
+#pragma optimize("", off)
 std::vector<Entry> buildCatalog()
 {
     std::vector<Entry> t;
@@ -949,6 +951,15 @@ std::vector<Entry> buildCatalog()
     add(boolean({"Launcher/ClearOnOpen", QT_TRANSLATE_NOOP("AiSettings", "每次打开时清空搜索"), "results", 2,
                     "Each time the search box opens nothing is typed and the scope is 全部, instead of keeping the last words selected."},
         &Settings::clearOnOpen));
+    add(choice({"Launcher/OpenMode", QT_TRANSLATE_NOOP("AiSettings", "默认打开形态"), "results", 2,
+                   "How the launcher opens by default: small search box, search panel, or full-screen search panel."},
+        &Settings::openMode,
+        {{u"box"_s, u"small search box"_s, QT_TRANSLATE_NOOP("AiSettings", "小搜索框")},
+            {u"panel"_s, u"search panel"_s, QT_TRANSLATE_NOOP("AiSettings", "搜索面板")},
+            {u"fullscreen"_s, u"full-screen search panel"_s, QT_TRANSLATE_NOOP("AiSettings", "全屏面板")}}));
+    add(boolean({"Launcher/AutoPanelForContent", QT_TRANSLATE_NOOP("AiSettings", "内容与文件夹搜索自动展开面板"), "results", 2,
+                    "Automatically open the full search panel for Explorer folder search or when switching to the 内容 tab from the small box."},
+        &Settings::autoPanelForContent));
     add(boolean({"Launcher/ReopenWhereLeft", QT_TRANSLATE_NOOP("AiSettings", "回到上次的位置"), "results", 2,
                     "When the search box opens again with the same words, the row it was left on is selected and the list is as far down as it was, instead of starting on the first row."},
         &Settings::reopenWhereLeft));
@@ -1084,7 +1095,9 @@ std::vector<Entry> buildCatalog()
     add(choice({"Clipboard/ClickAction", QT_TRANSLATE_NOOP("AiSettings", "单击一条时"), "clipboard", 0,
                    "What a click on a row of the clipboard history does."},
         &Settings::clipboardClickAction,
-        {{u"select"_s, u"picks the row and previews it; a double click or Enter pastes"_s, QT_TRANSLATE_NOOP("AiSettings", "预览")},
+        {{u"none"_s, u"only selects the row without opening preview; a double click or Enter pastes"_s,
+             QT_TRANSLATE_NOOP("AiSettings", "仅选中")},
+            {u"select"_s, u"picks the row and previews it; a double click or Enter pastes"_s, QT_TRANSLATE_NOOP("AiSettings", "预览")},
             {u"copy"_s, u"copies it to the clipboard and closes the window, without pasting"_s,
                 QT_TRANSLATE_NOOP("AiSettings", "复制")},
             {u"paste"_s, u"pastes it at once, as Windows' own clipboard history does"_s,
@@ -1159,7 +1172,7 @@ std::vector<Entry> buildCatalog()
                     "Pause global clipboard opening hotkeys over a full-screen application. Recording and menu actions stay available."},
         &Settings::clipboardPauseInFullScreen));
     add(boolean({"Clipboard/FlipAbove", QT_TRANSLATE_NOOP("AiSettings", "开在光标上方时翻转"), "clipboard", 0,
-                    "Opened above the text caret, the window turns upside down: the newest entry next to the caret."},
+                    "Opened above the text caret, the window turns upside down: the newest entry next to the caret. Off, it is laid out as under the caret: the search box stays at the top."},
         &Settings::clipboardFlipAbove));
     add(choice({"Clipboard/SearchBoxSide", QT_TRANSLATE_NOOP("AiSettings", "搜索框位置"), "clipboard", 0,
                    "Which end of the clipboard window the search box is at."},
@@ -1346,6 +1359,7 @@ std::vector<Entry> buildCatalog()
     add(hidden("Gleaning/SeenWorks")); // which works the 拾穗计划 page has shown: bookkeeping
     return t;
 }
+#pragma optimize("", on)
 
 // ---- keys ------------------------------------------------------------------------
 

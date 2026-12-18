@@ -12,7 +12,7 @@
 #include "ClipBackupFiles.h"
 #include "Migration.h"
 #include "Phosphor.h"
-#include "Preview.h"
+#include "probes/Preview.h"
 #include "QmlRuntime.h"
 #include "RepeatFilter.h"
 #include "ScoopInstall.h"
@@ -29,9 +29,11 @@
 #include "SettingsCommand.h"
 #include "SystemCatalog.h"
 #include "platform/MessageWindow.h"
+#include "platform/PreviewHelper.h"
 #include "platform/Shell.h"
 #include "platform/ThreadQos.h"
 #include "platform/WinV.h"
+#include "Version.h"
 
 #include <QClipboard>
 #include <QCommandLineParser>
@@ -254,6 +256,12 @@ int main(int argc, char* argv[])
         }
         ::LocalFree(wide);
     }
+    // Documents' previews for a copy run as administrator, with the user's own
+    // rights: no settings, no window system, nothing of what follows.
+    if (wideArgs.contains(u"--preview-helper"_s)) {
+        QCoreApplication helper(argc, argv);
+        return ws::runPreviewHelper(wideArgs);
+    }
     const bool clipboardDisplay = ws::clipboardDisplayRequested(wideArgs);
     std::unique_ptr<ws::DisplayProfile> displayProfile;
     if (clipboardDisplay) {
@@ -312,6 +320,7 @@ int main(int argc, char* argv[])
         QCoreApplication::setApplicationVersion(QStringLiteral(WINSHUN_VERSION)); // the version the window shows
         QGuiApplication previewApp(argc, argv);
         ws::clipboardtext::install(); // pasted text in the wrong medium crashed Qt (GitHub #513)
+        QGuiApplication::clipboard()->blockSignals(true); // no text field reads what the user copies meanwhile (below)
         QGuiApplication::setApplicationDisplayName(u"Win顺"_s);
         ws::preview::note(u"loading the font"_s);
         ws::uifont::initialize();

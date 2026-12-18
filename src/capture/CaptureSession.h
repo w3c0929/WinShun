@@ -4,6 +4,7 @@
 #include "CaptureTools.h"
 #include "CodeMarks.h"
 #include "Geometry.h"
+#include "HoverMotion.h"
 #include "KeyHintPolicy.h"
 #include "SizePresets.h"
 
@@ -49,6 +50,10 @@ class CaptureScreen : public QObject {
     // several monitors (GitHub #409) is given whole, in this monitor's own
     // pixels, beyond its edges: what lies elsewhere is cut by the window.
     Q_PROPERTY(QRect hover READ hover NOTIFY changed FINAL)
+    // Visually smoothed hover outline and its committed size target (HoverMotion, #761).
+    Q_PROPERTY(QRect shownHover READ shownHover NOTIFY hoverVisualChanged FINAL)
+    Q_PROPERTY(QRect hoverLabelRect READ hoverLabelRect NOTIFY hoverVisualChanged FINAL)
+    Q_PROPERTY(bool hoverAnimating READ hoverAnimating NOTIFY hoverVisualChanged FINAL)
     Q_PROPERTY(QRect selection READ selection NOTIFY changed FINAL)
     // The size, the toolbar and the words of what is picked or selected are on
     // this monitor: its own, or for one over several monitors the monitor of
@@ -93,6 +98,9 @@ public:
     qreal scaleX() const { return m_scaleX; }
     qreal scaleY() const { return m_scaleY; }
     QRect hover() const { return m_hover; }
+    QRect shownHover() const { return m_hoverMotion.current(); }
+    QRect hoverLabelRect() const { return m_hoverMotion.committed(); }
+    bool hoverAnimating() const { return m_hoverMotion.active(); }
     QRect selection() const { return m_selection; }
     bool home() const { return m_home; }
     QRect annotationArea() const { return m_annotationArea.isNull() ? bounds() : m_annotationArea; }
@@ -125,11 +133,15 @@ public:
     // `avoid`: what the label keeps clear of (the toolbar), logical px in the window; empty: nothing.
     Q_INVOKABLE QPointF placeSizeLabel(const QRect& selection, qreal width, qreal height, const QRectF& avoid = {}) const;
     Q_INVOKABLE QPointF placeMagnifier(const QPoint& cursor, qreal width, qreal height) const;
+    // Advance the hover outline transition by one frame (FrameAnimation::frameTime).
+    Q_INVOKABLE void stepHoverAnimation(double dtSeconds);
+    Q_INVOKABLE void snapHoverAnimation();
 
 signals:
     void imageChanged();
     void geometryChanged();
     void changed();
+    void hoverVisualChanged();
     void cursorChanged();
     void flashChanged();
     void noticeChanged();
@@ -137,7 +149,8 @@ signals:
 private:
     friend class CaptureSession;
     void setState(const QRect& hover, const QRect& selection, bool dimmed, bool adjusting, bool magnifierShown,
-        bool home = false, const QRect& annotationArea = {});
+        bool home = false, const QRect& annotationArea = {}, bool hoverImmediate = true);
+    void setHoverSpeed(HoverSpeed speed);
     void setMagnifierShown(bool shown); // alone, between two setState()
     void setCursor(bool here, QPoint at, int shape, qreal brushSize = 0, QRgb brushColor = 0);
     void setFlash(const QString& text);
@@ -153,6 +166,7 @@ private:
     qreal m_scaleX = 1;
     qreal m_scaleY = 1;
     QRect m_hover;
+    HoverMotion m_hoverMotion;
     QRect m_selection;
     bool m_home = false;
     QRect m_annotationArea; // null: the monitor itself
@@ -161,6 +175,9 @@ private:
     bool m_magnifierShown = false;
     bool m_cursorHere = false;
     QPoint m_cursor {-1, -1};
+    QPoint m_speedOrigin {-1, -1};
+    QElapsedTimer m_cursorClock;
+    double m_cursorSpeed = 0.0; // smoothed logical px/s for hover transit gating
     mutable QImage m_loupe;
     mutable QPoint m_loupeAt {-1, -1};
     mutable qint64 m_loupeImageKey = 0;
@@ -262,6 +279,8 @@ class CaptureSession : public QObject {
     // screen), not the controls in them. Tab switches it before a selection;
     // kept between captures ([Capture] WindowsOnly).
     Q_PROPERTY(bool windowsOnly READ windowsOnly NOTIFY windowsOnlyChanged FINAL)
+    // Hover outline transition rate ("off", "fast", "normal", "slow"; [Capture] HoverAnimation, #761).
+    Q_PROPERTY(QString hoverAnimation READ hoverAnimation NOTIFY hoverAnimationChanged FINAL)
 
 public:
     // Pin: left on the screen where it was (PinWindow); Ocr: its words read (CaptureOcr);
@@ -431,6 +450,9 @@ public:
     // the new kind; a capture beginning or ending leaves it as it is.
     void setWindowsOnly(bool on);
     bool windowsOnly() const { return m_windowsOnly; }
+    QString hoverAnimation() const { return hoverSpeedName(m_hoverSpeed); }
+    HoverSpeed hoverSpeed() const { return m_hoverSpeed; }
+    void setHoverAnimation(HoverSpeed speed);
 
     // ---- the size panel (#308) ----
     bool sizeEditing() const { return m_sizeEditing; }
@@ -522,8 +544,10 @@ public:
     void doubleClick(int screen, QPoint p);
     void wheel(int screen, QPoint p, int steps); // steps > 0: out (bigger)
     // The wheel over a selection with a tool on or an object selected sizes
-    // the tool; otherwise it is wheel()'s. `angleDelta` is Qt's (120 a notch).
-    void wheelAngle(int screen, QPoint p, int angleDelta, qint64 nowMs);
+    // the tool (unless Alt is held); over a bare selection it expands or
+    // shrinks all four edges (#763); before a selection it is wheel()'s.
+    // `angleDelta` is Qt's (120 a notch).
+    void wheelAngle(int screen, QPoint p, int angleDelta, qint64 nowMs, Qt::KeyboardModifiers modifiers = {});
     bool key(int key, Qt::KeyboardModifiers modifiers);
 
     // From QML, in the window's logical units (Qt's mouse positions).
@@ -533,7 +557,7 @@ public:
     Q_INVOKABLE void mouseDoubleClicked(int screen, qreal x, qreal y);
     // The picture lost the mouse: the toolbar above it took it, or another monitor.
     Q_INVOKABLE void mouseLeft(int screen);
-    Q_INVOKABLE void wheeled(int screen, qreal x, qreal y, int angleDeltaY);
+    Q_INVOKABLE void wheeled(int screen, qreal x, qreal y, int angleDeltaY, int angleDeltaX = 0, int modifiers = 0);
     Q_INVOKABLE bool keyPressed(int key, int modifiers, bool autoRepeat = false);
     Q_INVOKABLE void keyReleased(int key); // a Shift alone, let go of: the colour's next format
     Q_INVOKABLE void act(int action); // the toolbar's buttons: an Action
@@ -575,6 +599,7 @@ signals:
     void sizePresetsChanged();
     void sizePresetsEdited(); // by the user, in the panel: [Capture] SizePresets
     void windowsOnlyChanged(bool on); // Tab, or the setting: [Capture] WindowsOnly
+    void hoverAnimationChanged();
 
 private:
     // Annotating: a drawing, moving or reshaping gesture of the model's is
@@ -608,14 +633,18 @@ private:
     // else, while Shift is down, `withShift` (a square for a selection being
     // drawn, its own shape for one whose edge or corner is dragged); else none.
     QSize dragRatio(Qt::KeyboardModifiers modifiers, QSize withShift) const;
-    // Shift went down or up while the selection is drawn or resized: the
-    // shape follows at once, not at the next move of the mouse.
-    void shiftChanged(bool down);
+    // Shift or Alt went down or up while the selection is drawn or resized:
+    // the shape follows at once, not at the next move of the mouse.
+    void modifierChanged(Qt::KeyboardModifier modifier, bool down);
+    // Space held while the selection is drawn: the box goes by `delta` (kept on
+    // its monitor, or on the desktop where it spans them), the corner pressed
+    // with it, so that the pointer stretches it from there once Space is let go.
+    void carryDrag(QPoint delta);
     QImage pictureOf(int screen) const; // a monitor's frozen picture, or the desktop's
     void updateHover(int screen, QPoint p);
     void updateCursor(int screen, QPoint p);
     void refreshCursor();
-    void publish(); // the state onto the screens
+    void publish(bool hoverImmediate = true); // the state onto the screens
     bool magnifierWanted() const; // by the pointer now
     CaptureScreen* colorScreen() const; // where C and a Shift alone have a colour shown
     void refreshMagnifier(); // that alone onto the screens: the model changed (a tool, the eyedropper)
@@ -628,6 +657,7 @@ private:
     std::optional<Action> actionOnSelect() const;
     void recallSelection(bool previous); // R: older; Shift+R: newer
     void nudgeSelection(int dx, int dy, bool shift); // Shift: resize a selection, ten pixels for the pointer
+    bool expandSelection(int delta); // +/- and wheel over a selection: grow or shrink all four edges (#763)
     void movePointer(int dx, int dy); // WASD: the mouse pointer, whatever the phase
     // Tab or Shift+Tab: true when it is the picking's (no selection, no size
     // panel); then, when resting, windowsOnly switched and the switch said.
@@ -679,6 +709,7 @@ private:
     bool m_pinOnCopy = false;
     QuickMode m_quickMode = QuickMode::None;
     bool m_windowsOnly = false;
+    HoverSpeed m_hoverSpeed = HoverSpeed::Normal;
     bool m_switchNotice = false; // the notice up is Tab's (switchPicking): a press that picks puts it away
     bool m_sizeEditing = false;
     QSize m_ratio; // the shape held; empty: none
@@ -714,6 +745,11 @@ private:
     int m_moveScreen = -1;
     QPoint m_moveAt;
     Qt::KeyboardModifiers m_moveModifiers;
+    // Space is down in a drag (the mouse's release ends it, as does Space's own),
+    // and where the pointer was at the last move of the drag, in the space of
+    // the screen pressed (m_pressAt's).
+    bool m_spaceHeld = false;
+    QPoint m_dragAt;
     // The hover: its monitor, the picks under the cursor smallest first
     // (hitChain), and how far out the wheel went.
     int m_hoverScreen = -1;
@@ -744,6 +780,10 @@ private:
     QTimer m_noticeTimer;
     QElapsedTimer m_releaseClock; // the left button's last release (diagnostics)
     bool m_grewByClick = false; // the last click grew the selection (growTo): its double click does nothing
+    // Touchpad / wheel accumulator for expanding a selection (#763).
+    int m_wheelExpandSum = 0;
+    qint64 m_wheelExpandLastMs = 0;
+    bool m_wheelExpandNotched = false;
 };
 
 } // namespace ws::capture

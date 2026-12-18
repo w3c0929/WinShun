@@ -581,6 +581,12 @@ Window {
         property: "rowsHeld"
         value: window.menuOpen
     }
+    Binding { // the pointer on the rows (reading, aiming at one): nor does it re-sort under that
+        target: window.launcher
+        property: "pointerOnRows"
+        value: window.visible && !window.appsMode
+               && (window.panel && window.panelPage ? window.panelPage.pointerOnRows : boxHover.hovered)
+    }
     Binding { // with the fewest rows: kept room for below the window
         target: window.placement
         property: "roomNeeded"
@@ -595,7 +601,7 @@ Window {
 
     onClipboardBelowChanged: closeContextMenu()
 
-    function moveSelection(delta) {
+    function moveSelection(delta, wrap) {
         selectionMoved()
         if (hintIndex >= 0) { // on the hints after the last row: ↓ ↑ along them, ↑ from the first back to the last row
             if (delta > 0)
@@ -608,6 +614,10 @@ Window {
             const next = view.currentIndex + delta
             if (delta === 1 && next >= view.count && showHints)
                 enterHints() // ↓ past the last row
+            else if (wrap && next < 0)
+                view.currentIndex = view.count - 1
+            else if (wrap && next >= view.count)
+                view.currentIndex = 0
             else
                 view.currentIndex = Math.max(0, Math.min(view.count - 1, next))
         } else if (hints.length > 0) { // nothing found: along the hints under 没有找到, the first already shown as current
@@ -649,6 +659,7 @@ Window {
     function selectionMoved() {
         spaceTogglesPreview = true
         previewHoverTimer.stop()
+        window.launcher.clearPreviewTextInteracted()
     }
     function extendSelection(delta) {
         selectionMoved()
@@ -1131,9 +1142,24 @@ Window {
                 event.accepted = true
                 return
             }
+            const appCount = launcher.frequentApps.length
             switch (key) {
-            case Qt.Key_Left: homeIndex = Math.max(0, homeIndex - 1); break
-            case Qt.Key_Right: homeIndex = Math.min(launcher.frequentApps.length - 1, homeIndex + 1); break
+            case Qt.Key_Left:
+                if (appCount > 0)
+                    homeIndex = (homeIndex - 1 + appCount) % appCount
+                break
+            case Qt.Key_Right:
+                if (appCount > 0)
+                    homeIndex = (homeIndex + 1) % appCount
+                break
+            case Qt.Key_Home:
+                if (appCount > 0)
+                    homeIndex = 0
+                break
+            case Qt.Key_End:
+                if (appCount > 0)
+                    homeIndex = appCount - 1
+                break
             case Qt.Key_Down: leaveHome(); break
             case Qt.Key_Up: break
             case Qt.Key_Return:
@@ -1145,16 +1171,21 @@ Window {
             return
         }
         // On a favorite's tile (nothing typed, so ← → move nothing else): the
-        // arrows go along the grid; ↓ from its last line to the list's first row.
+        // arrows go along the grid (wrapping at the ends, GitHub #756); ↓ from
+        // its last line to the list's first row.
         if (isTileRow(view.currentIndex) && hintIndex < 0 && searchBar.composition.length === 0 && !shift && !ctrl
                 && (event.modifiers & Qt.AltModifier) === 0) {
             const at = view.currentIndex
             const columns = favoriteTiles.columns
             let next = -1
             if (event.key === Qt.Key_Left) {
-                next = Math.max(0, at - 1)
+                next = at > 0 ? at - 1 : tileRows - 1
             } else if (event.key === Qt.Key_Right) {
-                next = Math.min(tileRows - 1, at + 1)
+                next = at < tileRows - 1 ? at + 1 : 0
+            } else if (event.key === Qt.Key_Home) {
+                next = 0
+            } else if (event.key === Qt.Key_End) {
+                next = tileRows - 1
             } else if (key === Qt.Key_Up) {
                 if (at < columns && homeHasApps) {
                     enterHome()
@@ -1205,7 +1236,7 @@ Window {
                  || (appsMode && searchBar.composition.length === 0 && (galleryNavigation || launcher.query.length === 0)))
                     && !ctrl && !(event.modifiers & Qt.AltModifier)) {
                 const delta = event.key === Qt.Key_Right ? 1 : -1
-                shift ? extendSelection(delta) : moveSelection(delta)
+                shift ? extendSelection(delta) : moveSelection(delta, true)
                 break
             }
             // At the end of the query, Right enters the selected row's menu.
@@ -1219,6 +1250,28 @@ Window {
                     || searchBar.composition.length > 0
                     || !window.launcher.stepSwitch(view.currentIndex, event.key === Qt.Key_Right ? 1 : -1))
                 return
+            break
+        case Qt.Key_Home:
+        case Qt.Key_End:
+            // Jump to the first or last item when no query text needs caret
+            // movement, or while navigating the gallery/apps grid (GitHub #756).
+            if (ctrl || (event.modifiers & Qt.AltModifier) !== 0 || searchBar.composition.length > 0
+                    || view.count === 0
+                    || (launcher.query.length > 0 && !(panel && launcher.gallery && galleryNavigation)
+                        && !(appsMode && galleryNavigation)))
+                return
+            pointerKeys.keysMoved()
+            if (((panel && launcher.gallery) || appsMode) && searchBar.composition.length === 0)
+                galleryNavigation = true
+            selectionMoved()
+            hintIndex = -1
+            if (shift) {
+                selectTo(event.key === Qt.Key_Home ? 0 : view.count - 1, false)
+            } else {
+                view.currentIndex = event.key === Qt.Key_Home ? 0 : view.count - 1
+                selectionAnchor = -1
+            }
+            chooseCurrentRow()
             break
         case Qt.Key_Return:
         case Qt.Key_Enter: {
@@ -1331,6 +1384,11 @@ Window {
                 return
             break
         case Qt.Key_A:
+            // When hovering or interacting with a text/Markdown preview, Ctrl+A
+            // selects all of its text (GitHub #755).
+            if (ctrl && !shift && (event.modifiers & Qt.AltModifier) === 0
+                    && window.launcher.previewTakesSelectAll() && window.launcher.selectAllPreviewText())
+                break
             // Ctrl+A: the words in the box first, as in any box; once they
             // are all selected (or there are none, or rows are picked
             // already), every row (website feedback ff46a6f0), as the
@@ -2165,6 +2223,8 @@ Window {
             // The rows' buttons: a few sets, lent to the rows that show them.
             RowActionsPool {
                 id: resultActions
+                width: boxList.width
+                height: window.rowHeight
                 bar: Component {
                     ResultActions {
                         dpr: window.dpr
@@ -2192,11 +2252,18 @@ Window {
                 onMenuRequested: (index, globalPos) => window.openContextMenu(index, globalPos)
             }
             Text { // 应用 with no tile: why, or what brings one
-                anchors.centerIn: appsGrid
+                objectName: "appsEmptyText"
+                anchors.centerIn: parent
                 width: parent.width - 80
                 horizontalAlignment: Text.AlignHCenter
                 visible: window.appsMode && appsGrid.count === 0
-                text: window.trimmedQuery.length > 0 ? qsTr("没有找到应用")
+                // 运行 is the open windows and the programs kept in the tray
+                // (GitHub #738): one that is not running is not here, so a name
+                // that finds nothing says where to look.
+                text: window.launcher.appsView === Launcher.RunningApps
+                      ? (window.trimmedQuery.length > 0 ? qsTr("没有正在运行的程序叫这个名字。没打开的程序，到“全部”里找")
+                                                        : qsTr("没有开着的窗口，托盘里也没有运行的程序"))
+                    : window.trimmedQuery.length > 0 ? qsTr("没有找到应用")
                     : window.launcher.appsView === Launcher.FavoriteApps ? qsTr("点应用图标右上角的星标，它就留在这里")
                     : window.launcher.appsView === Launcher.FrequentApps ? qsTr("打开过的应用会出现在这里")
                     : qsTr("没有找到应用")
@@ -2215,6 +2282,7 @@ Window {
                     view: boxList
                     listening: window.visible && window.active
                 }
+                HoverHandler { id: boxHover }
                 anchors.fill: parent
                 anchors.topMargin: (window.showHome ? home.height : 0) + window.headingHeight
                 anchors.bottomMargin: window.detailSpace
@@ -2240,6 +2308,7 @@ Window {
                         view: boxList
                         viewY: layout.y + listArea.y + boxList.y
                         itemY: currentHighlight.y
+                        dpr: window.dpr
                     }
 
                     Hook {
@@ -2285,6 +2354,7 @@ Window {
                         view: boxList
                         viewY: layout.y + listArea.y + boxList.y
                         itemY: caption.y
+                        dpr: window.dpr
                     }
                     onOnlyRequested: window.launcher.switchTypingFolder()
                 }
@@ -2310,6 +2380,7 @@ Window {
                         view: boxList
                         viewY: layout.y + listArea.y + boxList.y
                         itemY: hintRows.y
+                        dpr: window.dpr
                     }
 
                     Repeater {
@@ -2436,6 +2507,7 @@ Window {
                         // Not mapToItem(): this also tracks layout changes.
                         viewY: layout.y + listArea.y + boxList.y
                         itemY: resultRow.y
+                        dpr: window.dpr
                     }
                     onClicked: (index, modifiers) => window.rowClicked(index, modifiers)
                     onDoubleClicked: (index, modifiers) => window.rowDoubleClicked(index, modifiers)

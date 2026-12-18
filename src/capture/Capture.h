@@ -67,8 +67,7 @@ QString choosePictureSavePath(HWND owner, const QString& title, SaveFormat defau
 QString chooseScreenshotSavePath(QQuickWindow* owner, SaveFormat defaultFormat = SaveFormat::Png,
     const QString& suggestedBaseName = {});
 
-// The screen capture (docs/design-capture.md; docs/architecture.md, 截图):
-// the grabber thread and per-monitor overlay windows (CaptureOverlay.qml)
+// The screen capture: the grabber thread and per-monitor overlay windows (CaptureOverlay.qml)
 // are made on first use, or ahead of it out of sight (prewarm), then kept
 // (hidden) for subsequent captures so repeated hotkeys show in a few
 // frames. A capture freezes every monitor, lists the windows, shows the
@@ -203,7 +202,13 @@ public:
     void setToolbarOrder(const QString& order) { m_session.setToolbarOrder(order); }
     // The shortcut hints in a corner of the capture ([Capture] KeyHints).
     void setKeyHints(bool on) { m_session.setKeyHints(on); }
-    void setKeys(const CaptureKeys& keys) { m_session.setKeys(keys); } // the pin and save keys (#187)
+    void setKeys(const CaptureKeys& keys)
+    {
+        m_keys = keys;
+        m_session.setKeys(keys);
+        if (m_long)
+            m_long->setKeys(keys);
+    } // the pin and save keys (#187, #752)
     // A save folder was chosen: Save goes straight into it, 另存为… asks (#194).
     void setSaveDirect(bool on) { m_session.setSaveDirect(on); }
     // The mouse cursor drawn into the frozen picture ([Capture] IncludeCursor).
@@ -216,6 +221,8 @@ public:
     void setElementDetection(bool on) { m_detectElements = on; }
     // The hover picks whole windows only, not their controls ([Capture] WindowsOnly, #360).
     void setWindowsOnly(bool on) { m_session.setWindowsOnly(on); }
+    // The hover outline's transition rate ([Capture] HoverAnimation, #761).
+    void setHoverAnimation(HoverSpeed speed) { m_session.setHoverAnimation(speed); }
     void setColorFormat(ColorFormat format) { m_session.setColorFormat(format); }
     // The sizes and shapes to pick from ([Capture] SizePresets, #308).
     void setSizePresets(const QString& text) { m_session.setSizePresets(parseSizePresets(text)); }
@@ -408,6 +415,7 @@ private:
     Callbacks m_callbacks;
     std::unique_ptr<Grabber> m_grabber;
     // After the grabber: its thread streams the frames, so it goes first.
+    CaptureKeys m_keys;
     std::unique_ptr<LongCapture> m_long;
     struct LongRegion {
         QRect rect; // physical, virtual desktop

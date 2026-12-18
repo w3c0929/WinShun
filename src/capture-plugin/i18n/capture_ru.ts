@@ -929,6 +929,10 @@
         <translation>Переместить область, с Shift — изменить размер</translation>
     </message>
     <message>
+        <source>四边外扩 / 内缩选区</source>
+        <translation>Расширить / сжать со всех сторон</translation>
+    </message>
+    <message>
         <source>长截图 / 录屏</source>
         <translation>Длинный снимок / запись экрана</translation>
     </message>
@@ -1016,8 +1020,12 @@
         <translation>Готово: пин показывает отредактированную картинку</translation>
     </message>
     <message>
-        <source>框选前扩大 / 缩小框选范围；有工具或选中对象时改粗细</source>
-        <translation>Увеличивает / уменьшает область выделения до выбора; меняет толщину, если активен инструмент или выделен объект</translation>
+        <source>框选前切换识别范围；框选后四边同步扩缩 4 像素（Ctrl 1 像素、Shift 10 像素）；有工具或选中对象时改粗细，Alt+滚轮仍扩缩选区</source>
+        <translation>До выбора: переключить распознаваемую область; после: расширить / сжать со всех сторон на 4 пикс. (Ctrl — 1, Shift — 10); при активном инструменте или выбранном объекте меняет размер, а Alt+колесо по-прежнему меняет область</translation>
+    </message>
+    <message>
+        <source>框选后四边同步外扩 / 内缩 4 像素，Ctrl 1 像素（开着标注工具时也有效）</source>
+        <translation>После выбора: расширить / сжать область со всех сторон на 4 пикс., с Ctrl — на 1 пикс. (работает и при активном инструменте)</translation>
     </message>
     <message>
         <source>框选前开关“只检测窗口”：只框整个窗口，不框里面的按钮等界面元素；下次截图沿用</source>
@@ -1034,6 +1042,22 @@
     <message>
         <source>框选时拖出正方形；拖选区的边或角时保持原来的比例</source>
         <translation>Рисует область: квадрат; перетаскивание края или угла: сохраняет форму</translation>
+    </message>
+    <message>
+        <source>拖选区的边或角时按住 Alt</source>
+        <translation>Зажимать Alt при перетаскивании края или угла</translation>
+    </message>
+    <message>
+        <source>以选区中心对称缩放，配合 Shift 同时保持比例</source>
+        <translation>Симметричное изменение размера от центра; с Shift — с сохранением пропорций</translation>
+    </message>
+    <message>
+        <source>框选时按住空格</source>
+        <translation>Зажать пробел при выделении</translation>
+    </message>
+    <message>
+        <source>选框保持大小，跟着鼠标走；松开空格，接着从新位置拉大小</source>
+        <translation>Рамка сохраняет размер и движется за мышью; отпустите пробел, чтобы продолжить растягивать её с нового места</translation>
     </message>
     <message>
         <source>写完文字、放下工具、放弃标注；都没有就关闭截图</source>
@@ -1519,6 +1543,35 @@
         <translation>Найти элементы внутри окон</translation>
     </message>
     <message>
+        <source>选框切换过渡动画</source>
+        <translation>Анимация перехода рамки</translation>
+    </message>
+    <message>
+        <source>框选前鼠标在窗口和界面元素之间移动时，选框平滑缩放过渡，快速划过元素间隙时不闪烁。系统关闭“动画效果”时自动停用。</source>
+        <translation>Плавно масштабирует рамку при перемещении курсора между окнами и элементами интерфейса до выделения, устраняя мерцание на узких промежутках. Автоматически отключается, если в Windows выключены эффекты анимации.</translation>
+    </message>
+    <message>
+        <source>动画;过渡;缩放;闪烁;速率;速度;丝滑;PixPin;hover;animation;transition</source>
+        <translation>анимация;переход;масштаб;мерцание;скорость;плавность;PixPin;hover;animation;transition</translation>
+    </message>
+    <message>
+        <source>关闭</source>
+        <comment>hover animation</comment>
+        <translation>Выкл.</translation>
+    </message>
+    <message>
+        <source>快</source>
+        <translation>Быстро</translation>
+    </message>
+    <message>
+        <source>标准</source>
+        <translation>Обычно</translation>
+    </message>
+    <message>
+        <source>柔和</source>
+        <translation>Плавно</translation>
+    </message>
+    <message>
         <source>挂到晾衣绳</source>
         <translation>Повесить на веревочку</translation>
     </message>
@@ -1721,8 +1774,8 @@
         <translation>Короткий пин изображения</translation>
     </message>
     <message>
-        <source>优先贴剪贴板里的图片或文字；连续按下会按顺序贴出之前的历史截图与贴图（并保留标注）。截图时按它直接贴出选区，可以和“截图时 › 贴到屏幕”设成同一个键。不设时仍可从托盘菜单操作</source>
-        <translation>Прикрепляет изображение или текст из буфера обмена в первую очередь; повторное нажатие циклически переключает более ранние захваты и закрытые пины (сохраняя аннотации). При захвате он прикрепляет выделение, поэтому может совпадать с горячей клавишей &quot;При захвате › Прикрепить к экрану&quot;. Если не настроен, все равно доступен из меню трея</translation>
+        <source>优先贴剪贴板里的图片、复制的图片文件或文字（本地图片在资源管理器 Ctrl+C 后按此键即可贴图）；连续按下会按顺序贴出之前的历史截图与贴图（并保留标注）。截图时按它直接贴出选区，可以和“截图时 › 贴到屏幕”设成同一个键。不设时仍可从托盘菜单操作</source>
+        <translation>В первую очередь прикрепляет изображение, скопированный файл изображения или текст из буфера обмена (выделите файл в Проводнике, нажмите Ctrl+C и затем эту клавишу); повторное нажатие перебирает прежние снимки и закрытые закрепления (сохраняя аннотации). Во время захвата закрепляет выделение, поэтому может совпадать с «При захвате › Прикрепить к экрану». Без настройки доступно из меню трея</translation>
     </message>
     <message>
         <source>隐藏 / 显示全部贴图的快捷键</source>
@@ -3604,16 +3657,16 @@
 <context>
     <name>ws::capture::LongCapture</name>
     <message>
-        <source>正在自动滚动，移动鼠标可暂停。Enter 完成，Esc 取消</source>
-        <translation>Авто-прокрутка (переместите мышь, чтобы поставить на паузу). Enter — завершить, Esc — отменить</translation>
+        <source>正在自动滚动，移动鼠标可暂停。Ctrl+C 复制，Enter 完成，Esc 取消</source>
+        <translation>Авто-прокрутка (переместите мышь, чтобы поставить на паузу). Ctrl+C — копировать, Enter — завершить, Esc — отменить</translation>
     </message>
     <message>
-        <source>在区域内向左或向右滚动（Shift+滚轮），滚完按 Enter 或点“完成”</source>
-        <translation>Прокрутите влево или вправо в области (Shift+колёк). Enter или «Готово» завершит</translation>
+        <source>在区域内向左或向右滚动（Shift+滚轮），滚完按 Ctrl+C 复制，Enter 完成</source>
+        <translation>Прокрутите влево или вправо в области (Shift+колесо). Ctrl+C — копировать, Enter — завершить</translation>
     </message>
     <message>
-        <source>在区域内向上或向下滚动，滚完按 Enter 或点“完成”</source>
-        <translation>Прокрутите вверх или вниз в области. Enter или «Готово» завершит</translation>
+        <source>在区域内向上或向下滚动，滚完按 Ctrl+C 复制，Enter 完成，Esc 取消</source>
+        <translation>Прокрутите вверх или вниз в области. Ctrl+C — копировать, Enter — завершить, Esc — отменить</translation>
     </message>
     <message>
         <source>已暂停：把鼠标移回要滚动的区域继续，或点“完成”</source>
@@ -4594,8 +4647,8 @@
         <translation>Удалена группа «%1»; её закрепления возвращены в группу по умолчанию</translation>
     </message>
     <message>
-        <source>优先剪贴板图片，否则贴回最近截图并保留标注</source>
-        <translation>Закрепить изображение из буфера обмена, иначе восстановить последний скриншот с аннотациями</translation>
+        <source>优先贴剪贴板图片、复制的图片文件或文字，否则贴回最近截图</source>
+        <translation>Закрепить изображение, скопированный файл или текст из буфера обмена, иначе вернуть последний снимок</translation>
     </message>
     <message>
         <source>结束演示</source>

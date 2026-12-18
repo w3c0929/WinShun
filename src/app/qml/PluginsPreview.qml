@@ -3,7 +3,7 @@ import QtQuick
 import WinShun
 
 // The 插件 page on its own (or, with `aiPage`, the AI 助手 page), for the
-// offscreen rendering Preview.cpp does (--preview-plugins): the sections
+// offscreen rendering PreviewPlugins.cpp does (--preview-plugins): the sections
 // (its three tabs one under another) in a column shaped like the settings
 // window's page column (what SettingsSection reads from its parent), over
 // the page's colour, and the permission dialog over it when asked. Never
@@ -32,6 +32,7 @@ Window {
         id: page
 
         readonly property SettingsSearch search: settingsSearch
+        readonly property real dpr: Screen.devicePixelRatio
         readonly property int currentPage: 0
         readonly property int currentTab: 0
         readonly property var pages: [{ title: preview.aiPage ? qsTr("AI 助手") : qsTr("插件"), glyph: preview.aiPage ? "" : "" }]

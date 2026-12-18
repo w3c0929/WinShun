@@ -596,8 +596,8 @@ bool BulkReader::readAll(std::span<const Found> found,
         std::size_t job = 0;
         bool pending = false;
     };
-    std::vector<Slot> slots(static_cast<std::size_t>(m_options.readsInFlight));
-    for (Slot& slot : slots)
+    std::vector<Slot> ring(static_cast<std::size_t>(m_options.readsInFlight));
+    for (Slot& slot : ring)
         slot.overlapped.hEvent = ::CreateEventW(nullptr, TRUE, FALSE, nullptr);
     bool ok = true;
     std::size_t nextJob = 0;
@@ -629,12 +629,12 @@ bool BulkReader::readAll(std::span<const Found> found,
             ok = false;
             break;
         }
-        while (inFlight < slots.size()) {
+        while (inFlight < ring.size()) {
             std::size_t job = 0;
             const Op* op = nextOp(job);
             if (!op)
                 break;
-            Slot& slot = slots[tail];
+            Slot& slot = ring[tail];
             const HANDLE event = slot.overlapped.hEvent;
             slot.overlapped = OVERLAPPED {};
             slot.overlapped.hEvent = event;
@@ -648,16 +648,16 @@ bool BulkReader::readAll(std::span<const Found> found,
             }
             slot.pending = true;
             ++s.reads;
-            tail = (tail + 1) % slots.size();
+            tail = (tail + 1) % ring.size();
             ++inFlight;
         }
         if (inFlight == 0)
             break;
-        Slot& slot = slots[head];
+        Slot& slot = ring[head];
         DWORD read = 0;
         const BOOL done = ::GetOverlappedResult(m_volume, &slot.overlapped, &read, TRUE);
         slot.pending = false;
-        head = (head + 1) % slots.size();
+        head = (head + 1) % ring.size();
         --inFlight;
         Job& job = jobs[slot.job];
         if (!done || read != job.ops[job.completed].bytes) {
@@ -671,7 +671,7 @@ bool BulkReader::readAll(std::span<const Found> found,
     // On an error: reads still in flight write into buffers that must stay until they end.
     if (inFlight > 0) {
         ::CancelIoEx(m_volume, nullptr);
-        for (Slot& slot : slots) {
+        for (Slot& slot : ring) {
             DWORD ignored = 0;
             if (slot.pending)
                 ::GetOverlappedResult(m_volume, &slot.overlapped, &ignored, TRUE);
@@ -679,7 +679,7 @@ bool BulkReader::readAll(std::span<const Found> found,
     }
     for (Job& job : jobs)
         pool.giveBack(std::exchange(job.buffer, {}));
-    for (Slot& slot : slots)
+    for (Slot& slot : ring)
         ::CloseHandle(slot.overlapped.hEvent);
     s.ms = msSince(started);
     if (stats)

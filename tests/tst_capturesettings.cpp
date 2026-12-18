@@ -79,7 +79,7 @@ private slots:
     // matches, so it lists the same words as the plugin answers to.
     void featureWords()
     {
-        QFile file(QFINDTESTDATA("../src/capture-plugin/package/plugin.json"));
+        QFile file(QStringLiteral(WS_SOURCE_DIR) + u"/src/capture-plugin/package/plugin.json"_s);
         QVERIFY(file.open(QIODevice::ReadOnly));
         const QJsonObject command = QJsonDocument::fromJson(file.readAll()).object().value(u"commands"_s).toArray().first().toObject();
         const QJsonObject trigger = command.value(u"triggers"_s).toArray().first().toObject();
@@ -1303,6 +1303,43 @@ private slots:
         QVERIFY(!W::shouldDismissOnForeground(bubble, appA, bubble));
         QVERIFY(!W::shouldDismissOnForeground(bubble, appA, appA));
         QVERIFY(W::shouldDismissOnForeground(bubble, appA, appB));
+    }
+
+    // GitHub #761: hover outline transition speed setting and normalization.
+    void hoverAnimationOption()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString file = dir.filePath(u"capture.ini"_s);
+
+        QCOMPARE(CaptureOptions::load(file).hoverAnimation, u"normal"_s);
+        QCOMPARE(CaptureOptions::normalizedHoverAnimation(u" FAST "_s), u"fast"_s);
+        QCOMPARE(CaptureOptions::normalizedHoverAnimation(u"bogus"_s), u"normal"_s);
+
+        ws::captureplugin::CaptureSettings settings(file);
+        QCOMPARE(settings.captureHoverAnimation(), u"normal"_s);
+        QSignalSpy changed(&settings, &ws::captureplugin::CaptureSettings::changed);
+
+        settings.setCaptureHoverAnimation(u"fast"_s);
+        QCOMPARE(changed.count(), 1);
+        QCOMPARE(CaptureOptions::load(file).hoverAnimation, u"fast"_s);
+
+        settings.setCaptureHoverAnimation(u"slow"_s);
+        QCOMPARE(changed.count(), 2);
+        QCOMPARE(CaptureOptions::load(file).hoverAnimation, u"slow"_s);
+
+        settings.setCaptureHoverAnimation(u"off"_s);
+        QCOMPARE(changed.count(), 3);
+        QCOMPARE(CaptureOptions::load(file).hoverAnimation, u"off"_s);
+
+        settings.setCaptureHoverAnimation(u"off"_s); // no-op
+        QCOMPARE(changed.count(), 3);
+
+        {
+            QSettings ini(settled(file), QSettings::IniFormat);
+            ini.setValue(u"Capture/HoverAnimation"_s, u"warp"_s);
+        }
+        QCOMPARE(CaptureOptions::load(file).hoverAnimation, u"normal"_s);
     }
 };
 

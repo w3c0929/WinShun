@@ -1901,3 +1901,5 @@ quint64 installedAppsFingerprint()
 }
 
 } // namespace ws
+
+#include "moc_AppCatalog.cpp"

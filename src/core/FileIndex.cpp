@@ -1,4 +1,6 @@
 #include "FileIndex.h"
+#include "FolderSize.h"
+#include "SearchAccel.h"
 #include "Unc.h"
 
 #include "Pinyin.h"
@@ -127,13 +129,21 @@ void RecordTable::erase(std::uint32_t record) noexcept
     --m_count;
 }
 
-// A bounded heap tier for ordinary indexes, then file-backed segments. A
-// segment lives as long as any of its chunks: compaction can release old
+// A bounded heap tier for ordinary indexes, then file-backed segments. Hot
+// search columns (EntryScan, name chunks) get priority in the private budget;
+// cold columns (EntryLinks, timestamps) spill to OS-cached mapped files once
+// they reach a quarter of the budget so hot search pages stay in private RAM.
+// A segment lives as long as any of its chunks: compaction can release old
 // names and tail entries without invalidating the chunks that remain.
 struct FileIndex::Storage {
+    enum class Tier : std::uint8_t { Hot, Cold };
+
     struct Usage {
         std::size_t privateBytes = 0;
+        std::size_t hotPrivateBytes = 0;
+        std::size_t coldPrivateBytes = 0;
         std::size_t mappedBytes = 0;
+        std::size_t hotMappedBytes = 0;
         std::size_t failures = 0;
     };
     struct Segment {
@@ -142,6 +152,7 @@ struct FileIndex::Storage {
         void* data = nullptr;
         std::size_t used = 0;
         std::size_t size = 0;
+        bool hot = false;
         std::shared_ptr<Usage> usage;
 
         ~Segment()
@@ -149,17 +160,20 @@ struct FileIndex::Storage {
             if (data) {
                 ::UnmapViewOfFile(data);
                 usage->mappedBytes -= size;
+                if (hot)
+                    usage->hotMappedBytes -= size;
             }
         }
     };
     static constexpr std::size_t kSegmentBytes = 16u << 20;
     std::shared_ptr<Usage> usage = std::make_shared<Usage>();
-    std::weak_ptr<Segment> current;
+    std::weak_ptr<Segment> currentHot;
+    std::weak_ptr<Segment> currentCold;
     const std::size_t budget;
 
     explicit Storage(std::size_t privateBudget) : budget(privateBudget) {}
 
-    std::shared_ptr<Segment> segment()
+    std::shared_ptr<Segment> segment(bool hot)
     {
         auto block = std::make_shared<Segment>();
         const QString path = QDir::temp().filePath(QStringLiteral("WinShun-index-%1.tmp")
@@ -177,22 +191,30 @@ struct FileIndex::Storage {
         if (!block->data)
             return {};
         block->size = kSegmentBytes;
+        block->hot = hot;
         block->usage = usage;
         usage->mappedBytes += block->size;
+        if (hot)
+            usage->hotMappedBytes += block->size;
         return block;
     }
 
-    template <typename T> std::shared_ptr<T[]> allocate(std::size_t count)
+    template <typename T> std::shared_ptr<T[]> allocate(std::size_t count, Tier tier)
     {
         static_assert(std::is_trivially_destructible_v<T>);
         const std::size_t bytes = count * sizeof(T);
         assert(bytes <= kSegmentBytes);
-        if (bytes > budget || usage->privateBytes > budget - bytes) {
-            auto block = current.lock();
+        const bool isHot = tier == Tier::Hot;
+        const std::size_t coldBudget = budget / 4;
+        const bool spill = bytes > budget || usage->privateBytes > budget - bytes
+            || (!isHot && (bytes > coldBudget || usage->coldPrivateBytes > coldBudget - bytes));
+        if (spill) {
+            std::weak_ptr<Segment>& slot = isHot ? currentHot : currentCold;
+            auto block = slot.lock();
             std::size_t offset = block ? (block->used + alignof(T) - 1) & ~(alignof(T) - 1) : 0;
             if (!block || offset + bytes > block->size) {
-                block = segment();
-                current = block;
+                block = segment(isHot);
+                slot = block;
                 offset = 0;
             }
             if (block) {
@@ -208,9 +230,17 @@ struct FileIndex::Storage {
         }
         T* data = new T[count]();
         usage->privateBytes += bytes;
-        return std::shared_ptr<T[]>(data, [usage = usage, bytes](T* p) {
+        if (isHot)
+            usage->hotPrivateBytes += bytes;
+        else
+            usage->coldPrivateBytes += bytes;
+        return std::shared_ptr<T[]>(data, [usage = usage, bytes, isHot](T* p) {
             delete[] p;
             usage->privateBytes -= bytes;
+            if (isHot)
+                usage->hotPrivateBytes -= bytes;
+            else
+                usage->coldPrivateBytes -= bytes;
         });
     }
 };
@@ -253,6 +283,7 @@ FileIndex::MemoryUse FileIndex::memoryUse() const noexcept
     use.intern = m_intern.capacity() * sizeof(std::uint64_t);
     use.privateChunks = m_storage->usage->privateBytes;
     use.mappedFiles = m_storage->usage->mappedBytes;
+    use.hotMappedFiles = m_storage->usage->hotMappedBytes;
     use.mappingFailures = m_storage->usage->failures;
     return use;
 }
@@ -310,8 +341,9 @@ void FileIndex::warm() const noexcept
     // A large index must not fault several GiB back in just because the
     // launcher opened. Demand paging serves searches; dates are only read
     // for matches, and the folders' lists of children (EntryLinks) by none.
-    // Keep the fast warm-up for small, privately held indexes.
-    if (m_storage->usage->mappedBytes != 0 || m_storage->usage->privateBytes > defaultPrivateBudget())
+    // Keep the fast warm-up whenever hot search blocks fit in private memory.
+    if (m_storage->budget == 0 || m_storage->usage->hotMappedBytes != 0
+        || m_storage->usage->hotPrivateBytes > defaultPrivateBudget())
         return;
     std::vector<WIN32_MEMORY_RANGE_ENTRY> ranges;
     ranges.reserve(m_scan.size() + m_names.size());
@@ -329,13 +361,201 @@ void FileIndex::warm() const noexcept
     static_cast<void>(sink);
 }
 
+namespace {
+
+int compareFoldedNames(std::string_view a, std::string_view b) noexcept
+{
+    const std::size_t n = std::min(a.size(), b.size());
+    for (std::size_t i = 0; i < n; ++i) {
+        const unsigned char x = text::fold(a[i]);
+        const unsigned char y = text::fold(b[i]);
+        if (x != y)
+            return x < y ? -1 : 1;
+    }
+    return a.size() == b.size() ? 0 : a.size() < b.size() ? -1 : 1;
+}
+
+std::vector<std::uint32_t> buildFolderRanks(const FileIndex& index)
+{
+    std::vector<std::uint32_t> ranks(index.slotCount(), 0);
+    std::vector<EntryId> stack;
+    std::vector<EntryId> children;
+    const auto pushSorted = [&](std::vector<EntryId>& folders) {
+        std::sort(folders.begin(), folders.end(), [&](EntryId a, EntryId b) {
+            const int c = compareFoldedNames(index.name(a), index.name(b));
+            return c != 0 ? c < 0 : a < b;
+        });
+        for (auto it = folders.rbegin(); it != folders.rend(); ++it)
+            stack.push_back(*it);
+    };
+    std::vector<EntryId> roots(index.roots());
+    std::erase_if(roots, [&](EntryId r) { return index.scan(r).isDeleted(); });
+    pushSorted(roots);
+    std::uint32_t next = 1;
+    while (!stack.empty()) {
+        const EntryId folder = stack.back();
+        stack.pop_back();
+        ranks[folder] = next++;
+        children.clear();
+        for (EntryId c = index.entry(folder).firstChild(); c != kNoEntry; c = index.entry(c).nextSibling) {
+            const Entry& e = index.entry(c);
+            if (e.isDir() && !e.isDeleted())
+                children.push_back(c);
+        }
+        pushSorted(children);
+    }
+    return ranks;
+}
+
+void sortUnique(std::vector<EntryId>& ids)
+{
+    if (ids.size() <= 1)
+        return;
+    std::sort(ids.begin(), ids.end());
+    ids.erase(std::unique(ids.begin(), ids.end()), ids.end());
+}
+
+} // namespace
+
+std::shared_ptr<const std::vector<std::uint32_t>> FileIndex::cachedFolderRanks() const
+{
+    const std::uint64_t ver = structureVersion();
+    std::uint64_t epoch = 0;
+    {
+        const std::lock_guard lock(m_cacheMutex);
+        epoch = m_trimEpoch;
+        if (m_folderRanksCache && m_folderRanksVersion == ver)
+            return m_folderRanksCache;
+    }
+    auto built = std::make_shared<std::vector<std::uint32_t>>(buildFolderRanks(*this));
+    {
+        const std::lock_guard lock(m_cacheMutex);
+        if (m_trimEpoch == epoch && structureVersion() == ver) {
+            m_folderRanksCache = built;
+            m_folderRanksVersion = ver;
+        }
+    }
+    return built;
+}
+
+std::shared_ptr<const std::vector<FileSize>> FileIndex::cachedFolderSizes() const
+{
+    const std::uint64_t ver = sizeVersion();
+    std::uint64_t epoch = 0;
+    {
+        const std::lock_guard lock(m_cacheMutex);
+        epoch = m_trimEpoch;
+        if (m_folderSizesCache && m_folderSizesVersion == ver)
+            return m_folderSizesCache;
+    }
+    auto built = std::make_shared<std::vector<FileSize>>(indexedFolderSizes(*this));
+    {
+        const std::lock_guard lock(m_cacheMutex);
+        if (m_trimEpoch == epoch && sizeVersion() == ver) {
+            m_folderSizesCache = built;
+            m_folderSizesVersion = ver;
+        }
+    }
+    return built;
+}
+
+bool FileIndex::accelEligible() const noexcept
+{
+    return m_count > 0 && !m_names.empty() && m_count <= kAccelMaxSlots
+        && m_storage->budget > 0 && m_storage->usage->hotMappedBytes == 0;
+}
+
+std::shared_ptr<const SearchAccel> FileIndex::cachedSearchAccel(
+    std::vector<EntryId>& movedOut, std::uint64_t& trimEpochOut) const
+{
+    std::shared_ptr<const SearchAccel> res;
+    {
+        const std::lock_guard lock(m_cacheMutex);
+        trimEpochOut = m_trimEpoch;
+        const std::uint64_t gen = m_generation.load(std::memory_order_acquire);
+        if (m_accel && m_accel->generation == gen && m_count >= m_accel->indexedSlots
+            && (m_count - m_accel->indexedSlots) <= kAccelMaxTail && m_accelMoved.size() <= kAccelMaxMoved) {
+            res = m_accel;
+            movedOut = m_accelMoved;
+        }
+    }
+    if (res)
+        sortUnique(movedOut);
+    return res;
+}
+
+std::shared_ptr<const SearchAccel> FileIndex::installSearchAccel(
+    std::shared_ptr<const SearchAccel> accel, std::uint64_t trimEpoch, std::vector<EntryId>& movedOut) const
+{
+    std::shared_ptr<const SearchAccel> res;
+    {
+        const std::lock_guard lock(m_cacheMutex);
+        const std::uint64_t gen = m_generation.load(std::memory_order_acquire);
+        if (m_accel && m_accel->generation == gen && m_count >= m_accel->indexedSlots
+            && (m_count - m_accel->indexedSlots) <= kAccelMaxTail && m_accelMoved.size() <= kAccelMaxMoved) {
+            res = m_accel;
+            movedOut = m_accelMoved;
+        } else {
+            res = accel;
+            movedOut.clear();
+            if (m_trimEpoch == trimEpoch && accel) {
+                m_accel = std::move(accel);
+                m_accelMoved.clear();
+                m_hasAccel.store(true, std::memory_order_release);
+            }
+        }
+    }
+    sortUnique(movedOut);
+    return res;
+}
+
+std::shared_ptr<void> FileIndex::searchCache() const
+{
+    const std::lock_guard lock(m_cacheMutex);
+    return m_searchCache;
+}
+
+void FileIndex::setSearchCache(std::shared_ptr<void> cache) const
+{
+    const std::lock_guard lock(m_cacheMutex);
+    m_searchCache = std::move(cache);
+}
+
+void FileIndex::trimCaches() const noexcept
+{
+    const std::lock_guard lock(m_cacheMutex);
+    ++m_trimEpoch;
+    m_hasAccel.store(false, std::memory_order_release);
+    m_accel.reset();
+    std::vector<EntryId>().swap(m_accelMoved);
+    m_folderRanksCache.reset();
+    m_folderRanksVersion = ~std::uint64_t {0};
+    m_folderSizesCache.reset();
+    m_folderSizesVersion = ~std::uint64_t {0};
+    m_searchCache.reset();
+}
+
+void FileIndex::noteAccelMoved(EntryId id)
+{
+    const std::lock_guard lock(m_cacheMutex);
+    if (!m_accel || id >= m_accel->indexedSlots)
+        return;
+    if (m_accelMoved.size() >= kAccelMaxMoved) {
+        m_hasAccel.store(false, std::memory_order_release);
+        m_accel.reset();
+        std::vector<EntryId>().swap(m_accelMoved);
+        return;
+    }
+    m_accelMoved.push_back(id);
+}
+
 EntryId FileIndex::allocate()
 {
     if ((m_count >> kChunkBits) == m_scan.size()) {
-        m_scan.push_back(m_storage->allocate<EntryScan>(kChunkSize));
-        m_links.push_back(m_storage->allocate<EntryLinks>(kChunkSize));
-        m_times.push_back(m_storage->allocate<FileTime>(kChunkSize));
-        m_created.push_back(m_storage->allocate<FileTime>(kChunkSize));
+        m_scan.push_back(m_storage->allocate<EntryScan>(kChunkSize, Storage::Tier::Hot));
+        m_links.push_back(m_storage->allocate<EntryLinks>(kChunkSize, Storage::Tier::Cold));
+        m_times.push_back(m_storage->allocate<FileTime>(kChunkSize, Storage::Tier::Cold));
+        m_created.push_back(m_storage->allocate<FileTime>(kChunkSize, Storage::Tier::Cold));
     }
     assert(m_count < kNoEntry);
     return static_cast<EntryId>(m_count++);
@@ -498,6 +718,9 @@ std::size_t FileIndex::compact(bool always, const std::function<void(const Renum
         t.second.remap(renumber);
         return t.first == kNoEntry;
     });
+    for (DisplayName& d : m_displayNames)
+        d.id = renumber(d.id);
+    std::erase_if(m_displayNames, [](const DisplayName& d) { return d.id == kNoEntry; });
 
     m_count = live;
     m_scan.resize((live + kChunkSize - 1) >> kChunkBits); // frees the emptied chunks
@@ -511,7 +734,11 @@ std::size_t FileIndex::compact(bool always, const std::function<void(const Renum
     m_childTables = decltype(m_childTables)(); // by old ids; rebuilt on demand
     if (m_tracking)
         loseChanges(); // by old ids too
+    trimCaches();
     m_generation.fetch_add(1, std::memory_order_release);
+    bumpVersion(m_topologyVersion);
+    bumpVersion(m_structureVersion);
+    bumpVersion(m_sizeVersion);
     if (renumbered)
         renumbered([&](EntryId id) { return id < oldCount ? renumber(id) : kNoEntry; });
     return oldCount - live;
@@ -563,7 +790,7 @@ std::uint32_t FileIndex::appendName(std::string_view name)
     if (m_nameUsed + head + name.size() > kNameChunkSize) {
         // Zeroed: the rest of a chunk reads as its end. Padding lets SIMD
         // name matching read a little past the last name.
-        m_names.push_back(m_storage->allocate<char>(kNameChunkSize + text::kReadPastEnd));
+        m_names.push_back(m_storage->allocate<char>(kNameChunkSize + text::kReadPastEnd, Storage::Tier::Hot));
         m_nameUsed = 0;
     }
     const auto offset = static_cast<std::uint32_t>(((m_names.size() - 1) << kNameChunkBits) + m_nameUsed);
@@ -679,6 +906,10 @@ EntryId FileIndex::addStored(EntryId parent, std::uint32_t nameOffset, std::uint
     m_live.fetch_add(1, std::memory_order_relaxed);
     m_revision.fetch_add(1, std::memory_order_relaxed);
     m_nameRevision.fetch_add(1, std::memory_order_relaxed);
+    bumpVersion(m_topologyVersion);
+    if (e.isDir())
+        bumpVersion(m_structureVersion);
+    bumpVersion(m_sizeVersion);
     return id;
 }
 
@@ -686,6 +917,7 @@ std::size_t FileIndex::remove(EntryId id)
 {
     if (id >= m_count || scan(id).isDeleted())
         return 0;
+    const bool wasDir = scan(id).isDir();
     unlink(id);
     if (scan(id).flags & EntryFlag::Root) {
         std::erase(m_roots, id);
@@ -714,6 +946,10 @@ std::size_t FileIndex::remove(EntryId id)
         m_revision.fetch_add(1, std::memory_order_relaxed);
         m_nameRevision.fetch_add(1, std::memory_order_relaxed);
     }
+    bumpVersion(m_topologyVersion);
+    if (wasDir)
+        bumpVersion(m_structureVersion);
+    bumpVersion(m_sizeVersion);
     return removed;
 }
 
@@ -727,16 +963,19 @@ bool FileIndex::move(EntryId id, EntryId newParent, std::string_view newName)
         if (p == id)
             return false; // would move a folder into itself
     }
-    if (!scan(id).isDir())
+    const bool wasDir = scan(id).isDir();
+    const EntryId oldParent = scan(id).parent;
+    const bool nameChanged = name(id) != newName;
+    if (!wasDir)
         noteChanged(id);
     else if (m_tracking && !m_changesLost) {
         if (rootOf(id) != rootOf(newParent))
             loseChanges(); // the files in it are on another volume now
-        else if (scan(id).parent != newParent || name(id) != newName)
+        else if (oldParent != newParent || nameChanged)
             m_foldersMoved = true;
     }
     unlink(id); // under the old name
-    if (name(id) != newName) {
+    if (nameChanged) {
         const std::uint32_t offset = storeName(newName);
         EntryScan& e = scanMut(id);
         e.nameOffset = offset;
@@ -745,6 +984,13 @@ bool FileIndex::move(EntryId id, EntryId newParent, std::string_view newName)
     link(newParent, id); // under the new one
     m_revision.fetch_add(1, std::memory_order_relaxed);
     m_nameRevision.fetch_add(1, std::memory_order_relaxed);
+    bumpVersion(m_topologyVersion);
+    if (wasDir)
+        bumpVersion(m_structureVersion);
+    if (oldParent != newParent)
+        bumpVersion(m_sizeVersion);
+    if (nameChanged && m_hasAccel.load(std::memory_order_acquire))
+        noteAccelMoved(id);
     return true;
 }
 
@@ -757,6 +1003,7 @@ void FileIndex::setFlags(EntryId id, std::uint8_t flags)
     e.flags = static_cast<std::uint8_t>((e.flags & kOwn) | (flags & ~kOwn));
     if (e.flags != before) {
         m_revision.fetch_add(1, std::memory_order_relaxed);
+        bumpVersion(m_topologyVersion);
         if (!e.isDir())
             noteChanged(id);
     }
@@ -1069,6 +1316,60 @@ int FileIndex::depth(EntryId id) const noexcept
     for (EntryId cur = scan(id).parent; cur != kNoEntry; cur = scan(cur).parent)
         ++d;
     return d;
+}
+
+const FileIndex::DisplayName* FileIndex::findDisplayName(EntryId id) const noexcept
+{
+    if (m_displayNames.empty() || id == kNoEntry)
+        return nullptr;
+    const auto it = std::lower_bound(m_displayNames.begin(), m_displayNames.end(), id,
+        [](const DisplayName& entry, EntryId key) { return entry.id < key; });
+    return it != m_displayNames.end() && it->id == id ? &*it : nullptr;
+}
+
+std::string_view FileIndex::displayName(EntryId id) const noexcept
+{
+    if (const DisplayName* entry = findDisplayName(id))
+        return entry->name;
+    return {};
+}
+
+std::string_view FileIndex::displayNameOrName(EntryId id) const noexcept
+{
+    if (const DisplayName* entry = findDisplayName(id))
+        return entry->name;
+    return name(id);
+}
+
+bool FileIndex::setDisplayNames(std::vector<DisplayName> entries)
+{
+    std::erase_if(entries, [](const DisplayName& d) { return d.id == kNoEntry || d.name.empty(); });
+    std::ranges::sort(entries, [](const DisplayName& a, const DisplayName& b) { return a.id < b.id; });
+    entries.erase(std::unique(entries.begin(), entries.end(),
+                      [](const DisplayName& a, const DisplayName& b) { return a.id == b.id; }),
+        entries.end());
+    if (entries == m_displayNames)
+        return false;
+    m_displayNames = std::move(entries);
+    return true;
+}
+
+void FileIndex::setDisplayName(EntryId id, std::string_view display)
+{
+    if (id == kNoEntry)
+        return;
+    const auto it = std::lower_bound(m_displayNames.begin(), m_displayNames.end(), id,
+        [](const DisplayName& entry, EntryId key) { return entry.id < key; });
+    if (display.empty()) {
+        if (it != m_displayNames.end() && it->id == id)
+            m_displayNames.erase(it);
+        return;
+    }
+    DisplayName updated {id, std::string(display), pinyin::hasHan(display)};
+    if (it != m_displayNames.end() && it->id == id)
+        *it = std::move(updated);
+    else
+        m_displayNames.insert(it, std::move(updated));
 }
 
 } // namespace ws

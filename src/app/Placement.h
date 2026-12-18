@@ -184,6 +184,7 @@ public:
     bool panel() const { return m_panel; }
     QRect panelRect(QScreen* screen) const;
     void enterPanel(QScreen* screen);
+    void placePanelOn(QScreen* screen); // already the panel: move it onto `screen` (GitHub #759)
     void leavePanel();
     // The panel over its monitor's whole work area, or back where it was
     // (F11, GitHub #354: a file's content read large; the button beside
@@ -192,6 +193,7 @@ public:
     // user meanwhile, it no longer fills.
     Q_INVOKABLE void togglePanelFill();
     bool panelFilled() const { return m_panelFilled; }
+    void setDefaultPanelFilled(bool on) { m_defaultPanelFilled = on; }
     std::optional<taskbar::Spot> taskbarSpot() const { return m_taskbar ? m_taskbarSpot : std::nullopt; }
 
     // Glides back to the home spot and stays there from now on.
@@ -299,6 +301,7 @@ private:
     void rememberSpot(); // after a move
     QScreen* takeSpot(); // the spot from where the window is; its screen, null if none
     void savePanel(); // the panel's size and spot, after a move or a resize
+    void applyPanelGeometry(QScreen* screen); // onto `screen` (mixed-DPI safe), filled if wanted
     void fillPanel(QScreen* screen); // over the work area, to the physical pixel
     void setPanelFilled(bool filled, bool remember);
     void glideTo(const QPoint& target);
@@ -341,6 +344,7 @@ private:
     std::optional<QRect> m_panelUnfilled; // togglePanelFill: where it was before it filled the work area
     bool m_panelFilled = false; // now
     bool m_panelFillWanted = false; // remembered: the next panel fills too
+    bool m_defaultPanelFilled = false; // Launcher/OpenMode=fullscreen: always open the panel filled
     QPointF m_panelAnchor {0.5, 0.1}; // the panel's spot: centre across, top down (fractions of the work area)
     QSize m_panelSize; // logical pixels; empty: not set yet
     bool m_dropped = false; // was attached, then moved by the user: stays there

@@ -668,6 +668,19 @@ Column {
                         title: qsTr("识别窗口里的元素")
                         description: qsTr("鼠标指到哪，就框出那里的按钮、图片、卡片或一段文字，浏览器、VS Code、微信里也行；滚轮向上框得更大。关闭后只框窗口和系统控件。")
                     }
+                    SettingRow { // GitHub #761: smooth transition and gap anti-flicker between elements
+                        title: qsTr("选框切换过渡动画")
+                        description: qsTr("框选前鼠标在窗口和界面元素之间移动时，选框平滑缩放过渡，快速划过元素间隙时不闪烁。系统关闭“动画效果”时自动停用。")
+                        keywords: qsTr("动画;过渡;缩放;闪烁;速率;速度;丝滑;PixPin;hover;animation;transition").split(";")
+
+                        ScopeTabs {
+                            objectName: "captureHoverAnimationTabs"
+                            readonly property var values: ["off", "fast", "normal", "slow"]
+                            labels: [qsTr("关闭", "hover animation"), qsTr("快"), qsTr("标准"), qsTr("柔和")]
+                            current: Math.max(0, values.indexOf(card.editor.captureHoverAnimation))
+                            onActivated: (index) => card.editor.captureHoverAnimation = values[index]
+                        }
+                    }
                     ToggleRow {
                         key: "captureGridLines"
                         title: qsTr("选区显示三分线")
@@ -1236,7 +1249,7 @@ Column {
                         id: lastPinHotkeyRow
                         objectName: "capturePinImageHotkey"
                         title: qsTr("贴图的快捷键")
-                        description: qsTr("优先贴剪贴板里的图片或文字；连续按下会按顺序贴出之前的历史截图与贴图（并保留标注）。截图时按它直接贴出选区，可以和“截图时 › 贴到屏幕”设成同一个键。不设时仍可从托盘菜单操作")
+                        description: qsTr("优先贴剪贴板里的图片、复制的图片文件或文字（本地图片在资源管理器 Ctrl+C 后按此键即可贴图）；连续按下会按顺序贴出之前的历史截图与贴图（并保留标注）。截图时按它直接贴出选区，可以和“截图时 › 贴到屏幕”设成同一个键。不设时仍可从托盘菜单操作")
                         hotkey: card.editor.captureLastPinHotkey
                         error: card.editor.captureLastPinHotkeyError
                         onRecorded: (hotkey) => card.editor.captureLastPinHotkey = hotkey

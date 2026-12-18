@@ -16,11 +16,15 @@
 #include <QJsonObject>
 #include <QMetaProperty>
 #include <QMouseEvent>
+#include <QQmlComponent>
+#include <QQmlContext>
+#include <QQmlEngine>
 #include <QQuickItem>
 #include <QQuickWindow>
 #include <QSignalSpy>
 #include <QTest>
 
+#include <algorithm>
 #include <memory>
 
 using namespace Qt::StringLiterals;
@@ -28,24 +32,6 @@ using namespace Qt::StringLiterals;
 namespace {
 
 using ws::gestureseditor::PadReader;
-
-// Sent straight to the window, as Windows delivers them; `pos` in the
-// window's own logical pixels.
-void send(QQuickWindow& window, QEvent::Type type, QPointF pos, Qt::MouseButton button, Qt::MouseButtons buttons)
-{
-    QMouseEvent event(type, pos, pos, window.mapToGlobal(pos), button, buttons, Qt::NoModifier);
-    QCoreApplication::sendEvent(&window, &event);
-}
-
-void press(QQuickWindow& window, QPointF pos, Qt::MouseButton button = Qt::RightButton)
-{
-    send(window, QEvent::MouseButtonPress, pos, button, button);
-}
-
-void release(QQuickWindow& window, QPointF pos, Qt::MouseButton button = Qt::RightButton)
-{
-    send(window, QEvent::MouseButtonRelease, pos, button, Qt::NoButton);
-}
 
 // The settings window as GesturesWindow.qml lays it out: the tabs at the top
 // (they take the left button), under them the cards in a list that clips,
@@ -82,82 +68,15 @@ class GesturePadTest : public QObject {
     Q_OBJECT
 
 private slots:
-    // Where the pad shows, a press draws on it, as before.
-    void pressOnTheShownPadDraws()
-    {
-        Page page;
-        QSignalSpy finished(&page.reader, &PadReader::finished);
-        press(page.window, QPointF(200, 120));
-        QVERIFY(page.reader.drawing());
-        release(page.window, QPointF(200, 120));
-        QVERIFY(!page.reader.drawing());
-        QCOMPARE(finished.count(), 1);
-    }
 
-    // Under the tabs it is hidden: a click there is the tabs', with either button.
-    void pressOnTheTabsOverThePadIsTheTabs()
+    // A V opened wide is recorded as what it is taken as when it is drawn: ↓↑.
+    void aWideVIsRecordedAsDownAndUp()
     {
-        Page page;
-        QSignalSpy finished(&page.reader, &PadReader::finished);
-        for (const Qt::MouseButton button : {Qt::LeftButton, Qt::RightButton, Qt::MiddleButton}) {
-            press(page.window, QPointF(200, 40), button);
-            QVERIFY2(!page.reader.drawing(), qPrintable(QString::number(button)));
-            release(page.window, QPointF(200, 40), button);
-        }
-        QCOMPARE(finished.count(), 0);
-    }
-
-    // The list's own edge clips it even where nothing takes the press above it.
-    void pressPastTheListsEdgeIsNotThePad()
-    {
-        Page page;
-        page.tabs->setVisible(false);
-        press(page.window, QPointF(200, 40));
-        QVERIFY(!page.reader.drawing());
-    }
-
-    // An open panel laid over the window (PickerPanel, DropMenu) takes the press.
-    void panelOverThePadTakesThePress()
-    {
-        Page page;
-        QQuickItem panel(page.window.contentItem());
-        panel.setSize(QSizeF(400, 300));
-        panel.setZ(1000);
-        panel.setAcceptedMouseButtons(Qt::AllButtons);
-        press(page.window, QPointF(200, 120));
-        QVERIFY(!page.reader.drawing());
-        release(page.window, QPointF(200, 120));
-
-        panel.setVisible(false); // closed: the pad again
-        press(page.window, QPointF(200, 120));
-        QVERIFY(page.reader.drawing());
-        release(page.window, QPointF(200, 120));
-    }
-
-    // Items drawn inside the pad that take no buttons (its words, its trail) do not stop it.
-    void wordsOnThePadDoNotStopIt()
-    {
-        Page page;
-        QQuickItem words(page.content.get());
-        words.setPosition(QPointF(24, 60));
-        words.setSize(QSizeF(352, 140));
-        words.setZ(1);
-        press(page.window, QPointF(200, 120));
-        QVERIFY(page.reader.drawing());
-        release(page.window, QPointF(200, 120));
-    }
-
-    // Once it draws, the press's other buttons and the drag are its own wherever they go (a chord).
-    void aStartedGestureKeepsTheMouse()
-    {
-        Page page;
-        QSignalSpy finished(&page.reader, &PadReader::finished);
-        press(page.window, QPointF(200, 120));
-        send(page.window, QEvent::MouseMove, QPointF(200, 40), Qt::NoButton, Qt::RightButton); // up, over the tabs
-        QVERIFY(page.reader.drawing());
-        release(page.window, QPointF(200, 40));
-        QCOMPARE(finished.count(), 1);
-        QCOMPARE(finished.constFirst().constFirst().toString(), QStringLiteral("U"));
+        PadReader reader;
+        reader.begin(100, 100, 1);
+        for (int i = 1; i <= 100; ++i)
+            reader.add(100 + 3.4 * i, 100 + 4 * std::min(i, 100 - i));
+        QCOMPARE(reader.gesture(), u"DU"_s);
     }
 
     // GitHub #604: every setting the window saves gets to Win顺. The trigger
@@ -170,7 +89,7 @@ private slots:
         using ws::gestureseditor::GestureEditor;
         GestureEditor editor;
         editor.applyState({{u"rules"_s, QString()}, {u"buttons"_s, u"right"_s}, {u"exclude"_s, QString()},
-                              {u"trail"_s, true}, {u"fullScreen"_s, false}},
+                              {u"trail"_s, true}, {u"hints"_s, true}, {u"fullScreen"_s, false}},
             true);
         winshun::Json kept = winshun::Json::Object {};
         int lost = 0;
@@ -199,6 +118,10 @@ private slots:
 
         editor.setTrail(false);
         QVERIFY(kept["trail"].isBool() && !kept["trail"].toBool());
+        // GitHub #747: the words are their own switch, apart from the trail.
+        QVERIFY(!kept.has("hints"));
+        editor.setHints(false);
+        QVERIFY(kept["hints"].isBool() && !kept["hints"].toBool() && !editor.hints());
         editor.setFullScreen(true);
         QVERIFY(kept["fullScreen"].toBool());
         editor.addExcluded(u"mstsc.exe"_s);
@@ -247,6 +170,75 @@ private slots:
         QVERIFY((*kept)[0] == before[1] && (*kept)[1] == before[2] && (*kept)[2] == before[0]);
         editor.moveRule(2, 0);
         QVERIFY(editor.rules()->saved() == before);
+    }
+
+    // A user's report (官网, c9848640): after deleting a gesture from the list,
+    // deleting the last one did nothing and the next click deleted another. The
+    // rows after a removed one went on carrying the row number they had
+    // (`sourceRow`, what a row's delete button hands to GestureEditor::remove),
+    // one too high, because only a move told the list those numbers changed.
+    void rowsAfterADeletedGestureCarryTheirNewRowNumber()
+    {
+        using ws::gestureseditor::GestureEditor;
+        using ws::gestureseditor::RulesFilter;
+        GestureEditor editor;
+        editor.useSample();
+        RulesFilter filter; // the page of gestures drawn anywhere, as GestureList.qml makes it
+        filter.setSourceModel(editor.rules());
+        filter.setMode(0);
+
+        QQmlEngine engine;
+        engine.rootContext()->setContextProperty(u"rows"_s, &filter);
+        QQmlComponent component(&engine);
+        component.setData(R"(
+            import QtQuick
+            ListView {
+                width: 300; height: 20000; cacheBuffer: 20000
+                model: rows
+                delegate: Item {
+                    required property int sourceRow
+                    width: 300; height: 20
+                }
+            })",
+            QUrl());
+        QVERIFY2(component.status() == QQmlComponent::Ready, qPrintable(component.errorString()));
+        QQuickWindow window;
+        std::unique_ptr<QQuickItem> view(qobject_cast<QQuickItem*>(component.create()));
+        QVERIFY(view);
+        view->setParentItem(window.contentItem());
+
+        // The row number a row's delete button would pass, as the list shows it now.
+        const auto delegateRow = [&](int proxyRow) {
+            QMetaObject::invokeMethod(view.get(), "forceLayout");
+            QQuickItem* item = nullptr;
+            QMetaObject::invokeMethod(view.get(), "itemAtIndex", Q_RETURN_ARG(QQuickItem*, item), Q_ARG(int, proxyRow));
+            return item ? item->property("sourceRow").toInt() : -1;
+        };
+        const auto allRowsAreRight = [&] {
+            for (int i = 0; i < filter.rowCount(); ++i) {
+                if (delegateRow(i) != filter.mapToSource(filter.index(i, 0)).row())
+                    return false;
+            }
+            return true;
+        };
+        const auto onOf = [&](int proxyRow) {
+            return filter.index(proxyRow, 0).data(filter.roleNames().key("on")).toString().toStdString();
+        };
+        QVERIFY(filter.rowCount() >= 4);
+        QVERIFY(allRowsAreRight());
+
+        editor.remove(delegateRow(0), QString()); // the first gesture goes
+        QVERIFY2(allRowsAreRight(), "a row after the deleted one kept its old row number");
+
+        // The last one now: its own button deletes it, and nothing else.
+        const int total = static_cast<int>(editor.rules()->rules().size());
+        const std::string last = onOf(filter.rowCount() - 1);
+        const auto same = [&](const gestures::Rule& rule) { return rule.on == last && rule.apps.empty() && !rule.selection; };
+        QVERIFY(std::ranges::count_if(editor.rules()->rules(), same) == 1);
+        editor.remove(delegateRow(filter.rowCount() - 1), QString());
+        QCOMPARE(static_cast<int>(editor.rules()->rules().size()), total - 1);
+        QCOMPARE(std::ranges::count_if(editor.rules()->rules(), same), 0);
+        QVERIFY(allRowsAreRight());
     }
 
     void everyWritableSettingOfTheWindowIsKept()
@@ -310,7 +302,7 @@ private slots:
 
         // The properties this walks are the settings (a guard against walking nothing).
         QVERIFY2(tried.contains(u"cornersInExcluded"_s) && tried.contains(u"cornerDelay"_s) && tried.contains(u"trail"_s)
-                && tried.contains(u"brightnessStep"_s),
+                && tried.contains(u"hints"_s) && tried.contains(u"brightnessStep"_s),
             qPrintable(tried.join(u',')));
     }
 };

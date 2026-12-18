@@ -1354,6 +1354,10 @@ void Settings::load()
     homeAppsHidden = readOrDefault(s, u"Results/HomeAppsHidden"_s, d.homeAppsHidden);
     homeAppsHidden.removeAll(QString());
     clearOnOpen = readOrDefault(s, u"Launcher/ClearOnOpen"_s, d.clearOnOpen);
+    openMode = readOrDefault(s, u"Launcher/OpenMode"_s, d.openMode).trimmed().toLower();
+    if (openMode != u"panel" && openMode != u"fullscreen")
+        openMode = d.openMode;
+    autoPanelForContent = readOrDefault(s, u"Launcher/AutoPanelForContent"_s, d.autoPanelForContent);
     reopenWhereLeft = readOrDefault(s, u"Launcher/ReopenWhereLeft"_s, d.reopenWhereLeft);
     pinnedOnTop = readOrDefault(s, u"Launcher/PinnedOnTop"_s, d.pinnedOnTop);
     keepPinned = readOrDefault(s, u"Launcher/KeepPinned"_s, d.keepPinned);
@@ -1601,7 +1605,7 @@ void Settings::load()
     // Clipboard/ClickToPaste was a switch until 0.83: on is "paste".
     clipboardClickAction = readOrDefault(s, u"Clipboard/ClickAction"_s,
         s.value(u"Clipboard/ClickToPaste"_s, false).toBool() ? u"paste"_s : d.clipboardClickAction).trimmed().toLower();
-    if (clipboardClickAction != u"select" && clipboardClickAction != u"copy" && clipboardClickAction != u"paste")
+    if (clipboardClickAction != u"none" && clipboardClickAction != u"select" && clipboardClickAction != u"copy" && clipboardClickAction != u"paste")
         clipboardClickAction = d.clipboardClickAction;
     clipboardPlainByDefault = readOrDefault(s, u"Clipboard/PlainByDefault"_s, d.clipboardPlainByDefault);
     clipboardTypeTextPaste = readOrDefault(s, u"Clipboard/TypeTextPaste"_s, d.clipboardTypeTextPaste);
@@ -1956,6 +1960,8 @@ void Settings::writeTo(QSettings& s) const
     s.setValue(u"Results/FavoriteTiles"_s, favoriteTiles);
     s.setValue(u"Results/FavoriteTileLines"_s, favoriteTileLines);
     s.setValue(u"Launcher/ClearOnOpen"_s, clearOnOpen);
+    s.setValue(u"Launcher/OpenMode"_s, openMode);
+    s.setValue(u"Launcher/AutoPanelForContent"_s, autoPanelForContent);
     s.setValue(u"Launcher/ReopenWhereLeft"_s, reopenWhereLeft);
     s.setValue(u"Launcher/PinnedOnTop"_s, pinnedOnTop);
     s.setValue(u"Launcher/KeepPinned"_s, keepPinned);

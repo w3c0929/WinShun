@@ -49,20 +49,29 @@ foreach(model IN LISTS ocr_models)
 endforeach()
 
 qt_add_executable(WinShun WIN32
+    # Previews and probes, for tests and pictures: not in the program users get (WinShunShipped, below).
+    probes/Preview.cpp probes/Preview.h probes/PreviewParts.h probes/PreviewPlugins.cpp probes/PreviewSettings.cpp probes/PreviewResults.cpp
+    probes/PreviewSearch.cpp probes/PreviewPanel.cpp probes/PreviewClipboard.cpp probes/PreviewDropPie.cpp probes/PreviewRuntime.cpp
+    probes/PluginUiPreview.cpp probes/PluginUiPreview.h
+    probes/PreviewWaiting.cpp
+    probes/ClipScrollBench.cpp probes/ClipScrollBench.h
+    probes/ArchivePreviewProbe.cpp probes/ArchivePreviewProbe.h
+    probes/ContentPaneProbe.cpp probes/ContentPaneProbe.h
+    probes/ForegroundMemoryProbe.cpp probes/ForegroundMemoryProbe.h
+    probes/ForegroundUseProbe.cpp probes/ForegroundUseProbe.h
+    probes/IdleOpenProbe.cpp probes/IdleOpenProbe.h
+    probes/LauncherSettingsProbe.cpp probes/LauncherSettingsProbe.h
+    probes/MenuFirstFrameProbe.cpp probes/MenuFirstFrameProbe.h
+    probes/NavigationProbe.cpp probes/NavigationProbe.h
+    probes/PastePlainProbe.cpp probes/PastePlainProbe.h
+    probes/PreviewInteractionProbe.cpp probes/PreviewInteractionProbe.h
     platform/WindowSearch.cpp platform/WindowSearch.h
     platform/TrayIcons.cpp platform/TrayIcons.h
-    InteractionOptimizationProbe.cpp InteractionOptimizationProbe.h
-    IdleOpenProbe.cpp IdleOpenProbe.h
-    ClipboardAnimationProbe.cpp ClipboardAnimationProbe.h
-    LauncherSettingsProbe.cpp LauncherSettingsProbe.h
-    SearchShadowProbe.cpp SearchShadowProbe.h
-    PastePlainProbe.cpp PastePlainProbe.h
-    SettingsMotionProbe.cpp SettingsMotionProbe.h
-    ForegroundUseProbe.cpp ForegroundUseProbe.h
     main.cpp
     DropPieHelper.cpp DropPieHelper.h
     AiSettings.cpp AiSettings.h
-    App.cpp App.h
+    App.cpp App.h AppParts.h AppHotkeys.cpp AppLauncherWindow.cpp AppClipboardWindow.cpp AppTyping.cpp AppDialogs.cpp
+    AppSettingsWindow.cpp AppIndex.cpp AppPlugins.cpp AppAi.cpp AppTray.cpp
     platform/PluginHotkeys.cpp platform/PluginHotkeys.h
     platform/PlainHotkeys.cpp platform/PlainHotkeys.h
     ClipboardDisplay.cpp ClipboardDisplay.h ClipboardDisplayProtocol.h
@@ -86,14 +95,6 @@ qt_add_executable(WinShun WIN32
     PieGeometry.cpp PieGeometry.h
     PieLabels.cpp PieLabels.h
     Phosphor.cpp Phosphor.h PhosphorAliases.h PhosphorIcons.generated.h
-    PluginUiPreview.cpp PluginUiPreview.h
-    Preview.cpp Preview.h
-    PreviewInteractionProbe.cpp PreviewInteractionProbe.h
-    NavigationProbe.cpp NavigationProbe.h
-    ForegroundMemoryProbe.cpp ForegroundMemoryProbe.h
-    MenuFirstFrameProbe.cpp MenuFirstFrameProbe.h
-    ClipScrollBench.cpp ClipScrollBench.h
-    ContentPaneProbe.cpp ContentPaneProbe.h
     RecentFolders.cpp RecentFolders.h
     Settings.cpp Settings.h
     UiFont.cpp UiFont.h FontFile.h
@@ -126,6 +127,7 @@ qt_add_executable(WinShun WIN32
     platform/EverythingServer.cpp platform/EverythingServer.h
     platform/FolderViewHit.cpp platform/FolderViewHit.h
     platform/Foreground.cpp platform/Foreground.h
+    platform/FrontKeeper.cpp platform/FrontKeeper.h
     platform/HoldWatch.cpp platform/HoldWatch.h
     platform/Http.cpp platform/Http.h
     platform/PageRead.cpp platform/PageRead.h
@@ -168,7 +170,7 @@ qt_add_executable(WinShun WIN32
     platform/ScintillaText.cpp platform/ScintillaText.h
     platform/SelectedText.cpp platform/SelectedText.h
     platform/SelectionMark.cpp platform/SelectionMark.h platform/SelectionMarkPicture.h
-    platform/PreviewHost.cpp platform/PreviewHost.h
+    platform/PreviewHelper.cpp platform/PreviewHelper.h platform/PreviewHost.cpp platform/PreviewHost.h
     platform/Shell.cpp platform/Shell.h platform/ShellDialogs.cpp
     platform/ShellContextMenu.cpp platform/ShellContextMenu.h
     platform/ShellMenu.cpp platform/ShellMenu.h
@@ -189,7 +191,6 @@ qt_add_executable(WinShun WIN32
     platform/WinV.cpp platform/WinV.h
     platform/WindowEffects.cpp platform/WindowEffects.h
     platform/WindowGraphics.h
-    ${PROJECT_SOURCE_DIR}/resources/app.rc
     ${PROJECT_SOURCE_DIR}/resources/app.manifest
 )
 
@@ -220,6 +221,7 @@ set(qml_files
     qml/ContentChip.qml
     qml/ContentMatchesView.qml
     qml/ContentLinesView.qml
+    qml/ContentTableView.qml
     qml/ContentSummaryView.qml
     qml/ContentPreviewView.qml
     qml/ContentReportView.qml
@@ -467,6 +469,7 @@ qt_add_qml_module(WinShun
         FileFacts.cpp FileFacts.h
         KeyPresser.cpp KeyPresser.h
         FilePreview.cpp FilePreview.h
+        ArchiveRows.cpp ArchiveRows.h # the tree in the preview of an archive (#739)
         MarkdownPreview.cpp MarkdownPreview.h
         QuickLook.cpp QuickLook.h # 空格预览 over File Explorer and the desktop
         VideoView.cpp VideoView.h # a video in the preview, by Windows' media engine
@@ -475,6 +478,7 @@ qt_add_qml_module(WinShun
         ReadingStyle.cpp ReadingStyle.h # a plugin's 使用说明 and 更新内容 laid out for reading
         TableRules.h # the lines of a TextEdit's tables, even at 150 % (GitHub #732)
         ContentPane.cpp ContentPane.h
+        ContentTable.cpp ContentTable.h
         PictureFile.cpp PictureFile.h
         FolderMenu.cpp FolderMenu.h
         HostedExplorer.cpp HostedExplorer.h # 360文件夹's folder, told by what it shows
@@ -483,7 +487,9 @@ qt_add_qml_module(WinShun
         GleaningScene.cpp GleaningScene.h
         HotkeyRule.h
         IconBadge.cpp IconBadge.h
-        Launcher.cpp Launcher.h LauncherNavigation.h
+        Launcher.cpp Launcher.h LauncherNavigation.h LauncherParts.h LauncherSearch.cpp LauncherScope.cpp LauncherHome.cpp
+        LauncherSelfBuild.cpp
+        LauncherPanel.cpp LauncherPreview.cpp LauncherActions.cpp LauncherRows.cpp LauncherPlugins.cpp LauncherHints.cpp
         Placement.cpp Placement.h
         PointerAfterKeys.cpp PointerAfterKeys.h # the keys for a row: the pointer's when it moved last
         PointerAim.cpp PointerAim.h # menu aim: rows passed on the way to what is beside them
@@ -502,7 +508,7 @@ qt_add_qml_module(WinShun
         FolderSizes.cpp FolderSizes.h
         PanelColumns.cpp PanelColumns.h
         SettingsCommand.h
-        SettingsEditor.cpp SettingsEditor.h
+        SettingsEditor.cpp SettingsEditorAi.cpp SettingsEditor.h
         Diagnostics.cpp Diagnostics.h
         DisplayDiagnostics.cpp DisplayDiagnostics.h # how Win顺 draws, for display problems (GitHub #70)
         platform/DisplaySetup.cpp platform/DisplaySetup.h # monitors, graphics switches, display events (#325)
@@ -564,6 +570,8 @@ qt_add_resources(WinShun "phosphor"
     FILES "${PROJECT_SOURCE_DIR}/third_party/phosphor/Phosphor.ttf"
           "${PROJECT_SOURCE_DIR}/third_party/phosphor/Phosphor-Fill.ttf")
 
+# IDI_ICON1 is also the icon of its windows (Qt) and of the tray (MessageWindow); 复制提示音: CopySound.
+winshun_version_info(WinShun "Win顺" DATA COPYSOUND WAVE sounds/copy.wav)
 target_include_directories(WinShun PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 # The QML compiler makes SettingsWindow.qml one C++ file with more sections
 # than an object file holds by default (C1128).
@@ -600,7 +608,24 @@ add_custom_command(TARGET WinShun POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different ${font_files} "$<TARGET_FILE_DIR:WinShun>/fonts"
     VERBATIM)
 
-install(TARGETS WinShun RUNTIME DESTINATION .)
+get_target_property(gui_headers Qt6::GuiPrivate INTERFACE_INCLUDE_DIRECTORIES)
+get_target_property(core_headers Qt6::CorePrivate INTERFACE_INCLUDE_DIRECTORIES)
+set_source_files_properties(probes/PreviewWaiting.cpp PROPERTIES INCLUDE_DIRECTORIES "${gui_headers};${core_headers}" SKIP_PRECOMPILE_HEADERS ON)
+
+# The program users get: the same objects without src/app/probes, which is a tenth of the file and
+# only tests and pictures use. Linked when asked for, by scripts/build.ps1 -Deploy,
+# which looks that it refuses a preview: the link would add three seconds to every build.
+get_target_property(app_libraries WinShun LINK_LIBRARIES)
+get_target_property(app_link_options WinShun LINK_OPTIONS)
+qt_add_executable(WinShunShipped WIN32 EXCLUDE_FROM_ALL NoProbes.cpp ${PROJECT_SOURCE_DIR}/resources/app.manifest
+    "$<FILTER:$<TARGET_OBJECTS:WinShun>,EXCLUDE,/WinShun\\.dir/(\\./)?probes/>")
+target_include_directories(WinShunShipped PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(WinShunShipped PRIVATE ${app_libraries})
+target_link_options(WinShunShipped PRIVATE ${app_link_options})
+set_target_properties(WinShunShipped PROPERTIES AUTOMOC OFF OUTPUT_NAME WinShun QT_QML_MODULE_NO_IMPORT_SCAN TRUE
+    RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/shipped")
+
+install(TARGETS WinShunShipped RUNTIME DESTINATION . OPTIONAL)
 install(FILES "${ORT_DIR}/lib/onnxruntime.dll" DESTINATION . COMPONENT EnhancedOcr EXCLUDE_FROM_ALL)
 install(FILES ${OCR_MODEL_FILES} DESTINATION ocr COMPONENT EnhancedOcr EXCLUDE_FROM_ALL)
 install(FILES "${ORT_DIR}/LICENSE" DESTINATION licenses/onnxruntime RENAME LICENSE.txt COMPONENT EnhancedOcr EXCLUDE_FROM_ALL)

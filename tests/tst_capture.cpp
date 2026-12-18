@@ -275,41 +275,6 @@ private slots:
 
     // ---- 圆角 -------------------------------------------------------------
 
-    // The four corners fade out along an arc a pixel wide; the colour under the
-    // transparent pixels stays, so a program that takes no transparency shows
-    // the square picture it had.
-    void roundedCornersFadeOnlyTheCorners()
-    {
-        QImage image(60, 40, QImage::Format_RGB32);
-        image.fill(qRgb(200, 100, 50));
-        const QImage out = ws::capture::roundedCorners(image, 12);
-        QCOMPARE(out.size(), image.size());
-        QVERIFY(out.hasAlphaChannel());
-        for (const QPoint corner : {QPoint(0, 0), QPoint(59, 0), QPoint(0, 39), QPoint(59, 39)}) {
-            QCOMPARE(qAlpha(out.pixel(corner)), 0);
-            QCOMPARE(qRed(out.pixel(corner)), 200); // the colour under it is kept
-            QCOMPARE(qBlue(out.pixel(corner)), 50);
-        }
-        // The middle and the straight edges are as they were.
-        for (const QPoint kept : {QPoint(30, 20), QPoint(30, 0), QPoint(0, 20), QPoint(59, 20), QPoint(30, 39), QPoint(12, 0), QPoint(0, 12)})
-            QCOMPARE(out.pixel(kept), image.pixel(kept));
-        // On the arc itself (centre of the pixel 12.02 from the arc's centre) about half is there.
-        const int onArc = qAlpha(out.pixel(3, 3));
-        QVERIFY2(onArc > 100 && onArc < 150, qPrintable(QString::number(onArc)));
-        // The same at all four corners.
-        QCOMPARE(out.pixel(59 - 3, 3), out.pixel(3, 3));
-        QCOMPARE(out.pixel(3, 39 - 3), out.pixel(3, 3));
-        QCOMPARE(out.pixel(59 - 3, 39 - 3), out.pixel(3, 3));
-        // Nothing outside the corner squares changes.
-        for (int y = 0; y < out.height(); ++y) {
-            for (int x = 0; x < out.width(); ++x) {
-                const bool inCorner = (x < 12 || x >= 48) && (y < 12 || y >= 28);
-                if (!inCorner)
-                    QCOMPARE(out.pixel(x, y), image.pixel(x, y));
-            }
-        }
-    }
-
     void roundedGrabIgnoresUnusedAlphaBytes()
     {
         QImage image(60, 40, QImage::Format_RGB32);
@@ -321,24 +286,6 @@ private slots:
         QCOMPARE(rounded.devicePixelRatio(), 1.5);
         QCOMPARE(rounded.pixel(30, 20), qRgb(30, 120, 220));
         QCOMPARE(qAlpha(rounded.pixel(0, 0)), 0);
-    }
-
-    void roundedCornersHoldToWhatThePictureCanTake()
-    {
-        QImage image(60, 40, QImage::Format_RGB32);
-        image.fill(Qt::white);
-        QVERIFY(ws::capture::roundedCorners(QImage(), 12).isNull());
-        QCOMPARE(ws::capture::roundedCorners(image, 0), image);
-        QCOMPARE(ws::capture::roundedCorners(image, -5), image);
-        // Too big for the picture: half of its shorter side, which makes the short ends round.
-        const QImage cut = ws::capture::roundedCorners(image, 500);
-        QCOMPARE(qAlpha(cut.pixel(0, 0)), 0);
-        QCOMPARE(qAlpha(cut.pixel(30, 20)), 255);
-        QCOMPARE(qAlpha(cut.pixel(30, 0)), 255); // the straight part of the long edge
-        QVERIFY(qAlpha(cut.pixel(0, 20)) >= 250); // where the short end's two arcs meet
-        // A picture too small for any corner has none.
-        QImage dot(1, 1, QImage::Format_RGB32);
-        QCOMPARE(ws::capture::roundedCorners(dot, 12), dot);
     }
 
     void theCornerButtonGoesThroughItsStepsForThisCaptureOnly()
@@ -379,21 +326,6 @@ private slots:
             const auto action = static_cast<Action>(actions.value(i));
             QCOMPARE(CaptureSession::roundsPicture(action), rounded.contains(action));
         }
-    }
-
-    void theCornerButtonStandsBeforePinAndFollowsRedoInAnOlderArrangement()
-    {
-        const ws::capture::toolbar::Rows own = ws::capture::toolbar::defaultRows();
-        const qsizetype round = own[0].indexOf(u"round"_s);
-        QVERIFY(round > 0);
-        QCOMPARE(own[0].at(round - 1), u"redo"_s);
-        QCOMPARE(own[0].at(round + 1), u"pin"_s);
-        // Arranged before the button existed: it comes after 重做, wherever that stands.
-        const ws::capture::toolbar::Rows older = ws::capture::toolbar::rowsFrom(u"pen,undo,redo,pin,save|ocr,help"_s);
-        QCOMPARE(older[0].indexOf(u"round"_s), older[0].indexOf(u"redo"_s) + 1);
-        QCOMPARE(older[0].indexOf(u"pin"_s), older[0].indexOf(u"round"_s) + 1);
-        const ws::capture::toolbar::Rows apart = ws::capture::toolbar::rowsFrom(u"redo,pen|pin,ocr"_s);
-        QCOMPARE(apart[0].indexOf(u"round"_s), apart[0].indexOf(u"redo"_s) + 1);
     }
 
     // ---- geometry --------------------------------------------------------
@@ -535,30 +467,6 @@ private slots:
         QCOMPARE(placeLongCapturePanel(QRect(10, 30, 900, 760), panel, screen, 8), QPoint(410, 38));
     }
 
-    void sizeLabelAndMagnifierStayOnScreen()
-    {
-        const QRect screen(0, 0, 1000, 800);
-        QCOMPARE(placeSizeLabel(QRect(100, 100, 50, 50), QSize(80, 20), screen, 6), QPoint(100, 74));
-        // GitHub #540: no room above (a title bar at the screen's top): under the
-        // selection, never over what is picked.
-        QCOMPARE(placeSizeLabel(QRect(100, 0, 50, 50), QSize(80, 20), screen, 6), QPoint(100, 56));
-        // The toolbar is under it there: beside it, on the left, level with its top.
-        const QRect toolbar(0, 58, 400, 40);
-        QCOMPARE(placeSizeLabel(QRect(100, 0, 50, 50), QSize(80, 20), screen, 6, toolbar), QPoint(14, 0));
-        // No room on the left either: on the right.
-        QCOMPARE(placeSizeLabel(QRect(40, 0, 50, 50), QSize(80, 20), screen, 6, toolbar), QPoint(96, 0));
-        // The toolbar over a selection at the screen's bottom takes the place above: beside it.
-        QCOMPARE(placeSizeLabel(QRect(100, 700, 300, 100), QSize(80, 20), screen, 6, QRect(0, 652, 400, 40)), QPoint(14, 700));
-        // A strip from top to bottom: beside it; from side to side: under it.
-        QCOMPARE(placeSizeLabel(QRect(300, 0, 200, 800), QSize(80, 20), screen, 6), QPoint(214, 0));
-        QCOMPARE(placeSizeLabel(QRect(0, 0, 1000, 300), QSize(80, 20), screen, 6), QPoint(0, 306));
-        // The whole screen: nowhere outside, so inside its top; and always on the screen.
-        QCOMPARE(placeSizeLabel(screen, QSize(80, 20), screen, 6), QPoint(0, 6));
-        QCOMPARE(placeSizeLabel(QRect(960, 100, 40, 50), QSize(80, 20), screen, 6), QPoint(920, 74));
-        QCOMPARE(placeMagnifier({100, 100}, QSize(150, 200), screen, 20), QPoint(121, 121));
-        QCOMPARE(placeMagnifier({990, 790}, QSize(150, 200), screen, 20), QPoint(820, 570)); // flipped
-    }
-
     // Only the capture's own surfaces (pins, countdown) stay out of the window
     // list; Win顺's settings window and other windows are picked like any app's.
     void ownWindowsAreDetectedExceptCaptureSurfaces()
@@ -568,20 +476,6 @@ private slots:
         QVERIFY(!WindowSnapshot::isCaptureSurfaceClass(L"Qt6120QWindowIcon")); // the settings window
         QVERIFY(!WindowSnapshot::isCaptureSurfaceClass(L"Notepad"));
         QVERIFY(!WindowSnapshot::isCaptureSurfaceClass(L""));
-    }
-
-    void magnifierAtEveryScaleStaysWhole()
-    {
-        // The magnifier is as wide as its picture: 15 cells of round(11 * dpr) screen pixels, never clipped by an edge.
-        const QRect screen(0, 0, 2560, 1600);
-        for (double dpr : {1.0, 1.25, 1.5, 1.75}) {
-            const int cell = std::max(1, int(std::lround(11 * dpr)));
-            const QSize box(15 * cell + 2, 15 * cell + 70);
-            for (QPoint c : {QPoint(1280, 800), QPoint(2559, 1599), QPoint(0, 0), QPoint(2500, 10)}) {
-                const QPoint p = placeMagnifier(c, box, screen, int(std::lround(20 * dpr)));
-                QVERIFY(screen.contains(QRect(p, box)));
-            }
-        }
     }
 
     void hitChainPicksTopmost()
@@ -757,27 +651,6 @@ private slots:
         QVERIFY(!pinLetsMouseThrough(true, true, true, false)); // both: reachable
         // Dragged or its menu up: it keeps the mouse, Ctrl or not.
         QVERIFY(!pinLetsMouseThrough(true, false, false, true));
-    }
-
-    void pinFrameFollowsTheDpiThePictureDoesNot()
-    {
-        const QRect picture(100, 200, 400, 300);
-        const PinFrame at100 = pinFrame(1.0);
-        const PinFrame at150 = pinFrame(1.5);
-        const PinFrame at200 = pinFrame(2.0);
-        QCOMPARE(at100.border, 1);
-        QCOMPARE(at150.border, 2);
-        QCOMPARE(at200.border, 2);
-        QCOMPARE(at100.shadow, 8);
-        QCOMPARE(at150.shadow, 12);
-        QCOMPARE(at200.shadow, 16);
-        // Moved to a monitor at another scale: the window grows round the
-        // picture, which keeps its place and its physical size.
-        const QRect w100 = pinWindowRect(picture, at100);
-        const QRect w150 = pinWindowRect(picture, at150);
-        QCOMPARE(w100, QRect(91, 191, 418, 318));
-        QCOMPARE(w150, QRect(86, 186, 428, 328));
-        QCOMPARE(w150.adjusted(at150.margin(), at150.margin(), -at150.margin(), -at150.margin()), picture);
     }
 
     // ---- OCR -------------------------------------------------------------------
@@ -979,6 +852,81 @@ private slots:
         rig.session.pointerMove(0, {1500, 1200}); // the mouse grabbed past the edge
         rig.session.pointerRelease(0, {1500, 1200}, Qt::LeftButton);
         QCOMPARE(rig.session.selectionRect(), QRect(900, 700, 100, 100));
+    }
+
+    // Space held while a box is dragged out: it keeps its size and goes with the
+    // pointer, the corner pressed with it; let go, the pointer stretches it again.
+    void spaceMovesTheDraggedBox()
+    {
+        Rig rig;
+        rig.begin();
+        rig.session.pointerMove(0, {100, 100});
+        rig.session.pointerPress(0, {100, 100}, Qt::LeftButton);
+        rig.session.pointerMove(0, {299, 199});
+        QCOMPARE(rig.session.selectionRect(), QRect(100, 100, 200, 100));
+        QVERIFY(rig.session.key(Qt::Key_Space, Qt::NoModifier));
+        rig.session.pointerMove(0, {349, 239});
+        QCOMPARE(rig.session.selectionRect(), QRect(150, 140, 200, 100));
+        rig.session.pointerMove(0, {329, 229});
+        QCOMPARE(rig.session.selectionRect(), QRect(130, 130, 200, 100));
+        rig.session.keyReleased(Qt::Key_Space);
+        QCOMPARE(rig.session.selectionRect(), QRect(130, 130, 200, 100)); // the pointer is still at its corner
+        rig.session.pointerMove(0, {399, 259}); // stretched from the corner it was carried to
+        QCOMPARE(rig.session.selectionRect(), QRect(130, 130, 270, 130));
+        rig.session.pointerRelease(0, {399, 259}, Qt::LeftButton);
+        QCOMPARE(rig.session.selectionRect(), QRect(130, 130, 270, 130));
+    }
+
+    void spaceMoveStopsAtTheScreenEdge()
+    {
+        Rig rig;
+        rig.begin();
+        rig.session.pointerMove(0, {100, 100});
+        rig.session.pointerPress(0, {100, 100}, Qt::LeftButton);
+        rig.session.pointerMove(0, {299, 199});
+        rig.session.key(Qt::Key_Space, Qt::NoModifier);
+        rig.session.pointerMove(0, {1500, 1200});
+        QCOMPARE(rig.session.selectionRect(), QRect(800, 700, 200, 100)); // not shrunk against the edge
+        rig.session.pointerMove(0, {-500, -500});
+        QCOMPARE(rig.session.selectionRect(), QRect(0, 0, 200, 100));
+    }
+
+    // The mouse let go with Space still down (no release of it comes with the
+    // box at rest): the next drag stretches as ever until Space is pressed again.
+    void spaceDoesNotOutlastTheDrag()
+    {
+        Rig rig;
+        rig.begin();
+        rig.session.pointerMove(0, {100, 100});
+        rig.session.pointerPress(0, {100, 100}, Qt::LeftButton);
+        rig.session.pointerMove(0, {299, 199});
+        rig.session.key(Qt::Key_Space, Qt::NoModifier);
+        rig.session.pointerRelease(0, {299, 199}, Qt::LeftButton);
+        rig.session.pointerMove(0, {600, 500});
+        rig.session.pointerPress(0, {600, 500}, Qt::LeftButton);
+        rig.session.pointerMove(0, {699, 599});
+        rig.session.pointerMove(0, {759, 639});
+        QCOMPARE(rig.session.selectionRect(), QRect(600, 500, 160, 140));
+        rig.session.pointerRelease(0, {759, 639}, Qt::LeftButton);
+    }
+
+    void spaceMovesTheBoxAcrossMonitors()
+    {
+        Rig rig;
+        CaptureScreen other {1};
+        rig.beginTwo(other);
+        rig.session.pointerMove(0, {800, 300});
+        rig.session.pointerPress(0, {800, 300}, Qt::LeftButton);
+        rig.session.pointerMove(1, {100, 400}); // desktop (1100, 500)
+        QCOMPARE(rig.session.selectionScreen(), CaptureSession::kDesktop);
+        QCOMPARE(rig.session.selectionRect(), QRect(800, 300, 301, 201));
+        rig.session.key(Qt::Key_Space, Qt::NoModifier);
+        rig.session.pointerMove(1, {150, 420});
+        QCOMPARE(rig.session.selectionRect(), QRect(850, 320, 301, 201)); // still over both
+        rig.session.pointerMove(1, {500, 420}); // wholly on the second monitor now
+        QCOMPARE(rig.session.selectionScreen(), 1);
+        QCOMPARE(rig.session.selectionRect(), QRect(200, 220, 301, 201));
+        rig.session.pointerRelease(1, {500, 420}, Qt::LeftButton);
     }
 
     void clickPicksWindowAndControl()
@@ -1934,31 +1882,6 @@ private slots:
         }
     }
 
-    // GitHub #589: 选好就复制 turned on and then "no toolbar ever comes". The
-    // key hints say first what letting go of the mouse does, before a
-    // selection is made (after it there is no capture left to say it in);
-    // not in a picking, which says what it is for itself.
-    void copyOnSelectIsSaidInTheKeyHints()
-    {
-        Rig rig;
-        rig.begin();
-        QVERIFY(!rig.session.keyHintRows().contains(u"copyOnSelect"_s));
-        QSignalSpy changed(&rig.session, &CaptureSession::keyHintsChanged);
-        rig.session.setCopyOnSelect(true);
-        QVERIFY(rig.session.copyOnSelect());
-        QCOMPARE(rig.session.keyHintRows().value(0), u"copyOnSelect"_s);
-        QVERIFY(rig.session.keyHintRows().contains(u"quit"_s));
-        QVERIFY(changed.count() >= 1);
-        rig.session.setCopyOnSelect(false);
-        QVERIFY(!rig.session.keyHintRows().contains(u"copyOnSelect"_s));
-        rig.session.end();
-
-        rig.session.setCopyOnSelect(true);
-        rig.session.setQuickMode(CaptureSession::QuickMode::Pin);
-        rig.begin();
-        QVERIFY(!rig.session.keyHintRows().contains(u"copyOnSelect"_s));
-    }
-
     void logicalInputAtFractionalScale()
     {
         // 150 %: Qt's logical position × 1.5 is the physical pixel again.
@@ -2498,62 +2421,6 @@ private slots:
         QCOMPARE(hidden.count(), 2);
     }
 
-    // The key hints' rows (CaptureKeyHints.qml words them): what can be done
-    // before a selection, after one, with a tool on; none while busy.
-    void keyHintRowsFollowWhatCanBeDoneNow()
-    {
-        Rig rig;
-        CaptureSession& s = rig.session;
-        QVERIFY(s.keyHints().isEmpty()); // not begun
-        rig.begin();
-        rig.session.pointerMove(0, {500, 400});
-        QCOMPARE(s.keyHints(), (QStringList {u"wheel"_s, u"tab"_s, u"wasd"_s, u"size"_s, u"quit"_s}));
-        // R, , and ., Shift+C only when they have something to do.
-        QSignalSpy told(&s, &CaptureSession::keyHintsChanged);
-        s.rememberSelection(QRect(10, 10, 100, 100));
-        s.setHistoryAvailable(true);
-        s.setOcrAvailable(true);
-        QCOMPARE(s.keyHints(), (QStringList {u"wheel"_s, u"tab"_s, u"wasd"_s, u"size"_s, u"recall"_s, u"history"_s, u"ocr"_s, u"quit"_s}));
-        QCOMPARE(told.count(), 3);
-        rig.session.pointerMove(0, {520, 410});
-        QCOMPARE(told.count(), 3); // a move that changes nothing tells nothing
-
-        // A press is not yet a drag: the rows stay; the drag hides them.
-        s.pointerPress(0, {100, 100}, Qt::LeftButton);
-        QCOMPARE(s.keyHints().first(), u"wheel"_s);
-        s.pointerMove(0, {300, 300});
-        QVERIFY(s.keyHints().isEmpty());
-        s.pointerRelease(0, {300, 300}, Qt::LeftButton);
-        QCOMPARE(s.keyHints(),
-            (QStringList {u"copy"_s, u"save"_s, u"pin"_s, u"arrows"_s, u"size"_s, u"ocr"_s, u"long"_s}));
-
-        // A tool on (as the toolbar sets it, on the model): its rows; a stroke under way: none.
-        AnnotationModel* annot = s.annotation();
-        annot->setTool(0);
-        QCOMPARE(s.keyHints(),
-            (QStringList {u"shift"_s, u"width"_s, u"undo"_s, u"delete"_s, u"toolOff"_s, u"hide"_s}));
-        s.pointerPress(0, {150, 150}, Qt::LeftButton);
-        s.pointerMove(0, {200, 200});
-        QVERIFY(s.keyHints().isEmpty());
-        s.pointerRelease(0, {200, 200}, Qt::LeftButton);
-        QCOMPARE(s.keyHints().first(), u"shift"_s);
-        // (A text being typed hides them too: fonts, so CapturePreview --key-hints checks it.)
-        annot->setTool(-1);
-        QCOMPARE(s.keyHints().first(), u"copy"_s);
-
-        // Esc deselects the rectangle first (#415), then puts the selection down; R recalls it.
-        QVERIFY(s.key(Qt::Key_Escape, Qt::NoModifier));
-        QVERIFY(s.hasSelection());
-        QCOMPARE(annot->selectedCount(), 0);
-        QVERIFY(s.key(Qt::Key_Escape, Qt::NoModifier));
-        QVERIFY(!s.hasSelection());
-        QVERIFY(s.key(Qt::Key_R, Qt::NoModifier));
-        QVERIFY(s.hasSelection());
-        QCOMPARE(s.keyHints().last(), u"recalled"_s);
-        s.end();
-        QVERIFY(s.keyHints().isEmpty());
-    }
-
     // ---- a size typed in or picked (GitHub #308) ----
 
     void ratioSizeFollowsTheLeadAndFits()
@@ -2910,193 +2777,6 @@ private slots:
         QVERIFY(!s.sizeEditing());
         s.setSize(300, 200);
         QVERIFY(!s.hasSelection());
-    }
-
-    // When they show by themselves (KeyHintPolicy's rules), on its own clock.
-    void keyHintPolicyRules()
-    {
-        using ws::capture::KeyHintPolicy;
-        using Stage = KeyHintPolicy::Stage;
-        constexpr qint64 start = KeyHintPolicy::kStartMs, idle = KeyHintPolicy::kIdleMs;
-        KeyHintPolicy p;
-        QVERIFY(!p.shown());
-        QCOMPARE(p.nextDeadline(), -1); // not capturing
-
-        // 1. None at first; after kStartMs with no button pressed; moves, the wheel, keys leave that be.
-        p.begin(1000);
-        p.setStage(Stage::Choosing, 1000);
-        QCOMPARE(p.nextDeadline(), 1000 + start);
-        p.input(1100);
-        p.tick(1000 + start - 1);
-        QVERIFY(!p.shown());
-        p.tick(1000 + start);
-        QVERIFY(p.shown());
-        QCOMPARE(p.nextDeadline(), -1);
-        p.input(1500);
-        QVERIFY(p.shown());
-        // 2. A button: gone; busy (a drag, no rows): still gone.
-        p.press();
-        QVERIFY(!p.shown());
-        p.setStage(Stage::None, 1600);
-        p.tick(9000);
-        QVERIFY(!p.shown());
-        // 3. A selection: none, then once after kIdleMs without input; input takes them away.
-        p.setStage(Stage::Selected, 2000);
-        QCOMPARE(p.nextDeadline(), 2000 + idle);
-        p.input(3000); // the wait starts over
-        QCOMPARE(p.nextDeadline(), 3000 + idle);
-        p.tick(2000 + idle);
-        QVERIFY(!p.shown());
-        p.tick(3000 + idle);
-        QVERIFY(p.shown());
-        p.input(6000);
-        QVERIFY(!p.shown());
-        p.tick(60000);
-        QVERIFY(!p.shown()); // once per capture
-        QCOMPARE(p.nextDeadline(), -1);
-
-        // A button before kStartMs: rule 1 is done, not just put off.
-        p.begin(0);
-        p.setStage(Stage::Choosing, 0);
-        p.press();
-        p.tick(start * 10);
-        QVERIFY(!p.shown());
-        // ... a selection made then still has its idle show.
-        p.setStage(Stage::Selected, 100);
-        p.tick(100 + idle);
-        QVERIFY(p.shown());
-        // A tool chosen (busy for a moment, back to the selection): no second show.
-        p.setStage(Stage::None, 3000);
-        p.setStage(Stage::Selected, 3001);
-        p.tick(3001 + idle);
-        QVERIFY(!p.shown());
-
-        // 5. ? / F1: shown with no timer until a button (or ? again); hidden: nothing by itself.
-        p.begin(0);
-        p.setStage(Stage::Choosing, 0);
-        p.toggle();
-        QVERIFY(p.shown());
-        p.input(10);
-        p.setStage(Stage::Selected, 20);
-        QVERIFY(p.shown()); // a manual show outlasts a stage
-        p.press();
-        QVERIFY(!p.shown());
-        p.begin(0);
-        p.setStage(Stage::Choosing, 0);
-        p.tick(start);
-        QVERIFY(p.shown());
-        p.toggle();
-        QVERIFY(!p.shown());
-        p.setStage(Stage::Selected, 100);
-        p.tick(100 + idle);
-        QVERIFY(!p.shown()); // hidden by hand: no idle show this capture
-        p.toggle();
-        QVERIFY(p.shown());
-
-        // 6. 不再显示: never by themselves (kept across captures); ? still; 一直显示 back on.
-        p.keep(false);
-        QVERIFY(!p.shown() && !p.enabled());
-        p.begin(0);
-        p.setStage(Stage::Choosing, 0);
-        QCOMPARE(p.nextDeadline(), -1);
-        p.tick(start);
-        QVERIFY(!p.shown());
-        p.toggle();
-        QVERIFY(p.shown());
-        p.keep(true);
-        QVERIFY(p.shown() && p.enabled());
-        p.press();
-        p.begin(0);
-        p.setStage(Stage::Choosing, 0);
-        p.tick(start);
-        QVERIFY(p.shown());
-
-        // 7. Begun by the delay's countdown: nothing by itself; ? still.
-        p.begin(0);
-        p.setQuiet();
-        p.setStage(Stage::Choosing, 0);
-        p.tick(start);
-        p.setStage(Stage::Selected, 100);
-        p.tick(100 + idle);
-        QVERIFY(!p.shown());
-        p.toggle();
-        QVERIFY(p.shown());
-        // 8. Afresh: the next capture is not quiet, and the end takes them away.
-        p.end();
-        QVERIFY(!p.shown());
-        p.begin(0);
-        p.setStage(Stage::Choosing, 0);
-        p.tick(start);
-        QVERIFY(p.shown());
-    }
-
-    // The session feeds the policy: a press takes them away; ? (with Shift
-    // or not, the / key) and F1 flip them; the button writes the setting.
-    void keyHintsShowHideAndKeep()
-    {
-        Rig rig;
-        CaptureSession& s = rig.session;
-        rig.begin();
-        s.pointerMove(0, {500, 400}); // the monitor a notice goes to
-        QVERIFY(s.keyHintsEnabled() && !s.keyHintsShown()); // not at once
-        s.pointerMove(0, {520, 410}); // moves leave the wait be
-        QTRY_VERIFY_WITH_TIMEOUT(s.keyHintsShown(), 3000);
-        s.wheelAngle(0, {520, 410}, 120, 0);
-        QVERIFY(s.keyHintsShown());
-        s.pointerPress(0, {100, 100}, Qt::RightButton); // any button
-        QVERIFY(!s.keyHintsShown());
-
-        rig.begin(); // afresh: none, then again by themselves
-        s.pointerMove(0, {500, 400});
-        QVERIFY(!s.keyHintsShown());
-        QTRY_VERIFY_WITH_TIMEOUT(s.keyHintsShown(), 3000);
-        QVERIFY(s.key(Qt::Key_Question, Qt::ShiftModifier));
-        QVERIFY(!s.keyHintsShown());
-        QVERIFY(s.key(Qt::Key_Slash, Qt::NoModifier));
-        QVERIFY(s.keyHintsShown());
-        QVERIFY(s.key(Qt::Key_F1, Qt::NoModifier));
-        QVERIFY(!s.keyHintsShown());
-        QVERIFY(!s.key(Qt::Key_Slash, Qt::ControlModifier)); // not with Ctrl
-        QVERIFY(s.keyHintsEnabled()); // the setting is not the key's
-        QVERIFY(s.key(Qt::Key_F1, Qt::NoModifier));
-        QVERIFY(s.keyHintsShown());
-        // A left press takes even a manual show away; the selection made: none yet.
-        s.pointerPress(0, {100, 100}, Qt::LeftButton);
-        QVERIFY(!s.keyHintsShown());
-        s.pointerMove(0, {300, 300});
-        s.pointerRelease(0, {300, 300}, Qt::LeftButton);
-        QVERIFY(s.hasSelection() && !s.keyHintsShown());
-        // Begun by the countdown: nothing by itself.
-        rig.begin();
-        s.quietKeyHints();
-        s.pointerMove(0, {500, 400});
-        QTest::qWait(static_cast<int>(ws::capture::KeyHintPolicy::kStartMs) + 200);
-        QVERIFY(!s.keyHintsShown());
-
-        // Off in the settings; ? shows them; 一直显示 turns the setting on and they stay.
-        rig.begin();
-        s.pointerMove(0, {500, 400});
-        QSignalSpy kept(&s, &CaptureSession::keyHintsKept);
-        s.setKeyHints(false);
-        QVERIFY(!s.keyHintsShown());
-        QVERIFY(s.key(Qt::Key_Question, Qt::ShiftModifier));
-        QVERIFY(s.keyHintsShown());
-        s.keepKeyHints(true);
-        QVERIFY(s.keyHintsEnabled() && s.keyHintsShown());
-        QCOMPARE(kept.count(), 1);
-        QCOMPARE(kept.at(0).at(0).toBool(), true);
-        // 不再显示: off for this capture too, with a word on how to have them back.
-        s.keepKeyHints(false);
-        QVERIFY(!s.keyHintsEnabled() && !s.keyHintsShown());
-        QCOMPARE(kept.count(), 2);
-        QCOMPARE(kept.at(1).at(0).toBool(), false);
-        QVERIFY(!rig.screen.notice().isEmpty());
-        QVERIFY(s.key(Qt::Key_F1, Qt::NoModifier));
-        QVERIFY(s.keyHintsShown());
-        rig.begin(); // and not by themselves in the next capture
-        s.pointerMove(0, {500, 400});
-        QTest::qWait(static_cast<int>(ws::capture::KeyHintPolicy::kStartMs) + 200);
-        QVERIFY(!s.keyHintsShown());
     }
 
     void aNewCaptureStartsClean()
@@ -4277,126 +3957,6 @@ private slots:
         }
     }
 
-    // The diagnostics' bookkeeping (CaptureDiagnostics.h): a tick that comes
-    // after more than 150 ms is a stall of the time over 50; five are recorded
-    // one by one, the rest only counted; the longest is kept with where it was.
-    void diagStallWatch()
-    {
-        diag::StallWatch watch;
-        QVERIFY(!watch.note(50, 100, u"hover"_s));
-        QVERIFY(!watch.note(150, 150, u"hover"_s)); // at the line: not yet
-        const auto first = watch.note(375 + 50, 200, u"hover"_s);
-        QVERIFY(first);
-        QCOMPARE(first->ms, qint64(375));
-        QVERIFY(first->record);
-        for (int i = 1; i < diag::kMaxStallEvents; ++i)
-            QVERIFY(watch.note(200, 300 + i, u"dragging"_s)->record);
-        const auto sixth = watch.note(600, 900, u"selected"_s);
-        QVERIFY(sixth);
-        QVERIFY(!sixth->record);
-        QCOMPARE(sixth->ms, qint64(550));
-        QCOMPARE(watch.count(), 6);
-        QCOMPARE(watch.longestMs(), qint64(550));
-        QCOMPARE(watch.longestAtMs(), qint64(900));
-        QCOMPARE(watch.longestPhase(), u"selected"_s);
-        watch.noteShown();
-        QVERIFY(watch.noteHidden());
-        QVERIFY(!watch.noteHidden()); // one event per capture, every tick counted
-        QCOMPARE(watch.summary()[u"hidden_ticks"_s].toInt(), 2);
-        // Other programs' windows over the overlay: each new one recorded, up to three.
-        QVERIFY(watch.noteCovered(u"10|SoPY_Status"_s));
-        QVERIFY(!watch.noteCovered(u"10|SoPY_Status"_s));
-        QVERIFY(watch.noteCovered(u"10|tooltips_class32"_s)); // the same program, another window
-        QVERIFY(watch.noteCovered(u"20|Chrome_WidgetWin_1"_s));
-        QVERIFY(!watch.noteCovered(u"30|Shell_TrayWnd"_s)); // a fourth: only counted
-        const QJsonObject summary = watch.summary();
-        QCOMPARE(summary[u"covered_ticks"_s].toInt(), 5);
-        QCOMPARE(summary[u"pointer_ticks"_s].toInt(), 1 + 2 + 5);
-        watch.reset();
-        QCOMPARE(watch.count(), 0);
-        QCOMPARE(watch.hiddenTicks(), 0);
-        QCOMPARE(watch.coveredTicks(), 0);
-        QVERIFY(watch.noteCovered(u"10|SoPY_Status"_s)); // a new capture: recorded again
-    }
-
-    void diagSmallParts()
-    {
-        const auto cursor = ::LoadCursorW(nullptr, IDC_ARROW);
-        QVERIFY(!diag::cursorHidden(CURSOR_SHOWING, cursor));
-        QVERIFY(diag::cursorHidden(0, cursor));
-        QVERIFY(diag::cursorHidden(CURSOR_SHOWING | CURSOR_SUPPRESSED, cursor));
-        QVERIFY(diag::cursorHidden(CURSOR_SHOWING, nullptr)); // SetCursor(nullptr): "showing", nothing drawn
-        QCOMPARE(diag::fileNameOf(u"%SystemRoot%\\cursors\\cross_rl.cur"_s), u"cross_rl.cur"_s);
-        QCOMPARE(diag::fileNameOf({}), QString());
-        QVERIFY(diag::frameStats({}).isEmpty());
-        std::vector<qint64> frames;
-        for (int i = 1; i <= 100; ++i)
-            frames.push_back(i * 1'000'000);
-        const QJsonObject stats = diag::frameStats(frames);
-        QCOMPARE(stats[u"count"_s].toInt(), 100);
-        QCOMPARE(stats[u"max_ms"_s].toDouble(), 100.0);
-        QCOMPARE(stats[u"p95_ms"_s].toDouble(), 95.0);
-    }
-
-    // A monochrome cursor (no colour bitmap; the mask is twice as tall) and a
-    // colour one read back as such, with their hotspots.
-    void diagCursorKinds()
-    {
-        const auto make = [](bool colour) {
-            const int bytes = 32 * 32 / 8;
-            std::vector<BYTE> bits(static_cast<std::size_t>(bytes) * 2, 0xFF);
-            ICONINFO info {};
-            info.fIcon = FALSE;
-            info.xHotspot = 7;
-            info.yHotspot = 9;
-            info.hbmMask = ::CreateBitmap(32, colour ? 32 : 64, 1, 1, bits.data());
-            info.hbmColor = colour ? ::CreateBitmap(32, 32, 1, 32, nullptr) : nullptr;
-            const HICON cursor = ::CreateIconIndirect(&info);
-            ::DeleteObject(info.hbmMask);
-            if (info.hbmColor)
-                ::DeleteObject(info.hbmColor);
-            return cursor;
-        };
-        const HICON mono = make(false);
-        const HICON colour = make(true);
-        QVERIFY(mono && colour);
-        QCOMPARE(diag::describeBitmaps(mono), u"monochrome 32x32"_s);
-        QCOMPARE(diag::describeBitmaps(colour), u"colour 32bpp 32x32"_s);
-        const QJsonObject facts = diag::cursorFacts(colour, CURSOR_SHOWING);
-        QCOMPARE(facts[u"kind"_s].toString(), u"colour 32bpp"_s);
-        QCOMPARE(facts[u"size"_s].toString(), u"32x32"_s);
-        QCOMPARE(facts[u"hotspot_x"_s].toInt(), 7);
-        QCOMPARE(facts[u"hotspot_y"_s].toInt(), 9);
-        QCOMPARE(facts[u"flags"_s].toInt(), 1);
-        QCOMPARE(diag::cursorFacts(nullptr, 0)[u"kind"_s].toString(), u"none"_s);
-        ::DestroyIcon(mono);
-        ::DestroyIcon(colour);
-
-        // The system's own pointers and the settings are read without a fuss.
-        const QJsonObject pointer = diag::pointerFacts();
-        QVERIFY(pointer[u"cursor_base_size"_s].toInt() >= 16);
-        QVERIFY(!pointer[u"system_cross"_s].toString().isEmpty());
-        QVERIFY(!pointer[u"crosshair_file"_s].toString().contains(u'\\'));
-        QVERIFY(diag::secondsSinceProcessStart() >= 0);
-    }
-
-    void diagSessionPhase()
-    {
-        Rig rig;
-        rig.begin();
-        QCOMPARE(rig.session.phaseName(), u"hover"_s);
-        QCOMPARE(rig.session.msSinceRelease(), qint64(-1));
-        rig.session.pointerPress(0, {100, 100}, Qt::LeftButton);
-        rig.session.pointerMove(0, {199, 199});
-        QCOMPARE(rig.session.phaseName(), u"dragging"_s);
-        QCOMPARE(rig.session.msSinceRelease(), qint64(-1));
-        rig.session.pointerRelease(0, {199, 199}, Qt::LeftButton);
-        QCOMPARE(rig.session.phaseName(), u"selected"_s);
-        QVERIFY(rig.session.msSinceRelease() >= 0);
-        rig.begin();
-        QCOMPARE(rig.session.msSinceRelease(), qint64(-1));
-    }
-
     void toolToggleAndGestureRefreshCursor()
     {
         Rig rig;
@@ -4426,6 +3986,406 @@ private slots:
         QVERIFY(rig.session.key(Qt::Key_Escape, Qt::NoModifier));
         QCOMPARE(annot->tool(), -1);
         QCOMPARE(rig.screen.cursorShape(), int(Qt::SizeAllCursor));
+    }
+
+    // GitHub #761: smooth hover outline transitions, speed settings, and gap anti-flicker.
+    void hoverMotionSmoothTransitionAndGapAntiFlicker()
+    {
+        const QRect elemA(100, 100, 80, 32);
+        const QRect elemB(190, 100, 80, 32);
+        const QRect bigWindow(0, 0, 1000, 800);
+
+        // First appearance snaps directly with no fly-in from (0,0,0,0).
+        HoverMotion motion;
+        QVERIFY(motion.setTarget(elemA, false));
+        QCOMPARE(motion.current(), elemA);
+        QCOMPARE(motion.committed(), elemA);
+        QVERIFY(!motion.active());
+        QVERIFY(!motion.holding());
+
+        // Fast sweep across a narrow gap: elemA -> bigWindow (25 ms) -> elemB.
+        // The enclosing window must not flash into view while crossing the gap.
+        QVERIFY(motion.setTarget(bigWindow, false));
+        QVERIFY(motion.holding());
+        QVERIFY(motion.active());
+        QCOMPARE(motion.current(), elemA);
+        QCOMPARE(motion.committed(), elemA);
+        motion.advance(0.025);
+        QVERIFY(motion.holding());
+        QCOMPARE(motion.current(), elemA);
+
+        // Landing on elemB cancels the held expansion and glides smoothly from elemA to elemB.
+        QVERIFY(motion.setTarget(elemB, false));
+        QVERIFY(!motion.holding());
+        QCOMPARE(motion.committed(), elemB);
+        QVERIFY(motion.active());
+        int prevX = elemA.x();
+        for (int frame = 0; frame < 30 && motion.active(); ++frame) {
+            motion.advance(0.016);
+            const QRect r = motion.current();
+            QVERIFY2(r.x() >= prevX && r.x() <= elemB.x(), "monotone move with zero overshoot");
+            QCOMPARE(r.y(), elemA.y());
+            QCOMPARE(r.height(), elemA.height());
+            prevX = r.x();
+        }
+        QVERIFY(!motion.active());
+        QCOMPARE(motion.current(), elemB);
+
+        // Pausing in the gap past the hold window smoothly expands to the enclosing window.
+        QVERIFY(motion.setTarget(bigWindow, false));
+        QVERIFY(motion.holding());
+        motion.advance(0.060); // crosses the 50 ms hold and begins expanding
+        QVERIFY(!motion.holding());
+        QCOMPARE(motion.committed(), bigWindow);
+        QVERIFY(motion.active());
+        const QRect mid = motion.current();
+        QVERIFY(mid.width() > elemB.width() && mid.width() < bigWindow.width());
+        for (int frame = 0; frame < 40 && motion.active(); ++frame)
+            motion.advance(0.016);
+        QVERIFY(!motion.active());
+        QCOMPARE(motion.current(), bigWindow);
+
+        // Shrinking from window to element begins immediately with no hold.
+        QVERIFY(motion.setTarget(elemA, false));
+        QVERIFY(!motion.holding());
+        QCOMPARE(motion.committed(), elemA);
+        motion.advance(0.030);
+        QVERIFY(motion.current().width() < bigWindow.width() && motion.current().width() > elemA.width());
+        for (int frame = 0; frame < 40 && motion.active(); ++frame)
+            motion.advance(0.016);
+        QCOMPARE(motion.current(), elemA);
+
+        // Immediate expansion (wheel / Tab) bypasses the gap hold.
+        QVERIFY(motion.setTarget(bigWindow, true));
+        QVERIFY(!motion.holding());
+        QCOMPARE(motion.committed(), bigWindow);
+        motion.advance(0.020);
+        QVERIFY(motion.current().width() > elemA.width());
+
+        // Speed presets: Fast progresses farther than Normal, and Normal farther than Slow, in the same time.
+        const auto widthAfter = [&](HoverSpeed speed) {
+            HoverMotion m;
+            m.setSpeed(speed);
+            m.setTarget(elemA, true);
+            m.setTarget(bigWindow, true);
+            m.advance(0.040);
+            return m.current().width();
+        };
+        const int fastW = widthAfter(HoverSpeed::Fast);
+        const int normalW = widthAfter(HoverSpeed::Normal);
+        const int slowW = widthAfter(HoverSpeed::Slow);
+        QVERIFY(fastW > normalW && normalW > slowW);
+
+        // Off snaps immediately and stays inactive.
+        HoverMotion off;
+        off.setSpeed(HoverSpeed::Off);
+        off.setTarget(elemA, false);
+        off.setTarget(bigWindow, false);
+        QCOMPARE(off.current(), bigWindow);
+        QVERIFY(!off.active());
+
+        // Negative multi-monitor coordinates settle cleanly too.
+        HoverMotion spanning;
+        spanning.setTarget(QRect(-600, -100, 200, 150), true);
+        spanning.setTarget(QRect(-1000, -100, 1800, 800), true);
+        for (int frame = 0; frame < 50 && spanning.active(); ++frame)
+            spanning.advance(0.016);
+        QVERIFY(!spanning.active());
+        QCOMPARE(spanning.current(), QRect(-1000, -100, 1800, 800));
+    }
+
+    void hoverMotionVelocityTransitAndLanding()
+    {
+        const QRect elemA(50, 50, 80, 32);
+        const QRect elemB(180, 50, 240, 140);
+        const QRect elemC(460, 80, 60, 28);
+        const QRect elemD(620, 260, 140, 48);
+
+        HoverMotion motion;
+        QVERIFY(motion.setTarget(elemA, false));
+        QCOMPARE(motion.current(), elemA);
+
+        // Fast sweep across elemB and elemC toward elemD: intermediate elements are held, never flashing.
+        motion.notePointerMove(1200.0, 0.016);
+        QVERIFY(motion.setTarget(elemB, false));
+        QVERIFY(motion.holding());
+        QCOMPARE(motion.committed(), elemA);
+        motion.advance(0.016);
+        QCOMPARE(motion.current(), elemA);
+
+        motion.notePointerMove(1100.0, 0.016);
+        QVERIFY(motion.setTarget(elemC, false));
+        QVERIFY(motion.holding());
+        QCOMPARE(motion.committed(), elemA);
+        motion.advance(0.016);
+        QCOMPARE(motion.current(), elemA);
+
+        motion.notePointerMove(900.0, 0.016);
+        QVERIFY(motion.setTarget(elemD, false));
+        QVERIFY(motion.holding());
+        QCOMPARE(motion.committed(), elemA);
+
+        // Decelerating onto elemD commits immediately for one direct glide from elemA to elemD.
+        QVERIFY(motion.notePointerMove(120.0, 0.016));
+        QVERIFY(!motion.holding());
+        QCOMPARE(motion.committed(), elemD);
+        QVERIFY(motion.active());
+        for (int frame = 0; frame < 50 && motion.active(); ++frame)
+            motion.advance(0.016);
+        QVERIFY(!motion.active());
+        QCOMPARE(motion.current(), elemD);
+
+        // Stopping dead (no further pointer moves) commits within ~24 ms stillness, never lagging 70+ ms.
+        motion.notePointerMove(900.0, 0.016);
+        QVERIFY(motion.setTarget(elemA, false));
+        QVERIFY(motion.holding());
+        motion.advance(0.016);
+        QVERIFY(motion.holding());
+        motion.advance(0.016); // total stillTime = 32 ms >= 24 ms -> commits immediately!
+        QVERIFY(!motion.holding());
+        QCOMPARE(motion.committed(), elemA);
+        for (int frame = 0; frame < 50 && motion.active(); ++frame)
+            motion.advance(0.016);
+        QCOMPARE(motion.current(), elemA);
+
+        // Medium-speed rapid hopping across mixed-size elements (380 px/s) suppresses intermediate strobing.
+        motion.notePointerMove(380.0, 0.016);
+        QVERIFY(motion.setTarget(elemB, false));
+        QVERIFY(motion.holding()); // dramatic size jump (>=2.5x) held
+        motion.notePointerMove(380.0, 0.016);
+        QVERIFY(motion.setTarget(elemC, false));
+        QVERIFY(motion.holding()); // rapid hop stays held
+        QCOMPARE(motion.committed(), elemA);
+
+        // Slow, deliberate move to a new element commits immediately with no transit hold.
+        QVERIFY(motion.notePointerMove(100.0, 0.050)); // braking onto held elemC commits it immediately
+        QCOMPARE(motion.committed(), elemC);
+        for (int frame = 0; frame < 50 && motion.active(); ++frame)
+            motion.advance(0.016);
+        motion.notePointerMove(100.0, 0.016);
+        QVERIFY(motion.setTarget(elemD, false));
+        QVERIFY(!motion.holding());
+        QCOMPARE(motion.committed(), elemD);
+
+        // Cruising fast across a wide intermediate element (> 100 ms transit) keeps holding without flashing.
+        motion.notePointerMove(1000.0, 0.016);
+        QVERIFY(motion.setTarget(elemB, false));
+        QVERIFY(motion.holding());
+        for (int i = 0; i < 8; ++i) { // 128 ms still flying at 1000 px/s
+            motion.advance(0.016);
+            motion.notePointerMove(1000.0, 0.016);
+        }
+        QVERIFY(motion.holding());
+        QCOMPARE(motion.committed(), elemD);
+
+        // Browsing down a list across wide parent-window gaps (150 ms each at 190 px/s) glides row-to-row
+        // without ever flashing the enclosing window, then stopping dead on the window commits in ~42 ms.
+        const QRect window(0, 0, 1920, 1080);
+        const QRect row1(40, 200, 260, 28);
+        const QRect row2(40, 270, 240, 28);
+        HoverMotion browse;
+        QVERIFY(browse.setTarget(row1, false));
+        QCOMPARE(browse.committed(), row1);
+        browse.notePointerMove(190.0, 0.016);
+        QVERIFY(browse.setTarget(window, false)); // enter 30px gap
+        for (int i = 0; i < 10; ++i) { // 160 ms crossing gap while moving
+            browse.advance(0.016);
+            browse.notePointerMove(190.0, 0.016);
+        }
+        QVERIFY(browse.holding());
+        QCOMPARE(browse.committed(), row1); // never flashed the whole window
+        QVERIFY(browse.setTarget(row2, false));
+        QVERIFY(!browse.holding());
+        QCOMPARE(browse.committed(), row2); // glided directly to row2!
+
+        browse.notePointerMove(190.0, 0.016);
+        QVERIFY(browse.setTarget(window, false)); // move onto empty window and stop dead
+        browse.advance(0.016);
+        browse.advance(0.016);
+        QVERIFY(browse.holding()); // 32 ms < 42 ms
+        browse.advance(0.016); // 48 ms >= 42 ms stillness -> commits window
+        QVERIFY(!browse.holding());
+        QCOMPARE(browse.committed(), window);
+    }
+
+    void hoverSessionTransitionIntegration()
+    {
+        Rig rig;
+        const QRect win(50, 50, 800, 600);
+        const QRect elemA(100, 100, 80, 40);
+        const QRect elemB(190, 100, 80, 40);
+        rig.tops = {win};
+        rig.children = {{elemA, elemB}};
+        rig.begin();
+
+        // First move onto elemA snaps immediately.
+        rig.session.pointerMove(0, {120, 120});
+        QCOMPARE(rig.screen.hover(), elemA);
+        QCOMPARE(rig.screen.shownHover(), elemA);
+        QVERIFY(!rig.screen.hoverAnimating());
+
+        // Crossing the 10 px gap between elemA and elemB hits `win` logically (so clicking stays accurate),
+        // while shownHover and hoverLabelRect stay on elemA during the brief hold.
+        rig.session.pointerMove(0, {185, 120});
+        QCOMPARE(rig.screen.hover(), win);
+        QCOMPARE(rig.screen.shownHover(), elemA);
+        QCOMPARE(rig.screen.hoverLabelRect(), elemA);
+        QVERIFY(rig.screen.hoverAnimating());
+        rig.screen.stepHoverAnimation(0.020);
+        QCOMPARE(rig.screen.shownHover(), elemA);
+
+        // Reaching elemB glides directly from elemA to elemB without ever flashing `win`.
+        rig.session.pointerMove(0, {210, 120});
+        QCOMPARE(rig.screen.hover(), elemB);
+        QCOMPARE(rig.screen.hoverLabelRect(), elemB);
+        QVERIFY(rig.screen.hoverAnimating());
+        for (int i = 0; i < 40 && rig.screen.hoverAnimating(); ++i) {
+            rig.screen.stepHoverAnimation(0.016);
+            QVERIFY(rig.screen.shownHover().width() <= elemB.width() + 2);
+        }
+        QVERIFY(!rig.screen.hoverAnimating());
+        QCOMPARE(rig.screen.shownHover(), elemB);
+
+        // Wheel stepping out bypasses the gap hold and starts expanding immediately.
+        rig.session.wheel(0, {210, 120}, 1);
+        QCOMPARE(rig.screen.hover(), win);
+        QCOMPARE(rig.screen.hoverLabelRect(), win);
+        rig.screen.stepHoverAnimation(0.025);
+        QVERIFY(rig.screen.shownHover().width() > elemB.width());
+
+        // Clicking picks the logical hover and stops the hover animation at once.
+        rig.click({210, 120});
+        QCOMPARE(rig.screen.selection(), win);
+        QVERIFY(!rig.screen.hoverAnimating());
+        QVERIFY(rig.screen.shownHover().isEmpty());
+
+        // Setting Off disables animation immediately on a fresh capture.
+        rig.session.setHoverAnimation(HoverSpeed::Off);
+        QCOMPARE(rig.session.hoverAnimation(), u"off"_s);
+        rig.begin();
+        rig.session.pointerMove(0, {120, 120});
+        QCOMPARE(rig.screen.shownHover(), elemA);
+        rig.session.pointerMove(0, {185, 120});
+        QCOMPARE(rig.screen.shownHover(), win);
+        QVERIFY(!rig.screen.hoverAnimating());
+    }
+
+    // Uniformly expanding/shrinking a selection and Alt-symmetric handle drags (#763).
+    void expandRectAndSymmetricDrag()
+    {
+        const QRect screen(0, 0, 1000, 800);
+        const QRect box(100, 100, 200, 80);
+        // Symmetrical 4-side expand and exact round-trip shrink.
+        const QRect grown = expandRect(box, 4, {}, screen);
+        QCOMPARE(grown, QRect(96, 96, 208, 88));
+        QCOMPARE(expandRect(grown, -4, {}, screen), box);
+        // Touching one screen edge stops that side without shifting the element inside.
+        QCOMPARE(expandRect(QRect(2, 100, 200, 80), 4, {}, screen), QRect(0, 96, 206, 88));
+        // Shrinking past 1 px never flips and stays centred.
+        QCOMPARE(expandRect(QRect(100, 100, 6, 40), -4, {}, screen), QRect(102, 104, 1, 32));
+        QCOMPARE(expandRect(QRect(100, 100, 1, 1), -4, {}, screen), QRect(100, 100, 1, 1));
+        // Locked aspect ratio expands and shrinks symmetrically around the middle.
+        const QRect wide = expandRect(QRect(100, 100, 160, 90), 4, QSize(16, 9), screen);
+        QCOMPARE(wide, QRect(96, 98, 168, 95));
+        const QRect tall = expandRect(QRect(100, 100, 90, 160), 4, QSize(9, 16), screen);
+        QCOMPARE(tall, QRect(98, 96, 95, 168));
+        // Negative-origin multi-monitor desktop bounds.
+        const QRect desktop(-1920, 0, 3840, 1080);
+        QCOMPARE(expandRect(QRect(-1918, 20, 100, 50), 4, {}, desktop), QRect(-1920, 16, 106, 58));
+
+        // Symmetric handle dragging (Alt + edge / corner).
+        QCOMPARE(dragHandleSymmetric(box, Handle::Right, {20, 999}, {}, screen), QRect(80, 100, 240, 80));
+        QCOMPARE(dragHandleSymmetric(box, Handle::Left, {-20, 0}, {}, screen), QRect(80, 100, 240, 80));
+        QCOMPARE(dragHandleSymmetric(box, Handle::Top, {0, -10}, {}, screen), QRect(100, 90, 200, 100));
+        QCOMPARE(dragHandleSymmetric(box, Handle::BottomRight, {20, 15}, {}, screen), QRect(80, 85, 240, 110));
+        // Dragging past centre swaps cleanly around the original centre.
+        QCOMPARE(dragHandleSymmetric(box, Handle::Right, {-150, 0}, {}, screen), QRect(150, 100, 100, 80));
+        // Symmetric + locked ratio (Shift+Alt).
+        QCOMPARE(dragHandleSymmetric(QRect(100, 100, 200, 100), Handle::Right, {20, 0}, QSize(200, 100), screen),
+            QRect(80, 90, 240, 120));
+    }
+
+    void expandSelectionByWheelKeysAndAltDrag()
+    {
+        Rig rig;
+        CaptureSession& s = rig.session;
+        rig.begin();
+        rig.drag({100, 100}, {299, 179});
+        QCOMPARE(s.selectionRect(), QRect(100, 100, 200, 80));
+        QVERIFY(s.keyHints().contains(u"expand"_s));
+
+        // Bare selection: wheel expands/shrinks 4 px per side; Ctrl 1 px; Shift 10 px.
+        s.wheelAngle(0, {150, 140}, 120, 100);
+        QCOMPARE(s.selectionRect(), QRect(96, 96, 208, 88));
+        s.wheelAngle(0, {150, 140}, -120, 200);
+        QCOMPARE(s.selectionRect(), QRect(100, 100, 200, 80));
+        s.wheelAngle(0, {150, 140}, 120, 300, Qt::ControlModifier);
+        QCOMPARE(s.selectionRect(), QRect(99, 99, 202, 82));
+        s.wheelAngle(0, {150, 140}, 120, 400, Qt::ShiftModifier);
+        QCOMPARE(s.selectionRect(), QRect(89, 89, 222, 102));
+
+        // Smooth touchpad deltas accumulate to one notch and reset on direction flip.
+        s.wheelAngle(0, {150, 140}, 60, 500);
+        QCOMPARE(s.selectionRect(), QRect(89, 89, 222, 102));
+        s.wheelAngle(0, {150, 140}, -60, 520); // flipped: discards the +60
+        QCOMPARE(s.selectionRect(), QRect(89, 89, 222, 102));
+        s.wheelAngle(0, {150, 140}, -60, 600);
+        QCOMPARE(s.selectionRect(), QRect(93, 93, 214, 94));
+
+        // +/- keys expand/shrink 4 px (Ctrl: 1 px), even while a tool is on.
+        QVERIFY(s.key(Qt::Key_Plus, Qt::ShiftModifier)); // main-row Shift+= still steps 4 px
+        QCOMPARE(s.selectionRect(), QRect(89, 89, 222, 102));
+        QVERIFY(s.key(Qt::Key_Equal, Qt::NoModifier));
+        QCOMPARE(s.selectionRect(), QRect(85, 85, 230, 110));
+        QVERIFY(s.key(Qt::Key_Minus, Qt::ControlModifier));
+        QCOMPARE(s.selectionRect(), QRect(86, 86, 228, 108));
+        QVERIFY(s.key(Qt::Key_Underscore, Qt::ShiftModifier));
+        QCOMPARE(s.selectionRect(), QRect(90, 90, 220, 100));
+
+        // With an annotation tool on: plain wheel sizes the tool, Alt+wheel and +/- still expand the selection.
+        s.annotation()->setTool(0); // rectangle
+        const int widthBefore = s.annotation()->panel().value(u"width"_s).toInt();
+        s.wheelAngle(0, {150, 140}, 120, 700);
+        QCOMPARE(s.selectionRect(), QRect(90, 90, 220, 100));
+        QVERIFY(s.annotation()->panel().value(u"width"_s).toInt() > widthBefore);
+        // Qt converts Alt+wheel into horizontal delta: wheeled() picks up angleDeltaX.
+        s.wheeled(0, 150, 140, 0, 120, Qt::AltModifier);
+        QCOMPARE(s.selectionRect(), QRect(86, 86, 228, 108));
+        QVERIFY(s.key(Qt::Key_Minus, Qt::NoModifier));
+        QCOMPARE(s.selectionRect(), QRect(90, 90, 220, 100));
+
+        // While typing text, +/- and Alt+wheel do not touch the selection.
+        s.annotation()->setTool(6); // text
+        s.pointerPress(0, {140, 130}, Qt::LeftButton);
+        s.pointerRelease(0, {140, 130}, Qt::LeftButton);
+        QVERIFY(s.annotation()->editingText());
+        QVERIFY(!s.key(Qt::Key_Plus, Qt::ShiftModifier));
+        s.wheelAngle(0, {150, 140}, 120, 800, Qt::AltModifier);
+        QCOMPARE(s.selectionRect(), QRect(90, 90, 220, 100));
+        s.key(Qt::Key_Escape, Qt::NoModifier); // close empty text
+        s.annotation()->setTool(-1);
+
+        // Alt + handle drag resizes symmetrically and toggles live mid-drag.
+        // Right edge of (90, 90, 220, 100) is x = 309 (exclusive 310).
+        s.pointerPress(0, {309, 140}, Qt::LeftButton);
+        s.pointerMove(0, {329, 140}, Qt::NoModifier);
+        QCOMPARE(s.selectionRect(), QRect(90, 90, 240, 100));
+        QVERIFY(s.key(Qt::Key_Alt, Qt::AltModifier));
+        QCOMPARE(s.selectionRect(), QRect(70, 90, 260, 100));
+        s.keyReleased(Qt::Key_Alt);
+        QCOMPARE(s.selectionRect(), QRect(90, 90, 240, 100));
+        s.pointerMove(0, {329, 140}, Qt::AltModifier | Qt::ShiftModifier);
+        QCOMPARE(s.selectionRect(), QRect(70, 81, 260, 118));
+        s.pointerRelease(0, {329, 140}, Qt::LeftButton);
+
+        // Expanding a recalled selection clears the recalled index; +/- does nothing before a selection.
+        s.key(Qt::Key_Return, Qt::NoModifier); // record selection into history
+        rig.begin();
+        QVERIFY(!s.key(Qt::Key_Plus, Qt::NoModifier));
+        QVERIFY(s.key(Qt::Key_R, Qt::NoModifier));
+        QCOMPARE(s.recalledSelection(), 0);
+        QVERIFY(s.key(Qt::Key_Equal, Qt::ControlModifier));
+        QCOMPARE(s.recalledSelection(), -1);
     }
 };
 

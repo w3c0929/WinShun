@@ -164,6 +164,7 @@ public:
     QVariantList entries() const { return m_entries; }
     QVariantList toolEntries() const { return m_toolEntries; }
     // The off-screen preview (Preview.cpp, --style-windows): these entries,
+    // The off-screen preview (PreviewResults.cpp, --style-windows): these entries,
     // as a popup lists them; nothing to act on, nothing shown.
     void previewEntries(QVariantList entries)
     {

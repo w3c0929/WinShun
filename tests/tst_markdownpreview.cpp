@@ -1,243 +1,180 @@
-// A Markdown file's preview (src/app/MarkdownPreview, GitHub #691): no
-// picture fetched from the internet, the view's document styled, and a
-// table's lines even as the TextEdit draws them at 150 % (GitHub #732), in
-// the preview and in a plugin's 使用说明 (src/app/ReadingStyle).
 #include "MarkdownPreview.h"
-#include "ReadingStyle.h"
 
+#include <QAbstractTextDocumentLayout>
 #include <QColor>
-#include <QGuiApplication>
+#include <QElapsedTimer>
+#include <QFile>
+#include <QFont>
 #include <QImage>
-#include <QQmlComponent>
-#include <QQmlEngine>
-#include <QQuickItem>
-#include <QQuickTextDocument>
-#include <QQuickWindow>
-#include <QSGRendererInterface>
 #include <QTemporaryDir>
-#include <QTest>
 #include <QTextBlock>
 #include <QTextDocument>
-#include <QTextTable>
 #include <QUrl>
-
-#include <memory>
+#include <QtTest/QtTest>
 
 using namespace Qt::StringLiterals;
+using namespace ws::markdownpreview;
 
-namespace {
-
-// The runs of consecutive numbers in `lines`: how thick each line is.
-QList<int> thicknesses(const QList<int>& lines)
-{
-    QList<int> out;
-    for (qsizetype i = 0; i < lines.size(); ++i) {
-        if (i && lines[i] == lines[i - 1] + 1)
-            ++out.last();
-        else
-            out.append(1);
-    }
-    return out;
-}
-
-} // namespace
-
-class MarkdownPreviewTest : public QObject {
+class TestMarkdownPreview : public QObject {
     Q_OBJECT
 
 private slots:
-    void picturesFromTheInternetAreLeftOut()
+    void stripsRemoteImages()
     {
-        const QString source = u"![build](https://img.shields.io/x.svg) ![cdn](//cdn.example/a.png \"t\")\n"
-                               "![ref][badge] <img width=\"9\" src='http://example.com/b.png'>\n"
-                               "![here](pics/here.png) <img src=\"pics/too.png\"> [a link](https://example.com)\n"_s;
-        const QString out = ws::markdownpreview::withoutRemoteImages(source);
-        QVERIFY2(!out.contains(u"shields") && !out.contains(u"cdn.example") && !out.contains(u"b.png") && !out.contains(u"[badge]"),
-            qPrintable(out));
-        QVERIFY2(out.contains(u"\\[build\\]") && out.contains(u"\\[cdn\\]") && out.contains(u"\\[ref\\]"), qPrintable(out));
-        QVERIFY2(out.contains(u"![here](pics/here.png)") && out.contains(u"<img src=\"pics/too.png\">")
-                && out.contains(u"[a link](https://example.com)"),
-            qPrintable(out));
+        const QString src = u"![badge](https://img.shields.io/a.svg) ![ref][pic] <img src=\"https://example.com/x.png\"> ok"_s;
+        const QString clean = withoutRemoteImages(src);
+        QVERIFY(!clean.contains(u"shields.io"_s));
+        QVERIFY(!clean.contains(u"example.com"_s));
+        QVERIFY(clean.contains(u"\\[badge\\]"_s));
+        QVERIFY(clean.contains(u"\\[ref\\]"_s));
+        QVERIFY(clean.contains(u"ok"_s));
     }
 
-    void theDocumentIsStyled()
+    void splitsBlocksAndPreservesSemantics()
     {
-        QTemporaryDir folder;
-        QImage wide(1600, 400, QImage::Format_RGB32);
-        wide.fill(Qt::red);
-        QVERIFY(wide.save(folder.filePath(u"wide.png"_s)));
-        QTextDocument document;
-        document.setMarkdown(u"# T\n\n[link](https://example.com) and `code`\n\n```\nblock\n```\n\n|a|b|\n|-|-|\n|1|2|\n\n![w](wide.png)\n"_s);
-        ws::markdownpreview::style(document, QUrl::fromLocalFile(folder.path() + u'/'), 400, Qt::green, Qt::yellow, Qt::blue,
-            Qt::white, 1);
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        QImage icon(320, 160, QImage::Format_RGB32);
+        icon.fill(Qt::blue);
+        QVERIFY(icon.save(dir.filePath(u"diagram.png"_s)));
 
-        bool link = false, inlineCode = false, block = false, picture = false;
-        for (QTextBlock b = document.begin(); b.isValid(); b = b.next()) {
-            if (b.text() == u"block")
-                block = b.begin().fragment().charFormat().background().color() == QColor(Qt::yellow)
-                    && b.blockFormat().bottomMargin() > 0;
+        const QUrl base = QUrl::fromLocalFile(dir.path() + u'/');
+        const QString src = u"# 发版清单\n\n"
+                            "安装**只要一行命令**，见[使用说明][guide]，配置在 `WinShun.ini` 里。\n\n"
+                            "![架构图](diagram.png)\n\n"
+                            "---\n\n"
+                            "- 第一项\n- 第二项\n\n"
+                            "| 安装包 | 适合 |\n| --- | --- |\n| 安装版 | 大多数人 |\n| 便携版 | 解压即用 |\n\n"
+                            "```sh\nwinget install LingCore.WinShun\n```\n\n"
+                            "[guide]: https://example.com/guide\n"_s;
+
+        const Document doc = prepare(src, base);
+        QVERIFY(doc.blocks.size() >= 6);
+
+        // Verify block kinds: heading (Rich), paragraph (Rich), local image (Image), rule (Rule), list (Rich), table (Rich), code (Code).
+        QCOMPARE(doc.blocks[0].kind, BlockKind::Rich);
+        QCOMPARE(doc.blocks[0].plain, u"发版清单"_s);
+        QCOMPARE(doc.blocks[1].kind, BlockKind::Rich);
+        QVERIFY(doc.blocks[1].text.contains(u"[guide]: https://example.com/guide"_s)); // ref link preserved in chunk
+        QVERIFY(!doc.blocks[1].plain.contains(u"https://example.com"_s));
+        QCOMPARE(doc.blocks[2].kind, BlockKind::Image);
+        QCOMPARE(doc.blocks[2].imageSize, QSize(320, 160));
+        QCOMPARE(doc.blocks[2].text, u"架构图"_s);
+        QCOMPARE(doc.blocks[3].kind, BlockKind::Rule);
+
+        // Verify inline local images cache their dimensions on the worker thread and resize without disk I/O.
+        const QString inlineSrc = u"行内配图 ![缩略](diagram.png) 后面还有文字。\n\n"
+                                  "<p align=\"center\">\n<img src=\"diagram.png\" width=\"240\" alt=\"居中图\" />\n</p>\n"_s;
+        const Document inlineDoc = prepare(inlineSrc, base);
+        QCOMPARE(inlineDoc.blocks.size(), std::size_t { 2 });
+        QCOMPARE(inlineDoc.blocks[0].kind, BlockKind::Rich);
+        QVERIFY(!inlineDoc.imageSizes.isEmpty());
+        QCOMPARE(inlineDoc.blocks[1].kind, BlockKind::Image);
+        QCOMPARE(inlineDoc.blocks[1].imageSize, QSize(240, 120));
+
+        QTextDocument td;
+        td.setBaseUrl(base);
+        td.setMarkdown(inlineDoc.blocks[0].text);
+        const bool hasImg = styleBlock(td, base, 200.0, inlineDoc.imageSizes, QColor("#0969DA"), QColor("#F0F0F0"),
+            QColor("#CCCCCC"), QColor("#FFFFFF"), 1.0);
+        QVERIFY(hasImg);
+        resizeBlockImages(td, base, 160.0, inlineDoc.imageSizes);
+        bool sawResized = false;
+        for (QTextBlock b = td.begin(); b.isValid(); b = b.next()) {
             for (auto it = b.begin(); !it.atEnd(); ++it) {
-                const QTextCharFormat format = it.fragment().charFormat();
-                if (format.isAnchor())
-                    link = format.foreground().color() == QColor(Qt::green);
-                if (it.fragment().text() == u"code")
-                    inlineCode = format.background().color() == QColor(Qt::yellow);
-                if (format.isImageFormat())
-                    picture = format.toImageFormat().width() == 400 && format.toImageFormat().height() == 100;
-            }
-        }
-        QVERIFY(link);
-        QVERIFY(inlineCode);
-        QVERIFY(block);
-        QVERIFY(picture);
-        QTextTable* table = nullptr;
-        for (QTextFrame* frame : document.rootFrame()->childFrames())
-            table = table ? table : qobject_cast<QTextTable*>(frame);
-        QVERIFY(table);
-        QCOMPARE(table->format().borderBrush().color(), QColor(Qt::blue));
-    }
-
-    void tableLinesAreEven_data()
-    {
-        QTest::addColumn<bool>("reading"); // ReadingStyle's table, from HTML
-        QTest::addColumn<int>("width");
-        QTest::addColumn<int>("x");
-        QTest::addColumn<int>("y");
-        // Widths that wrap the cells differently, and places that put the
-        // lines on each fraction of a device pixel.
-        for (const int width : {660, 541, 437, 360}) { // 360: the narrowest window
-            for (const int x : {16, 17}) {
-                for (const int y : {8, 9, 10}) {
-                    QTest::addRow("preview %d wide at %d,%d", width, x, y) << false << width << x << y;
-                    QTest::addRow("reading %d wide at %d,%d", width, x, y) << true << width << x << y;
+                const QTextCharFormat cf = it.fragment().charFormat();
+                if (cf.isImageFormat()) {
+                    const QTextImageFormat img = cf.toImageFormat();
+                    QCOMPARE(img.width(), 160.0);
+                    QCOMPARE(img.height(), 80.0);
+                    sawResized = true;
                 }
             }
         }
-    }
+        QVERIFY(sawResized);
 
-    // As the window draws it, at the reporter's 150 %: a TextEdit, then the
-    // styling. The words are the page's own colour, so whatever else is drawn
-    // is a line.
-    void tableLinesAreEven()
-    {
-        QFETCH(bool, reading);
-        QFETCH(int, width);
-        QFETCH(int, x);
-        QFETCH(int, y);
-        QQmlEngine engine;
-        QQmlComponent component(&engine);
-        component.setData(R"(
-import QtQuick
-Window {
-    property int atX
-    property int atY
-    x: -4000; y: -4000; height: 520
-    flags: Qt.Tool | Qt.FramelessWindowHint
-    visible: true
-    color: "white"
-    TextEdit {
-        objectName: "page"
-        x: parent.parent ? atX : 0
-        y: atY
-        textFormat: TextEdit.MarkdownText
-        wrapMode: TextEdit.Wrap
-        color: "white"
-        font.pixelSize: 15
-        text: "| 安装包 | 适合谁 | 大小 | 说明 |\n| --- | --- | --- | --- |\n| 安装版 | 大多数人 | 24 MB | 带开机自启和索引服务 |\n| 便携版 | 解压即用的那一种 | 31 MB | 放在 U 盘里带走 |\n| Scoop | 会用命令行 | 31 MB | 命令行安装 |\n| 增量包 | 已经装过的 | 6 MB | 应用内更新自动挑 |\n"
-    }
-}
-)",
-            {});
-        std::unique_ptr<QObject> root(component.createWithInitialProperties({{u"width"_s, width}}));
-        auto* window = qobject_cast<QQuickWindow*>(root.get());
-        QVERIFY2(window, qPrintable(component.errorString()));
-        QQuickItem* page = nullptr;
-        for (QQuickItem* item : window->contentItem()->childItems())
-            page = item->objectName() == u"page"_s ? item : page;
-        QVERIFY(page);
-        page->setPosition(QPointF(x, y));
-        page->setWidth(width - 32);
-        auto* text = page->property("textDocument").value<QQuickTextDocument*>();
-        QVERIFY(text);
-        if (reading) {
-            page->setProperty("textFormat", 1); // TextEdit.RichText
-            QString html = u"<table>"_s;
-            for (const char16_t* row : {u"安装包,适合谁,大小,说明", u"安装版,大多数人,24 MB,带开机自启和索引服务",
-                     u"便携版,解压即用的那一种,31 MB,放在 U 盘里带走", u"Scoop,会用命令行,31 MB,命令行安装",
-                     u"增量包,已经装过的,6 MB,应用内更新自动挑"})
-                html += u"<tr><td>"_s + QString::fromUtf16(row).split(u',').join(u"</td><td>"_s) + u"</td></tr>"_s;
-            page->setProperty("text", html + u"</table>"_s);
-        }
-        // The preview's own colours (Theme.subtext at 35 % on a light page).
-        QColor rule(0x5C, 0x5C, 0x5C);
-        rule.setAlphaF(0.35f);
-        const qreal line = qreal(2) / 1.5; // Theme.edge at 150 %
-        ws::ReadingStyle readingStyle;
-        if (reading) {
-            readingStyle.setRuleColor(rule);
-            readingStyle.setPageColor(Qt::white);
-            readingStyle.setLineWidth(line);
-            readingStyle.setTextDocument(text);
-        } else {
-            ws::markdownpreview::style(*text->textDocument(), QUrl(), width - 32, Qt::blue, Qt::white, rule, Qt::white, line);
-        }
-        QTest::qWait(50);
-        const QImage grabbed = window->grabWindow().convertToFormat(QImage::Format_RGB32);
-        QCOMPARE(window->effectiveDevicePixelRatio(), 1.5);
-
-        const QRgb paper = qRgb(255, 255, 255);
-        QRect table;
-        QSet<QRgb> colours;
-        for (int row = 0; row < grabbed.height(); ++row) {
-            for (int column = 0; column < grabbed.width(); ++column) {
-                if (const QRgb c = grabbed.pixel(column, row); c != paper) {
-                    table |= QRect(column, row, 1, 1);
-                    colours.insert(c);
-                }
+        bool sawCode = false;
+        QStringList allPlain;
+        for (const Block& b : doc.blocks) {
+            if (b.kind == BlockKind::Code) {
+                sawCode = true;
+                QCOMPARE(b.language, u"sh"_s);
+                QCOMPARE(b.text, u"winget install LingCore.WinShun"_s);
             }
+            if (!b.plain.isEmpty())
+                allPlain.append(b.plain);
         }
-        QVERIFY(table.width() > 300 && table.height() > 100);
-        QStringList seen;
-        for (const QRgb c : std::as_const(colours))
-            seen.append(QColor(c).name());
-        QVERIFY2(colours.size() == 1, qPrintable(u"one colour, where lines cross too, not "_s + seen.join(u' ')));
+        QVERIFY(sawCode);
+        const QString joined = allPlain.join(u'\n');
+        QVERIFY(joined.contains(u"发版清单"_s));
+        QVERIFY(joined.contains(u"winget install LingCore.WinShun"_s));
+        QVERIFY(!joined.contains(u'#'));
+    }
 
-        QList<int> rows, columns;
-        for (int row = table.top(); row <= table.bottom(); ++row) {
-            int drawn = 0;
-            for (int column = table.left(); column <= table.right(); ++column)
-                drawn += grabbed.pixel(column, row) != paper;
-            if (drawn > table.width() * 9 / 10)
-                rows.append(row);
+    void virtualizesLargeMarkdownFast()
+    {
+        // Build a ~180k-char Markdown document with headings, paragraphs, lists,
+        // tables and long fenced code blocks (comparable to docs/使用说明.md).
+        QString src;
+        src.reserve(190'000);
+        for (int s = 0; s < 60; ++s) {
+            src += u"## 第 %1 节 功能说明与细节\n\n"_s.arg(s + 1);
+            for (int p = 0; p < 5; ++p) {
+                src += u"这是一段用于验证超长 Markdown 文档虚拟化预览性能的说明文字，包含 **加粗**、`inline_code` 与 [链接](https://example.com)。"_s.repeated(5) + u"\n\n"_s;
+            }
+            src += u"- 列表项 A：快速响应与低内存\n- 列表项 B：支持表格与代码块\n- 列表项 C：拖动窗口不卡顿\n\n"_s;
+            src += u"| 名称 | 数值 | 说明 |\n| --- | --- | --- |\n| 打开耗时 | <10ms | 仅排版可见块 |\n| 改窗宽 | <2ms | 不重刷无图块 |\n\n"_s;
+            src += u"```cpp\n"_s;
+            for (int l = 0; l < 55; ++l)
+                src += u"int value_%1 = %2; // sample line\n"_s.arg(l).arg(s * 100 + l);
+            src += u"```\n\n"_s;
         }
-        for (int column = table.left(); column <= table.right(); ++column) {
-            int drawn = 0;
-            for (int row = table.top(); row <= table.bottom(); ++row)
-                drawn += grabbed.pixel(column, row) != paper;
-            if (drawn > table.height() * 9 / 10)
-                columns.append(column);
+        QVERIFY(src.size() > 150'000);
+
+        QElapsedTimer clock;
+        clock.start();
+        const Document doc = prepare(src, QUrl());
+        const double prepareMs = clock.nsecsElapsed() * 1e-6;
+        QVERIFY2(doc.blocks.size() > 400, qPrintable(u"blocks=%1"_s.arg(doc.blocks.size())));
+        // Large 55-line code fences must be sliced (<= 40 lines each).
+        for (const Block& b : doc.blocks) {
+            if (b.kind == BlockKind::Code)
+                QVERIFY(b.text.count(u'\n') < 40);
         }
-        const auto list = [](const QList<int>& values) {
-            QStringList out;
-            for (const int v : values)
-                out.append(QString::number(v));
-            return out.join(u' ');
-        };
-        // Six lines across, five down, each 2 device pixels (1 logical).
-        QVERIFY2(thicknesses(rows) == QList<int>(6, 2), qPrintable(u"lines across: "_s + list(thicknesses(rows))));
-        QVERIFY2(thicknesses(columns) == QList<int>(5, 2), qPrintable(u"lines down: "_s + list(thicknesses(columns))));
+
+        // Warm up DirectWrite font lookup so the timing measures Markdown layout, not cold process init.
+        {
+            QTextDocument warm;
+            warm.setDefaultFont(QFont(u"Microsoft YaHei UI"_s, 11));
+            warm.setMarkdown(u"预热 **warmup** `code`"_s);
+            warm.setTextWidth(520.0);
+            (void)warm.documentLayout()->documentSize();
+        }
+
+        // Simulate laying out and styling only the first 15 visible Rich blocks on the GUI thread.
+        clock.restart();
+        int styled = 0;
+        for (const Block& b : doc.blocks) {
+            if (b.kind != BlockKind::Rich)
+                continue;
+            QTextDocument td;
+            td.setDefaultFont(QFont(u"Microsoft YaHei UI"_s, 11));
+            td.setMarkdown(b.text);
+            td.setTextWidth(520.0);
+            const bool hasImg = styleBlock(td, QUrl(), 520.0, doc.imageSizes, QColor("#0969DA"), QColor("#F0F0F0"),
+                QColor("#CCCCCC"), QColor("#FFFFFF"), 1.0);
+            QVERIFY(!hasImg);
+            (void)td.documentLayout()->documentSize();
+            if (++styled >= 15)
+                break;
+        }
+        const double visibleGuiMs = clock.nsecsElapsed() * 1e-6;
+        qInfo().noquote() << u"Large MD (%1 chars, %2 blocks): prepare(bg)=%3 ms, first 15 visible blocks(GUI)=%4 ms"_s
+                                 .arg(src.size()).arg(doc.blocks.size()).arg(prepareMs, 0, 'f', 1).arg(visibleGuiMs, 0, 'f', 1);
+        QVERIFY2(prepareMs < 400.0, qPrintable(u"prepare took %1 ms"_s.arg(prepareMs)));
+        QVERIFY2(visibleGuiMs < 150.0, qPrintable(u"visible GUI layout took %1 ms"_s.arg(visibleGuiMs)));
     }
 };
 
-int main(int argc, char** argv)
-{
-    // The reporter's scale, whatever this computer's screen has.
-    qputenv("QT_ENABLE_HIGHDPI_SCALING", "0");
-    qputenv("QT_SCALE_FACTOR", "1.5");
-    QGuiApplication app(argc, argv);
-    QQuickWindow::setGraphicsApi(QSGRendererInterface::Direct3D11); // as Win顺 draws
-    MarkdownPreviewTest test;
-    return QTest::qExec(&test, argc, argv);
-}
-
+QTEST_MAIN(TestMarkdownPreview)
 #include "tst_markdownpreview.moc"

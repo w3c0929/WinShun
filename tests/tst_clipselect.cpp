@@ -473,6 +473,101 @@ private slots:
         model.setRows(store.find({}), {});
         QCOMPARE(model.count(), n);
     }
+
+    void batchFilterRemovalsAndInsertions()
+    {
+        QTemporaryDir dir;
+        ClipStore store(dir.path());
+        QVERIFY(store.open(kStart));
+        store.setLimits({0, 0}, kStart);
+        ClipModel model(&store);
+        constexpr int n = 300;
+        for (int i = 0; i < n; ++i) {
+            const bool keep = (i >= 20 && i < 35) || (i >= 120 && i < 140) || (i >= 250 && i < 260);
+            store.add(text(keep ? u"keep_%1"_s.arg(i) : u"drop_%1"_s.arg(i)), kStart + i);
+        }
+        const std::vector<int> all = store.find({});
+        model.setRows(all, {});
+        QCOMPARE(model.count(), n);
+
+        QSignalSpy reset(&model, &QAbstractItemModel::modelReset);
+        QSignalSpy removed(&model, &QAbstractItemModel::rowsRemoved);
+        QSignalSpy inserted(&model, &QAbstractItemModel::rowsInserted);
+
+        // Narrow to 3 disjoint kept blocks -> 4 contiguous removed runs (not 255 single-row signals).
+        const std::vector<int> kept = store.find({ClipFilter::Category::All, 0, u"keep_"_s});
+        QCOMPARE(static_cast<int>(kept.size()), 45);
+        model.setRows(kept, u"keep_"_s);
+        QCOMPARE(reset.size(), 0);
+        QCOMPARE(model.count(), 45);
+        QCOMPARE(removed.size(), 4);
+        QCOMPARE(inserted.size(), 0);
+        for (int i = 0; i < 45; ++i)
+            QCOMPARE(model.idAt(i), store.clips()[static_cast<std::size_t>(kept[static_cast<std::size_t>(i)])].id);
+
+        // Expand back to all 300 rows -> 4 contiguous inserted runs (not 255 single-row signals).
+        model.setRows(all, {});
+        QCOMPARE(reset.size(), 0);
+        QCOMPARE(model.count(), n);
+        QCOMPARE(inserted.size(), 4);
+        for (int i = 0; i < n; ++i)
+            QCOMPARE(model.idAt(i), store.clips()[static_cast<std::size_t>(all[static_cast<std::size_t>(i)])].id);
+    }
+
+    void whenFormattingAndRowCacheInvalidation()
+    {
+        // Relative & calendar formatting matches QDateTime/QLocale across all buckets.
+        const QDateTime nowDt(QDate(2026, 6, 15), QTime(14, 30, 0), QTimeZone::LocalTime);
+        const qint64 now = nowDt.toMSecsSinceEpoch();
+        QCOMPARE(ClipModel::when(now - 10'000, now), u"刚刚"_s);
+        QCOMPARE(ClipModel::when(now - 15LL * 60 * 1000, now), u"15 分钟前"_s);
+        const QDateTime earlierToday(QDate(2026, 6, 15), QTime(8, 5, 0), QTimeZone::LocalTime);
+        QCOMPARE(ClipModel::when(earlierToday.toMSecsSinceEpoch(), now), u"08:05"_s);
+        const QDateTime yest(QDate(2026, 6, 14), QTime(21, 7, 0), QTimeZone::LocalTime);
+        QCOMPARE(ClipModel::when(yest.toMSecsSinceEpoch(), now), u"昨天 21:07"_s);
+        const QDateTime sameYear(QDate(2026, 3, 9), QTime(12, 0, 0), QTimeZone::LocalTime);
+        QCOMPARE(ClipModel::when(sameYear.toMSecsSinceEpoch(), now), u"3月9日"_s);
+        const QDateTime prevYear(QDate(2025, 11, 4), QTime(12, 0, 0), QTimeZone::LocalTime);
+        QCOMPARE(ClipModel::when(prevYear.toMSecsSinceEpoch(), now), u"2025年11月4日"_s);
+
+        // Cached display roles stay accurate across highlight changes, pageRead, and direct masking.
+        QTemporaryDir dir;
+        ClipStore store(dir.path());
+        QVERIFY(store.open(now));
+        ClipModel model(&store);
+        const qint64 idPlain = store.add(text(u"a < b & c \"d\" > e"_s), now - 5000);
+        const qint64 idLink = store.add(text(u"https://example.org/docs"_s), now - 4000);
+        model.setRows(store.find({}), {});
+
+        const auto rowOf = [&](qint64 id) { return model.index(model.rowOf(id)); };
+        // Special HTML chars are escaped even with no query; plain text avoids unnecessary work.
+        QCOMPARE(model.data(rowOf(idPlain), ClipModel::TitleRole).toString(), u"a &lt; b &amp; c &quot;d&quot; &gt; e"_s);
+        QCOMPARE(model.data(rowOf(idPlain), ClipModel::SpokenRole).toString(), u"a < b & c \"d\" > e"_s);
+
+        // Highlight color/weight updates invalidate cached title HTML.
+        model.setRows(store.find({ClipFilter::Category::All, 0, u"docs"_s}), u"docs"_s);
+        model.setHighlightColor(QColor(u"#112233"_s));
+        QVERIFY(model.data(rowOf(idLink), ClipModel::TitleRole).toString().contains(u"#112233"_s));
+        model.setHighlightColor(QColor(u"#445566"_s));
+        QVERIFY(model.data(rowOf(idLink), ClipModel::TitleRole).toString().contains(u"#445566"_s));
+        model.setHighlightWeight(400);
+        QVERIFY(!model.data(rowOf(idLink), ClipModel::TitleRole).toString().contains(u"<b>"_s));
+        model.setHighlightWeight(700);
+        QVERIFY(model.data(rowOf(idLink), ClipModel::TitleRole).toString().contains(u"<b>"_s));
+
+        // pageRead evicts the per-id cache entry so updated title & detail appear immediately.
+        model.setRows(store.find({}), {});
+        QCOMPARE(model.data(rowOf(idLink), ClipModel::TitleRole).toString(), u"https://example.org/docs"_s);
+        QVERIFY(store.setPage(idLink, u"Docs Title"_s, {}));
+        model.pageRead(idLink);
+        QCOMPARE(model.data(rowOf(idLink), ClipModel::TitleRole).toString(), u"Docs Title"_s);
+        QVERIFY(model.data(rowOf(idLink), ClipModel::DetailRole).toString().contains(u"example.org"_s));
+
+        // Direct store masking bypasses cached title/detail.
+        store.setMasked(std::array {idLink}, true);
+        QVERIFY(!model.data(rowOf(idLink), ClipModel::TitleRole).toString().contains(u"Docs Title"_s));
+        QVERIFY(model.data(rowOf(idLink), ClipModel::DetailRole).toString().contains(u"已遮住"_s));
+    }
 };
 
 QTEST_MAIN(ClipSelectTest)

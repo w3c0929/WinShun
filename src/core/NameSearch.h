@@ -60,6 +60,7 @@ struct NameHit {
     FileTime modified = 0;
     bool inside = false; // lies in NameSearchOptions::insideFirst (at any depth)
     bool fuzzy = false; // matched via FZF subsequence (ranked after normal hits in RankBy::Match)
+    bool exactSuffix = false;
     FileSize size = kUnknownSize; // read when the search is by size, or filters by it
 };
 
@@ -135,6 +136,9 @@ struct NameSearchOptions {
     // Win顺's own folders (UnderOwn), left out: a list with nothing typed
     // would be its clipboard pictures and logs. Not owned; null: none.
     const OwnFolders* leaveOut = nullptr;
+    // Also match folders against their sparse Windows Shell display names
+    // (desktop.ini LocalizedResourceName, GitHub #743).
+    bool matchDisplayNames = true;
 };
 
 // With NameSearchOptions::collectIds: the most ids one search collects (a
@@ -156,6 +160,11 @@ struct NameSearchOutput {
 // Caller holds index.readLock().
 NameSearchOutput searchNames(const FileIndex& index, const NameMatcher& matcher, const NameSearchOptions& options,
     WorkerPool& pool, const std::function<bool()>& isCancelled);
+
+// Prebuilds SearchAccel ahead of the first search (e.g. while the launcher opens
+// after IdleTrim). Single-flight per FileIndex; no-op when already warm or ineligible.
+// Caller holds index.readLock() or index.longReadLock().
+bool warmSearchAccel(const FileIndex& index, WorkerPool& pool = WorkerPool::sharedNamesPool());
 
 struct NewestOptions {
     std::size_t limit = 5;

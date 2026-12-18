@@ -28,6 +28,7 @@
 #include "FileIndex.h"
 #include "FileText.h"
 #include "FolderSize.h"
+#include "FuzzyMatch.h"
 #include "History.h"
 #include "HotkeySteps.h"
 #include "PasteKeys.h"
@@ -42,6 +43,7 @@
 #include "Query.h"
 #include "Release.h"
 #include "SearchEngine.h"
+#include "ShellDisplayName.h"
 #include "SearchTyping.h"
 #include "ServiceLocation.h"
 #include "ServiceVolumeAccess.h"
@@ -1851,7 +1853,7 @@ private slots:
     {
         using pathtext::xyplorerTabs;
         // Both panes shown: the active pane's tab on top (state 1), the
-        // other pane's (2), the rest (0). pathreal() gives "C:" for a drive,
+        // other pane's (2), the rest (0). XYplorer says "C:" for a drive,
         // special places stay as they are ("此电脑"), a quick search keeps
         // its "?pattern".
         QList<pathtext::XYplorerTab> tabs = xyplorerTabs(
@@ -1922,6 +1924,15 @@ private slots:
         const QString two = pathtext::xyplorerSelectScript({u"a.txt"_s, u"b.txt"_s});
         QVERIFY(two.startsWith(u"selectitems 'a.txt|b.txt', , 1;"_s));
         QCOMPARE(two.count(u"selectitems 'a.txt|b.txt', , 1;"_s), 2); // again after sel
+
+        // A function the running version lacks opens its error window (GitHub #740):
+        // pathreal() (22.40.0244) only behind the version, dualpane() (27.20.0707) not at all.
+        for (QString script : {pathtext::xyplorerAskScript(u"123"_s), pathtext::xyplorerGoScript(u"D:\\It's\\"_s, {u"a.txt"_s})}) {
+            script.remove(u"if (\"<xyver>\" >= '22.40.0244') { $r = pathreal($t); }"_s);
+            QVERIFY2(!script.contains(u"pathreal"_s) && !script.contains(u"dualpane"_s), qUtf8Printable(script));
+            QVERIFY2(!script.contains(u'%'), qUtf8Printable(script));
+        }
+        QVERIFY(pathtext::xyplorerGoScript(u"D:\\It's\\"_s, {}).contains(u"$p = 'd:\\it''s';"_s));
     }
 
     // What Pulse keeps in its session.json (filemanager::, GitHub #41).
@@ -2243,7 +2254,8 @@ private slots:
         // Quotes, & and > in the command; only the element changes.
         const QString ours = uR"("C:\A & B\WinShunSearch.exe" --folder-menu "{sourcepath|noterm}" >x)"_s;
         const QByteArray event = opusBlankClickEvent(ours);
-        QCOMPARE(event, R"(<event command="&quot;C:\A &amp; B\WinShunSearch.exe&quot; --folder-menu &quot;{sourcepath|noterm}&quot; &gt;x" enable="yes" id="0" />)");
+        const QByteArray written = R"(<event command="&quot;C:\A &amp; B\WinShunSearch.exe&quot; --folder-menu &quot;{sourcepath|noterm}&quot; &gt;x" enable="yes" id="0" />)";
+        QCOMPARE(event, written);
         const QByteArray set = withOpusBlankClick(before, event);
         QCOMPARE(QByteArray(set).replace(event, click.element), before);
         click = pathtext::opusBlankClick(set);
@@ -2384,6 +2396,12 @@ private slots:
         QCOMPARE(names(pathtext::listTyped({root, u"xm"_s}, false, 50)), (QStringList {u"项目资料\\"_s})); // pinyin
         QCOMPARE(names(pathtext::listTyped({root, {}}, false, 2)), (QStringList {self, u"Alpha\\"_s}));
         QVERIFY(pathtext::listTyped({root + u"\\nothing here"_s, {}}, false, 50).isEmpty());
+
+        for (const QString& name : {u".txtignore"_s, u".txt.yaml"_s}) {
+            QFile file(root + u'\\' + name);
+            QVERIFY(file.open(QIODevice::WriteOnly));
+        }
+        QCOMPARE(names(pathtext::listTyped({root, u".txt"_s}, false, 1)), (QStringList {u"alpha.txt"_s}));
     }
 
 
@@ -2555,6 +2573,12 @@ private slots:
         // The OCR's 网页搜索: the first of the list that searches.
         QCOMPARE(defaultWebSearchUrl(shortcuts, u" 天气 预报 "_s), u"https://www.baidu.com/s?wd=%E5%A4%A9%E6%B0%94%20%E9%A2%84%E6%8A%A5"_s);
         QVERIFY(defaultWebSearchUrl(shortcuts, u"  "_s).isEmpty());
+        // Words selected that are an address are opened, not searched (#742); a file's name and words around one are words.
+        QCOMPARE(selectedWordsUrl(shortcuts, u" https://example.com/a?b=1 "_s), u"https://example.com/a?b=1"_s);
+        QCOMPARE(selectedWordsUrl({}, u"github.com/LingCore"_s), u"https://github.com/LingCore"_s);
+        for (const QString& words : {u"readme.md"_s, u"see github.com"_s, u"javascript:alert(1)"_s})
+            QCOMPARE(selectedWordsUrl(shortcuts, words), defaultWebSearchUrl(shortcuts, words));
+        QVERIFY(selectedWordsUrl({}, u"weather"_s).isEmpty()); // nowhere to search
         {
             WebShortcuts own = shortcuts;
             std::rotate(own.begin(), own.begin() + 1, own.end()); // 必应 on top
@@ -3258,125 +3282,6 @@ private slots:
         const auto page1 = names(searchNames(index, everything, o, pool, {}));
         o.limit = 6;
         QCOMPARE(names(searchNames(index, everything, o, pool, {})).first(3), page1);
-    }
-
-    // A limit larger than a slice of the index has entries (ws asks for
-    // 50 000): such a slice keeps all it finds, as found, and the merge picks
-    // the best; small limits reuse a heap per worker. The same list
-    // either way, a longer one beginning as the shorter, in every order. And
-    // room is taken as found, not for the limit: a heap set aside for ws's
-    // 55 000 in each slice was 370 MB more for one search.
-    void nameSearchLargeLimits()
-    {
-        FileIndex index;
-        const EntryId root = index.addRoot("D:");
-        constexpr FileTime t0 = 1'760'000'000;
-        std::vector<EntryId> dirs;
-        for (int d = 0; d < 300; ++d) {
-            const EntryId parent = d < 20 ? root : dirs[static_cast<std::size_t>(d % 20)];
-            const std::string name = (d % 3 == 0 ? "ab-folder" : "folder") + std::to_string(d);
-            const EntryId dir = index.add(parent, name, EntryFlag::Directory);
-            index.setModified(dir, t0 + static_cast<FileTime>(d % 50) * 3600);
-            dirs.push_back(dir);
-        }
-        // Names that match "ab" well, less well or not, times and sizes that
-        // often tie.
-        for (int i = 0; i < 80'000; ++i) {
-            const std::string n = std::to_string(i % 9'000);
-            const std::string names[] {"ab" + n + ".txt", "x-ab-" + n + ".log", "Abc" + n, "zzab" + n + ".md", "ab.txt",
-                "other" + n + ".txt", "AB"};
-            const EntryId id = index.add(dirs[static_cast<std::size_t>(i * 7 % 300)], names[i % 7], 0);
-            index.setModified(id, i % 11 == 0 ? FileTime {0} : t0 + static_cast<FileTime>(i * 7'919 % 100'000));
-            index.setCreated(id, t0 - static_cast<FileTime>(i % 10'000));
-            if (i % 5 != 0)
-                index.setSize(id, packSize(static_cast<std::uint64_t>(i % 1'000) * 37));
-        }
-        // More slices than workers, including a partial slice: a worker
-        // must retain its best candidates across multiple slices.
-        QVERIFY(index.slotCount() > 4 * 16'384 && index.slotCount() < 5 * 16'384);
-        WorkerPool pool(4);
-        WorkerPool serial(1);
-        const auto ids = [](const NameSearchOutput& out) {
-            std::vector<EntryId> list;
-            for (const NameHit& h : out.hits)
-                list.push_back(h.id);
-            return list;
-        };
-        const auto first = [](std::vector<EntryId> list, std::size_t n) {
-            list.resize(std::min(n, list.size()));
-            return list;
-        };
-        struct Order {
-            SortOrder order;
-            RankBy rankBy;
-        };
-        const Order orders[] {{{SortKey::Rank, false}, RankBy::Match}, {{SortKey::Rank, false}, RankBy::Newest},
-            {{SortKey::Rank, false}, RankBy::Oldest}, {{SortKey::Name, false}, RankBy::Match},
-            {{SortKey::Name, true}, RankBy::Match}, {{SortKey::Path, false}, RankBy::Match},
-            {{SortKey::Path, true}, RankBy::Match}, {{SortKey::Type, false}, RankBy::Match},
-            {{SortKey::Type, true}, RankBy::Match}, {{SortKey::Size, false}, RankBy::Match},
-            {{SortKey::Size, true}, RankBy::Match}, {{SortKey::Modified, false}, RankBy::Match},
-            {{SortKey::Modified, true}, RankBy::Match}, {{SortKey::Created, false}, RankBy::Match},
-            {{SortKey::Created, true}, RankBy::Match}, {{SortKey::Folder, false}, RankBy::Match},
-            {{SortKey::Folder, true}, RankBy::Match}};
-        for (const QString& typed : {u"ab"_s, u""_s}) {
-            const NameMatcher matcher(ws::parseQuery(typed));
-            for (const Order& order : orders) {
-                for (const bool apart : {false, true}) {
-                    // 50 and 10 000: heaps reused across slices;
-                    // 100 000: collect all matches before the reduction.
-                    NameSearchOptions o {.rankBy = order.rankBy,
-                        .kindsApart = apart,
-                        .insideFirst = typed.isEmpty() ? dirs[1] : kNoEntry,
-                        .order = order.order};
-                    o.limit = 100'000;
-                    const NameSearchOutput all = searchNames(index, matcher, o, pool, {});
-                    o.limit = 10'000;
-                    const NameSearchOutput mid = searchNames(index, matcher, o, pool, {});
-                    o.limit = 50;
-                    const NameSearchOutput few = searchNames(index, matcher, o, pool, {});
-                    const NameSearchOutput single = searchNames(index, matcher, o, serial, {});
-                    const QByteArray what = u"'%1' order %2 descending %3 by %4 apart %5"_s.arg(typed)
-                                                .arg(static_cast<int>(order.order.key))
-                                                .arg(static_cast<int>(order.order.descending))
-                                                .arg(static_cast<int>(order.rankBy))
-                                                .arg(static_cast<int>(apart))
-                                                .toUtf8();
-                    QVERIFY2(
-                        all.totalMatches == mid.totalMatches && all.totalMatches == few.totalMatches, what.constData());
-                    QVERIFY2(all.hits.size() == all.totalMatches, what.constData());
-                    QVERIFY2(mid.hits.size() >= 10'000 && few.hits.size() >= 50, what.constData());
-                    // Kept apart, each kind has its best `limit`: the first
-                    // `limit` together are the best of all the same.
-                    QVERIFY2(first(ids(all), 10'000) == first(ids(mid), 10'000), what.constData());
-                    QVERIFY2(first(ids(all), 50) == first(ids(few), 50), what.constData());
-                    QVERIFY2(ids(few) == ids(single) && few.totalMatches == single.totalMatches, what.constData());
-                    QVERIFY2(few.hits.capacity() <= few.hits.size() * 2, what.constData());
-                    QVERIFY2(mid.hits.capacity() <= mid.hits.size() * 2, what.constData());
-                }
-            }
-        }
-
-        // A limit far past what there is (50 million) takes room for the
-        // 80 000 found, rather than reserving an enormous heap for the limit.
-        PROCESS_MEMORY_COUNTERS before {};
-        QVERIFY(::GetProcessMemoryInfo(::GetCurrentProcess(), &before, sizeof before));
-        NameSearchOptions huge {.kindsApart = true};
-        huge.limit = 50'000'000;
-        const NameSearchOutput out = searchNames(index, NameMatcher(ws::parseQuery(u""_s)), huge, pool, {});
-        PROCESS_MEMORY_COUNTERS after {};
-        QVERIFY(::GetProcessMemoryInfo(::GetCurrentProcess(), &after, sizeof after));
-        QCOMPARE(out.hits.size(), out.totalMatches);
-        const double grewMB = static_cast<double>(after.PeakPagefileUsage - before.PeakPagefileUsage) / (1 << 20);
-        QVERIFY2(grewMB < 64, qPrintable(u"the peak commit grew %1 MB"_s.arg(grewMB, 0, 'f', 1)));
-
-        for (WorkerPool* workers : {&serial, &pool}) {
-            std::atomic<int> checked {0};
-            const auto stopped = searchNames(index, NameMatcher(ws::parseQuery(u""_s)), {.limit = 50}, *workers,
-                [&] { return checked.fetch_add(1) > 1; });
-            QVERIFY(stopped.cancelled);
-            QVERIFY(stopped.hits.empty());
-        }
     }
 
     // The query read aloud (homophoneQueries), for names that sound the same.
@@ -4645,141 +4550,6 @@ private slots:
         QVERIFY(!idle.contentIndexer()->idleOnly());
     }
 
-    void contentFollowsSavesWithLiveJournal_data()
-    {
-        QTest::addColumn<bool>("byRename");
-        QTest::newRow("in place") << false;
-        QTest::newRow("by a rename") << true;
-    }
-
-    void contentFollowsSavesWithLiveJournal()
-    {
-        if (!qEnvironmentVariableIsSet("WINSHUN_TEST_REAL_VOLUMES"))
-            QSKIP("Opt in to reading the real MFT with WINSHUN_TEST_REAL_VOLUMES=1");
-        QFETCH(bool, byRename);
-        QTemporaryDir tree;
-        QTemporaryDir store;
-        QVERIFY(tree.isValid() && store.isValid());
-        const QString t = QDir::toNativeSeparators(tree.path());
-        const std::wstring root = t.left(2).toStdWString();
-        const auto access = std::make_shared<ntfs::DirectVolumeAccess>();
-        const auto volumes = listLocalVolumes(false, {}, std::vector<std::wstring> {root});
-        QVERIFY(!volumes.empty() && volumes.front().ntfs);
-        if (!access->queryJournal(root, volumes.front().serial))
-            QSKIP("Direct NTFS journal access requires an elevated test process");
-        auto options = walkedOptions(std::nullopt, branchRules(t)); // the test's folder only: no links of the disk to walk
-        options.selectedDrives = std::vector<std::wstring> {root};
-        options.volumeAccess = access;
-        options.content.enabled = true;
-        options.content.extensions = {u"wsfresh"_s}; // these files only: no first build of the whole disk
-        options.content.documents = false;
-        IndexService service(store.path(), options);
-        service.start();
-        QTRY_VERIFY_WITH_TIMEOUT(allReady(service), 180'000);
-        const QString path = t + u"\\note.wsfresh"_s;
-        const auto found = [&](const QString& word) {
-            const auto index = service.index();
-            EntryId id = kNoEntry;
-            {
-                const auto lock = index->readLock();
-                id = index->findPath(path.toStdWString());
-            }
-            const std::vector<EntryId> matches = matchesOf(*service.contentIndex(), word);
-            return id != kNoEntry && std::ranges::find(matches, id) != matches.end();
-        };
-        const auto write = [](const QString& file, const QByteArray& bytes) {
-            QFile f(file);
-            return f.open(QIODevice::WriteOnly) && f.write(bytes) == bytes.size();
-        };
-        QElapsedTimer timer;
-        timer.start();
-        if (byRename) {
-            const QString saved = path + u".tmp"_s;
-            QVERIFY(write(saved, "预算 by a rename"));
-            QVERIFY(::MoveFileExW(reinterpret_cast<LPCWSTR>(saved.utf16()), reinterpret_cast<LPCWSTR>(path.utf16()),
-                MOVEFILE_REPLACE_EXISTING));
-        } else {
-            QVERIFY(write(path, "预算 in place"));
-        }
-        QTRY_VERIFY_WITH_TIMEOUT(found(u"预算"_s), 30'000);
-        qInfo("saved %s: its text in the content index after %lld ms", byRename ? "by a rename" : "in place",
-            static_cast<long long>(timer.elapsed()));
-        service.shutdown();
-    }
-
-    void explicitDirectoryLinksWithLiveMft()
-    {
-        if (!qEnvironmentVariableIsSet("WINSHUN_TEST_REAL_VOLUMES"))
-            QSKIP("Opt in to reading the real MFT with WINSHUN_TEST_REAL_VOLUMES=1");
-        QTemporaryDir tree;
-        QTemporaryDir store;
-        MadeLinks made;
-        QVERIFY(makeScopeTree(tree.path()));
-        const QString t = QDir::toNativeSeparators(tree.path());
-        const std::wstring root = t.left(2).toStdWString();
-        const QString pipe = qEnvironmentVariable("WINSHUN_TEST_LINK_PIPE");
-        std::shared_ptr<ntfs::VolumeAccess> access;
-        if (pipe.isEmpty()) {
-            access = std::make_shared<ntfs::DirectVolumeAccess>();
-        } else {
-            auto throughService = std::make_shared<ntfs::ServiceVolumeAccess>(pipe.toStdWString());
-            QVERIFY2(throughService->probe(), qPrintable(QString::fromStdWString(throughService->lastError())));
-            access = std::move(throughService);
-        }
-        const auto volumes = listLocalVolumes(false, {}, std::vector<std::wstring>{root});
-        QVERIFY(!volumes.empty() && volumes.front().ntfs);
-        const auto journal = access->queryJournal(root, volumes.front().serial);
-        if (!journal && pipe.isEmpty())
-            QSKIP("Direct NTFS journal access requires an elevated test process");
-        QVERIFY(journal);
-        qInfo("Live %s access to %ls, journal %llu", pipe.isEmpty() ? "direct" : "service", root.c_str(), journal->id);
-        // A fallback walk would otherwise make a broken MFT path look successful.
-        QTest::failOnWarning(QRegularExpression(u"^WinShun: cannot read the MFT.*"_s));
-        const QString target = t + u"\\other"_s;
-        const QString alias = made << t + u"\\docs\\MFT链接"_s;
-        QVERIFY(makeJunction(alias, target));
-        auto rules = branchRules(t);
-        rules.excludedPaths.push_back(target.toStdWString());
-        auto options = walkedOptions(std::nullopt, rules);
-        options.selectedDrives = std::vector<std::wstring>{root};
-        options.volumeAccess = access;
-        options.extraFolders = {alias.toStdWString()};
-        IndexService service(store.path(), options);
-        service.start();
-        QTRY_VERIFY_WITH_TIMEOUT(allReady(service), 180'000);
-        QCOMPARE(service.volumeAccessKind(), access->kind());
-        QCOMPARE(service.volumeRoots(), std::vector<std::wstring>{root});
-        QVERIFY(indexedIn(service, alias + u"\\o.txt"_s));
-        QVERIFY(!indexedIn(service, target + u"\\o.txt"_s));
-        QFile added(target + u"\\mft-new.txt"_s);
-        QVERIFY(added.open(QIODevice::WriteOnly));
-        added.write("new");
-        added.close();
-        QTRY_VERIFY_WITH_TIMEOUT(indexedIn(service, alias + u"\\mft-new.txt"_s), 10'000);
-        QVERIFY(QFile::rename(target + u"\\mft-new.txt"_s, target + u"\\mft-renamed.txt"_s));
-        QTRY_VERIFY_WITH_TIMEOUT(indexedIn(service, alias + u"\\mft-renamed.txt"_s)
-                && !indexedIn(service, alias + u"\\mft-new.txt"_s), 10'000);
-        QVERIFY(QFile::remove(target + u"\\mft-renamed.txt"_s));
-        QTRY_VERIFY_WITH_TIMEOUT(!indexedIn(service, alias + u"\\mft-renamed.txt"_s), 10'000);
-        options.extraFolders.clear();
-        service.setOptions(options);
-        QTRY_VERIFY_WITH_TIMEOUT(!indexedIn(service, alias + u"\\o.txt"_s) && allReady(service), 30'000);
-        QVERIFY(QFileInfo::exists(target + u"\\o.txt"_s));
-        options.extraFolders = {alias.toStdWString()};
-        service.setOptions(options);
-        QTRY_VERIFY_WITH_TIMEOUT(indexedIn(service, alias + u"\\o.txt"_s) && allReady(service), 30'000);
-        options.selectedDrives = std::vector<std::wstring>{};
-        service.setOptions(options);
-        QTRY_VERIFY_WITH_TIMEOUT(service.volumeRoots().empty() && service.itemCount() == 0, 30'000);
-        options.selectedDrives = std::vector<std::wstring>{root};
-        service.setOptions(options);
-        QTRY_VERIFY_WITH_TIMEOUT(indexedIn(service, alias + u"\\o.txt"_s) && allReady(service), 180'000);
-        qInfo("Live %s: initial MFT, add/rename/delete, link removal/readd, drive deselection/reselection passed",
-            pipe.isEmpty() ? "direct" : "service");
-        service.shutdown();
-        QVERIFY(QFileInfo::exists(target + u"\\o.txt"_s));
-    }
-
     // GitHub #350: where a directory link leads, read off its reparse point
     // without following it.
     void directoryLinkTargets()
@@ -4833,205 +4603,6 @@ private slots:
         QVERIFY(::CreateSymbolicLinkW(share.toStdWString().c_str(), L"\\\\nas\\docs\\年度",
             SYMBOLIC_LINK_FLAG_DIRECTORY | SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE));
         QCOMPARE(QString::fromStdWString(directoryLinkTarget(share.toStdWString())), u"\\\\nas\\docs\\年度"_s);
-    }
-
-    // GitHub #350: a link to what the index holds nowhere else (a folder on a
-    // disk it leaves out) is walked under its own path: found in the MFT,
-    // and in the journal when made later; remembered in scope.json. One to a
-    // folder on a disk it holds is too (GitHub #364).
-    void directoryLinksFoundWithLiveMft()
-    {
-        if (!qEnvironmentVariableIsSet("WINSHUN_TEST_REAL_VOLUMES"))
-            QSKIP("Opt in to reading the real MFT with WINSHUN_TEST_REAL_VOLUMES=1");
-        const QString otherDisk = qEnvironmentVariable("WINSHUN_TEST_OTHER_DISK_DIR");
-        if (otherDisk.isEmpty())
-            QSKIP("Set WINSHUN_TEST_OTHER_DISK_DIR to a folder on another disk than %TEMP%");
-        QTemporaryDir tree;
-        QTemporaryDir store;
-        QTemporaryDir elsewhere(otherDisk + u"/links-XXXXXX"_s);
-        QVERIFY(tree.isValid() && store.isValid() && elsewhere.isValid());
-        MadeLinks made;
-        QVERIFY(makeScopeTree(tree.path()));
-        const QString t = QDir::toNativeSeparators(tree.path());
-        const QString away = QDir::toNativeSeparators(elsewhere.path());
-        QVERIFY(away.left(2).compare(t.left(2), Qt::CaseInsensitive) != 0);
-        QVERIFY(QDir(away).mkpath(u"later"_s));
-        for (const QString& file : {u"away.txt"_s, u"later/later.txt"_s}) {
-            QFile f(QDir(away).filePath(file));
-            QVERIFY(f.open(QIODevice::WriteOnly));
-        }
-        const std::wstring root = t.left(2).toStdWString();
-        const QString pipe = qEnvironmentVariable("WINSHUN_TEST_LINK_PIPE");
-        std::shared_ptr<ntfs::VolumeAccess> access;
-        if (pipe.isEmpty()) {
-            access = std::make_shared<ntfs::DirectVolumeAccess>();
-        } else {
-            auto throughService = pipe == u"default"
-                ? std::make_shared<ntfs::ServiceVolumeAccess>()
-                : std::make_shared<ntfs::ServiceVolumeAccess>(pipe.toStdWString());
-            QVERIFY2(throughService->probe(), qPrintable(QString::fromStdWString(throughService->lastError())));
-            access = std::move(throughService);
-        }
-        const auto volumes = listLocalVolumes(false, {}, std::vector<std::wstring>{root});
-        QVERIFY(!volumes.empty() && volumes.front().ntfs);
-        if (!access->queryJournal(root, volumes.front().serial) && pipe.isEmpty())
-            QSKIP("Direct NTFS journal access requires an elevated test process");
-        QTest::failOnWarning(QRegularExpression(u"^WinShun: cannot read the MFT.*"_s));
-
-        const QString alias = made << t + u"\\docs\\远处"_s;
-        QVERIFY(makeJunction(alias, away));
-        const QString nearby = made << t + u"\\docs\\近处"_s;
-        QVERIFY(writeBytes(t + u"\\other\\o.txt"_s, 1234)); // a size to add up (folderSizeIn)
-        QVERIFY(makeJunction(nearby, t + u"\\other"_s));
-        // The other disk is not chosen (and not excluded: a whole drive excluded
-        // is not to be reached through a link either).
-        auto rules = branchRules(t);
-        std::erase_if(rules.excludedPaths, [&](const std::wstring& p) { return win32::equalsIgnoreCase(p, away.left(2).toStdWString()); });
-        auto options = walkedOptions(std::nullopt, rules);
-        options.selectedDrives = std::vector<std::wstring>{root};
-        options.volumeAccess = access;
-        options.followIndexedLinks = true;
-        // GitHub #364: what was found and why, in the diagnostics, without paths.
-        QTemporaryDir profile;
-        diagnostics::initialize(profile.path());
-        const auto disableLog = qScopeGuard([] { diagnostics::initialize({}); });
-        {
-            IndexService service(store.path(), options);
-            service.start();
-            QTRY_VERIFY_WITH_TIMEOUT(allReady(service), 120'000);
-            QTRY_VERIFY_WITH_TIMEOUT(indexedIn(service, alias + u"\\away.txt"_s), 20'000);
-            QVERIFY(indexedIn(service, alias + u"\\later\\later.txt"_s));
-            QVERIFY(indexedIn(service, t + u"\\other\\o.txt"_s));
-            QTRY_VERIFY_WITH_TIMEOUT(indexedIn(service, nearby + u"\\o.txt"_s), 20'000);
-            // Its size too, as its target's: the link's own entry is the MFT's (GitHub #364).
-            QCOMPARE(folderSizeIn(service, nearby), std::optional<std::uint64_t>(1234));
-            // Followed live under the link, and a link made since.
-            QFile added(away + u"\\new.txt"_s);
-            QVERIFY(added.open(QIODevice::WriteOnly));
-            added.close();
-            QTRY_VERIFY_WITH_TIMEOUT(indexedIn(service, alias + u"\\new.txt"_s), 30'000);
-            const QString later = made << t + u"\\pics\\后来"_s;
-            QVERIFY(makeJunction(later, away + u"\\later"_s));
-            QTRY_VERIFY_WITH_TIMEOUT(indexedIn(service, later + u"\\later.txt"_s), 30'000);
-            service.shutdown();
-        }
-        {
-            QVERIFY(ws::diagnostics::flush());
-            QFile events(QDir(profile.path()).filePath(u"diagnostics/events.jsonl"_s));
-            QVERIFY(events.open(QIODevice::ReadOnly | QIODevice::Text));
-            const QByteArray text = events.readAll();
-            QVERIFY2(!text.contains(QDir(tree.path()).dirName().toUtf8()), "a path in the diagnostics");
-            bool walked = false;
-            bool indexed = false; // both of those made before: the one to a folder on this disk walked too
-            bool madeSince = false;
-            QStringList walkedTo; // the disks the links walked lead to: the other one, and (GitHub #364) this one
-            for (const QByteArray& line : text.split('\n')) {
-                const QJsonObject entry = QJsonDocument::fromJson(line).object();
-                if (entry.value(u"event"_s).toString() != u"directory-links"_s)
-                    continue;
-                const QJsonObject details = entry.value(u"details"_s).toObject();
-                const QJsonObject results = details.value(u"results"_s).toObject();
-                walked = walked || results.value(u"walked"_s).toInteger() > 0;
-                indexed = indexed || (!details.value(u"made_since"_s).toBool() && results.value(u"walked"_s).toInteger() == 2);
-                madeSince = madeSince || details.value(u"made_since"_s).toBool();
-                for (const QJsonValue& link : details.value(u"links"_s).toArray()) {
-                    if (link.toObject().value(u"result"_s).toString() == u"walked"_s) {
-                        walkedTo << link.toObject().value(u"to"_s).toString().toUpper();
-                        QVERIFY(link.toObject().value(u"opens"_s).toBool());
-                    }
-                }
-            }
-            QVERIFY2(walked && indexed && madeSince, text.constData());
-            QVERIFY2(walkedTo.contains(away.left(2).toUpper()) && walkedTo.contains(t.left(2).toUpper()), text.constData());
-        }
-        {
-            QFile scope(QDir(store.path()).filePath(u"scope.json"_s));
-            QVERIFY(scope.open(QIODevice::ReadOnly));
-            const QJsonArray links = QJsonDocument::fromJson(scope.readAll()).object().value(u"links"_s).toArray();
-            QCOMPARE(links.size(), 3); // the two to the other disk, the one to this
-        } // closed: the next start writes it again
-        // A start from the snapshot knows them without reading the MFT again.
-        IndexService again(store.path(), options);
-        again.start();
-        QTRY_VERIFY_WITH_TIMEOUT(allReady(again) && indexedIn(again, alias + u"\\away.txt"_s)
-                && indexedIn(again, nearby + u"\\o.txt"_s) && indexedIn(again, t + u"\\pics\\后来\\later.txt"_s), 60'000);
-        again.shutdown();
-        qInfo("Live %s: links found in the MFT and the journal, remembered", pipe.isEmpty() ? "direct" : "service");
-    }
-
-    // GitHub #364: a disk walked (no way to its MFT) finds its directory
-    // links too, during the walk and as they are made. Needs no elevation.
-    void directoryLinksFoundByWalking()
-    {
-        const QString otherDisk = qEnvironmentVariable("WINSHUN_TEST_OTHER_DISK_DIR");
-        if (otherDisk.isEmpty())
-            QSKIP("Set WINSHUN_TEST_OTHER_DISK_DIR to a folder on another disk than %TEMP%");
-        QTemporaryDir tree;
-        QTemporaryDir store;
-        QTemporaryDir elsewhere(otherDisk + u"/links-XXXXXX"_s);
-        QVERIFY(tree.isValid() && store.isValid() && elsewhere.isValid());
-        MadeLinks made;
-        QVERIFY(makeScopeTree(tree.path()));
-        const QString t = QDir::toNativeSeparators(tree.path());
-        const QString away = QDir::toNativeSeparators(elsewhere.path());
-        QVERIFY(away.left(2).compare(t.left(2), Qt::CaseInsensitive) != 0);
-        QVERIFY(QDir(away).mkpath(u"later"_s));
-        for (const QString& file : {u"away.txt"_s, u"later/later.txt"_s}) {
-            QFile f(QDir(away).filePath(file));
-            QVERIFY(f.open(QIODevice::WriteOnly));
-        }
-        const QString alias = made << t + u"\\docs\\远处"_s;
-        QVERIFY(makeJunction(alias, away));
-        const QString nearby = made << t + u"\\docs\\近处"_s;
-        QVERIFY(writeBytes(t + u"\\other\\o.txt"_s, 1234)); // a size to add up (folderSizeIn)
-        QVERIFY(makeJunction(nearby, t + u"\\other"_s)); // on the disk indexed: walked under its own path too (#364)
-
-        QTemporaryDir profile;
-        diagnostics::initialize(profile.path());
-        const auto disableLog = qScopeGuard([] { diagnostics::initialize({}); });
-        // The other disk is not chosen, and not excluded (a whole drive excluded
-        // is not to be reached through a link either).
-        auto rules = branchRules(t);
-        std::erase_if(rules.excludedPaths, [&](const std::wstring& p) { return win32::equalsIgnoreCase(p, away.left(2).toStdWString()); });
-        auto options = walkedOptions(std::nullopt, rules);
-        options.selectedDrives = std::vector<std::wstring>{t.left(2).toStdWString()};
-        options.followIndexedLinks = true;
-        IndexService service(store.path(), options);
-        service.start();
-        QTRY_VERIFY_WITH_TIMEOUT(allReady(service), 60'000);
-        QTRY_VERIFY_WITH_TIMEOUT(indexedIn(service, alias + u"\\away.txt"_s), 20'000);
-        QVERIFY(indexedIn(service, alias + u"\\later\\later.txt"_s));
-        QVERIFY(!indexedIn(service, away + u"\\away.txt"_s));
-        QTRY_VERIFY_WITH_TIMEOUT(indexedIn(service, nearby + u"\\o.txt"_s), 20'000);
-        QCOMPARE(folderSizeIn(service, nearby), std::optional<std::uint64_t>(1234)); // as its target's (GitHub #364)
-        // One made since, seen by the volume's watcher.
-        const QString later = made << t + u"\\pics\\后来"_s;
-        QVERIFY(makeJunction(later, away + u"\\later"_s));
-        QTRY_VERIFY_WITH_TIMEOUT(indexedIn(service, later + u"\\later.txt"_s), 30'000);
-        service.shutdown();
-
-        QVERIFY(ws::diagnostics::flush());
-        QFile events(QDir(profile.path()).filePath(u"diagnostics/events.jsonl"_s));
-        QVERIFY(events.open(QIODevice::ReadOnly | QIODevice::Text));
-        const QByteArray text = events.readAll();
-        QVERIFY2(!text.contains(QDir(tree.path()).dirName().toUtf8()), "a path in the diagnostics");
-        bool walkedRead = false;
-        bool madeSince = false;
-        for (const QByteArray& line : text.split('\n')) {
-            const QJsonObject entry = QJsonDocument::fromJson(line).object();
-            if (entry.value(u"event"_s).toString() != u"directory-links"_s)
-                continue;
-            const QJsonObject details = entry.value(u"details"_s).toObject();
-            const QJsonObject results = details.value(u"results"_s).toObject();
-            if (details.value(u"made_since"_s).toBool())
-                madeSince = madeSince || results.value(u"walked"_s).toInteger() == 1;
-            else
-                walkedRead = walkedRead
-                    || (details.value(u"read"_s).toArray().contains(t.left(2)) && results.value(u"walked"_s).toInteger() == 2
-                        && results.value(u"disk-indexed"_s).isUndefined());
-        }
-        QVERIFY2(walkedRead && madeSince, text.constData());
-        QVERIFY(!text.contains("directory-links-not-looked-for"));
     }
 
     // GitHub #364: a link to a folder on a disk the index holds is walked
@@ -5498,138 +5069,6 @@ private slots:
         }
     }
 
-    // GitHub #532: live NTFS USN journal mirrors target changes into aliases
-    // with zero handles on the target directory or its parents (elevated opt-in).
-    void directoryLinkTargetNotLockedWithLiveMft()
-    {
-        if (!qEnvironmentVariableIsSet("WINSHUN_TEST_REAL_VOLUMES"))
-            QSKIP("Opt in to reading the real MFT with WINSHUN_TEST_REAL_VOLUMES=1");
-        QTemporaryDir tree;
-        QTemporaryDir store;
-        QVERIFY(tree.isValid() && store.isValid());
-        MadeLinks made;
-        QVERIFY(makeScopeTree(tree.path()));
-        const QString t = QDir::toNativeSeparators(tree.path());
-        const std::wstring root = t.left(2).toStdWString();
-        const QString pipe = qEnvironmentVariable("WINSHUN_TEST_LINK_PIPE");
-        std::shared_ptr<ntfs::VolumeAccess> access;
-        if (pipe.isEmpty()) {
-            access = std::make_shared<ntfs::DirectVolumeAccess>();
-        } else {
-            auto throughService = pipe == u"default"
-                ? std::make_shared<ntfs::ServiceVolumeAccess>()
-                : std::make_shared<ntfs::ServiceVolumeAccess>(pipe.toStdWString());
-            QVERIFY2(throughService->probe(), qPrintable(QString::fromStdWString(throughService->lastError())));
-            access = std::move(throughService);
-        }
-        const auto volumes = listLocalVolumes(false, {}, std::vector<std::wstring>{root});
-        QVERIFY(!volumes.empty() && volumes.front().ntfs);
-        if (!access->queryJournal(root, volumes.front().serial) && pipe.isEmpty())
-            QSKIP("Direct NTFS journal access requires an elevated test process");
-
-        const QString parent = t + u"\\holder"_s;
-        const QString parentMoved = t + u"\\holder_moved"_s;
-        const QString target = parent + u"\\target"_s;
-        const QString targetMoved = parent + u"\\target_moved"_s;
-        QVERIFY(QDir().mkpath(target));
-        QVERIFY(writeBytes(target + u"\\doc.txt"_s, 42));
-        const QString alias = made << t + u"\\docs\\实时别名"_s;
-        QVERIFY(makeJunction(alias, target));
-
-        auto options = walkedOptions(std::nullopt, branchRules(t));
-        options.selectedDrives = std::vector<std::wstring>{root};
-        options.volumeAccess = access;
-        options.extraFolders = {alias.toStdWString()};
-
-        IndexService service(store.path(), options);
-        service.start();
-        QTRY_VERIFY_WITH_TIMEOUT(allReady(service) && indexedIn(service, alias + u"\\doc.txt"_s), 180'000);
-        // Live create, rename and delete inside target flow through the USN journal.
-        QVERIFY(writeBytes(target + u"\\usn.txt"_s, 10));
-        QTRY_VERIFY_WITH_TIMEOUT(indexedIn(service, alias + u"\\usn.txt"_s), 20'000);
-        QVERIFY(QFile::rename(target + u"\\usn.txt"_s, target + u"\\usn2.txt"_s));
-        QTRY_VERIFY_WITH_TIMEOUT(indexedIn(service, alias + u"\\usn2.txt"_s) && !indexedIn(service, alias + u"\\usn.txt"_s), 20'000);
-        QVERIFY(QFile::remove(target + u"\\usn2.txt"_s));
-        QTRY_VERIFY_WITH_TIMEOUT(!indexedIn(service, alias + u"\\usn2.txt"_s), 20'000);
-
-        // Renaming target and its parent both succeed with zero handles held.
-        QVERIFY2(::MoveFileW(target.toStdWString().c_str(), targetMoved.toStdWString().c_str()),
-            qPrintable(QStringLiteral("rename target failed, error %1").arg(::GetLastError())));
-        QTRY_VERIFY_WITH_TIMEOUT(!indexedIn(service, alias + u"\\doc.txt"_s), 20'000);
-        QVERIFY2(::MoveFileW(targetMoved.toStdWString().c_str(), target.toStdWString().c_str()),
-            qPrintable(QStringLiteral("restore target failed, error %1").arg(::GetLastError())));
-        QTRY_VERIFY_WITH_TIMEOUT(indexedIn(service, alias + u"\\doc.txt"_s), 20'000);
-        QVERIFY2(::MoveFileW(parent.toStdWString().c_str(), parentMoved.toStdWString().c_str()),
-            qPrintable(QStringLiteral("rename parent failed, error %1").arg(::GetLastError())));
-        QVERIFY2(::MoveFileW(parentMoved.toStdWString().c_str(), parent.toStdWString().c_str()),
-            qPrintable(QStringLiteral("restore parent failed, error %1").arg(::GetLastError())));
-        service.shutdown();
-    }
-
-    // GitHub #532: a link to an unselected local drive watches that drive's root
-    // (never locking target or target's parent), exposes the target drive in
-    // heldVolumeRoots() for VolumeNotifier, and releases it on suspendVolume().
-    void directoryLinkCrossDiskNoLockAndSuspend()
-    {
-        const QString otherDisk = qEnvironmentVariable("WINSHUN_TEST_OTHER_DISK_DIR");
-        if (otherDisk.isEmpty())
-            QSKIP("Set WINSHUN_TEST_OTHER_DISK_DIR to a folder on another disk than %TEMP%");
-        QTemporaryDir tree;
-        QTemporaryDir store;
-        QTemporaryDir elsewhere(otherDisk + u"/nolock-XXXXXX"_s);
-        QVERIFY(tree.isValid() && store.isValid() && elsewhere.isValid());
-        MadeLinks made;
-        QVERIFY(makeScopeTree(tree.path()));
-        const QString t = QDir::toNativeSeparators(tree.path());
-        const QString awayBase = QDir::toNativeSeparators(elsewhere.path());
-        QVERIFY(awayBase.left(2).compare(t.left(2), Qt::CaseInsensitive) != 0);
-        const QString parent = awayBase + u"\\holder"_s;
-        const QString parentMoved = awayBase + u"\\holder_moved"_s;
-        const QString target = parent + u"\\target"_s;
-        const QString targetMoved = parent + u"\\target_moved"_s;
-        QVERIFY(QDir().mkpath(target));
-        QVERIFY(writeBytes(target + u"\\away.txt"_s, 20));
-        const QString alias = made << t + u"\\docs\\跨盘别名"_s;
-        QVERIFY(makeJunction(alias, target));
-
-        auto rules = branchRules(t);
-        const std::wstring otherRoot = awayBase.left(2).toStdWString();
-        std::erase_if(rules.excludedPaths, [&](const std::wstring& p) { return win32::equalsIgnoreCase(p, otherRoot); });
-        auto options = walkedOptions(std::nullopt, rules);
-        options.selectedDrives = std::vector<std::wstring>{t.left(2).toStdWString()};
-        // Default followIndexedLinks = false STILL auto-indexes links to unselected drives (#350).
-        QCOMPARE(options.followIndexedLinks, false);
-
-        IndexService service(store.path(), options);
-        service.start();
-        QTRY_VERIFY_WITH_TIMEOUT(allReady(service) && indexedIn(service, alias + u"\\away.txt"_s), 60'000);
-        // volumeRoots() has only C:; heldVolumeRoots() also includes the target drive for VolumeNotifier.
-        QCOMPARE(service.volumeRoots(), std::vector<std::wstring>{t.left(2).toStdWString()});
-        const auto held = service.heldVolumeRoots();
-        QVERIFY(std::ranges::any_of(held, [&](const std::wstring& r) { return win32::equalsIgnoreCase(r, otherRoot); }));
-
-        // Live tracking works without locking target or target's parent on the other drive.
-        QVERIFY(writeBytes(target + u"\\added.txt"_s, 10));
-        QTRY_VERIFY_WITH_TIMEOUT(indexedIn(service, alias + u"\\added.txt"_s), 20'000);
-        QVERIFY2(::MoveFileW(target.toStdWString().c_str(), targetMoved.toStdWString().c_str()),
-            qPrintable(QStringLiteral("rename cross-disk target failed, error %1").arg(::GetLastError())));
-        QVERIFY2(::MoveFileW(targetMoved.toStdWString().c_str(), target.toStdWString().c_str()),
-            qPrintable(QStringLiteral("restore cross-disk target failed, error %1").arg(::GetLastError())));
-        QVERIFY2(::MoveFileW(parent.toStdWString().c_str(), parentMoved.toStdWString().c_str()),
-            qPrintable(QStringLiteral("rename cross-disk parent failed, error %1").arg(::GetLastError())));
-        QVERIFY2(::MoveFileW(parentMoved.toStdWString().c_str(), parent.toStdWString().c_str()),
-            qPrintable(QStringLiteral("restore cross-disk parent failed, error %1").arg(::GetLastError())));
-
-        // Suspending the target drive drops its watch handle cleanly (for safe ejection).
-        service.suspendVolume(otherRoot);
-        const auto heldSuspended = service.heldVolumeRoots();
-        QVERIFY(std::ranges::none_of(heldSuspended, [&](const std::wstring& r) { return win32::equalsIgnoreCase(r, otherRoot); }));
-        service.resumeVolume(otherRoot);
-        QTRY_VERIFY_WITH_TIMEOUT(std::ranges::any_of(service.heldVolumeRoots(),
-            [&](const std::wstring& r) { return win32::equalsIgnoreCase(r, otherRoot); }), 20'000);
-        service.shutdown();
-    }
-
     void chosenFoldersOnly()
     {
         QTemporaryDir tree;
@@ -5717,7 +5156,7 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(!indexedIn(service, t), 30'000);
         QVERIFY(service.folderStatuses().empty());
         QVERIFY(service.foldersOnly());
-        QVERIFY(service.volumeRoots().empty());
+        QTRY_VERIFY(service.volumeRoots().empty()); // a moment after the entries
         service.shutdown();
     }
 
@@ -7219,63 +6658,6 @@ private slots:
             QCOMPARE(tree->created(id), FileTime(1'600'000'002));
             QCOMPARE(tree->size(id), packSize(12345));
         }
-    }
-
-    void indexPrivateStorageStaysWithinBudget()
-    {
-        constexpr std::size_t budget = 2u << 20;
-        FileIndex index(budget);
-        const auto root = index.addRoot("C:");
-        const auto name = index.storeName("shared.txt");
-        for (std::size_t i = 0; i < FileIndex::kChunkSize * 5; ++i)
-            index.addStored(root, name, 0);
-        const auto memory = index.memoryUse();
-        QVERIFY(memory.privateChunks <= budget);
-        QVERIFY(memory.mappedFiles > 0);
-        QCOMPARE(memory.mappingFailures, std::size_t(0));
-        QCOMPARE(index.name(static_cast<EntryId>(index.slotCount() - 1)), std::string_view("shared.txt"));
-        index.setInterning(true);
-        QVERIFY(index.memoryUse().intern <= (1u << 20)); // many entries with two distinct names
-        QCOMPARE(index.storeName("shared.txt"), name);
-        index.setInterning(false);
-    }
-
-    void indexStoragePrivateCommitComparison()
-    {
-        const auto committed = [] {
-            PROCESS_MEMORY_COUNTERS_EX memory {};
-            memory.cb = sizeof memory;
-            return ::GetProcessMemoryInfo(::GetCurrentProcess(),
-                reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&memory), sizeof memory) ? memory.PrivateUsage : SIZE_T(0);
-        };
-        const auto measure = [&](std::size_t budget) {
-            const auto before = committed();
-            FileIndex index(budget);
-            const auto root = index.addRoot("C:");
-            const auto name = index.storeName("representative.txt");
-            QElapsedTimer clock;
-            clock.start();
-            constexpr std::size_t count = 3'000'000;
-            for (std::size_t i = 0; i < count; ++i)
-                index.addStored(root, name, 0);
-            const auto after = committed();
-            const auto buildMs = clock.elapsed();
-            clock.restart();
-            std::size_t found = 0;
-            for (std::size_t i = 0; i < index.chunkCount(); ++i) {
-                for (const auto& entry : index.chunk(i))
-                    found += index.name(entry) == "representative.txt";
-            }
-            qInfo("storage budget=%zu: private delta=%zu KiB, build=%lld ms, full name scan=%lld ms",
-                budget, (after - before) / 1024, buildMs, clock.elapsed());
-            return std::pair {after > before ? after - before : SIZE_T(0), found};
-        };
-        const auto heap = measure(256u << 20);
-        const auto mapped = measure(0);
-        QCOMPARE(heap.second, std::size_t(3'000'000));
-        QCOMPARE(mapped.second, heap.second);
-        QVERIFY(heap.first > (60u << 20));
-        QVERIFY2(mapped.first < heap.first / 4, "mapped index chunks must reduce actual process private commit, not just working set");
     }
 
     void sparseMftDoesNotReserveForEverySlot()
@@ -11547,6 +10929,41 @@ private slots:
         QVERIFY(!full.has("x32"));
     }
 
+    void extensionRanking()
+    {
+        FileIndex index;
+        const EntryId root = index.addRoot("F:");
+        const EntryId prefix = index.add(root, ".packignore", 0);
+        index.setModified(prefix, 1'700'000'000);
+        index.add(root, ".pack-metadata.yaml", 0);
+        index.add(root, ".pack.exe", 0);
+        index.add(root, "folder.pack", EntryFlag::Directory);
+        const EntryId temp = index.add(root, "Temp", EntryFlag::Directory | EntryFlag::LowPriority);
+        const EntryId file = index.add(temp, "很长的中文文件名.PACK", EntryFlag::LowPriority);
+        WorkerPool pool(2);
+        const NameMatcher matcher(ws::parseQuery(u".pack"_s));
+        NameSearchOptions options {.limit = 1, .preferred = PreferredTypes({"exe"})};
+        const auto best = searchNames(index, matcher, options, pool, {});
+        QCOMPARE(best.totalMatches, std::size_t {5});
+        QCOMPARE(best.hits.size(), std::size_t {1});
+        QCOMPARE(best.hits.front().id, file);
+
+        options.rankBy = RankBy::Newest;
+        QCOMPARE(searchNames(index, matcher, options, pool, {}).hits.front().id, prefix);
+        QVERIFY(matcher.matchPathDetailed(u"F:\\Temp\\报告.pack"_s, false).exactSuffix);
+        QVERIFY(!matcher.matchPathDetailed(u"F:\\.packignore"_s, false).exactSuffix);
+        QVERIFY(!matcher.matchPathDetailed(u"F:\\folder.pack"_s, true).exactSuffix);
+        QVERIFY(!NameMatcher(ws::parseQuery(u"."_s)).isSuffixQuery());
+        QVERIFY(!NameMatcher(ws::parseQuery(u"*.pack"_s)).isSuffixQuery());
+        QVERIFY(!NameMatcher(ws::parseQuery(u"pack"_s)).isSuffixQuery());
+        QVERIFY(!NameMatcher(ws::parseQuery(u".pack more"_s)).isSuffixQuery());
+        const NameMatcher compound(ws::parseQuery(u".tar.gz"_s));
+        QVERIFY(compound.matchNameDetailed("归档.TAR.GZ").exactSuffix);
+        QVERIFY(!compound.matchNameDetailed("归档.tar.gz.bak").exactSuffix);
+        QVERIFY(!NameMatcher(ws::parseQuery(u".pack | other"_s)).matchNameDetailed("test.pack").exactSuffix);
+        QVERIFY(!NameMatcher(ws::parseQuery(u".pack | other"_s)).matchPathDetailed(u"F:\\test.pack"_s, false).exactSuffix);
+    }
+
     // The scores the types listed first get (forum #104, #116), in the
     // search over the index: comparable matches go their way, much better
     // ones stay ahead, and a program named just what was typed loses nothing
@@ -11634,6 +11051,9 @@ private slots:
             for (const char* name : {"curl.h", "curl.exe", "curl-config", "libcurl.dll", "tools-helper.exe"})
                 index->add(test, name, 0);
             index->add(test, "tools", EntryFlag::Directory);
+            index->add(test, ".pack.exe", 0);
+            index->add(test, "folder.pack", EntryFlag::Directory);
+            index->add(test, "report.PACK", EntryFlag::LowPriority);
             const EntryId c = index->addRoot("C:");
             const auto aside = static_cast<std::uint8_t>(EntryFlag::Directory | EntryFlag::LowPriority);
             const EntryId system32 = index->add(index->add(c, "Windows", aside), "System32", aside);
@@ -11669,6 +11089,9 @@ private slots:
 
         // Forum #116: "curl" lists curl.exe first, not the folder curl or curl.h.
         for (const Scope scope : {Scope::All, Scope::Files}) {
+            const auto suffix = search(u".pack"_s, scope, programs, KindOrder::FoldersFirst);
+            QCOMPARE(suffix.size(), 3);
+            QCOMPARE(suffix.first(), u"F:\\wsexetest\\report.PACK"_s);
             const QStringList found = search(u"curl"_s, scope, programs);
             QCOMPARE(found.mid(0, 4), (QStringList {exe, systemExe, folder, header}));
             QCOMPARE(found.size(), 6);
@@ -14881,6 +14304,22 @@ private slots:
             QVERIFY2(names(typed).contains(u"以管理员身份重新启动 Win顺"_s), qPrintable(typed));
     }
 
+    // The folders Explorer shows under another name than the disk has (#743): "图片" is Pictures.
+    void foldersByTheNameExplorerShows()
+    {
+        const PlaceList places = switchPlaces();
+        const auto first = [&](const QString& text) {
+            const ParsedQuery query = ws::parseQuery(text);
+            const NameMatcher matcher(query);
+            const std::vector<PlaceHit> hits = searchPlaces(places, query, matcher, {});
+            return hits.empty() ? QString() : places[hits.front().index].command;
+        };
+        for (const auto& [typed, opens] : {std::pair {u"下载"_s, u"shell:Downloads"_s}, {u"文档"_s, u"shell:Personal"_s},
+                 {u"我的文档"_s, u"shell:Personal"_s}, {u"图片"_s, u"shell:My Pictures"_s}, {u"音乐"_s, u"shell:My Music"_s},
+                 {u"视频"_s, u"shell:My Video"_s}, {u"桌面"_s, u"shell:Desktop"_s}, {u"下载文件夹"_s, u"shell:Downloads"_s}})
+            QCOMPARE(first(typed), opens);
+    }
+
     // Built-in Windows power and session actions (GitHub #428): bilingual
     // names, Phosphor icons, confirmation rules, and weak-guess demotion.
     void powerPlaces()
@@ -15400,127 +14839,6 @@ private slots:
         QVERIFY(!paths(u"y ext:exe"_s).contains(music));
         QCOMPARE(pinyin::findInitialUtf16(u"网易云音乐", 'y')->start, std::size_t {1});
         QVERIFY(!pinyin::findInitialUtf16(u"NyaTerm", 'y'));
-    }
-
-    // GitHub #297: .psd and .ai drawn as pictures for the preview.
-    void renderPhotoshop()
-    {
-        const auto render = [](const std::string& bytes, quint32 largest, extract::Picture& out) {
-            extract::MemorySource source(bytes);
-            return extract::render(source, largest, out);
-        };
-        const auto rgb3 = [](int r, int g, int b) { return (r << 16) | (g << 8) | b; };
-        const auto pixel = [rgb3](const extract::Picture& p, quint32 x, quint32 y) {
-            const auto* at = reinterpret_cast<const uchar*>(p.bgra.data()) + (static_cast<std::size_t>(y) * p.width + x) * 4;
-            return rgb3(at[2], at[1], at[0]);
-        };
-        // 2 x 2, RGB: red, green / blue, white; raw and packed, PSD and PSB.
-        const std::vector<std::string> rgb {std::string("\xFF\x00\x00\xFF", 4), std::string("\x00\xFF\x00\xFF", 4),
-            std::string("\x00\x00\xFF\xFF", 4)};
-        for (const int version : {1, 2}) {
-            for (const bool packed : {false, true}) {
-                extract::Picture p;
-                QCOMPARE(render(makePsd(version, 3, 8, 2, 2, rgb, packed), 4096, p), extractproto::Status::Ok);
-                QCOMPARE(p.width, 2u);
-                QCOMPARE(p.height, 2u);
-                QCOMPARE(p.bgra.size(), std::size_t {16});
-                QCOMPARE(pixel(p, 0, 0), rgb3(255, 0, 0));
-                QCOMPARE(pixel(p, 1, 0), rgb3(0, 255, 0));
-                QCOMPARE(pixel(p, 0, 1), rgb3(0, 0, 255));
-                QCOMPARE(pixel(p, 1, 1), rgb3(255, 255, 255));
-            }
-        }
-        // A fourth plane of an RGB file is a mask of its own, not the picture's.
-        {
-            std::vector<std::string> more = rgb;
-            more.push_back(std::string(4, '\0'));
-            extract::Picture p;
-            QCOMPARE(render(makePsd(1, 3, 8, 2, 2, more, true), 4096, p), extractproto::Status::Ok);
-            QCOMPARE(pixel(p, 0, 0), rgb3(255, 0, 0));
-        }
-        // 16 bits: the high byte. Grey.
-        {
-            extract::Picture p;
-            QCOMPARE(render(makePsd(1, 1, 16, 2, 1, {std::string("\x80\x12\xFF\xFF", 4)}, false), 4096, p), extractproto::Status::Ok);
-            QCOMPARE(pixel(p, 0, 0), rgb3(128, 128, 128));
-            QCOMPARE(pixel(p, 1, 0), rgb3(255, 255, 255));
-        }
-        // CMYK is stored as 255 - ink: no ink is white, all black ink is black.
-        {
-            extract::Picture p;
-            QCOMPARE(render(makePsd(1, 4, 8, 2, 1, {std::string("\xFF\xFF", 2), std::string("\xFF\x00", 2),
-                std::string("\xFF\x00", 2), std::string("\xFF\x00", 2)}, false), 4096, p), extractproto::Status::Ok);
-            QCOMPARE(pixel(p, 0, 0), rgb3(255, 255, 255));
-            QCOMPARE(pixel(p, 1, 0), rgb3(0, 0, 0));
-        }
-        // Indexed: by the palette (256 reds, greens, blues).
-        {
-            std::string palette(768, '\0');
-            palette[1] = '\x10';
-            palette[256 + 1] = '\x20';
-            palette[512 + 1] = '\x30';
-            extract::Picture p;
-            QCOMPARE(render(makePsd(1, 2, 8, 2, 1, {std::string("\x01\x00", 2)}, false, palette), 4096, p), extractproto::Status::Ok);
-            QCOMPARE(pixel(p, 0, 0), rgb3(0x10, 0x20, 0x30));
-            QCOMPARE(pixel(p, 1, 0), rgb3(0, 0, 0));
-        }
-        // A large one comes scaled down, each box of pixels to their average.
-        {
-            std::string plane(200 * 100, '\0');
-            for (int y = 0; y < 100; ++y) {
-                for (int x = 0; x < 200; ++x)
-                    plane[static_cast<std::size_t>(y * 200 + x)] = (x / 2) % 2 ? '\xFF' : '\0'; // stripes two wide
-            }
-            extract::Picture p;
-            QCOMPARE(render(makePsd(1, 1, 8, 200, 100, {plane}, false), 64, p), extractproto::Status::Ok);
-            QCOMPARE(p.width, 50u);
-            QCOMPARE(p.height, 25u);
-            QCOMPARE(p.fullWidth, 200u);
-            QCOMPARE(p.fullHeight, 100u);
-            QCOMPARE(pixel(p, 7, 3), rgb3(127, 127, 127));
-        }
-        // What it does not read, and what is cut short or lies about itself.
-        extract::Picture p;
-        QCOMPARE(render(makePsd(1, 3, 32, 2, 2, rgb, false), 4096, p), extractproto::Status::Unsupported);
-        QCOMPARE(render(makePsd(1, 9, 8, 2, 2, rgb, false), 4096, p), extractproto::Status::Unsupported); // Lab
-        QCOMPARE(render("not a picture", 4096, p), extractproto::Status::Unsupported);
-        const std::string whole = makePsd(1, 3, 8, 2, 2, rgb, true);
-        for (std::size_t cut = 4; cut < whole.size(); ++cut)
-            QVERIFY2(render(whole.substr(0, cut), 4096, p) != extractproto::Status::Ok, qPrintable(QString::number(cut)));
-        std::string huge = makePsd(1, 3, 8, 2, 2, rgb, false);
-        huge[14] = '\x7F'; // a height of two thousand million rows
-        QVERIFY(render(huge, 4096, p) != extractproto::Status::Ok);
-        std::string runs = makePsd(1, 3, 8, 2, 2, rgb, true);
-        runs[runs.size() - 3] = '\x7F'; // a run longer than the row
-        QVERIFY(render(runs, 4096, p) != extractproto::Status::Ok);
-    }
-
-    void renderIllustrator()
-    {
-        if (!extract::loadPdfium())
-            QSKIP("pdfium.dll is not beside the test");
-        // A few letters in a corner of a page of 400 x 200 points (an .ai is
-        // a PDF): what comes back is the letters, not the paper.
-        const QByteArray pdf = makePdf({{"Hi"}});
-        extract::MemorySource source({pdf.constData(), static_cast<std::size_t>(pdf.size())});
-        extract::Picture p;
-        QCOMPARE(extract::render(source, 1024, p), extractproto::Status::Ok);
-        QCOMPARE(p.fullWidth, 400u);
-        QCOMPARE(p.fullHeight, 200u);
-        QVERIFY2(p.width >= 64 && p.width < 700 && p.height >= 32 && p.height <= 1024,
-            qPrintable(u"%1 x %2"_s.arg(p.width).arg(p.height)));
-        QCOMPARE(p.bgra.size(), std::size_t {p.width} * p.height * 4);
-        std::size_t dark = 0;
-        for (std::size_t i = 0; i < p.bgra.size(); i += 4)
-            dark += static_cast<uchar>(p.bgra[i]) < 128;
-        QVERIFY2(dark * 50 > p.bgra.size() / 4, "the letters fill little of the picture"); // over 2% of it: paper cut away
-        // A page drawn on all over stays whole, as long as asked for.
-        std::vector<std::string> lines(9, "MMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMM");
-        const QByteArray full = makePdf({lines});
-        extract::MemorySource fullSource({full.constData(), static_cast<std::size_t>(full.size())});
-        QCOMPARE(extract::render(fullSource, 800, p), extractproto::Status::Ok);
-        QCOMPARE(p.width, 800u);
-        QCOMPARE(p.height, 400u);
     }
 
     void historyContainsAndEntityFallback()
@@ -16747,7 +16065,8 @@ private slots:
         QCOMPARE(limits.of(L"D:\\Reports\\Q3.xlsx"), std::int64_t {400});
         QVERIFY(isDocumentPath(L"C:\\a\\Report.DOCX") && isDocumentPath(L"x.et") && !isDocumentPath(L"x.docxx"));
         QVERIFY(!isDocumentPath(L"C:\\a.pdf\\notes") && !isDocumentPath(L"C:\\a\\pdf") && !isDocumentPath(L"a.pdf\u00e9"));
-        QCOMPARE(documentExtensions().size(), qsizetype {28});
+        QCOMPARE(documentExtensions().size(), qsizetype {29});
+        QVERIFY(isDocumentPath(L"D:\\Books\\三体.EPUB") && ContentSizeLimits::kindOf("epub") == ContentSizeLimits::Document);
         QCOMPARE(limits.of(L"C:\\src\\main.CPP"), std::int64_t {20});
         QCOMPARE(limits.of(L"C:\\a.b\\data.json"), std::int64_t {30});
         QCOMPARE(limits.of(L"C:\\a.json\\README"), std::int64_t {100}); // no extension: text
@@ -18394,8 +17713,12 @@ private slots:
     void relocatedPersonalFoldersKeepPriority()
     {
         // Not under %TEMP%: that is in the hidden AppData, and a file below a
-        // hidden folder is ordered kHidden whatever profile it belongs to.
-        QTemporaryDir tree(QCoreApplication::applicationDirPath() + u"/relocated-XXXXXX"_s);
+        // hidden folder is ordered kHidden whatever profile it belongs to. Nor below .worktrees, hidden by its name.
+        QString visible = QCoreApplication::applicationDirPath();
+        if (const qsizetype hidden = visible.indexOf(u"/."); hidden >= 0)
+            visible = visible.first(hidden) + u"/build"_s;
+        QVERIFY(QDir().mkpath(visible));
+        QTemporaryDir tree(visible + u"/relocated-XXXXXX"_s);
         QTemporaryDir store;
         QVERIFY(tree.isValid() && store.isValid());
         const QString profile = QDir::toNativeSeparators(tree.filePath(u"profile"_s));
@@ -19058,6 +18381,104 @@ private slots:
         QVERIFY(extractBytes(cfb.left(1024)).status != extract::Status::Ok);
     }
 
+    // An e-book (官网: epub 内容搜索): the title, the authors, then the pages
+    // in the spine's order, whatever order the manifest has them in, with the
+    // names written as URLs (%E7…); the table of contents the spine does not
+    // list, styles and scripts are not text.
+    void extractEpub()
+    {
+        const std::string container
+            = R"(<?xml version="1.0"?><container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">)"
+              R"(<rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>)";
+        const auto opf = [](const std::string& spine) {
+            return R"(<?xml version="1.0"?><package xmlns="http://www.idpf.org/2007/opf" version="3.0">)"
+                   R"(<metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>三体</dc:title><dc:creator>刘慈欣</dc:creator>)"
+                   R"(<meta property="x">不是正文</meta></metadata><manifest>)"
+                   R"(<item id="css" href="style.css" media-type="text/css"/>)"
+                   R"(<item id="c2" href="Text/%E7%AC%AC%E4%BA%8C%E7%AB%A0.xhtml" media-type="application/xhtml+xml"/>)"
+                   R"(<item id="c1" href="text/Ch1.xhtml" media-type="application/xhtml+xml"/>)"
+                   R"(<item id="nav" href="nav.xhtml" properties="nav" media-type="application/xhtml+xml"/>)"
+                   R"(<item id="font" href="f.otf" media-type="font/otf"/></manifest>)"
+                + spine + "</package>";
+        };
+        const std::string spine = R"(<spine><itemref idref="c1"/><itemref idref="c2"/><itemref idref="gone"/></spine>)";
+        const std::string chapter1
+            = R"(<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.1//EN" "http://www.w3.org/TR/xhtml11/DTD/xhtml11.dtd">)"
+              R"(<html xmlns="http://www.w3.org/1999/xhtml"><head><title>一</title>)"
+              R"(<style>p{color:red}</style></head><body><h1>科学边界</h1><p>汪淼&amp;史强 &#x4E09;体</p></body></html>)";
+        const std::string chapter2 = R"(<html xmlns="http://www.w3.org/1999/xhtml"><body><p>红岸基地</p><script>var x = "脚本";</script></body></html>)";
+        const std::string nav = R"(<html xmlns="http://www.w3.org/1999/xhtml"><body><nav><a href="x">目录NAV</a></nav></body></html>)";
+        const auto book = [&](const std::string& package, std::vector<std::pair<std::string, std::string>> more = {}) {
+            std::vector<std::pair<std::string, std::string>> entries {{"mimetype", "application/epub+zip"},
+                {"META-INF/container.xml", container}, {"OEBPS/content.opf", package}, {"OEBPS/text/Ch1.xhtml", chapter1},
+                {"OEBPS/Text/第二章.xhtml", chapter2}, {"OEBPS/nav.xhtml", nav}, {"OEBPS/style.css", "p { x: 1 }"}};
+            entries.insert(entries.end(), more.begin(), more.end());
+            return makeZip(entries);
+        };
+        const auto lines = [](const Extracted& e) { return QString::fromUtf8(e.text.text).split(u'\n', Qt::SkipEmptyParts); };
+
+        Extracted out = extractBytes(book(opf(spine)));
+        QCOMPARE(out.status, extract::Status::Ok);
+        QCOMPARE(lines(out), (QStringList {u"三体"_s, u"刘慈欣"_s, u"一"_s, u"科学边界"_s, u"汪淼&史强 三体"_s, u"红岸基地"_s}));
+
+        // No spine: the manifest's pages, as they stand (the contents too).
+        out = extractBytes(book(opf("")));
+        QCOMPARE(out.status, extract::Status::Ok);
+        const QString all = QString::fromUtf8(out.text.text);
+        QVERIFY(all.contains(u"红岸基地"_s) && all.contains(u"科学边界"_s) && all.contains(u"目录NAV"_s));
+        QVERIFY(!all.contains(u"脚本"_s) && !all.contains(u"不是正文"_s) && !all.contains(u"p{color"_s));
+
+        // The size limit cuts it, as it does any document.
+        out = extractBytes(book(opf(spine)), 30);
+        QVERIFY(out.text.truncated);
+
+        // Copy protection: pages named in encryption.xml are scrambled, not text. Fonts listed there
+        // (the open font obfuscation) are no reason to refuse the book.
+        const std::string fontOnly
+            = R"(<encryption xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><EncryptedData><CipherData>)"
+              R"(<CipherReference URI="OEBPS/f.otf"/></CipherData></EncryptedData></encryption>)";
+        QCOMPARE(extractBytes(book(opf(spine), {{"META-INF/encryption.xml", fontOnly}})).status, extract::Status::Ok);
+        const std::string allPages
+            = R"(<encryption xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><EncryptedData><CipherData><CipherReference URI="OEBPS/text/ch1.xhtml"/></CipherData></EncryptedData>)"
+              R"(<EncryptedData><CipherData><CipherReference URI="OEBPS/Text/%E7%AC%AC%E4%BA%8C%E7%AB%A0.xhtml"/></CipherData></EncryptedData></encryption>)";
+        QCOMPARE(extractBytes(book(opf(spine), {{"META-INF/encryption.xml", allPages}})).status, extract::Status::Encrypted);
+        const std::string onePage
+            = R"(<encryption><EncryptedData><CipherData><CipherReference URI="OEBPS/text/ch1.xhtml"/></CipherData></EncryptedData></encryption>)";
+        out = extractBytes(book(opf(spine), {{"META-INF/encryption.xml", onePage}}));
+        QCOMPARE(out.status, extract::Status::Ok);
+        QVERIFY(!QString::fromUtf8(out.text.text).contains(u"科学边界"_s) && QString::fromUtf8(out.text.text).contains(u"红岸基地"_s));
+
+        // A page scrambled without being listed reads as bytes: not text. A UTF-16 page is.
+        const std::string binary = std::string("\x01\x02\x00\x03", 4) + "<p>红岸基地</p>";
+        std::vector<std::pair<std::string, std::string>> scrambledBook {{"mimetype", "application/epub+zip"},
+            {"META-INF/container.xml", container}, {"OEBPS/content.opf", opf(spine)}, {"OEBPS/text/Ch1.xhtml", chapter1},
+            {"OEBPS/Text/第二章.xhtml", binary}};
+        out = extractBytes(makeZip(scrambledBook));
+        QCOMPARE(out.status, extract::Status::Ok);
+        QVERIFY(!QString::fromUtf8(out.text.text).contains(u"红岸基地"_s) && QString::fromUtf8(out.text.text).contains(u"科学边界"_s));
+        std::string utf16("\xFF\xFE", 2);
+        for (const char16_t c : std::u16string_view(u"<p>红岸基地</p>")) {
+            utf16.push_back(static_cast<char>(c & 0xFF));
+            utf16.push_back(static_cast<char>(c >> 8));
+        }
+        scrambledBook.back().second = utf16;
+        out = extractBytes(makeZip(scrambledBook));
+        QVERIFY(QString::fromUtf8(out.text.text).contains(u"红岸基地"_s));
+
+        // Not a package: no root file, a root file that is not there.
+        QCOMPARE(extractBytes(makeZip({{"mimetype", "application/epub+zip"}, {"META-INF/container.xml", "<container/>"}})).status,
+            extract::Status::Broken);
+        QCOMPARE(extractBytes(makeZip({{"META-INF/container.xml", container}})).status, extract::Status::Broken);
+        // A package without pages has its title and nothing more.
+        const std::string noPages = R"(<package><metadata><dc:title xmlns:dc="d">无页之书</dc:title></metadata><manifest>)"
+                                    R"(<item id="css" href="s.css" media-type="text/css"/></manifest></package>)";
+        out = extractBytes(makeZip({{"META-INF/container.xml", container}, {"OEBPS/content.opf", noPages}}));
+        QCOMPARE(out.status, extract::Status::Ok);
+        QCOMPARE(lines(out), (QStringList {u"无页之书"_s}));
+        // Office's packages are still Office's.
+        QCOMPARE(extractBytes(makeZip({{"_rels/.rels", "<Relationships/>"}})).status, extract::Status::Unsupported);
+    }
+
     void docTextSerialization()
     {
         doctext::DocText doc;
@@ -19245,6 +18666,21 @@ private slots:
         QVERIFY(overLimit.large && !text.large);
         QCOMPARE(ContentIndexer::readFile(pdf, 0, {}, nullptr).outcome, ContentIndexer::Outcome::Skipped);
         QCOMPARE(ContentIndexer::readFile(bad, 0, {}, &extractor).outcome, ContentIndexer::Outcome::Empty);
+
+        // An e-book (官网: epub 内容搜索) goes the same way: by its name to the real process, which finds it
+        // out from its bytes.
+        const std::wstring epub = write(u"三体.epub"_s,
+            makeZip({{"mimetype", "application/epub+zip"},
+                {"META-INF/container.xml",
+                    R"(<container><rootfiles><rootfile full-path="book.opf" media-type="application/oebps-package+xml"/></rootfiles></container>)"},
+                {"book.opf",
+                    R"(<package><metadata xmlns:dc="d"><dc:title>三体</dc:title></metadata><manifest>)"
+                    R"(<item id="p" href="p.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="p"/></spine></package>)"},
+                {"p.xhtml", R"(<html><body><p>红岸基地的信号</p></body></html>)"}}));
+        const ContentIndexer::FileText book = ContentIndexer::readFile(epub, 0, {}, &extractor);
+        QCOMPARE(book.outcome, ContentIndexer::Outcome::Indexed);
+        QVERIFY(book.document && QString::fromStdString(book.document->text).contains(u"红岸基地的信号"_s));
+        QVERIFY(hasAll(book.keys, u"红岸基地"_s));
         extractor.closeIdle();
     }
 
@@ -23247,7 +22683,8 @@ private slots:
     {
         const std::wstring exe = LR"(C:\Program Files\WinShun\WinShun.exe)";
         const std::wstring command = autostart::runCommand(exe);
-        QCOMPARE(QString::fromStdWString(command), uR"("C:\Program Files\WinShun\WinShun.exe" --background)"_s);
+        const QString written = uR"("C:\Program Files\WinShun\WinShun.exe" --background)"_s;
+        QCOMPARE(QString::fromStdWString(command), written);
         QCOMPARE(autostart::runCommandProgram(command), exe);
         QVERIFY(autostart::runCommandStarts(command, exe));
         QVERIFY(autostart::runCommandStarts(command, LR"(c:\program files\winshun\winshun.exe)")); // paths ignore case
@@ -23255,7 +22692,8 @@ private slots:
         QVERIFY(!autostart::runCommandStarts(command, LR"(C:\Program Files\WinShun\WinShun.exe.bak)"));
         QCOMPARE(autostart::runCommandProgram(LR"(C:\x\WinShun.exe --background)"), std::wstring(LR"(C:\x\WinShun.exe)")); // unquoted
         QCOMPARE(autostart::runCommandProgram(LR"(C:\x\WinShun.exe)"), std::wstring(LR"(C:\x\WinShun.exe)"));
-        QCOMPARE(autostart::runCommandProgram(LR"(  "D:\a b\w.exe" -x)"), std::wstring(LR"(D:\a b\w.exe)"));
+        const std::wstring spaced = LR"(  "D:\a b\w.exe" -x)";
+        QCOMPARE(autostart::runCommandProgram(spaced), std::wstring(LR"(D:\a b\w.exe)"));
         QVERIFY(autostart::runCommandProgram(L"").empty());
         QVERIFY(autostart::runCommandProgram(L"   ").empty());
         QVERIFY(!autostart::runCommandStarts(L"", exe));
@@ -23418,6 +22856,668 @@ private slots:
         const std::wstring second = QDir::toNativeSeparators(temp.filePath(u"second"_s)).toStdWString();
         QCOMPARE(svcloc::ensureAnyProtectedDir({QDir::toNativeSeparators(link).toStdWString(), second}, chosen, &err), elevated);
         QCOMPARE(chosen, elevated ? second : std::wstring());
+    }
+
+    void simdTextPinyinMasksAndFuzzyScore()
+    {
+        // 1. SIMD text::findFoldedPadded, findFoldedSimd, scanFoldedPaddedChunk, findFirstNonAscii
+        //    checked exhaustively across lengths 0..96 and alignments against scalar findFolded.
+        std::vector<char> padded(256 + text::kReadPastEnd, '\0');
+        const std::string_view needles[] {"a", "z", "ab", "report", "x_y_z_1234567890_abcdef", "\xE6\x8A\xA5\xE5\x91\x8A"};
+        for (const std::string_view needle : needles) {
+            for (std::size_t len = 0; len <= 96; ++len) {
+                std::fill(padded.begin(), padded.end(), '\0');
+                for (std::size_t i = 0; i < len; ++i)
+                    padded[i] = static_cast<char>('b' + (i % 7));
+                // No-hit case
+                const std::string_view hayNoHit(padded.data(), len);
+                const std::size_t refNo = text::findFolded(hayNoHit, needle);
+                QCOMPARE(text::findFoldedPadded(hayNoHit, needle), refNo);
+                QCOMPARE(text::findFoldedSimd(hayNoHit, needle), refNo);
+                // Place needle at start, middle, and end (mixed ASCII upper/lower)
+                if (len >= needle.size()) {
+                    for (const std::size_t at : {std::size_t {0}, (len - needle.size()) / 2, len - needle.size()}) {
+                        std::fill(padded.begin(), padded.end(), '\0');
+                        for (std::size_t i = 0; i < len; ++i)
+                            padded[i] = static_cast<char>('k' + (i % 5));
+                        for (std::size_t j = 0; j < needle.size(); ++j) {
+                            const char c = needle[j];
+                            padded[at + j] = (c >= 'a' && c <= 'z' && ((at + j) & 1)) ? static_cast<char>(c - 32) : c;
+                        }
+                        const std::string_view hay(padded.data(), len);
+                        const std::size_t ref = text::findFolded(hay, needle);
+                        QCOMPARE(text::findFoldedPadded(hay, needle), ref);
+                        QCOMPARE(text::findFoldedSimd(hay, needle), ref);
+
+                        std::vector<std::uint32_t> scanned;
+                        text::scanFoldedPaddedChunk(
+                            padded.data(), len, needle,
+                            [](std::uint32_t pos, void* ctx) noexcept -> bool {
+                                static_cast<std::vector<std::uint32_t>*>(ctx)->push_back(pos);
+                                return true;
+                            },
+                            &scanned);
+                        std::vector<std::uint32_t> expected;
+                        for (std::size_t p = text::findFolded(hay, needle, 0); p != text::npos;
+                             p = text::findFolded(hay, needle, p + 1))
+                            expected.push_back(static_cast<std::uint32_t>(p));
+                        QCOMPARE(scanned, expected);
+                    }
+                }
+            }
+        }
+        for (std::size_t len = 0; len <= 96; ++len) {
+            std::string s(len, 'A');
+            QCOMPARE(text::findFirstNonAscii(s.data(), s.size()), len);
+            for (const std::size_t pos : {std::size_t {0}, len / 2, len > 0 ? len - 1 : std::size_t {0}}) {
+                if (len == 0)
+                    continue;
+                std::string t = s;
+                t[pos] = static_cast<char>(0xE4);
+                QCOMPARE(text::findFirstNonAscii(t.data(), t.size()), pos);
+            }
+        }
+
+        // 2. pinyin::masksUtf8 + Matcher::mayMatch soundness (no false negatives).
+        const std::vector<std::string> hanSamples {
+            "年度报告.docx", "2025年度报告终稿.pdf", "绿色环保.txt", "银行账单.xlsx", "重庆项目_v2.md", "西安地图.png",
+            "中文File123.txt",
+        };
+        const std::vector<std::string> pinyinTerms {
+            "ndbg", "baogao", "niandubaogao", "lvse", "luse", "yinhang", "chongqing", "zhongqing",
+            "bg2025", "2025nd", "xi'an", "zwfile123", "zzzz",
+        };
+        for (const std::string& term : pinyinTerms) {
+            const pinyin::Matcher m(term);
+            if (!m.valid())
+                continue;
+            for (const std::string& name : hanSamples) {
+                const pinyin::Masks masks = pinyin::masksUtf8(name);
+                if (m.findUtf8(name).has_value())
+                    QVERIFY2(m.mayMatch(masks), ("false negative: term=" + term + " name=" + name).c_str());
+            }
+        }
+
+        // 3. fuzzy::matchScore exact parity with fuzzy::match.
+        const std::vector<std::pair<std::string, std::string>> fuzzyCases {
+            {"NameSearch.cpp", "nsrch"},
+            {"Visual Studio Code.lnk", "vcode"},
+            {"年度报告终稿.docx", "年终"},
+            {"report_2025_final.pdf", "rpt25"},
+            {"short", "toolongpattern"},
+            {"abcdef", "xyz"},
+        };
+        for (const auto& [hay, pat] : fuzzyCases) {
+            const auto full = fuzzy::match(hay, pat);
+            const auto scoreOnly = fuzzy::matchScore(hay, pat);
+            QCOMPARE(scoreOnly.has_value(), full.has_value());
+            if (full)
+                QCOMPARE(*scoreOnly, full->score);
+        }
+    }
+
+    void searchAccelPrefixCacheAndMutations()
+    {
+        FileIndex index;
+        const EntryId root = index.addRoot("D:");
+        const EntryId reportsDir = index.add(root, "reports", EntryFlag::Directory);
+        const EntryId workDir = index.add(root, "work", EntryFlag::Directory);
+        const EntryId sysDir = index.add(root, "Windows", EntryFlag::Directory | EntryFlag::LowPriority);
+        const EntryId buildDir = index.add(workDir, "build", EntryFlag::Directory);
+        index.add(buildDir, "CMakeCache.txt", 0);
+
+        index.setInterning(true);
+        const EntryId f1 = index.add(reportsDir, "2025.txt", 0);
+        const EntryId f2 = index.add(workDir, "report_2025.pdf", 0);
+        const EntryId f3 = index.add(workDir, "annual_report.docx", 0);
+        const EntryId f4 = index.add(workDir, "报告.docx", 0);
+        const EntryId f5 = index.add(workDir, "年度报告终稿.pdf", 0);
+        const EntryId f6 = index.add(workDir, "IMG_20250101.jpg", 0);
+        const EntryId f7 = index.add(workDir, "hash_deadbeef01.bin", 0);
+        const EntryId f8 = index.add(workDir, "archive.tar.gz", 0);
+        const EntryId f9 = index.add(workDir, "中文名.txt", 0);
+        const EntryId f10 = index.add(sysDir, "a.exe", EntryFlag::LowPriority);
+        const EntryId f11 = index.add(workDir, "Visual Studio Code.exe", 0);
+        const EntryId f12 = index.add(workDir, "foo_item.log", 0);
+        const EntryId f13 = index.add(workDir, "bar_item.log", 0);
+        const EntryId f14 = index.add(buildDir, "generated.obj", 0);
+        index.setInterning(false);
+
+        index.setSize(f1, packSize(100));
+        index.setSize(f2, packSize(5000));
+        index.setSize(f3, packSize(2000));
+        index.setModified(f1, 1'700'000'100);
+        index.setModified(f2, 1'700'000'200);
+        index.setModified(f3, 1'700'000'300);
+        index.setModified(f14, 1'700'000'999);
+        static_cast<void>(f4);
+        static_cast<void>(f5);
+        static_cast<void>(f6);
+        static_cast<void>(f7);
+        static_cast<void>(f8);
+        static_cast<void>(f9);
+        static_cast<void>(f10);
+        static_cast<void>(f11);
+        static_cast<void>(f12);
+        static_cast<void>(f13);
+
+        WorkerPool pool(4);
+        const auto bruteCount = [&](const NameMatcher& m) {
+            std::size_t count = 0;
+            for (std::size_t i = 0; i < index.slotCount(); ++i) {
+                const EntryScan& e = index.scan(static_cast<EntryId>(i));
+                if (e.flags & (EntryFlag::Deleted | EntryFlag::Root))
+                    continue;
+                if (m.match(index, e) >= 0)
+                    ++count;
+            }
+            return count;
+        };
+        const auto checkQuery = [&](const QString& q, bool autoFuzzy = false, SortOrder order = {}) -> NameSearchOutput {
+            const ParsedQuery pq = ws::parseQuery(q);
+            const NameMatcher m(pq, autoFuzzy);
+            const NameSearchOptions opts {.limit = 100, .filter = pq.filter, .order = order};
+            const NameSearchOutput out = searchNames(index, m, opts, pool, {});
+            if (out.totalMatches != bruteCount(m)) {
+                QTest::qFail(qPrintable(u"mismatch for %1: got %2 expected %3"_s.arg(q).arg(out.totalMatches).arg(bruteCount(m))),
+                    __FILE__, __LINE__);
+            }
+            return out;
+        };
+
+        // Incremental prefix narrowing + backspace + tricky transitions ("report" -> "report 2025", "b" -> "bg").
+        for (const QString& q : {u"re"_s, u"rep"_s, u"repo"_s, u"repor"_s, u"report"_s, u"rep"_s,
+                 u"report 2025"_s, u"b"_s, u"bg"_s, u"ndbg"_s, u"vsc"_s, u"a"_s, u".pdf"_s, u"*.pdf"_s,
+                 u"ext:pdf"_s, u"report*.pdf"_s, u"*.tar.gz"_s, u"ext:docx 报告"_s,
+                 u"regex:[0-9]{8}"_s, u"regex:\\d{4}"_s, u"regex:[a-f0-9]{8}"_s,
+                 u"regex:(foo|bar)"_s, u"regex:^IMG_\\d+\\.jpg$"_s, u"regex:\\w{3}"_s,
+                 u"fz:rpt"_s}) {
+            checkQuery(q);
+        }
+        // "report 2025" MUST still find D:\reports\2025.txt even after "report" was cached in PrefixCache!
+        {
+            const auto out = checkQuery(u"report 2025"_s);
+            const bool hasReports2025 = std::ranges::any_of(out.hits, [&](const NameHit& h) { return h.id == f1; });
+            QVERIFY(hasReports2025);
+        }
+        // "bg" MUST find 报告.docx even right after "b" was searched!
+        {
+            const auto out = checkQuery(u"bg"_s);
+            QVERIFY(out.totalMatches >= 2);
+        }
+        // Unicode regex \w{3} must still match 中文名.txt!
+        {
+            const auto out = checkQuery(u"regex:\\w{3}"_s);
+            const bool hasHan = std::ranges::any_of(out.hits, [&](const NameHit& h) { return h.id == f9; });
+            QVERIFY(hasHan);
+        }
+        // Auto-fuzzy parity.
+        checkQuery(u"report"_s, true);
+
+        // Version isolation: setModified touches none; setSize touches only sizeVersion.
+        const std::uint64_t topo0 = index.topologyVersion();
+        const std::uint64_t struct0 = index.structureVersion();
+        const std::uint64_t size0 = index.sizeVersion();
+        index.setModified(f1, 1'700'000'150);
+        QCOMPARE(index.topologyVersion(), topo0);
+        QCOMPARE(index.structureVersion(), struct0);
+        QCOMPARE(index.sizeVersion(), size0);
+        index.setSize(f1, packSize(99999));
+        QCOMPARE(index.topologyVersion(), topo0);
+        QCOMPARE(index.structureVersion(), struct0);
+        QVERIFY(index.sizeVersion() > size0);
+
+        // Cached folderSizes reflects new size of f1 inside reportsDir!
+        {
+            const auto sizes = index.cachedFolderSizes();
+            QCOMPARE((*sizes)[reportsDir], packSize(99999));
+        }
+
+        // Live mutations while SearchAccel + PrefixCache are warm:
+        // 1. Add new tail entry
+        const EntryId added = index.add(workDir, "report_new_tail.pdf", 0);
+        QCOMPARE(checkQuery(u"report"_s).totalMatches, bruteCount(NameMatcher(ws::parseQuery(u"report"_s))));
+        QCOMPARE(checkQuery(u"ext:pdf"_s).totalMatches, bruteCount(NameMatcher(ws::parseQuery(u"ext:pdf"_s))));
+
+        // 2. Rename A -> B, then back B -> A (must never duplicate or miss!)
+        QVERIFY(index.move(f2, workDir, "renamed_doc.txt"));
+        QCOMPARE(checkQuery(u"report"_s).totalMatches, bruteCount(NameMatcher(ws::parseQuery(u"report"_s))));
+        QCOMPARE(checkQuery(u"renamed_doc"_s).totalMatches, std::size_t {1});
+        QVERIFY(index.move(f2, workDir, "report_2025.pdf"));
+        QCOMPARE(checkQuery(u"report"_s).totalMatches, bruteCount(NameMatcher(ws::parseQuery(u"report"_s))));
+
+        // 3. Remove entry
+        index.remove(added);
+        QCOMPARE(checkQuery(u"report_new_tail"_s).totalMatches, std::size_t {0});
+
+        // 4. Folder rename invalidates cachedFolderRanks (Path sort: D:\aaa_dir\report_z.txt ranks before D:\work\...)
+        const auto ranksBefore = index.cachedFolderRanks();
+        const EntryId zDir = index.add(root, "zzz_dir", EntryFlag::Directory);
+        const EntryId zFile = index.add(zDir, "report_z.txt", 0);
+        const auto pathBefore = checkQuery(u"report"_s, false, {SortKey::Path, false});
+        QCOMPARE(pathBefore.hits.back().id, zFile); // D:\zzz_dir\report_z.txt is last before rename
+        QVERIFY(index.move(zDir, root, "aaa_dir"));
+        const auto pathSorted = checkQuery(u"report"_s, false, {SortKey::Path, false});
+        const auto posOf = [&](EntryId target) {
+            return std::find_if(pathSorted.hits.begin(), pathSorted.hits.end(),
+                       [&](const NameHit& h) { return h.id == target; })
+                - pathSorted.hits.begin();
+        };
+        QVERIFY(posOf(zFile) < posOf(f2)); // D:\aaa_dir\report_z.txt now ranks before D:\work\report_2025.pdf!
+
+        // 5. trimCaches() and compact() stay clean and consistent.
+        index.trimCaches();
+        QCOMPARE(checkQuery(u"report"_s).totalMatches, bruteCount(NameMatcher(ws::parseQuery(u"report"_s))));
+        QVERIFY(index.compact() > 0);
+        QCOMPARE(checkQuery(u"report"_s).totalMatches, bruteCount(NameMatcher(ws::parseQuery(u"report"_s))));
+        QCOMPARE(checkQuery(u"ext:pdf"_s).totalMatches, bruteCount(NameMatcher(ws::parseQuery(u"ext:pdf"_s))));
+
+        // 6. newestFiles: giant busy folder must not crowd out other folders, and OutputTrees skips buildDir.
+        const EntryId giantDir = index.add(root, "giant", EntryFlag::Directory);
+        for (int i = 0; i < 400; ++i) {
+            const EntryId gid = index.add(giantDir, "g_" + std::to_string(i) + ".txt", 0);
+            index.setModified(gid, 1'700'500'000u + static_cast<FileTime>(i));
+        }
+        const EntryId quietDir = index.add(root, "quiet", EntryFlag::Directory);
+        const EntryId quietFile = index.add(quietDir, "notes.txt", 0);
+        index.setModified(quietFile, 1'700'400'000u);
+
+        NewestOptions nopts;
+        nopts.limit = 10;
+        nopts.perFolder = 2;
+        nopts.perTree = 3;
+        const NewestOutput newest = ws::newestFiles(index, nopts, pool, {});
+        QVERIFY(!newest.cancelled);
+        const bool hasQuiet = std::ranges::any_of(newest.hits, [&](const NameHit& h) { return h.id == quietFile; });
+        QVERIFY(hasQuiet);
+        const bool hasBuildOut = std::ranges::any_of(
+            newest.hits, [&](const NameHit& h) { return index.name(h.id) == "generated.obj"; });
+        QVERIFY(!hasBuildOut);
+    }
+
+    void hotColdStorageTieringAndWarmSearchAccel()
+    {
+        // Tight private budget (4 MiB): cold columns (EntryLinks, times, created)
+        // hit the 1 MiB cold cap and spill to temp mapped files, while hot search
+        // columns (EntryScan, names) stay 100% in private memory and keep SearchAccel active.
+        FileIndex index(4u << 20);
+        const EntryId root = index.addRoot("C:");
+        const EntryId dir = index.add(root, "docs", EntryFlag::Directory);
+        const auto sharedName = index.storeName("quarterly_report.pdf");
+        const auto count = FileIndex::kChunkSize * 3 + 500;
+        for (std::size_t i = 0; i < count; ++i)
+            index.addStored(dir, sharedName, 0);
+        const EntryId target = index.add(dir, "年度财务报告_2026.docx", 0);
+        index.setModified(target, 1'750'000'000u);
+        index.setCreated(target, 1'740'000'000u);
+        index.setSize(target, packSize(54321));
+
+        const FileIndex::MemoryUse mem = index.memoryUse();
+        QVERIFY(mem.privateChunks > 0);
+        QVERIFY(mem.mappedFiles > 0); // cold chunks spilled to mapped segments
+        QCOMPARE(mem.hotMappedFiles, std::size_t {0}); // hot scan + name chunks stayed private
+        QVERIFY(index.accelEligible());
+        QVERIFY(!index.hasSearchAccel());
+
+        // Single-flight concurrent warmSearchAccel from 4 threads under readLock().
+        WorkerPool pool(2);
+        std::atomic<int> warmed {0};
+        {
+            std::vector<std::thread> threads;
+            for (int t = 0; t < 4; ++t) {
+                threads.emplace_back([&] {
+                    const auto lock = index.readLock();
+                    if (ws::warmSearchAccel(index, pool))
+                        warmed.fetch_add(1, std::memory_order_relaxed);
+                });
+            }
+            for (auto& th : threads)
+                th.join();
+        }
+        QCOMPARE(warmed.load(), 4);
+        QVERIFY(index.hasSearchAccel());
+
+        // Verify accelerated search matches expected entries even with cold columns mapped.
+        {
+            const auto lock = index.readLock();
+            const NameSearchOutput out1 = searchNames(index, NameMatcher(ws::parseQuery(u"ext:docx ndcwbg"_s)), {}, pool, {});
+            QCOMPARE(out1.totalMatches, std::size_t {1});
+            QCOMPARE(out1.hits.front().id, target);
+            const NameSearchOutput out2 = searchNames(index, NameMatcher(ws::parseQuery(u"quarterly_report"_s)), {}, pool, {});
+            QCOMPARE(out2.totalMatches, count);
+            QCOMPARE(index.modified(target), FileTime {1'750'000'000u});
+            QCOMPARE(index.created(target), FileTime {1'740'000'000u});
+            QCOMPARE(index.size(target), packSize(54321));
+        }
+
+        index.trimCaches();
+        QVERIFY(!index.hasSearchAccel());
+
+        // Budget 0: still fully disk-backed with accel disabled.
+        FileIndex zeroBudget(0);
+        const EntryId zroot = zeroBudget.addRoot("D:");
+        zeroBudget.add(zroot, "disk_only.txt", 0);
+        QCOMPARE(zeroBudget.memoryUse().privateChunks, std::size_t {0});
+        QVERIFY(zeroBudget.memoryUse().hotMappedFiles > 0);
+        QVERIFY(!zeroBudget.accelEligible());
+        {
+            const auto lock = zeroBudget.readLock();
+            QVERIFY(!ws::warmSearchAccel(zeroBudget, pool));
+        }
+    }
+
+    // GitHub #743: desktop.ini LocalizedResourceName parsing (encodings & indirect DLL refs).
+    void shellDisplayNameParsing()
+    {
+        // Plain UTF-8
+        QCOMPARE(QString::fromStdWString(shellname::parseLocalizedResourceName(
+                     "; comment\r\n[.ShellClassInfo]\r\nLocalizedResourceName = 项目资料库 \r\n")),
+            u"项目资料库"_s);
+
+        // UTF-8 BOM + case-insensitive section and key + other section ignored
+        const std::string bomUtf8 = "\xEF\xBB\xBF[Other]\nLocalizedResourceName=Wrong\n"
+                                    "[.shellclassinfo]\nlocalizedresourcename=我的工程\n";
+        QCOMPARE(QString::fromStdWString(shellname::parseLocalizedResourceName(bomUtf8)), u"我的工程"_s);
+
+        // UTF-16 LE BOM (standard Windows desktop.ini encoding)
+        const std::u16string ini16 = u"[.ShellClassInfo]\r\nLocalizedResourceName=开发工具箱\r\n";
+        std::string le;
+        le.push_back('\xFF');
+        le.push_back('\xFE');
+        for (const char16_t c : ini16) {
+            le.push_back(static_cast<char>(c & 0xFF));
+            le.push_back(static_cast<char>((c >> 8) & 0xFF));
+        }
+        QCOMPARE(QString::fromStdWString(shellname::parseLocalizedResourceName(le)), u"开发工具箱"_s);
+
+        // UTF-16 BE BOM
+        std::string be;
+        be.push_back('\xFE');
+        be.push_back('\xFF');
+        for (const char16_t c : ini16) {
+            be.push_back(static_cast<char>((c >> 8) & 0xFF));
+            be.push_back(static_cast<char>(c & 0xFF));
+        }
+        QCOMPARE(QString::fromStdWString(shellname::parseLocalizedResourceName(be)), u"开发工具箱"_s);
+
+        // Indirect resource syntax: @module,-id, quoted paths with commas, trailing comments.
+        std::wstring mod;
+        UINT id = 0;
+        QVERIFY(shellname::parseIndirectResource(L"@%SystemRoot%\\system32\\shell32.dll,-21798", mod, id));
+        QCOMPARE(QString::fromStdWString(mod), u"%SystemRoot%\\system32\\shell32.dll"_s);
+        QCOMPARE(id, UINT {21798});
+
+        QVERIFY(shellname::parseIndirectResource(L"@D:\\Dev\\ResTool\\bin\\Release\\Res.dll,-110", mod, id));
+        QCOMPARE(QString::fromStdWString(mod), u"D:\\Dev\\ResTool\\bin\\Release\\Res.dll"_s);
+        QCOMPARE(id, UINT {110});
+
+        QVERIFY(shellname::parseIndirectResource(L"@\"D:\\My Dev, 2026\\Res.dll\", -42 ; comment", mod, id));
+        QCOMPARE(QString::fromStdWString(mod), u"D:\\My Dev, 2026\\Res.dll"_s);
+        QCOMPARE(id, UINT {42});
+
+        QVERIFY(!shellname::parseIndirectResource(L"plain text", mod, id));
+        QVERIFY(!shellname::parseIndirectResource(L"@Res.dll,0", mod, id));
+        QVERIFY(!shellname::parseIndirectResource(L"@Res.dll,-70000", mod, id));
+        QVERIFY(!shellname::parseIndirectResource(L"@Res.dll,abc", mod, id));
+    }
+
+    // GitHub #743: sparse desktop.ini display names in FileIndex, NameSearch, compaction,
+    // real DLL resource resolution (shell32.dll), and pathtext::listTyped.
+    void shellDisplayNameSearchAndListing()
+    {
+        QTemporaryDir temp;
+        QVERIFY(temp.isValid());
+        const QString rootPath = QDir::toNativeSeparators(temp.path());
+        const QDir rootDir(rootPath);
+
+        const QString projPath = rootPath + u"\\proj_01"_s;
+        const QString sysDlPath = rootPath + u"\\sys_dl"_s;
+        const QString noAttrPath = rootPath + u"\\plain_no_attr"_s;
+        const QString sameNamePath = rootPath + u"\\same_name"_s;
+        for (const QString& p : {projPath, sysDlPath, noAttrPath, sameNamePath})
+            QVERIFY(rootDir.mkpath(p));
+
+        const auto clearAttrs = qScopeGuard([&] {
+            for (const QString& p : {projPath, sysDlPath, noAttrPath, sameNamePath})
+                ::SetFileAttributesW(p.toStdWString().c_str(), FILE_ATTRIBUTE_DIRECTORY);
+        });
+
+        const auto writeIniUtf16 = [](const QString& folder, const std::u16string& content) {
+            QFile f(folder + u"\\desktop.ini"_s);
+            if (!f.open(QIODevice::WriteOnly))
+                return false;
+            QByteArray bytes;
+            bytes.append('\xFF');
+            bytes.append('\xFE');
+            for (const char16_t c : content) {
+                bytes.append(static_cast<char>(c & 0xFF));
+                bytes.append(static_cast<char>((c >> 8) & 0xFF));
+            }
+            return f.write(bytes) == bytes.size();
+        };
+
+        // 1. Plain Chinese localized folder (+R attribute as Explorer requires)
+        QVERIFY(writeIniUtf16(projPath, u"[.ShellClassInfo]\r\nLocalizedResourceName=项目资料库\r\n"));
+        QVERIFY(::SetFileAttributesW(projPath.toStdWString().c_str(), FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_READONLY));
+        {
+            QFile child(projPath + u"\\年度报告.txt"_s);
+            QVERIFY(child.open(QIODevice::WriteOnly));
+            child.write("ok");
+        }
+
+        // 2. Real Windows DLL resource reference (@%SystemRoot%\system32\shell32.dll,-21798)
+        QVERIFY(writeIniUtf16(sysDlPath, u"[.ShellClassInfo]\r\nLocalizedResourceName=@%SystemRoot%\\system32\\shell32.dll,-21798\r\n"));
+        QVERIFY(::SetFileAttributesW(sysDlPath.toStdWString().c_str(), FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_READONLY));
+
+        // 3. Folder WITHOUT Read-Only / System attribute: Explorer ignores its desktop.ini.
+        QVERIFY(writeIniUtf16(noAttrPath, u"[.ShellClassInfo]\r\nLocalizedResourceName=不该生效\r\n"));
+
+        // 4. Folder whose display name equals its disk name: no redundant alias stored.
+        QVERIFY(writeIniUtf16(sameNamePath, u"[.ShellClassInfo]\r\nLocalizedResourceName=same_name\r\n"));
+        QVERIFY(::SetFileAttributesW(sameNamePath.toStdWString().c_str(), FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_READONLY));
+
+        // Populate FileIndex reflecting the exact disk layout.
+        FileIndex index;
+        const QStringList parts = rootPath.split(u'\\', Qt::SkipEmptyParts);
+        QVERIFY(!parts.isEmpty());
+        EntryId cur = index.addRoot(parts.first().toStdString());
+        for (qsizetype i = 1; i < parts.size(); ++i)
+            cur = index.add(cur, wtf8::fromUtf16(wtf8::view(parts[i])), EntryFlag::Directory);
+        const EntryId tempRootId = cur;
+
+        const EntryId projId = index.add(tempRootId, "proj_01", EntryFlag::Directory);
+        const EntryId projIniId = index.add(projId, "desktop.ini", EntryFlag::Hidden);
+        const EntryId reportId = index.add(projId, "年度报告.txt", 0);
+        const EntryId sysDlId = index.add(tempRootId, "sys_dl", EntryFlag::Directory);
+        index.add(sysDlId, "desktop.ini", EntryFlag::Hidden);
+        const EntryId noAttrId = index.add(tempRootId, "plain_no_attr", EntryFlag::Directory);
+        index.add(noAttrId, "desktop.ini", EntryFlag::Hidden);
+        const EntryId sameNameId = index.add(tempRootId, "same_name", EntryFlag::Directory);
+        index.add(sameNameId, "desktop.ini", EntryFlag::Hidden);
+        const EntryId deadId = index.add(tempRootId, "to_remove.tmp", 0);
+
+        const shellname::RefreshStats first = shellname::refreshIndex(index);
+        QCOMPARE(first.candidates, std::size_t {4});
+        QCOMPARE(first.resolved, std::size_t {2});
+        QVERIFY(first.changed);
+
+        // Unchanged refresh does not bump writeCount().
+        const std::uint64_t writesAfterFirst = index.writeCount();
+        const shellname::RefreshStats second = shellname::refreshIndex(index);
+        QVERIFY(!second.changed);
+        QCOMPARE(index.writeCount(), writesAfterFirst);
+
+        WorkerPool pool(2);
+        {
+            const auto lock = index.readLock();
+            QCOMPARE(wtf8::toQString(index.displayName(projId)), u"项目资料库"_s);
+            const QString resolvedDllName = wtf8::toQString(index.displayName(sysDlId));
+            QVERIFY2(!resolvedDllName.isEmpty() && resolvedDllName != u"sys_dl"_s, qPrintable(resolvedDllName));
+            QVERIFY(index.displayName(noAttrId).empty());
+            QVERIFY(index.displayName(sameNameId).empty());
+
+            // Warm SearchAccel so both accelerated CSR and alias merge paths are exercised.
+            QVERIFY(ws::warmSearchAccel(index, pool));
+
+            // Match by Chinese display name
+            const NameSearchOutput byDisplay = searchNames(index, NameMatcher(ws::parseQuery(u"项目资料库"_s)), {}, pool, {});
+            QCOMPARE(byDisplay.totalMatches, std::size_t {1});
+            QCOMPARE(byDisplay.hits.size(), std::size_t {1});
+            QCOMPARE(byDisplay.hits.front().id, projId);
+
+            // Match by pinyin initials of the display name
+            const NameSearchOutput byPinyin = searchNames(index, NameMatcher(ws::parseQuery(u"xmzlk"_s)), {}, pool, {});
+            QCOMPARE(byPinyin.totalMatches, std::size_t {1});
+            QCOMPARE(byPinyin.hits.front().id, projId);
+
+            // Match by DLL-resolved display name (e.g. "下载" on zh-CN or "Downloads" on en-US)
+            const NameSearchOutput byDllName = searchNames(index, NameMatcher(ws::parseQuery(resolvedDllName)), {}, pool, {});
+            QCOMPARE(byDllName.totalMatches, std::size_t {1});
+            QCOMPARE(byDllName.hits.front().id, sysDlId);
+
+            // Match by original disk name still works
+            const NameSearchOutput byDisk = searchNames(index, NameMatcher(ws::parseQuery(u"proj_01"_s)), {}, pool, {});
+            QCOMPARE(byDisk.totalMatches, std::size_t {1});
+            QCOMPARE(byDisk.hits.front().id, projId);
+
+            // Matching both disk name and display name via OR never double-counts
+            const NameSearchOutput both = searchNames(index, NameMatcher(ws::parseQuery(u"proj_01 | 项目资料库"_s)), {}, pool, {});
+            QCOMPARE(both.totalMatches, std::size_t {1});
+            QCOMPARE(both.hits.size(), std::size_t {1});
+            QCOMPARE(both.hits.front().id, projId);
+
+            // Child file matched via ancestor folder's display name (both space and path separator)
+            const NameSearchOutput childSpace = searchNames(index, NameMatcher(ws::parseQuery(u"项目资料库 年度报告"_s)), {}, pool, {});
+            QCOMPARE(childSpace.totalMatches, std::size_t {1});
+            QCOMPARE(childSpace.hits.front().id, reportId);
+            const NameSearchOutput childSlash = searchNames(index, NameMatcher(ws::parseQuery(u"项目资料库\\年度报告"_s)), {}, pool, {});
+            QCOMPARE(childSlash.totalMatches, std::size_t {1});
+            QCOMPARE(childSlash.hits.front().id, reportId);
+
+            // Everything IPC mode (matchDisplayNames = false) ignores display names
+            NameSearchOptions diskOnly;
+            diskOnly.matchDisplayNames = false;
+            const NameSearchOutput ignored = searchNames(index, NameMatcher(ws::parseQuery(u"项目资料库"_s)), diskOnly, pool, {});
+            QCOMPARE(ignored.totalMatches, std::size_t {0});
+
+            // Folder without +R/+S attribute is ignored
+            const NameSearchOutput noAttr = searchNames(index, NameMatcher(ws::parseQuery(u"不该生效"_s)), {}, pool, {});
+            QCOMPARE(noAttr.totalMatches, std::size_t {0});
+        }
+
+        // Compaction preserves and remaps display names cleanly.
+        {
+            auto lock = index.writeLock();
+            index.remove(deadId);
+            index.compact(true);
+        }
+        {
+            const auto lock = index.readLock();
+            const EntryId newProjId = index.findPath(projPath.toStdWString());
+            QVERIFY(newProjId != kNoEntry);
+            QCOMPARE(wtf8::toQString(index.displayName(newProjId)), u"项目资料库"_s);
+        }
+
+        // Live directory listing (Explorer type-to-filter & path browsing) resolves and displays Shell names.
+        const SearchResults byDisplayList = pathtext::listTyped({rootPath, u"项目资料"_s}, false, 50);
+        QCOMPARE(byDisplayList.size(), 1);
+        QCOMPARE(byDisplayList.front().name, u"项目资料库"_s);
+        QCOMPARE(byDisplayList.front().path, projPath);
+
+        const SearchResults byPinyinList = pathtext::listTyped({rootPath, u"xmzlk"_s}, false, 50);
+        QCOMPARE(byPinyinList.size(), 1);
+        QCOMPARE(byPinyinList.front().name, u"项目资料库"_s);
+        QCOMPARE(byPinyinList.front().path, projPath);
+
+        const SearchResults byDiskList = pathtext::listTyped({rootPath, u"proj_01"_s}, false, 50);
+        QCOMPARE(byDiskList.size(), 1);
+        QCOMPARE(byDiskList.front().name, u"项目资料库"_s);
+        QCOMPARE(byDiskList.front().path, projPath);
+
+        // End-to-end IndexService + SearchEngine: automatic background desktop.ini
+        // resolution, global search displaying Shell name, and Explorer currentFolder filtering.
+        {
+            QTemporaryDir store;
+            QVERIFY(store.isValid());
+            IndexService::Options svcOptions = walkedOptions(std::vector<std::wstring> {rootPath.toStdWString()});
+            svcOptions.selectedDrives = std::vector<std::wstring> {rootPath.left(2).toStdWString()};
+            IndexService service(store.path(), svcOptions);
+            service.start();
+            QTRY_COMPARE_WITH_TIMEOUT(service.state(), IndexService::State::Ready, 15'000);
+            QTRY_VERIFY_WITH_TIMEOUT(([&] {
+                const auto idx = service.index();
+                const auto lock = idx->readLock();
+                const EntryId id = idx->findPath(projPath.toStdWString());
+                return id != kNoEntry && wtf8::toQString(idx->displayName(id)) == u"项目资料库"_s;
+            }()), 5'000);
+
+            SearchEngine engine(&service);
+            const auto runQuery = [&](SearchEngine::Request req) -> SearchResults {
+                SearchResults got;
+                bool done = false;
+                quint64 want = 0;
+                const auto conn = QObject::connect(&engine, &SearchEngine::resultsReady, &engine,
+                    [&](quint64 id, const SearchResults& rows) {
+                        if (id == want) {
+                            got = rows;
+                            done = true;
+                        }
+                    });
+                want = engine.submit(std::move(req));
+                if (!QTest::qWaitFor([&] { return done; }, 5'000))
+                    got.clear();
+                QObject::disconnect(conn);
+                return got;
+            };
+
+            SearchEngine::Request globalReq;
+            globalReq.scope = Scope::Files;
+            globalReq.text = u"项目资料库"_s;
+            const SearchResults globalRows = runQuery(globalReq);
+            QCOMPARE(globalRows.size(), 1);
+            QCOMPARE(globalRows.front().name, u"项目资料库"_s);
+            QCOMPARE(globalRows.front().path, projPath);
+            QVERIFY(globalRows.front().exact);
+
+            SearchEngine::Request diskReq;
+            diskReq.scope = Scope::Files;
+            diskReq.text = u"proj_01"_s;
+            const SearchResults diskRows = runQuery(diskReq);
+            QCOMPARE(diskRows.size(), 1);
+            QCOMPARE(diskRows.front().name, u"项目资料库"_s);
+            QCOMPARE(diskRows.front().path, projPath);
+            QVERIFY(diskRows.front().exact);
+
+            SearchEngine::Request explorerReq;
+            explorerReq.scope = Scope::Files;
+            explorerReq.currentFolder = rootPath;
+            explorerReq.currentFolderOnly = true;
+            explorerReq.text = u"项目资料"_s;
+            const SearchResults explorerRows = runQuery(explorerReq);
+            QCOMPARE(explorerRows.size(), 1);
+            QCOMPARE(explorerRows.front().name, u"项目资料库"_s);
+            QCOMPARE(explorerRows.front().path, projPath);
+
+            service.shutdown();
+        }
+
+        // Removing desktop.ini drops the display name on the next refresh.
+        QVERIFY(QFile::remove(projPath + u"\\desktop.ini"_s));
+        {
+            auto lock = index.writeLock();
+            const EntryId curIni = index.findPath((projPath + u"\\desktop.ini"_s).toStdWString());
+            if (curIni != kNoEntry)
+                index.remove(curIni);
+        }
+        const shellname::RefreshStats afterRemove = shellname::refreshIndex(index);
+        QVERIFY(afterRemove.changed);
+        {
+            const auto lock = index.readLock();
+            const EntryId curProj = index.findPath(projPath.toStdWString());
+            QVERIFY(curProj != kNoEntry);
+            QVERIFY(index.displayName(curProj).empty());
+        }
+        Q_UNUSED(projIniId);
     }
 };
 

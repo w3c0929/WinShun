@@ -1383,6 +1383,10 @@
         <translation>При клике на запись</translation>
     </message>
     <message>
+        <source>仅选中</source>
+        <translation>Только выбрать</translation>
+    </message>
+    <message>
         <source>预览</source>
         <translation>Предпросмотр</translation>
     </message>
@@ -1970,6 +1974,14 @@
         <source>看大图</source>
         <translation>Увеличить</translation>
     </message>
+    <message>
+        <source>复制全部内容</source>
+        <translation>Копировать всё содержимое</translation>
+    </message>
+    <message>
+        <source>已复制全部内容</source>
+        <translation>Всё содержимое скопировано</translation>
+    </message>
 </context>
 <context>
     <name>ClipGroupPicker</name>
@@ -2550,9 +2562,141 @@
         <source>刷新</source>
         <translation>Обновить</translation>
     </message>
+    <message>
+        <source>复制表格</source>
+        <translation>Копировать таблицу</translation>
+    </message>
+    <message>
+        <source>含表头</source>
+        <translation>С заголовком</translation>
+    </message>
+    <message>
+        <source>复制表格或匹配时自动附带表头行</source>
+        <translation>Включать строку заголовка при копировании таблицы или совпадений</translation>
+    </message>
+    <message>
+        <source>表格</source>
+        <translation>Таблица</translation>
+    </message>
+    <message>
+        <source>纯文本</source>
+        <translation>Текст</translation>
+    </message>
+    <message>
+        <source>当前为表格视图，点击切换为纯文本视图</source>
+        <translation>Табличный вид; нажмите, чтобы переключиться на текст</translation>
+    </message>
+    <message>
+        <source>当前为纯文本视图，点击切换为表格视图</source>
+        <translation>Текстовый вид; нажмите, чтобы переключиться на таблицу</translation>
+    </message>
+    <message>
+        <source>换行</source>
+        <translation>Перенос</translation>
+    </message>
+    <message>
+        <source>整行</source>
+        <translation>В строку</translation>
+    </message>
+    <message>
+        <source>当前自动换行，点击切换为整行显示</source>
+        <translation>Перенос строк включен; нажмите для показа целых строк</translation>
+    </message>
+    <message>
+        <source>当前整行显示，点击切换为自动换行</source>
+        <translation>Показ целых строк; нажмите, чтобы включить перенос</translation>
+    </message>
+    <message>
+        <source>缩小预览字号</source>
+        <translation>Уменьшить размер шрифта предпросмотра</translation>
+    </message>
+    <message>
+        <source>预览缩放 %1%，点击重置为 100%</source>
+        <translation>Масштаб предпросмотра %1%, нажмите для сброса на 100%</translation>
+    </message>
+    <message>
+        <source>放大预览字号</source>
+        <translation>Увеличить размер шрифта предпросмотра</translation>
+    </message>
+    <message>
+        <source>复制匹配或整表时自动附带表头行（制表符分列，粘贴到 Excel 自动对齐）</source>
+        <translation>Автоматически добавлять строку заголовка при копировании (TSV, ровно вставляется в Excel)</translation>
+    </message>
+    <message>
+        <source>切换为纯文本行视图</source>
+        <translation>Переключиться на построчный текст</translation>
+    </message>
+    <message>
+        <source>切换为原生态表格视图（固定表头、列对齐、无损复制）</source>
+        <translation>Переключиться на табличный вид (закрепленный заголовок, выравнивание столбцов, точное копирование)</translation>
+    </message>
+    <message>
+        <source>切换为整行不折行（表格上下行对应，支持横向滚动）</source>
+        <translation>Показывать целые строки без переноса (сохраняет выравнивание с горизонтальной прокруткой)</translation>
+    </message>
+    <message>
+        <source>切换为自动换行（按面板宽度折行显示）</source>
+        <translation>Переносить строки по ширине панели</translation>
+    </message>
+    <message>
+        <source>缩小预览字号（Ctrl+滚轮）</source>
+        <translation>Уменьшить шрифт (Ctrl+колесо)</translation>
+    </message>
+    <message>
+        <source>放大预览字号（Ctrl+滚轮）</source>
+        <translation>Увеличить шрифт (Ctrl+колесо)</translation>
+    </message>
+    <message>
+        <source>重置预览字号为 100%（Ctrl+滚轮缩放）</source>
+        <translation>Сбросить масштаб предпросмотра на 100% (Ctrl+колесо)</translation>
+    </message>
 </context>
 <context>
     <name>ContentPaneView</name>
+    <message>
+        <source>上一个命中文件，Alt+↑</source>
+        <translation>Предыдущий файл с совпадениями, Alt+↑</translation>
+    </message>
+    <message>
+        <source>下一个命中文件，Alt+↓</source>
+        <translation>Следующий файл с совпадениями, Alt+↓</translation>
+    </message>
+    <message>
+        <source>上一个命中文件</source>
+        <translation>Предыдущий файл с совпадениями</translation>
+    </message>
+    <message>
+        <source>下一个命中文件</source>
+        <translation>Следующий файл с совпадениями</translation>
+    </message>
+    <message>
+        <source>切换为左右分栏</source>
+        <translation>Переключить на боковое разделение</translation>
+    </message>
+    <message>
+        <source>切换为上下分栏</source>
+        <translation>Переключить на верхнее/нижнее разделение</translation>
+    </message>
+    <message>
+        <source>退出专注预览</source>
+        <translation>Выйти из режима фокуса</translation>
+    </message>
+    <message>
+        <source>专注预览（铺满结果区）</source>
+        <translation>Фокус на предпросмотре (на всю область результатов)</translation>
+    </message>
+    <message>
+        <source>切换为上下分栏，看宽表格更宽敞</source>
+        <translation>Переключить на верхнее/нижнее разделение для широких таблиц</translation>
+    </message>
+    <message>
+        <source>退出专注预览（Esc）</source>
+        <translation>Выйти из режима фокуса (Esc)</translation>
+    </message>
+    <message>
+        <source>专注预览（铺满结果区，Alt+↑/↓ 切换文件）</source>
+        <translation>Фокус на предпросмотре (на всю область, Alt+↑/↓ для смены файла)</translation>
+    </message>
     <message>
         <source>关闭预览</source>
         <translation>Закрыть предпросмотр</translation>
@@ -2579,7 +2723,7 @@
     </message>
     <message>
         <source>收起内容详情</source>
-        <translation>Скрыть подробности</translation>
+        <translation>Скрыть детали</translation>
     </message>
     <message>
         <source>摘要</source>
@@ -2607,6 +2751,14 @@
     <message>
         <source>选择文件查看原始外观</source>
         <translation>Выберите файл для предварительного просмотра</translation>
+    </message>
+    <message>
+        <source>复制全部内容</source>
+        <translation>Копировать всё содержимое</translation>
+    </message>
+    <message>
+        <source>已复制全部内容</source>
+        <translation>Всё содержимое скопировано</translation>
     </message>
 </context>
 <context>
@@ -4441,6 +4593,14 @@
         <translation>Приложения не найдены</translation>
     </message>
     <message>
+        <source>没有正在运行的程序叫这个名字。没打开的程序，到“全部”里找</source>
+        <translation>Среди запущенных программ такой нет. Программу, которая не запущена, ищите во вкладке «Все»</translation>
+    </message>
+    <message>
+        <source>没有开着的窗口，托盘里也没有运行的程序</source>
+        <translation>Нет открытых окон и программ, работающих в трее</translation>
+    </message>
+    <message>
         <source>点应用图标右上角的星标，它就留在这里</source>
         <translation>Нажмите на звездочку в правом верхнем угле иконки приложения, и оно останется здесь</translation>
     </message>
@@ -5251,16 +5411,16 @@
         <translation>Сбросить столбцы</translation>
     </message>
     <message>
-        <source>右键选择列；拖动表头调整顺序，拖动分隔线调整宽度</source>
-        <translation>ПКМ для выбора столбцов; перетащите заголовок для сортировки или разделитель для изменения размера</translation>
+        <source>右键选择列；拖动表头调整顺序，拖动分隔线调整宽度，双击适合内容</source>
+        <translation>ПКМ для выбора столбцов; перетащите заголовок для сортировки или разделитель для изменения размера; двойной щелчок по разделителю — по ширине содержимого</translation>
     </message>
     <message>
-        <source>拖动调整列宽</source>
-        <translation>Перетащите, чтобы изменить ширину столбца</translation>
+        <source>拖动调整列宽，双击适合内容</source>
+        <translation>Перетащите, чтобы изменить ширину столбца; двойной щелчок — по ширине содержимого</translation>
     </message>
     <message>
-        <source>文件夹大小按索引估算，不包含未索引内容；拖动分隔线调整宽度</source>
-        <translation>Размер папок оценивается по индексу и не включает неиндексированное содержимое; перетащите разделитель для изменения ширины</translation>
+        <source>文件夹大小按索引估算，不包含未索引内容；拖动分隔线调整宽度，双击适合内容</source>
+        <translation>Размер папок оценивается по индексу и не включает неиндексированное содержимое; перетащите разделитель для изменения ширины, двойной щелчок — по содержимому</translation>
     </message>
     <message>
         <source>把常用的搜索条件存起来，点一下就套用，例如 %1 排除回收站</source>
@@ -5268,11 +5428,11 @@
     </message>
     <message>
         <source>收起内容详情</source>
-        <translation>Скрыть подробности</translation>
+        <translation>Скрыть детали</translation>
     </message>
     <message>
         <source>显示内容详情</source>
-        <translation>Показать подробности</translation>
+        <translation>Показать детали</translation>
     </message>
     <message>
         <source>输入名称或拼音，或加筛选条件</source>
@@ -5281,6 +5441,85 @@
     <message>
         <source>内容详情宽度，左右方向键调整</source>
         <translation>Ширина панели деталей; используйте стрелки Влево и Вправо для настройки</translation>
+    </message>
+    <message>
+        <source>命中文件 (%1)</source>
+        <translation>Файлы (%1)</translation>
+    </message>
+    <message>
+        <source>内容详情宽度，左右方向键调整，双击快速切换宽视野</source>
+        <translation>Ширина панели деталей; стрелки Влево/Вправо для настройки, двойной клик для широкого вида</translation>
+    </message>
+    <message>
+        <source>内容详情高度，上下方向键调整</source>
+        <translation>Высота панели деталей; используйте стрелки Вверх и Вниз для настройки</translation>
+    </message>
+</context>
+<context>
+    <name>ContentTableView</name>
+    <message>
+        <source>复制单元格</source>
+        <translation>Копировать ячейку</translation>
+    </message>
+    <message>
+        <source>复制整行（TSV）</source>
+        <translation>Копировать строку (TSV)</translation>
+    </message>
+    <message>
+        <source>复制整行（含表头）</source>
+        <translation>Копировать строку (с заголовком)</translation>
+    </message>
+    <message>
+        <source>复制 %1 列全部值</source>
+        <translation>Копировать все значения столбца %1</translation>
+    </message>
+    <message>
+        <source>恢复自动识别表头</source>
+        <translation>Восстановить автоопределение заголовка</translation>
+    </message>
+    <message>
+        <source>将第 %1 行设为表头行</source>
+        <translation>Сделать строку %1 заголовком</translation>
+    </message>
+    <message>
+        <source>打开文件</source>
+        <translation>Открыть файл</translation>
+    </message>
+    <message>
+        <source>自适应本列宽度</source>
+        <translation>Подогнать ширину столбца</translation>
+    </message>
+    <message>
+        <source>隐藏表头行</source>
+        <translation>Скрыть строку заголовка</translation>
+    </message>
+    <message>
+        <source>已手动固定第 %1 行为表头（右键菜单可恢复自动识别）</source>
+        <translation>Строка %1 закреплена как заголовок (ПКМ для сброса)</translation>
+    </message>
+    <message>
+        <source>已自动识别第 %1 行为表头（在任意数据行右键可重新指定）</source>
+        <translation>Автоопределена строка заголовка %1 (ПКМ по любой строке, чтобы изменить)</translation>
+    </message>
+    <message>
+        <source>行号列（在任意数据行右键可将其设为表头行）</source>
+        <translation>Номера строк (ПКМ по любой строке, чтобы назначить заголовок)</translation>
+    </message>
+    <message>
+        <source>表格全文预览</source>
+        <translation>Полный предпросмотр таблицы</translation>
+    </message>
+    <message>
+        <source>表格匹配结果</source>
+        <translation>Совпадения в таблице</translation>
+    </message>
+    <message>
+        <source>没有可显示的内容，请检查筛选条件或读取提示</source>
+        <translation>Нет данных для отображения. Проверьте фильтры или статус чтения.</translation>
+    </message>
+    <message>
+        <source>选择左侧文件查看详情</source>
+        <translation>Выберите файл слева для просмотра деталей</translation>
     </message>
 </context>
 <context>
@@ -6545,8 +6784,8 @@
         <translation>Предварительный просмотр не смог открыть его</translation>
     </message>
     <message>
-        <source>电脑上没有它的预览程序，不能按原样显示（Word、Excel、PowerPoint 文件要装 Microsoft Office）</source>
-        <translation>Предварительный просмотр недоступен на этом ПК, поэтому форматирование не отображается (файлы Word, Excel и PowerPoint требуют Microsoft Office)</translation>
+        <source>电脑上没有它的预览程序，不能按原样显示（Word、Excel、PowerPoint 文件要装 Microsoft Office 或较新的 WPS Office）</source>
+        <translation>Предварительный просмотр недоступен на этом ПК, поэтому форматирование не отображается (для файлов Word, Excel и PowerPoint нужен Microsoft Office или новая версия WPS Office)</translation>
     </message>
     <message>
         <source>解除锁定</source>
@@ -6555,6 +6794,14 @@
     <message>
         <source>重试</source>
         <translation>Попробовать снова</translation>
+    </message>
+    <message>
+        <source>导出诊断</source>
+        <translation>Экспорт диагностики</translation>
+    </message>
+    <message>
+        <source>正在导出…</source>
+        <translation>Экспорт…</translation>
     </message>
     <message>
         <source>正在打开预览…</source>
@@ -6610,6 +6857,26 @@
     <message>
         <source>复制选中的文字</source>
         <translation>Копировать выделенный текст</translation>
+    </message>
+    <message>
+        <source>复制选中</source>
+        <translation>Копировать выделенное</translation>
+    </message>
+    <message>
+        <source>复制全部</source>
+        <translation>Копировать всё</translation>
+    </message>
+    <message>
+        <source>已复制</source>
+        <translation>Скопировано</translation>
+    </message>
+    <message>
+        <source>复制全部内容</source>
+        <translation>Копировать всё содержимое</translation>
+    </message>
+    <message>
+        <source>已复制全部内容</source>
+        <translation>Всё содержимое скопировано</translation>
     </message>
     <message>
         <source>取消固定</source>
@@ -7219,8 +7486,8 @@
         <translation>Свернуть до поискового поля</translation>
     </message>
     <message>
-        <source>展开为搜索面板</source>
-        <translation>Развернуть в панель поиска</translation>
+        <source>展开为搜索面板；呼出键再按一次也能展开（设置 › 快捷键）</source>
+        <translation>Развернуть в панель поиска; то же делает повторное нажатие горячей клавиши (Настройки › Горячие клавиши)</translation>
     </message>
     <message>
         <source>搜索 %1</source>
@@ -8661,7 +8928,7 @@
     </message>
     <message>
         <source>上次的位置</source>
-        <translation>Где оно было в последний раз</translation>
+        <translation>В последней позиции</translation>
     </message>
     <message>
         <source>Windows 的 Win+V 仍被禁用（可能是旧版 Win顺 或其他软件设置的）</source>
@@ -9140,8 +9407,8 @@
         <translation>Отключить</translation>
     </message>
     <message>
-        <source>Word;Excel;PowerPoint;PPT;PDF;WPS;docx;xlsx</source>
-        <translation>Word;Excel;PowerPoint;PPT;PDF;WPS;docx;xlsx</translation>
+        <source>Word;Excel;PowerPoint;PPT;PDF;WPS;epub;电子书;docx;xlsx</source>
+        <translation>Word;Excel;PowerPoint;PPT;PDF;WPS;epub;электронная книга;книга;docx;xlsx</translation>
     </message>
     <message>
         <source>扩展名;后缀;文件类型;txt;md;extension</source>
@@ -9729,11 +9996,11 @@
     </message>
     <message>
         <source>大的在前</source>
-        <translation>Большие в первую</translation>
+        <translation>Крупные</translation>
     </message>
     <message>
         <source>小的在前</source>
-        <translation>Маленькие в первую</translation>
+        <translation>Мелкие</translation>
     </message>
     <message>
         <source>点击结果</source>
@@ -9741,11 +10008,11 @@
     </message>
     <message>
         <source>单击打开</source>
-        <translation>Клик для открытия</translation>
+        <translation>Клик — открыть</translation>
     </message>
     <message>
         <source>双击打开</source>
-        <translation>Двойной клик для открытия</translation>
+        <translation>Двойной клик — открыть</translation>
     </message>
     <message>
         <source>默认使用系统右键菜单</source>
@@ -10000,6 +10267,10 @@
         <translation>При клике</translation>
     </message>
     <message>
+        <source>仅选中</source>
+        <translation>Выбрать</translation>
+    </message>
+    <message>
         <source>预览</source>
         <translation>Предварительный просмотр</translation>
     </message>
@@ -10040,8 +10311,12 @@
         <translation>Esc или смена окна сразу останавливает ввод. Буфер обмена не меняется. Ввод недоступен в программах, запущенных от имени администратора.</translation>
     </message>
     <message>
-        <source>单击;点击;点一下;单击复制;单击粘贴;只复制;直接粘贴;双击;远程;手机;触屏</source>
-        <translation>клик; одиночный клик; один клик; клик для копирования; клик для вставки; только копирование; вставка сразу; двойной клик; удаленный; телефон; сенсорный экран</translation>
+        <source>单击;点击;点一下;仅选中;不预览;关闭;off;单击复制;单击粘贴;只复制;直接粘贴;双击;远程;手机;触屏</source>
+        <translation>клик;одиночный клик;один клик;только выбрать;без предпросмотра;выкл;off;клик для копирования;клик для вставки;только копирование;вставка сразу;двойной клик;удаленный;телефон;сенсорный экран</translation>
+    </message>
+    <message>
+        <source>点一下只选中这一条，不打开预览，双击或按 Enter 粘贴。按住 Ctrl 或 Shift 点击是多选</source>
+        <translation>Один клик только выделяет запись без предпросмотра; двойной клик или Enter вставляют. Нажатие Ctrl или Shift — множественный выбор</translation>
     </message>
     <message>
         <source>点一下就复制并收起剪贴板，到要用的地方按 Ctrl+V。按住 Ctrl 或 Shift 点击是多选</source>
@@ -10092,16 +10367,24 @@
         <translation>Перевернуть при открытии выше текстового курсора</translation>
     </message>
     <message>
-        <source>布局;上方;下方;翻转;颠倒;倒序;顺序</source>
-        <translation>макет; сверху; снизу; перевернуть; перевернутый; обратный порядок; порядок</translation>
+        <source>布局;上方;下方;翻转;颠倒;倒序;顺序;搜索栏;搜索框;顶部;底部;固定</source>
+        <translation>макет; сверху; снизу; перевернуть; перевернутый; обратный порядок; порядок; строка поиска; поле поиска; верх; низ; закрепить</translation>
     </message>
     <message>
-        <source>最新的条目挨着光标，越往上越早</source>
-        <translation>Новые записи рядом с курсором, старее — выше</translation>
+        <source>开在光标上方时上下翻过来：最新的条目挨着光标，越往上越早。关掉后，始终从上往下排</source>
+        <translation>При открытии над курсором окно переворачивается: самая новая запись рядом с курсором, старее — выше. Выключено: записи всегда идут сверху вниз</translation>
     </message>
     <message>
-        <source>搜索框和最新的条目都挨着光标，越往上越早</source>
-        <translation>Поле поиска и самая новая запись рядом с курсором, старее — выше</translation>
+        <source>开在光标上方时上下翻过来：搜索框和最新的条目挨着光标，越往上越早。关掉后，搜索框始终在窗口顶部</source>
+        <translation>При открытии над курсором окно переворачивается: поле поиска и самая новая запись рядом с курсором, старее — выше. Выключено: поле поиска всегда вверху окна</translation>
+    </message>
+    <message>
+        <source>始终从上往下排，搜索框在条目下面</source>
+        <translation>Записи всегда идут сверху вниз, поле поиска ниже записей</translation>
+    </message>
+    <message>
+        <source>搜索框始终在窗口顶部，最新的条目在最上面</source>
+        <translation>Поле поиска всегда вверху окна, самая новая запись — первая сверху</translation>
     </message>
     <message>
         <source>搜索框位置</source>
@@ -10516,8 +10799,8 @@
         <translation>Лимит размера документов</translation>
     </message>
     <message>
-        <source>Word、Excel、PowerPoint、PDF 和 WPS 文件</source>
-        <translation>Word, Excel, PowerPoint, PDF и файлы WPS</translation>
+        <source>Word、Excel、PowerPoint、PDF、WPS 和 epub 文件</source>
+        <translation>Word, Excel, PowerPoint, PDF, WPS и EPUB</translation>
     </message>
     <message>
         <source>列表里没有这类文件</source>
@@ -10578,8 +10861,8 @@
         <translation>Windows, Program Files, AppData и прочее; много файлов замедляет поиск</translation>
     </message>
     <message>
-        <source>Word、Excel、PowerPoint、PDF 和 WPS 文件，图片里的文字除外</source>
-        <translation>Word, Excel, PowerPoint, PDF и файлы WPS; текст на картинках не распознается</translation>
+        <source>Word、Excel、PowerPoint、PDF、WPS 和 epub，图片里的文字除外</source>
+        <translation>Word, Excel, PowerPoint, PDF, WPS и EPUB; текст на картинках не распознается</translation>
     </message>
     <message>
         <source>“固定”和分组里的不算，一直保留</source>
@@ -11384,11 +11667,11 @@
     </message>
     <message>
         <source>打开最多</source>
-        <translation>Наиболее открытые</translation>
+        <translation>Чаще открытые</translation>
     </message>
     <message>
-        <source>如 ^IMG_d{4}；ext:、!排除、“ | ”照常可用。在搜索框里按 Ctrl+R 开关，开着时搜索框旁显示 .*。不开时也可在单个词前加 regex:</source>
-        <translation>Например ^IMG_d{4}; ext:, !слово (исключить) и « | » работают как обычно. Нажмите Ctrl+R в строке поиска, чтобы включить; при включении рядом со строкой поиска отображается .*. Когда выключено, все равно можно поставить regex: перед отдельным словом</translation>
+        <source>如 %1；ext:、!排除、“ | ”照常可用。在搜索框里按 Ctrl+R 开关，开着时搜索框旁显示 .*。不开时也可在单个词前加 regex:</source>
+        <translation>Например %1; ext:, !слово (исключить) и « | » работают как обычно. Нажмите Ctrl+R в строке поиска, чтобы включить; при включении рядом со строкой поиска отображается .*. Когда выключено, все равно можно поставить regex: перед отдельным словом</translation>
     </message>
     <message>
         <source>收藏的样式</source>
@@ -11509,7 +11792,7 @@
     </message>
     <message>
         <source>单击预览</source>
-        <translation>Клик для предпросмотра</translation>
+        <translation>Клик — просмотр</translation>
     </message>
     <message>
         <source>在搜索结果里按它预览选中的文件，再按一次关闭</source>
@@ -11997,11 +12280,11 @@
     </message>
     <message>
         <source>输入光标旁</source>
-        <translation>Рядом с курсором ввода</translation>
+        <translation>У курсора ввода</translation>
     </message>
     <message>
         <source>鼠标指针旁</source>
-        <translation>Рядом с указателем мыши</translation>
+        <translation>У указателя мыши</translation>
     </message>
     <message>
         <source>打开搜索框还没输入时列出最近打开或最近修改的项目；底栏也能切换（Ctrl+S）。收藏由下面的开关单独控制</source>
@@ -12134,6 +12417,42 @@
     <message>
         <source>搜索框与数字快捷键</source>
         <translation>Поисковая строка и горячие клавиши цифр</translation>
+    </message>
+    <message>
+        <source>默认打开形态</source>
+        <translation>Режим открытия по умолчанию</translation>
+    </message>
+    <message>
+        <source>全屏;默认全屏;最大化;铺满;搜索面板;小窗;打开方式;fullscreen;panel;maximized</source>
+        <translation>полный экран;на весь экран;максимизировать;панель поиска;компактное окно;режим открытия</translation>
+    </message>
+    <message>
+        <source>呼出 Win顺 时的默认界面：小搜索框轻量快捷，搜索面板适合筛选和预览，全屏面板直接铺满整个屏幕工作区</source>
+        <translation>Вид WinShun при открытии по умолчанию: компактное окно для быстрого поиска, панель поиска для фильтров и предпросмотра, или панель на весь экран</translation>
+    </message>
+    <message>
+        <source>小搜索框</source>
+        <translation>Компактное окно</translation>
+    </message>
+    <message>
+        <source>搜索面板</source>
+        <translation>Панель поиска</translation>
+    </message>
+    <message>
+        <source>全屏面板</source>
+        <translation>На весь экран</translation>
+    </message>
+    <message>
+        <source>内容与文件夹搜索自动展开面板</source>
+        <translation>Автоматически разворачивать панель для поиска по содержимому и в папке</translation>
+    </message>
+    <message>
+        <source>内容搜索;文件夹搜索;自动展开;搜索面板;右键;预览;content;folder;panel</source>
+        <translation>поиск по содержимому;поиск в папке;авторазворачивание;панель поиска;предпросмотр</translation>
+    </message>
+    <message>
+        <source>在资源管理器右键“在此搜索”，或在搜索框切到“内容”时，自动展开为搜索面板（沿用上次是否铺满屏幕）</source>
+        <translation>Автоматически разворачивать панель поиска при выборе «Искать здесь» в Проводнике или переключении на «Содержимое» (сохраняет состояние полного экрана)</translation>
     </message>
     <message>
         <source>全文搜索与内容索引</source>
@@ -13651,8 +13970,8 @@
         <translation>Запущенные</translation>
     </message>
     <message>
-        <source>正在运行的程序，Enter 切换过去</source>
-        <translation>Открытые окна; Enter переключает между ними</translation>
+        <source>开着的窗口和托盘里的程序，Enter 切换过去或打开</source>
+        <translation>Открытые окна и программы в трее; Enter переключает или запускает</translation>
     </message>
     <message>
         <source>打开最多的应用</source>
@@ -15429,6 +15748,10 @@
         <source>以后都开在这里，设置 › 剪贴板里可以改回</source>
         <translation>Теперь окно открывается здесь; вернуть: Настройки › Буфер обмена</translation>
     </message>
+    <message>
+        <source>已启用：呼出键再按一次展开，Esc 关闭（设置里可改回）</source>
+        <translation>Включено; закрыть — Esc (Настройки › Горячие клавиши)</translation>
+    </message>
 </context>
 <context>
     <name>ws::BackgroundStatus</name>
@@ -16446,6 +16769,37 @@
     </message>
 </context>
 <context>
+    <name>ws::ContentTableModel</name>
+    <message>
+        <source>%1 · %2 处匹配</source>
+        <translation>%1 · совпадений: %2</translation>
+    </message>
+    <message>
+        <source>%1 · %2 处匹配 · %3 行</source>
+        <translation>%1 · совпадений: %2 · строк: %3</translation>
+    </message>
+    <message>
+        <source>%1 · %2 行</source>
+        <translation>%1 · строк: %2</translation>
+    </message>
+    <message>
+        <source>第 %1 行</source>
+        <translation>Строка %1</translation>
+    </message>
+    <message>
+        <source>%1 · 第 %2 行</source>
+        <translation>%1 · Строка %2</translation>
+    </message>
+    <message>
+        <source>工作表</source>
+        <translation>Лист</translation>
+    </message>
+    <message>
+        <source>行号</source>
+        <translation>Строка</translation>
+    </message>
+</context>
+<context>
     <name>ws::ContentPane</name>
     <message>
         <source>未开启</source>
@@ -16502,6 +16856,38 @@
     <message>
         <source>文件在读取时发生变化，请刷新重试</source>
         <translation>Файл изменился во время чтения. Обновите и попробуйте снова</translation>
+    </message>
+    <message>
+        <source>已复制 %1 行（含表头）</source>
+        <translation>Скопировано строк: %1 (с заголовком)</translation>
+    </message>
+    <message>
+        <source>已复制 %1 行（TSV）</source>
+        <translation>Скопировано строк: %1 (TSV)</translation>
+    </message>
+    <message>
+        <source>已复制匹配</source>
+        <translation>Совпадения скопированы</translation>
+    </message>
+    <message>
+        <source>已复制文本</source>
+        <translation>Текст скопирован</translation>
+    </message>
+    <message>
+        <source>已复制单元格</source>
+        <translation>Ячейка скопирована</translation>
+    </message>
+    <message>
+        <source>已复制整行（含表头）</source>
+        <translation>Строка скопирована (с заголовком)</translation>
+    </message>
+    <message>
+        <source>已复制整行（TSV）</source>
+        <translation>Строка скопирована (TSV)</translation>
+    </message>
+    <message>
+        <source>已复制 %1 列 · %2 项</source>
+        <translation>Скопирован столбец %1 · %2 шт.</translation>
     </message>
     <message>
         <source>正在向插件获取详情…</source>
@@ -17602,6 +17988,162 @@
         <source>仅在云端，未下载到这台电脑</source>
         <translation>Только в облаке, не скачано на этот ПК</translation>
     </message>
+    <message>
+        <source>压缩包里没有文件</source>
+        <translation>В архиве нет файлов</translation>
+    </message>
+    <message numerus="yes">
+        <source>%n 项</source>
+        <translation>
+            <numerusform>%n элемент</numerusform>
+            <numerusform>%n элемента</numerusform>
+            <numerusform>%n элементов</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>解压后 %1</source>
+        <translation>В распакованном виде: %1</translation>
+    </message>
+    <message>
+        <source>压缩包很大，一时读不完，下面只是已经读到的部分</source>
+        <translation>Архив большой и прочитан не полностью: ниже только прочитанная часть</translation>
+    </message>
+    <message>
+        <source>里面的文件太多，下面只是读到的部分</source>
+        <translation>Внутри слишком много файлов: ниже только прочитанные</translation>
+    </message>
+    <message>
+        <source>压缩包不完整或已损坏，下面只是读到的部分</source>
+        <translation>Архив неполный или повреждён: ниже только то, что удалось прочитать</translation>
+    </message>
+    <message numerus="yes">
+        <source>还有 %n 项没有显示</source>
+        <translation>
+            <numerusform>Ещё %n элемент не показан</numerusform>
+            <numerusform>Ещё %n элемента не показано</numerusform>
+            <numerusform>Ещё %n элементов не показано</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>文件内容加了密码，解压时要输入</source>
+        <translation>Содержимое файлов защищено паролем: он понадобится при распаковке</translation>
+    </message>
+    <message>
+        <source>文件名也加了密码，要输入密码才看得到</source>
+        <translation>Имена файлов тоже защищены паролем</translation>
+    </message>
+    <message>
+        <source>读不出来：文件已损坏，或是不支持的格式</source>
+        <translation>Не читается: повреждён или формат не поддерживается</translation>
+    </message>
+    <message>
+        <source>没能读出来</source>
+        <translation>Не удалось прочитать</translation>
+    </message>
+    <message>
+        <source>里面的文件</source>
+        <translation>Внутри</translation>
+    </message>
+    <message>
+        <source>%1，%2</source>
+        <translation>%1, %2</translation>
+    </message>
+    <message>
+        <source>预览程序之前多次没有响应，已暂时跳过；可点“重试”再试一次，或导出诊断包发给开发者</source>
+        <translation>Обработчик просмотра несколько раз не отвечал и был временно пропущен; нажмите «Попробовать снова» или экспортируйте диагностику для разработчика</translation>
+    </message>
+    <message>
+        <source>预览程序（%1）之前多次没有响应，已暂时跳过；可点“重试”再试一次，或导出诊断包发给开发者</source>
+        <translation>Обработчик просмотра (%1) несколько раз не отвечал и был временно пропущен; нажмите «Попробовать снова» или экспортируйте диагностику для разработчика</translation>
+    </message>
+    <message>
+        <source>预览程序长时间没有响应，可能正在启动或卡住，可点“重试”；若一直如此，请导出诊断包发给开发者</source>
+        <translation>Обработчик просмотра долго не отвечает (возможно, запускается или завис). Нажмите «Попробовать снова» или экспортируйте диагностику для разработчика</translation>
+    </message>
+    <message>
+        <source>预览程序（%1）长时间没有响应，可能正在启动或卡住，可点“重试”；若一直如此，请导出诊断包发给开发者</source>
+        <translation>Обработчик просмотра (%1) долго не отвечает (возможно, запускается или завис). Нажмите «Попробовать снова» или экспортируйте диагностику для разработчика</translation>
+    </message>
+    <message>
+        <source>预览区域还没准备好，请点“重试”；若仍无法显示，请导出诊断包发给开发者</source>
+        <translation>Область просмотра ещё не готова. Нажмите «Попробовать снова» или экспортируйте диагностику для разработчика</translation>
+    </message>
+    <message>
+        <source>（%1）</source>
+        <translation> (%1)</translation>
+    </message>
+    <message>
+        <source>WPS 的预览组件未注册或已失效%1。可在开始菜单打开「WPS Office 配置工具 › 高级 › 重置修复」重新注册组件后再点“重试”；仍有问题请导出诊断包发给开发者</source>
+        <translation>Обработчик просмотра WPS не зарегистрирован или повреждён%1. Откройте «Средство настройки WPS Office › Дополнительно › Сброс и восстановление» в меню «Пуск», затем нажмите «Попробовать снова» или экспортируйте диагностику для разработчика</translation>
+    </message>
+    <message>
+        <source>Microsoft Office 的预览组件未注册或已失效%1。可在系统「已安装的应用」里对 Office 执行“快速修复”后再点“重试”；仍有问题请导出诊断包发给开发者</source>
+        <translation>Обработчик просмотра Microsoft Office не зарегистрирован или повреждён%1. Выполните «Быстрое восстановление» Office в «Установленных приложениях» Windows, затем нажмите «Попробовать снова» или экспортируйте диагностику для разработчика</translation>
+    </message>
+    <message>
+        <source>系统的 Office / WPS 预览组件未注册或已失效%1。可在「WPS 配置工具 › 重置修复」或系统「已安装的应用 › Office 快速修复」修复后再点“重试”；仍有问题请导出诊断包发给开发者</source>
+        <translation>Обработчик просмотра Office / WPS не зарегистрирован или повреждён%1. Выполните восстановление в «Средстве настройки WPS» или «Быстрое восстановление» Office в Windows, затем нажмите «Попробовать снова» или экспортируйте диагностику для разработчика</translation>
+    </message>
+    <message>
+        <source>系统的预览组件未注册或已失效%1，可尝试修复安装对应软件；仍有问题请导出诊断包发给开发者</source>
+        <translation>Системный обработчик просмотра не зарегистрирован или повреждён%1. Попробуйте восстановить связанную программу или экспортируйте диагностику для разработчика</translation>
+    </message>
+    <message>
+        <source>文件正被其他程序占用，关闭后再点“重试”（%1）</source>
+        <translation>Файл занят другой программой. Закройте её и нажмите «Попробовать снова» (%1)</translation>
+    </message>
+    <message>
+        <source>预览程序启动被拒绝或没有权限（%1），可能被安全软件拦截或权限不匹配；可点“重试”或导出诊断包发给开发者</source>
+        <translation>Запуск обработчика просмотра отклонён или нет прав (%1) — возможно, мешает антивирус или несовпадение прав. Нажмите «Попробовать снова» или экспортируйте диагностику для разработчика</translation>
+    </message>
+    <message>
+        <source>启动组件</source>
+        <translation>запуск компонента</translation>
+    </message>
+    <message>
+        <source>创建预览器</source>
+        <translation>создание просмотрщика</translation>
+    </message>
+    <message>
+        <source>加载文件</source>
+        <translation>загрузка файла</translation>
+    </message>
+    <message>
+        <source>绑定窗口</source>
+        <translation>привязка окна</translation>
+    </message>
+    <message>
+        <source>渲染页面</source>
+        <translation>отрисовка страницы</translation>
+    </message>
+    <message>
+        <source>响应超时</source>
+        <translation>превышено время ожидания</translation>
+    </message>
+    <message>
+        <source>准备预览区域</source>
+        <translation>подготовка области</translation>
+    </message>
+    <message>
+        <source>预览程序（%1）没能打开它（%2，%3）。可先确认资源管理器预览窗格（Alt+P）能否显示，或导出诊断包发给开发者</source>
+        <translation>Обработчик просмотра (%1) не смог открыть файл (%2, %3). Проверьте область просмотра Проводника (Alt+P) или экспортируйте диагностику для разработчика</translation>
+    </message>
+    <message>
+        <source>预览程序没能打开它（%1，%2）。可先确认资源管理器预览窗格（Alt+P）能否显示，或导出诊断包发给开发者</source>
+        <translation>Обработчик просмотра не смог открыть файл (%1, %2). Проверьте область просмотра Проводника (Alt+P) или экспортируйте диагностику для разработчика</translation>
+    </message>
+    <message>
+        <source>预览程序没能打开它（%1）。可先确认资源管理器预览窗格（Alt+P）能否显示，或导出诊断包发给开发者</source>
+        <translation>Обработчик просмотра не смог открыть файл (%1). Проверьте область просмотра Проводника (Alt+P) или экспортируйте диагностику для разработчика</translation>
+    </message>
+    <message>
+        <source>预览程序（%1）没能打开它（%2）。可先确认资源管理器预览窗格（Alt+P）能否显示，或导出诊断包发给开发者</source>
+        <translation>Обработчик просмотра (%1) не смог открыть файл (%2). Проверьте область просмотра Проводника (Alt+P) или экспортируйте диагностику для разработчика</translation>
+    </message>
+    <message>
+        <source>诊断包已生成，把 WinShun-diagnostics.zip 发给开发者即可</source>
+        <translation>Диагностический архив готов. Отправьте WinShun-diagnostics.zip разработчику.</translation>
+    </message>
 </context>
 <context>
     <name>ws::FolderMenu</name>
@@ -18085,6 +18627,14 @@
     <message>
         <source>要接着看别的结果？按 Ctrl+T 钉住，打开后搜索框不收起</source>
         <translation>Проверяете несколько результатов? Ctrl+T закрепляет окно, поэтому поисковая строка не исчезнет после открытия</translation>
+    </message>
+    <message>
+        <source>呼出键再按一次，也能展开面板（关闭改用 Esc）</source>
+        <translation>Повторный вызов раскроет (закрыть — Esc)</translation>
+    </message>
+    <message>
+        <source>启用</source>
+        <translation>Включить</translation>
     </message>
     <message>
         <source>%1已经是这样了</source>
@@ -19062,6 +19612,30 @@
         <translation>Эта строка только что изменилась. Проверьте, затем кликните снова</translation>
     </message>
     <message>
+        <source>有新变化，鼠标移开后刷新</source>
+        <translation>Есть изменения. Список обновится, когда вы уберёте указатель</translation>
+    </message>
+    <message>
+        <source>文件有变动，列表已自动刷新</source>
+        <translation>Файлы изменились, список обновлён автоматически</translation>
+    </message>
+    <message>
+        <source>已暂停自动刷新</source>
+        <translation>Автообновление приостановлено</translation>
+    </message>
+    <message>
+        <source>已暂停自动刷新，有新变化</source>
+        <translation>Автообновление приостановлено, есть изменения</translation>
+    </message>
+    <message>
+        <source>暂停</source>
+        <translation>Пауза</translation>
+    </message>
+    <message>
+        <source>继续</source>
+        <translation>Продолжить</translation>
+    </message>
+    <message>
         <source>打开所在位置</source>
         <translation>Открыть расположение файла</translation>
     </message>
@@ -19775,6 +20349,10 @@
         <translation>Имя</translation>
     </message>
     <message>
+        <source>匹配内容</source>
+        <translation>Совпадение</translation>
+    </message>
+    <message>
         <source>路径</source>
         <translation>Путь</translation>
     </message>
@@ -20066,6 +20644,14 @@
             <numerusform>%n плагин. Список получен %1</numerusform>
             <numerusform>%n плагина. Список получен %1</numerusform>
             <numerusform>%n плагинов. Список получен %1</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n 个插件；没连上插件库，这是安装包自带的列表</source>
+        <translation>
+            <numerusform>%n плагин. Библиотека недоступна, это список из установщика</numerusform>
+            <numerusform>%n плагина. Библиотека недоступна, это список из установщика</numerusform>
+            <numerusform>%n плагинов. Библиотека недоступна, это список из установщика</numerusform>
         </translation>
     </message>
     <message>

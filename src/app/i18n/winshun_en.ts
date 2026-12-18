@@ -1383,6 +1383,10 @@
         <translation>When an entry is clicked</translation>
     </message>
     <message>
+        <source>仅选中</source>
+        <translation>Select only</translation>
+    </message>
+    <message>
         <source>预览</source>
         <translation>Preview</translation>
     </message>
@@ -1969,6 +1973,14 @@
         <source>看大图</source>
         <translation>View large</translation>
     </message>
+    <message>
+        <source>复制全部内容</source>
+        <translation>Copy all content</translation>
+    </message>
+    <message>
+        <source>已复制全部内容</source>
+        <translation>All content copied</translation>
+    </message>
 </context>
 <context>
     <name>ClipGroupPicker</name>
@@ -2543,9 +2555,141 @@
         <source>刷新</source>
         <translation>Refresh</translation>
     </message>
+    <message>
+        <source>复制表格</source>
+        <translation>Copy table</translation>
+    </message>
+    <message>
+        <source>含表头</source>
+        <translation>With header</translation>
+    </message>
+    <message>
+        <source>复制表格或匹配时自动附带表头行</source>
+        <translation>Include the header row when copying tables or hits</translation>
+    </message>
+    <message>
+        <source>表格</source>
+        <translation>Table</translation>
+    </message>
+    <message>
+        <source>纯文本</source>
+        <translation>Text</translation>
+    </message>
+    <message>
+        <source>当前为表格视图，点击切换为纯文本视图</source>
+        <translation>Table view; click to switch to plain text view</translation>
+    </message>
+    <message>
+        <source>当前为纯文本视图，点击切换为表格视图</source>
+        <translation>Plain text view; click to switch to table view</translation>
+    </message>
+    <message>
+        <source>换行</source>
+        <translation>Wrap</translation>
+    </message>
+    <message>
+        <source>整行</source>
+        <translation>No wrap</translation>
+    </message>
+    <message>
+        <source>当前自动换行，点击切换为整行显示</source>
+        <translation>Word wrap on; click to show full lines</translation>
+    </message>
+    <message>
+        <source>当前整行显示，点击切换为自动换行</source>
+        <translation>Showing full lines; click to turn on word wrap</translation>
+    </message>
+    <message>
+        <source>缩小预览字号</source>
+        <translation>Decrease preview font size</translation>
+    </message>
+    <message>
+        <source>预览缩放 %1%，点击重置为 100%</source>
+        <translation>Preview zoom %1%, click to reset to 100%</translation>
+    </message>
+    <message>
+        <source>放大预览字号</source>
+        <translation>Increase preview font size</translation>
+    </message>
+    <message>
+        <source>复制匹配或整表时自动附带表头行（制表符分列，粘贴到 Excel 自动对齐）</source>
+        <translation>Automatically include the header row when copying hits or tables (tab-separated, aligns cleanly in Excel)</translation>
+    </message>
+    <message>
+        <source>切换为纯文本行视图</source>
+        <translation>Switch to plain text line view</translation>
+    </message>
+    <message>
+        <source>切换为原生态表格视图（固定表头、列对齐、无损复制）</source>
+        <translation>Switch to native table view (sticky header, aligned columns, lossless copy)</translation>
+    </message>
+    <message>
+        <source>切换为整行不折行（表格上下行对应，支持横向滚动）</source>
+        <translation>Show full lines without wrapping (keeps columns aligned with horizontal scroll)</translation>
+    </message>
+    <message>
+        <source>切换为自动换行（按面板宽度折行显示）</source>
+        <translation>Wrap lines to fit the pane width</translation>
+    </message>
+    <message>
+        <source>缩小预览字号（Ctrl+滚轮）</source>
+        <translation>Zoom out preview (Ctrl+Wheel)</translation>
+    </message>
+    <message>
+        <source>放大预览字号（Ctrl+滚轮）</source>
+        <translation>Zoom in preview (Ctrl+Wheel)</translation>
+    </message>
+    <message>
+        <source>重置预览字号为 100%（Ctrl+滚轮缩放）</source>
+        <translation>Reset preview zoom to 100% (Ctrl+Wheel to zoom)</translation>
+    </message>
 </context>
 <context>
     <name>ContentPaneView</name>
+    <message>
+        <source>上一个命中文件，Alt+↑</source>
+        <translation>Previous matching file, Alt+Up</translation>
+    </message>
+    <message>
+        <source>下一个命中文件，Alt+↓</source>
+        <translation>Next matching file, Alt+Down</translation>
+    </message>
+    <message>
+        <source>上一个命中文件</source>
+        <translation>Previous matching file</translation>
+    </message>
+    <message>
+        <source>下一个命中文件</source>
+        <translation>Next matching file</translation>
+    </message>
+    <message>
+        <source>切换为左右分栏</source>
+        <translation>Switch to side-by-side split</translation>
+    </message>
+    <message>
+        <source>切换为上下分栏</source>
+        <translation>Switch to top-bottom split</translation>
+    </message>
+    <message>
+        <source>退出专注预览</source>
+        <translation>Exit focus preview</translation>
+    </message>
+    <message>
+        <source>专注预览（铺满结果区）</source>
+        <translation>Focus preview (fill results area)</translation>
+    </message>
+    <message>
+        <source>切换为上下分栏，看宽表格更宽敞</source>
+        <translation>Switch to top-bottom split for wider tables</translation>
+    </message>
+    <message>
+        <source>退出专注预览（Esc）</source>
+        <translation>Exit focus preview (Esc)</translation>
+    </message>
+    <message>
+        <source>专注预览（铺满结果区，Alt+↑/↓ 切换文件）</source>
+        <translation>Focus preview (fill results area, Alt+Up/Down to step files)</translation>
+    </message>
     <message>
         <source>关闭预览</source>
         <translation>Close preview</translation>
@@ -2600,6 +2744,14 @@
     <message>
         <source>选择文件查看原始外观</source>
         <translation>Select a file to preview its appearance</translation>
+    </message>
+    <message>
+        <source>复制全部内容</source>
+        <translation>Copy all content</translation>
+    </message>
+    <message>
+        <source>已复制全部内容</source>
+        <translation>All content copied</translation>
     </message>
 </context>
 <context>
@@ -4430,6 +4582,14 @@
         <translation>No apps found</translation>
     </message>
     <message>
+        <source>没有正在运行的程序叫这个名字。没打开的程序，到“全部”里找</source>
+        <translation>No running program has that name. A program that is not open is under “All”</translation>
+    </message>
+    <message>
+        <source>没有开着的窗口，托盘里也没有运行的程序</source>
+        <translation>No windows are open and no programs are running in the tray</translation>
+    </message>
+    <message>
         <source>点应用图标右上角的星标，它就留在这里</source>
         <translation>Click the star at the corner of an app&apos;s icon to keep it here</translation>
     </message>
@@ -5240,16 +5400,16 @@
         <translation>Restore default columns</translation>
     </message>
     <message>
-        <source>右键选择列；拖动表头调整顺序，拖动分隔线调整宽度</source>
-        <translation>Right-click to choose columns; drag headers to reorder or dividers to resize</translation>
+        <source>右键选择列；拖动表头调整顺序，拖动分隔线调整宽度，双击适合内容</source>
+        <translation>Right-click to choose columns; drag headers to reorder or dividers to resize; double-click a divider to fit the content</translation>
     </message>
     <message>
-        <source>拖动调整列宽</source>
-        <translation>Drag to resize column</translation>
+        <source>拖动调整列宽，双击适合内容</source>
+        <translation>Drag to resize column; double-click to fit the content</translation>
     </message>
     <message>
-        <source>文件夹大小按索引估算，不包含未索引内容；拖动分隔线调整宽度</source>
-        <translation>Folder sizes are index estimates and exclude unindexed content; drag a separator to resize</translation>
+        <source>文件夹大小按索引估算，不包含未索引内容；拖动分隔线调整宽度，双击适合内容</source>
+        <translation>Folder sizes are index estimates and exclude unindexed content; drag a separator to resize, double-click to fit the content</translation>
     </message>
     <message>
         <source>把常用的搜索条件存起来，点一下就套用，例如 %1 排除回收站</source>
@@ -5270,6 +5430,85 @@
     <message>
         <source>内容详情宽度，左右方向键调整</source>
         <translation>Content details width; use Left and Right to adjust</translation>
+    </message>
+    <message>
+        <source>命中文件 (%1)</source>
+        <translation>Matching files (%1)</translation>
+    </message>
+    <message>
+        <source>内容详情宽度，左右方向键调整，双击快速切换宽视野</source>
+        <translation>Content details width; use Left/Right to adjust, double-click for wide view</translation>
+    </message>
+    <message>
+        <source>内容详情高度，上下方向键调整</source>
+        <translation>Content details height; use Up and Down to adjust</translation>
+    </message>
+</context>
+<context>
+    <name>ContentTableView</name>
+    <message>
+        <source>复制单元格</source>
+        <translation>Copy cell</translation>
+    </message>
+    <message>
+        <source>复制整行（TSV）</source>
+        <translation>Copy row (TSV)</translation>
+    </message>
+    <message>
+        <source>复制整行（含表头）</source>
+        <translation>Copy row (with header)</translation>
+    </message>
+    <message>
+        <source>复制 %1 列全部值</source>
+        <translation>Copy all values in column %1</translation>
+    </message>
+    <message>
+        <source>恢复自动识别表头</source>
+        <translation>Restore automatic header detection</translation>
+    </message>
+    <message>
+        <source>将第 %1 行设为表头行</source>
+        <translation>Use row %1 as header row</translation>
+    </message>
+    <message>
+        <source>打开文件</source>
+        <translation>Open file</translation>
+    </message>
+    <message>
+        <source>自适应本列宽度</source>
+        <translation>Auto-fit column width</translation>
+    </message>
+    <message>
+        <source>隐藏表头行</source>
+        <translation>Hide header row</translation>
+    </message>
+    <message>
+        <source>已手动固定第 %1 行为表头（右键菜单可恢复自动识别）</source>
+        <translation>Row %1 is pinned as the header (right-click to restore auto-detection)</translation>
+    </message>
+    <message>
+        <source>已自动识别第 %1 行为表头（在任意数据行右键可重新指定）</source>
+        <translation>Auto-detected row %1 as header (right-click any row to change)</translation>
+    </message>
+    <message>
+        <source>行号列（在任意数据行右键可将其设为表头行）</source>
+        <translation>Row numbers (right-click any row to set as header)</translation>
+    </message>
+    <message>
+        <source>表格全文预览</source>
+        <translation>Full table preview</translation>
+    </message>
+    <message>
+        <source>表格匹配结果</source>
+        <translation>Matching table rows</translation>
+    </message>
+    <message>
+        <source>没有可显示的内容，请检查筛选条件或读取提示</source>
+        <translation>Nothing to display. Check the filter or reading status.</translation>
+    </message>
+    <message>
+        <source>选择左侧文件查看详情</source>
+        <translation>Select a file to view its details</translation>
     </message>
 </context>
 <context>
@@ -6531,8 +6770,8 @@ Installing first renames it to %2, left beside the plugin; no file is deleted.</
         <translation>The preview handler could not open it</translation>
     </message>
     <message>
-        <source>电脑上没有它的预览程序，不能按原样显示（Word、Excel、PowerPoint 文件要装 Microsoft Office）</source>
-        <translation>No preview handler for it on this PC, so no formatting (Word, Excel and PowerPoint files need Microsoft Office)</translation>
+        <source>电脑上没有它的预览程序，不能按原样显示（Word、Excel、PowerPoint 文件要装 Microsoft Office 或较新的 WPS Office）</source>
+        <translation>No preview handler for it on this PC, so no formatting (Word, Excel and PowerPoint files need Microsoft Office or a recent WPS Office)</translation>
     </message>
     <message>
         <source>解除锁定</source>
@@ -6541,6 +6780,14 @@ Installing first renames it to %2, left beside the plugin; no file is deleted.</
     <message>
         <source>重试</source>
         <translation>Try again</translation>
+    </message>
+    <message>
+        <source>导出诊断</source>
+        <translation>Export diagnostics</translation>
+    </message>
+    <message>
+        <source>正在导出…</source>
+        <translation>Exporting…</translation>
     </message>
     <message>
         <source>正在打开预览…</source>
@@ -6596,6 +6843,26 @@ Installing first renames it to %2, left beside the plugin; no file is deleted.</
     <message>
         <source>复制选中的文字</source>
         <translation>Copy the selected text</translation>
+    </message>
+    <message>
+        <source>复制选中</source>
+        <translation>Copy selection</translation>
+    </message>
+    <message>
+        <source>复制全部</source>
+        <translation>Copy all</translation>
+    </message>
+    <message>
+        <source>已复制</source>
+        <translation>Copied</translation>
+    </message>
+    <message>
+        <source>复制全部内容</source>
+        <translation>Copy all content</translation>
+    </message>
+    <message>
+        <source>已复制全部内容</source>
+        <translation>All content copied</translation>
     </message>
     <message>
         <source>取消固定</source>
@@ -7207,8 +7474,8 @@ Double-click grip: expand/collapse search panel</translation>
         <translation>Collapse to the search box</translation>
     </message>
     <message>
-        <source>展开为搜索面板</source>
-        <translation>Expand to the search panel</translation>
+        <source>展开为搜索面板；呼出键再按一次也能展开（设置 › 快捷键）</source>
+        <translation>Expand to the search panel; pressing the shortcut again does it too (Settings › Shortcuts)</translation>
     </message>
     <message>
         <source>搜索 %1</source>
@@ -9129,8 +9396,8 @@ Double-click grip: expand/collapse search panel</translation>
         <translation>Off</translation>
     </message>
     <message>
-        <source>Word;Excel;PowerPoint;PPT;PDF;WPS;docx;xlsx</source>
-        <translation>Word;Excel;PowerPoint;PPT;PDF;WPS;docx;xlsx</translation>
+        <source>Word;Excel;PowerPoint;PPT;PDF;WPS;epub;电子书;docx;xlsx</source>
+        <translation>Word;Excel;PowerPoint;PPT;PDF;WPS;epub;ebook;e-book;docx;xlsx</translation>
     </message>
     <message>
         <source>扩展名;后缀;文件类型;txt;md;extension</source>
@@ -9988,6 +10255,10 @@ Double-click grip: expand/collapse search panel</translation>
         <translation>When an entry is clicked</translation>
     </message>
     <message>
+        <source>仅选中</source>
+        <translation>Select only</translation>
+    </message>
+    <message>
         <source>预览</source>
         <translation>Preview</translation>
     </message>
@@ -10028,8 +10299,12 @@ Double-click grip: expand/collapse search panel</translation>
         <translation>Pressing Esc or switching windows stops typing at once and leaves the system clipboard untouched; cannot type into programs run as administrator</translation>
     </message>
     <message>
-        <source>单击;点击;点一下;单击复制;单击粘贴;只复制;直接粘贴;双击;远程;手机;触屏</source>
-        <translation>click;single click;one click;click to copy;click to paste;copy only;paste directly;double click;remote;phone;touch</translation>
+        <source>单击;点击;点一下;仅选中;不预览;关闭;off;单击复制;单击粘贴;只复制;直接粘贴;双击;远程;手机;触屏</source>
+        <translation>click;single click;one click;select only;no preview;off;click to copy;click to paste;copy only;paste directly;double click;remote;phone;touch</translation>
+    </message>
+    <message>
+        <source>点一下只选中这一条，不打开预览，双击或按 Enter 粘贴。按住 Ctrl 或 Shift 点击是多选</source>
+        <translation>One click only selects the entry without opening preview; double-click or press Enter to paste. Ctrl+click and Shift+click pick several</translation>
     </message>
     <message>
         <source>点一下就复制并收起剪贴板，到要用的地方按 Ctrl+V。按住 Ctrl 或 Shift 点击是多选</source>
@@ -10080,16 +10355,24 @@ Double-click grip: expand/collapse search panel</translation>
         <translation>Flip when opening above the text cursor</translation>
     </message>
     <message>
-        <source>布局;上方;下方;翻转;颠倒;倒序;顺序</source>
-        <translation>layout;above;below;flip;upside down;reverse;order</translation>
+        <source>布局;上方;下方;翻转;颠倒;倒序;顺序;搜索栏;搜索框;顶部;底部;固定</source>
+        <translation>layout;above;below;flip;upside down;reverse;order;search bar;search box;top;bottom;fixed;stay</translation>
     </message>
     <message>
-        <source>最新的条目挨着光标，越往上越早</source>
-        <translation>The newest entry next to the cursor, older ones further up</translation>
+        <source>开在光标上方时上下翻过来：最新的条目挨着光标，越往上越早。关掉后，始终从上往下排</source>
+        <translation>Opened above the cursor, the window turns upside down: the newest entry next to the cursor, older ones further up. Off: always listed from the top down</translation>
     </message>
     <message>
-        <source>搜索框和最新的条目都挨着光标，越往上越早</source>
-        <translation>The search box and the newest entry next to the cursor, older ones further up</translation>
+        <source>开在光标上方时上下翻过来：搜索框和最新的条目挨着光标，越往上越早。关掉后，搜索框始终在窗口顶部</source>
+        <translation>Opened above the cursor, the window turns upside down: the search box and the newest entry next to the cursor, older ones further up. Off: the search box always stays at the top of the window</translation>
+    </message>
+    <message>
+        <source>始终从上往下排，搜索框在条目下面</source>
+        <translation>Always listed from the top down, the search box below the entries</translation>
+    </message>
+    <message>
+        <source>搜索框始终在窗口顶部，最新的条目在最上面</source>
+        <translation>The search box always stays at the top of the window, the newest entry at the top</translation>
     </message>
     <message>
         <source>搜索框位置</source>
@@ -10504,8 +10787,8 @@ Double-click grip: expand/collapse search panel</translation>
         <translation>Size limit for documents</translation>
     </message>
     <message>
-        <source>Word、Excel、PowerPoint、PDF 和 WPS 文件</source>
-        <translation>Word, Excel, PowerPoint, PDF and WPS files</translation>
+        <source>Word、Excel、PowerPoint、PDF、WPS 和 epub 文件</source>
+        <translation>Word, Excel, PowerPoint, PDF, WPS and EPUB files</translation>
     </message>
     <message>
         <source>列表里没有这类文件</source>
@@ -10566,8 +10849,8 @@ Double-click grip: expand/collapse search panel</translation>
         <translation>Windows, Program Files, AppData and the like; so many files make searches slower</translation>
     </message>
     <message>
-        <source>Word、Excel、PowerPoint、PDF 和 WPS 文件，图片里的文字除外</source>
-        <translation>Word, Excel, PowerPoint, PDF and WPS files; text in pictures is not read</translation>
+        <source>Word、Excel、PowerPoint、PDF、WPS 和 epub，图片里的文字除外</source>
+        <translation>Word, Excel, PowerPoint, PDF, WPS and EPUB; text in pictures is not read</translation>
     </message>
     <message>
         <source>“固定”和分组里的不算，一直保留</source>
@@ -11374,8 +11657,8 @@ Double-click grip: expand/collapse search panel</translation>
         <translation>Most opened</translation>
     </message>
     <message>
-        <source>如 ^IMG_d{4}；ext:、!排除、“ | ”照常可用。在搜索框里按 Ctrl+R 开关，开着时搜索框旁显示 .*。不开时也可在单个词前加 regex:</source>
-        <translation>For example ^IMG_d{4}; ext:, !exclude and “ | ” work as usual. Press Ctrl+R in the search bar to turn it on; while on, .* shows beside the search bar. When it is off, you can still put regex: before a single word</translation>
+        <source>如 %1；ext:、!排除、“ | ”照常可用。在搜索框里按 Ctrl+R 开关，开着时搜索框旁显示 .*。不开时也可在单个词前加 regex:</source>
+        <translation>For example %1; ext:, !exclude and “ | ” work as usual. Press Ctrl+R in the search bar to turn it on; while on, .* shows beside the search bar. When it is off, you can still put regex: before a single word</translation>
     </message>
     <message>
         <source>收藏的样式</source>
@@ -12120,6 +12403,42 @@ Double-click grip: expand/collapse search panel</translation>
     <message>
         <source>搜索框与数字快捷键</source>
         <translation>Search box and number shortcuts</translation>
+    </message>
+    <message>
+        <source>默认打开形态</source>
+        <translation>Default open mode</translation>
+    </message>
+    <message>
+        <source>全屏;默认全屏;最大化;铺满;搜索面板;小窗;打开方式;fullscreen;panel;maximized</source>
+        <translation>fullscreen;default fullscreen;maximized;fill screen;search panel;compact box;open mode</translation>
+    </message>
+    <message>
+        <source>呼出 Win顺 时的默认界面：小搜索框轻量快捷，搜索面板适合筛选和预览，全屏面板直接铺满整个屏幕工作区</source>
+        <translation>How WinShun opens by default: compact box is quick and light, search panel fits filtering and previewing, and full-screen panel fills the screen work area</translation>
+    </message>
+    <message>
+        <source>小搜索框</source>
+        <translation>Compact box</translation>
+    </message>
+    <message>
+        <source>搜索面板</source>
+        <translation>Search panel</translation>
+    </message>
+    <message>
+        <source>全屏面板</source>
+        <translation>Full-screen panel</translation>
+    </message>
+    <message>
+        <source>内容与文件夹搜索自动展开面板</source>
+        <translation>Auto-expand panel for content and folder search</translation>
+    </message>
+    <message>
+        <source>内容搜索;文件夹搜索;自动展开;搜索面板;右键;预览;content;folder;panel</source>
+        <translation>content search;folder search;auto expand;search panel;context menu;preview</translation>
+    </message>
+    <message>
+        <source>在资源管理器右键“在此搜索”，或在搜索框切到“内容”时，自动展开为搜索面板（沿用上次是否铺满屏幕）</source>
+        <translation>Automatically open the search panel when using “Search here” in File Explorer or switching to Content in the search box (keeps your last full-screen state)</translation>
     </message>
     <message>
         <source>全文搜索与内容索引</source>
@@ -13637,8 +13956,8 @@ Double-click grip: expand/collapse search panel</translation>
         <translation>Running</translation>
     </message>
     <message>
-        <source>正在运行的程序，Enter 切换过去</source>
-        <translation>The windows open now; Enter switches to one</translation>
+        <source>开着的窗口和托盘里的程序，Enter 切换过去或打开</source>
+        <translation>Open windows and tray programs; Enter switches to one or starts it</translation>
     </message>
     <message>
         <source>打开最多的应用</source>
@@ -15403,6 +15722,10 @@ Double-click grip: expand/collapse search panel</translation>
         <source>以后都开在这里，设置 › 剪贴板里可以改回</source>
         <translation>It opens here from now on; change it back in Settings › Clipboard</translation>
     </message>
+    <message>
+        <source>已启用：呼出键再按一次展开，Esc 关闭（设置里可改回）</source>
+        <translation>Turned on; Esc closes it (undo in Settings › Shortcuts)</translation>
+    </message>
 </context>
 <context>
     <name>ws::BackgroundStatus</name>
@@ -16393,6 +16716,37 @@ Double-click grip: expand/collapse search panel</translation>
     </message>
 </context>
 <context>
+    <name>ws::ContentTableModel</name>
+    <message>
+        <source>%1 · %2 处匹配</source>
+        <translation>%1 · %2 hits</translation>
+    </message>
+    <message>
+        <source>%1 · %2 处匹配 · %3 行</source>
+        <translation>%1 · %2 hits · %3 rows</translation>
+    </message>
+    <message>
+        <source>%1 · %2 行</source>
+        <translation>%1 · %2 rows</translation>
+    </message>
+    <message>
+        <source>第 %1 行</source>
+        <translation>Row %1</translation>
+    </message>
+    <message>
+        <source>%1 · 第 %2 行</source>
+        <translation>%1 · Row %2</translation>
+    </message>
+    <message>
+        <source>工作表</source>
+        <translation>Sheet</translation>
+    </message>
+    <message>
+        <source>行号</source>
+        <translation>Row</translation>
+    </message>
+</context>
+<context>
     <name>ws::ContentPane</name>
     <message>
         <source>未开启</source>
@@ -16449,6 +16803,38 @@ Double-click grip: expand/collapse search panel</translation>
     <message>
         <source>文件在读取时发生变化，请刷新重试</source>
         <translation>The file changed while being read. Refresh to try again.</translation>
+    </message>
+    <message>
+        <source>已复制 %1 行（含表头）</source>
+        <translation>Copied %1 rows (with header)</translation>
+    </message>
+    <message>
+        <source>已复制 %1 行（TSV）</source>
+        <translation>Copied %1 rows (TSV)</translation>
+    </message>
+    <message>
+        <source>已复制匹配</source>
+        <translation>Copied hits</translation>
+    </message>
+    <message>
+        <source>已复制文本</source>
+        <translation>Copied text</translation>
+    </message>
+    <message>
+        <source>已复制单元格</source>
+        <translation>Copied cell</translation>
+    </message>
+    <message>
+        <source>已复制整行（含表头）</source>
+        <translation>Copied row (with header)</translation>
+    </message>
+    <message>
+        <source>已复制整行（TSV）</source>
+        <translation>Copied row (TSV)</translation>
+    </message>
+    <message>
+        <source>已复制 %1 列 · %2 项</source>
+        <translation>Copied column %1 · %2 items</translation>
     </message>
     <message>
         <source>正在向插件获取详情…</source>
@@ -17532,6 +17918,160 @@ Run it with normal rights to preview this file</translation>
         <source>仅在云端，未下载到这台电脑</source>
         <translation>Online only, not downloaded to this PC</translation>
     </message>
+    <message>
+        <source>压缩包里没有文件</source>
+        <translation>Nothing in this archive</translation>
+    </message>
+    <message numerus="yes">
+        <source>%n 项</source>
+        <translation>
+            <numerusform>%n item</numerusform>
+            <numerusform>%n items</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>解压后 %1</source>
+        <translation>Unpacked: %1</translation>
+    </message>
+    <message>
+        <source>压缩包很大，一时读不完，下面只是已经读到的部分</source>
+        <translation>This archive is large and was not read in full: only the part read so far is shown</translation>
+    </message>
+    <message>
+        <source>里面的文件太多，下面只是读到的部分</source>
+        <translation>There are too many files inside: only those read are shown</translation>
+    </message>
+    <message>
+        <source>压缩包不完整或已损坏，下面只是读到的部分</source>
+        <translation>The archive is incomplete or damaged: only what could be read is shown</translation>
+    </message>
+    <message numerus="yes">
+        <source>还有 %n 项没有显示</source>
+        <translation>
+            <numerusform>%n more item not shown</numerusform>
+            <numerusform>%n more items not shown</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>文件内容加了密码，解压时要输入</source>
+        <translation>File contents are password-protected: the password is asked when unpacking</translation>
+    </message>
+    <message>
+        <source>文件名也加了密码，要输入密码才看得到</source>
+        <translation>File names are password-protected too</translation>
+    </message>
+    <message>
+        <source>读不出来：文件已损坏，或是不支持的格式</source>
+        <translation>Cannot be read: damaged, or not a supported format</translation>
+    </message>
+    <message>
+        <source>没能读出来</source>
+        <translation>Could not be read</translation>
+    </message>
+    <message>
+        <source>里面的文件</source>
+        <translation>Inside</translation>
+    </message>
+    <message>
+        <source>%1，%2</source>
+        <translation>%1, %2</translation>
+    </message>
+    <message>
+        <source>预览程序之前多次没有响应，已暂时跳过；可点“重试”再试一次，或导出诊断包发给开发者</source>
+        <translation>The preview handler stopped responding earlier and was skipped; click Try again, or export diagnostics for the developer</translation>
+    </message>
+    <message>
+        <source>预览程序（%1）之前多次没有响应，已暂时跳过；可点“重试”再试一次，或导出诊断包发给开发者</source>
+        <translation>The preview handler (%1) stopped responding earlier and was skipped; click Try again, or export diagnostics for the developer</translation>
+    </message>
+    <message>
+        <source>预览程序长时间没有响应，可能正在启动或卡住，可点“重试”；若一直如此，请导出诊断包发给开发者</source>
+        <translation>The preview handler took too long to respond (starting up or stuck). Click Try again, or export diagnostics for the developer if this keeps happening</translation>
+    </message>
+    <message>
+        <source>预览程序（%1）长时间没有响应，可能正在启动或卡住，可点“重试”；若一直如此，请导出诊断包发给开发者</source>
+        <translation>The preview handler (%1) took too long to respond (starting up or stuck). Click Try again, or export diagnostics for the developer if this keeps happening</translation>
+    </message>
+    <message>
+        <source>预览区域还没准备好，请点“重试”；若仍无法显示，请导出诊断包发给开发者</source>
+        <translation>The preview area was not ready yet. Click Try again, or export diagnostics for the developer if it still does not show</translation>
+    </message>
+    <message>
+        <source>（%1）</source>
+        <translation> (%1)</translation>
+    </message>
+    <message>
+        <source>WPS 的预览组件未注册或已失效%1。可在开始菜单打开「WPS Office 配置工具 › 高级 › 重置修复」重新注册组件后再点“重试”；仍有问题请导出诊断包发给开发者</source>
+        <translation>The WPS preview handler is not registered or is broken%1. Open WPS Office Configuration Tools › Advanced › Reset &amp; Repair from the Start menu to re-register components, then click Try again; if it still fails, export diagnostics for the developer</translation>
+    </message>
+    <message>
+        <source>Microsoft Office 的预览组件未注册或已失效%1。可在系统「已安装的应用」里对 Office 执行“快速修复”后再点“重试”；仍有问题请导出诊断包发给开发者</source>
+        <translation>The Microsoft Office preview handler is not registered or is broken%1. Run Quick Repair for Office in Windows Installed apps, then click Try again; if it still fails, export diagnostics for the developer</translation>
+    </message>
+    <message>
+        <source>系统的 Office / WPS 预览组件未注册或已失效%1。可在「WPS 配置工具 › 重置修复」或系统「已安装的应用 › Office 快速修复」修复后再点“重试”；仍有问题请导出诊断包发给开发者</source>
+        <translation>The Office / WPS preview handler is not registered or is broken%1. Run Reset &amp; Repair in WPS Configuration Tools or Quick Repair for Office in Windows Installed apps, then click Try again; if it still fails, export diagnostics for the developer</translation>
+    </message>
+    <message>
+        <source>系统的预览组件未注册或已失效%1，可尝试修复安装对应软件；仍有问题请导出诊断包发给开发者</source>
+        <translation>The system preview handler is not registered or is broken%1. Try repairing the associated app, or export diagnostics for the developer</translation>
+    </message>
+    <message>
+        <source>文件正被其他程序占用，关闭后再点“重试”（%1）</source>
+        <translation>Another program is using this file. Close it and click Try again (%1)</translation>
+    </message>
+    <message>
+        <source>预览程序启动被拒绝或没有权限（%1），可能被安全软件拦截或权限不匹配；可点“重试”或导出诊断包发给开发者</source>
+        <translation>The preview handler was denied access or failed to start (%1), possibly blocked by security software or a permission mismatch. Click Try again, or export diagnostics for the developer</translation>
+    </message>
+    <message>
+        <source>启动组件</source>
+        <translation>starting handler</translation>
+    </message>
+    <message>
+        <source>创建预览器</source>
+        <translation>creating previewer</translation>
+    </message>
+    <message>
+        <source>加载文件</source>
+        <translation>loading file</translation>
+    </message>
+    <message>
+        <source>绑定窗口</source>
+        <translation>attaching window</translation>
+    </message>
+    <message>
+        <source>渲染页面</source>
+        <translation>rendering page</translation>
+    </message>
+    <message>
+        <source>响应超时</source>
+        <translation>timed out</translation>
+    </message>
+    <message>
+        <source>准备预览区域</source>
+        <translation>preparing area</translation>
+    </message>
+    <message>
+        <source>预览程序（%1）没能打开它（%2，%3）。可先确认资源管理器预览窗格（Alt+P）能否显示，或导出诊断包发给开发者</source>
+        <translation>The preview handler (%1) could not open it (%2, %3). Check whether File Explorer’s preview pane (Alt+P) shows it, or export diagnostics for the developer</translation>
+    </message>
+    <message>
+        <source>预览程序没能打开它（%1，%2）。可先确认资源管理器预览窗格（Alt+P）能否显示，或导出诊断包发给开发者</source>
+        <translation>The preview handler could not open it (%1, %2). Check whether File Explorer’s preview pane (Alt+P) shows it, or export diagnostics for the developer</translation>
+    </message>
+    <message>
+        <source>预览程序没能打开它（%1）。可先确认资源管理器预览窗格（Alt+P）能否显示，或导出诊断包发给开发者</source>
+        <translation>The preview handler could not open it (%1). Check whether File Explorer’s preview pane (Alt+P) shows it, or export diagnostics for the developer</translation>
+    </message>
+    <message>
+        <source>预览程序（%1）没能打开它（%2）。可先确认资源管理器预览窗格（Alt+P）能否显示，或导出诊断包发给开发者</source>
+        <translation>The preview handler (%1) could not open it (%2). Check whether File Explorer’s preview pane (Alt+P) shows it, or export diagnostics for the developer</translation>
+    </message>
+    <message>
+        <source>诊断包已生成，把 WinShun-diagnostics.zip 发给开发者即可</source>
+        <translation>Diagnostics ready. Send WinShun-diagnostics.zip to the developer.</translation>
+    </message>
 </context>
 <context>
     <name>ws::FolderMenu</name>
@@ -18014,6 +18554,14 @@ Run it with normal rights to preview this file</translation>
     <message>
         <source>要接着看别的结果？按 Ctrl+T 钉住，打开后搜索框不收起</source>
         <translation>Checking several results? Ctrl+T pins the box so it stays after opening</translation>
+    </message>
+    <message>
+        <source>呼出键再按一次，也能展开面板（关闭改用 Esc）</source>
+        <translation>Pressing the open key again can expand (Esc closes)</translation>
+    </message>
+    <message>
+        <source>启用</source>
+        <translation>Turn on</translation>
     </message>
     <message>
         <source>%1已经是这样了</source>
@@ -18973,6 +19521,30 @@ Run it with normal rights to preview this file</translation>
         <translation>That row just changed. Check it, then click again</translation>
     </message>
     <message>
+        <source>有新变化，鼠标移开后刷新</source>
+        <translation>Changes waiting. The list refreshes when the pointer moves off</translation>
+    </message>
+    <message>
+        <source>文件有变动，列表已自动刷新</source>
+        <translation>Files changed, list refreshed automatically</translation>
+    </message>
+    <message>
+        <source>已暂停自动刷新</source>
+        <translation>Automatic refresh paused</translation>
+    </message>
+    <message>
+        <source>已暂停自动刷新，有新变化</source>
+        <translation>Automatic refresh paused, changes waiting</translation>
+    </message>
+    <message>
+        <source>暂停</source>
+        <translation>Pause</translation>
+    </message>
+    <message>
+        <source>继续</source>
+        <translation>Resume</translation>
+    </message>
+    <message>
         <source>打开所在位置</source>
         <translation>Open file location</translation>
     </message>
@@ -19665,6 +20237,10 @@ Run it with normal rights to preview this file</translation>
         <translation>Name</translation>
     </message>
     <message>
+        <source>匹配内容</source>
+        <translation>Match</translation>
+    </message>
+    <message>
         <source>路径</source>
         <translation>Path</translation>
     </message>
@@ -19951,6 +20527,13 @@ Run it with normal rights to preview this file</translation>
         <translation>
             <numerusform>%n plugin; list from %1</numerusform>
             <numerusform>%n plugins; list from %1</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n 个插件；没连上插件库，这是安装包自带的列表</source>
+        <translation>
+            <numerusform>%n plugin; the library could not be reached, this is the list that came with the setup</numerusform>
+            <numerusform>%n plugins; the library could not be reached, this is the list that came with the setup</numerusform>
         </translation>
     </message>
     <message>

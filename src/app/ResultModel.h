@@ -113,6 +113,7 @@ public:
         SettingsActionRole, // WinShun's own settings; no file or command to copy
         WindowResultRole,
         TrayAppRole, // 运行's notification-area icon (SearchResult::trayApp)
+        TrayResultRole, // an app running in the notification area, with no window (SearchResult::inTray)
         PartOfSpeechRole,
         PresentationRole,
     };
@@ -152,6 +153,14 @@ public:
     // what is just before it (elide::shortenedHtml).
     Q_INVOKABLE static QString elidedHtml(const QString& text, const QVariantList& matches, qreal width, const QFont& font,
         const QColor& color, int weight = QFont::Bold);
+    // `text` with `matches` highlighted and not shortened: for a Text that cuts it off at its end
+    // (the panel's path column keeps the start of a path whatever the words searched for).
+    Q_INVOKABLE static QString highlightedHtml(const QString& text, const QVariantList& matches, const QColor& color,
+        int weight = QFont::Bold);
+    // How wide, in `font`, the longest text a panel column (PanelColumns' id) shows in the first `maxRows`
+    // rows is: what a double click on its separator fits it to. Starts nothing: a folder's size not
+    // worked out yet counts for nothing.
+    Q_INVOKABLE qreal widestText(const QString& column, const QFont& font, int maxRows = 5000) const;
 
     void assign(SearchResults items, QStringList highlights, QStringList fuzzyHighlights = {}); // changes only the rows that differ
     void update(int row, const SearchResult& item);
@@ -209,7 +218,11 @@ signals:
     void elsewhereRowChanged();
 
 private:
+    struct Cache;
+    // SizeRole's text; `work` false: never starts a folder's size (widestText).
+    QString sizeCell(const SearchResult& r, bool work) const;
     QString switchTitle(const SearchResult& r) const; // a switch row's title when it is not its name, else empty
+    const QDateTime& cachedNow() const;
     void keepSelectionInList(); // after rows went away
     void findElsewhere(); // after rows changed: elsewhereRow
     int m_elsewhereRow = -1;
@@ -227,6 +240,9 @@ private:
     bool m_folderSizesEnabled = false;
     bool m_sizesKept = false;
     std::unique_ptr<FolderSizes> m_folderSizes;
+    std::unique_ptr<Cache> m_cache;
+    mutable QDateTime m_cachedNow;
+    mutable std::uint64_t m_cachedNowTick = 0;
 };
 
 } // namespace ws

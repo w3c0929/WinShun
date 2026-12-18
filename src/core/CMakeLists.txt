@@ -4,6 +4,7 @@
 qt_add_library(wscore STATIC
     AppCatalog.cpp AppCatalog.h
     AppLogo.cpp AppLogo.h
+    ArchiveTree.cpp ArchiveTree.h
     AutostartRun.h
     ChangeWatcher.cpp ChangeWatcher.h
     CommandLaunch.cpp CommandLaunch.h
@@ -28,7 +29,7 @@ qt_add_library(wscore STATIC
     DoubleTapDetector.h
     Favorites.cpp Favorites.h
     KeyChord.cpp KeyChord.h
-    FileIndex.cpp FileIndex.h UnderFolder.h
+    FileIndex.cpp FileIndex.h SearchAccel.h UnderFolder.h
     FileText.cpp FileText.h
     FuzzyMatch.cpp FuzzyMatch.h
     HiddenFolders.cpp HiddenFolders.h
@@ -73,6 +74,7 @@ qt_add_library(wscore STATIC
     ShareReach.cpp ShareReach.h
     ShareRetry.h
     ShareWidth.cpp ShareWidth.h
+    ShellDisplayName.cpp ShellDisplayName.h
     HotkeySteps.h
     PasteKeys.h
     ShortcutAgain.h
@@ -85,6 +87,7 @@ qt_add_library(wscore STATIC
     TapTeller.h
     SystemCatalog.cpp SystemCatalog.h
     TextUtil.cpp TextUtil.h
+    TrayPrograms.cpp TrayPrograms.h
     Unc.cpp Unc.h
     UsageReport.cpp UsageReport.h
     UserApps.h

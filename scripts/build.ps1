@@ -18,9 +18,12 @@ param(
     # Where to deploy (implies -Deploy); default dist\WinShun. For a staged
     # copy to compare with, or test from, while the deployed one is running.
     [string] $DeployDir,
+    # Deploy the build's own WinShun.exe, with the previews and probes (src/app/probes) that tests and
+    # pictures use. Without it the copy has the program users get.
+    [switch] $Probes,
     [string] $BuildDir, # optional isolated CMake binary directory; defaults to build/<config>
-    # Only the tests a change touches, as a ctest -R regex ('tst_capture|tst_clipimage');
-    # none run without it, a release included.
+    # Also the tests with this in their name (a regular expression; '.' for all), of them those the change can have
+    # broken (test.ps1); none without it.
     [string] $Tests,
     [switch] $IncludeOcr # full offline deployment; the standard package downloads enhanced OCR on demand
 )
@@ -72,6 +75,13 @@ Push-Location $root
 try {
     cmake --preset $preset -B $binary
     if ($LASTEXITCODE) { throw 'configure failed' }
+    $what = @()
+    if ($Deploy) { # what is deployed and packaged, no tests: they are half of everything
+        $what = @('--target') + @(Get-ChildItem "$binary\src" -Directory | Where-Object { Test-Path "$root\src\$($_.Name)\CMakeLists.txt" } |
+                ForEach-Object { "src/$($_.Name)/all" }) + @('bundled_plugins', 'library_plugins', 'WinShunDelta')
+        if (-not $Probes) { $what += 'WinShunShipped' } # the program users get (src/app/CMakeLists.txt)
+    }
+    if ($Tests) { $what = @() } # tests asked: build everything (the test programs too)
     # Leave the desktop its share of the machine (the user may be working):
     # below normal priority, and a tenth of the cores short. WINSHUN_BUILD_JOBS
     # overrides the thread count (the build.ps1 -Deploy run the release script
@@ -79,9 +89,11 @@ try {
     try { (Get-Process -Id $PID).PriorityClass = [System.Diagnostics.ProcessPriorityClass]::BelowNormal } catch {}
     $jobs = if ($env:WINSHUN_BUILD_JOBS) { [int]$env:WINSHUN_BUILD_JOBS }
         else { [Math]::Max(1, [int][Math]::Ceiling([Environment]::ProcessorCount * 0.9)) }
-    cmake --build $binary --config $Config --parallel $jobs
+    cmake --build $binary --config $Config @what --parallel $jobs
     if ($LASTEXITCODE) { throw 'build failed' }
     if ($Tests) {
+        # The fork's way: ctest with its own regex, the Qt DLLs beside it.
+        $env:PATH = "$env:QTDIRin;$env:PATH"
         ctest --test-dir $binary -C $Config --output-on-failure -R $Tests
         if ($LASTEXITCODE) { throw 'tests failed' }
     }
@@ -89,7 +101,7 @@ try {
         Assert-DeploymentTarget # a running copy or data may have appeared during the build
         if (Test-Path -LiteralPath $dist) { Remove-Item -LiteralPath $dist -Recurse -Force }
         New-Item -ItemType Directory -Force $dist | Out-Null
-        Copy-Item "$binary\WinShun.exe" $dist
+        Copy-Item $(if ($Probes) { "$binary\WinShun.exe" } else { "$binary\shipped\WinShun.exe" }) $dist
         New-Item -ItemType Directory -Force "$dist\fonts" | Out-Null
         Copy-Item "$binary\fonts\AlibabaPuHuiTi-3-55-Regular.ttf" "$dist\fonts"
         # The button users pin to the taskbar (src/stub).
@@ -122,6 +134,12 @@ try {
         Copy-Item "$($pdfium.FullName)\LICENSE" "$dist\licenses\pdfium\LICENSE.txt"
         Copy-Item "$($pdfium.FullName)\licenses\*" "$dist\licenses\pdfium"
         Copy-Item "$root\third_party\miniz\LICENSE" "$dist\licenses\miniz.txt"
+        # WinShunExtract.exe lists what is inside an archive with libarchive (the preview of archives), linked
+        # with zlib and XZ Utils: their licenses, from the sources the build unpacked.
+        $libarchive = Join-Path $binary '_deps\libarchive-dll'
+        Copy-Item "$libarchive\archive\s\COPYING" "$dist\licenses\libarchive.txt"
+        Copy-Item "$libarchive\xz\s\COPYING.0BSD" "$dist\licenses\xz.txt"
+        Copy-Item "$libarchive\zlib\s\LICENSE" "$dist\licenses\zlib.txt"
         # Delta updates are applied with zstd's decompressor (src/app/UpdateDelta).
         Copy-Item "$root\third_party\zstd\LICENSE" "$dist\licenses\zstd.txt"
         # The icons: Phosphor (MIT), compiled into WinShun.exe.
@@ -190,6 +208,10 @@ try {
             }
         }
         if ($lacking) { throw "Deployed files import DLLs that are not shipped:`n$(($lacking | Sort-Object -Unique) -join "`n")" }
+        if (-not $Probes) { # a preview asked for: refused (64), or it is not the program meant for users
+            $asked = Start-Process -FilePath "$dist\WinShun.exe" -ArgumentList '--preview-settings', "`"$env:TEMP\winshun-no-preview`"" -WindowStyle Hidden -Wait -PassThru
+            if ($asked.ExitCode -ne 64) { throw "The deployed WinShun.exe has the previews in it (exit code $($asked.ExitCode))." }
+        }
         Write-Host "Deployed to $dist"
     }
 } finally {

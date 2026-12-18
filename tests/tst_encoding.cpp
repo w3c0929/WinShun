@@ -38,13 +38,14 @@ const QHash<QString, QString> kCodePageUsers {
     {u"src/app/DisplayDiagnostics.cpp"_s, u"the diagnostics report which code page the PC has"_s},
     {u"src/app/UpdatePackage.cpp"_s, u"zip names without the UTF-8 flag are in the OEM code page"_s},
     {u"src/plugin/Install.cpp"_s, u"zip names without the UTF-8 flag are in the OEM code page"_s},
-    {u"src/archive-plugin/Lister.cpp"_s, u"names in an archive that are not UTF-8 are in the code page of the PC that packed it"_s},
+    {u"src/archive-reader/Lister.cpp"_s, u"names in an archive that are not UTF-8 are in the code page of the PC that packed it"_s},
     {u"src/plugin/runner/main.cpp"_s, u"a plugin's stderr in the code page its manifest names"_s},
     {u"src/cli/Encoding.cpp"_s, u"ws writes to a console or a pipe in the encoding it expects"_s},
     {u"src/core/ClipMisread.h"_s, u"tells a remote-desktop sync's ANSI garbling apart (#181)"_s},
     {u"src/core/Mojibake.h"_s, u"undoes UTF-8 read in the ANSI code page (#346)"_s},
     {u"src/core/MojibakeName.h"_s, u"undoes a program name built garbled: UTF-8 read in the ANSI code page"_s},
     {u"src/core/ContentScanner.cpp"_s, u"text files without a BOM that are not UTF-8 are in the legacy code page"_s},
+    {u"src/core/ShellDisplayName.cpp"_s, u"desktop.ini files without a BOM that are not UTF-8 are in the ANSI code page (#743)"_s},
     {u"src/extract/Extract.cpp"_s, u"text files without a BOM that are not UTF-8 are in the legacy code page"_s},
     {u"src/modelview-plugin/ObjLoader.cpp"_s, u"OBJ and MTL written by older exporters name their files in the ANSI code page"_s},
     {u"src/app/platform/ClipboardTextMime.cpp"_s, u"CF_TEXT on the clipboard is in the ANSI code page, as Qt reads it"_s},
@@ -151,8 +152,6 @@ private slots:
         int count = 0;
         for (const QString& path : textFiles()) {
             const QString rel = relative(path);
-            if (rel.startsWith(u"docs/validation/"_s) && rel.endsWith(u".txt"_s))
-                continue; // test logs as captured (QtTest writes the ANSI code page)
             ++count;
             QStringDecoder utf8(QStringDecoder::Utf8, QStringDecoder::Flag::Stateless);
             const QString text = utf8.decode(bytesOf(path));

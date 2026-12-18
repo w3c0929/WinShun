@@ -61,8 +61,8 @@
 | | 功能 | 一句话说明 |
 |:-:|---|---|
 | 🔍 | [搜文件](docs/使用说明.md#搜文件) | 按名字、拼音、首字母找；本机磁盘、U 盘、NAS 和共享文件夹、WSL 都能搜 |
-| 📄 | [搜文件里的字](docs/使用说明.md#搜文件里的文字) | Word、Excel、PPT、PDF、WPS 和文本、代码，结果显示命中的那一行；可以用正则表达式，也能直接写 `*.docx`、`ext:py` 指定只读哪类文件 |
-| 🗂️ | [搜索面板](docs/使用说明.md#搜索面板筛选和排序) | `Ctrl+E` 展开：按类型、时间、大小、位置、名称筛选，常用条件可存成一点就用的快捷筛选，按列排序，大图浏览 |
+| 📄 | [搜文件里的字](docs/使用说明.md#搜文件里的文字) | Word、Excel、PPT、PDF、WPS、epub 电子书和文本、代码，结果显示命中的那一行；表格文件提供列对齐原生态表格预览、智能固定表头与含表头无损复制；可以用正则表达式，也能直接写 `*.docx`、`ext:py` 指定只读哪类文件 |
+| 🗂️ | [搜索面板](docs/使用说明.md#搜索面板筛选和排序) | `Ctrl+E` 展开（也可设为默认打开搜索面板或全屏面板）：按类型、时间、大小、位置、名称筛选，支持左右/上下分栏与专注预览，常用条件可存成一点就用的快捷筛选，按列排序，大图浏览 |
 | 👀 | [预览](docs/使用说明.md#按空格预览文件) | 在资源管理器和桌面选中文件按**空格**，不打开就能看图片、文档、PDF、视频，还能固定在旁边当预览窗格；搜索框里按 `Alt+P` |
 | 🚀 | [应用和系统设置](docs/使用说明.md#打开应用和系统设置) | 开始菜单里的应用和约 1200 个设置页，`vsc`、`网卡` 都能找到；解压就用的便携软件也能加进来，应用可以起别名；可以加一个把应用排成图标网格的“应用”标签，还能切换已打开的窗口 |
 | 📋 | [剪贴板历史](docs/使用说明.md#剪贴板历史) ¹ | 代替 `Win+V`，保存文字、图片和文件，支持分组查找、悬停预览、单条快捷键与自定义面板快捷键；能从 CopyQ、Ditto 搬过来 |
@@ -100,6 +100,7 @@
 | 缩写展开 | 在任何地方打 `cmd` 再按空格就换成 `command`，缩写和内容自己设，紧接着按退格撤回；`缩写` 列出、暂停 | 插件库 |
 | 资源管理器标签页 | 新开的资源管理器窗口并成标签页，`Ctrl+Shift+T` 找回刚关掉的标签页，还能在下次登录后打开上次的标签页（Windows 11 22H2 起） | 插件库 |
 | 窗口置顶 | `Win+Ctrl+T` 让当前窗口一直显示在其他窗口上面，再按一次取消；打 `置顶` 从打开的窗口里挑一个 | 插件库 |
+| [窗内定位](src/window-find-plugin/package/README.md) | 经典列表/树控件里直接打拼音定位条目，或按 `Win+Alt+F` 拼音搜索任意活动窗口的按钮、标签页、列表项与开关，实时高亮框选 | 插件库 |
 | [压缩包搜索](src/archive-plugin/package/README.md) | 按文件名找 zip、7z、rar、tar.gz 等压缩包里的文件：直接搜，或打 `zip 名字` 只看压缩包里的；后台只读文件列表，不解压 | 插件库 |
 | [云备份](docs/使用说明.md#外观设置和备份) | 设置自动备份到 WebDAV（坚果云、NAS）或 GitHub 私有仓库，`cloud` 立即备份；云端的备份可选内容恢复、存到本机或删除 | 插件库 |
 | 开发工具 | `json` 格式化、压缩、转义剪贴板里的 JSON，`Enter` 打开树形窗口查看、搜索键名和值；直接粘贴 JSON 也认 | 插件库 |
@@ -137,6 +138,7 @@
 | `ndbg`、`niandubaogao` | 拼音首字母、全拼 |
 | `"年度 报告"` | 引号里的当成一个整体 |
 | `!草稿` | 不要名字里有“草稿”的 |
+| `.pdf`、`.tar.gz` | 按“最匹配”排序时，优先列出以该后缀结尾的文件 |
 | `*.pdf`、`ext:pdf,docx` | 按扩展名找 |
 | `报告 \| 总结` | 有“报告”或有“总结” |
 | `项目\readme` | 在名字含“项目”的文件夹里找 readme |
@@ -154,7 +156,7 @@
 |---|---|
 | **安装版** `WinShun-版本号-x64-setup.exe` | 大多数人。选“为所有用户安装”（管理员账户默认就是它，一个人用的电脑也一样）：带索引服务，最快；“只为我安装”给没有管理员权限的账户，只索引你选的文件夹 |
 | **便携版** `WinShun-版本号-x64-portable.zip` | 不想安装。解压后运行 `WinShun.exe`，设置和索引都在旁边的 `data` 文件夹，可以整个带走；不要了就在设置 › 常规里点“清理并退出”，再删文件夹 |
-| **离线安装版** `WinShun-版本号-x64-offline-setup.exe` | 没网的电脑。自带增强文字识别组件 |
+| **离线安装版** `WinShun-版本号-x64-offline-setup.exe` | 没网的电脑（内网）。自带增强文字识别组件，和除“本地模型”外的官方插件：插件库连不上时，设置 › 插件 › 插件库就列出安装包自带的这一份 |
 | **Scoop** | `scoop bucket add winshun https://github.com/LingCore/WinShun`，再 `scoop install winshun` |
 | **WinGet** | `winget install LingCore.WinShun` |
 
@@ -204,52 +206,46 @@ winget install LingCore.WinShun
 
 ### 最近更新
 
-**0.96.1**（自用构建）
+**0.98.3**（自用构建）
 
-- 🛠️ **对话框旁定位到上级后的高亮框**：采用上游 #730 的修复（只认新的按键/点击/滚轮，不再被松开的 Ctrl 立即取消）；网格显示下单击文件夹直接进入、`Ctrl+单击` 定位照旧。📦 上游 0.96.0：**收藏夹可收藏网址**、结果右键**排除文件夹**、标点键热键（`Ctrl+]`）、**中键弹收藏圆盘**（#723）、备份 3/5/10 份（#728）、翻译**中文词典**（#731）、截图快门声（#727）、**唤醒后重新核对全局快捷键**（#736）、Pulse 双击 Ctrl 提示。
-- 🧩 **自建功能全部保留**：运行托盘、对话框栏「应用」视图、文件夹菜单图标行与「应用」列、置顶三项、应用视图去重、开始菜单监听、自建更新源（CNB 镜像）等。
+- 🧩 合并上游 0.98.2 并保留自建功能：双击三键各自配置（动作/标签/左右）、对话框栏「应用」视图与网格点击、文件夹菜单「应用」悬停展开与图标行、置顶三项、应用视图去重（IL）、开始菜单监听、自建更新源（CNB 镜像）。本版适配：运行列表的托盘程序改由上游的托盘实现承担（原自建托盘由它接管）；逐键窄化随上游的搜索重写退休。
+- 📦 上游 0.97.0–0.98.2：预设打开形态（小框/搜索面板/全屏）、表格文件结构化预览、窗内定位插件、Markdown 预览虚拟化（1 MB）、剪贴板短暂占用等待（#768）、表格识别合并修正（#765）、截图插件 1.1.92、俄语界面等；以及大量底层重构：App 与 Launcher 按功能拆分为多个文件、预览与探针迁到 probes/、统一测试宏。
 
-详见 [0.96.1 发布说明](docs/release-notes/v0.96.1.md)。
+详见 [0.98.3 发布说明](docs/release-notes/v0.98.3.md)。
 
-**0.96.0**
+### 最近更新
 
-- 🌐 **收藏夹可以直接收藏网址**；搜出来的东西不想再看到，**右键排除它所在的文件夹**。
-- ⌨️ **快捷键能录 Ctrl+] 这类标点键**；拖着文件时点**鼠标中键**也能弹出收藏圆盘（#723）。
-- 💾 备份可选保留 3、5、10 份（#728）；翻译插件能查**中文词典**（#731）；截图可选**快门声**（#727）。
+**0.98.2**
 
-详见 [0.96.0 发布说明](docs/release-notes/v0.96.0.md)。
-**0.95.1**（自用构建）
+- ⚡ **Markdown 预览彻底重构为后台分块与虚拟化按屏渲染**：长文档首屏排版与改窗宽耗时从上百毫秒降至毫秒级，本地图片异步解码，上限提升至 1 MB。
+- 📊 **修复表格识别合并窄相邻单元格**（#765，截图与录屏 1.1.92 / 图片文字搜索 1.0.52）；📋 **剪贴板短暂占用自动等待重试并记录占用进程**（#768，主程序 / 截图与录屏 / 鼠标手势 2.12.1）。
+- ✨ 微调截图悬停识别框落点节奏，并在设置与提示中明确贴图快捷键支持直接贴复制的图片文件（#766）。
 
-- 🖱️ **对话框旁：网格单击文件夹重新直接进入**（单击/回车进入，`Ctrl+单击` 定位）；**“定位到上级”的高亮框保持 8 秒**，不再被同一手势松开的 Ctrl 立即取消。
-- 📦 上游 0.95.0：**Markdown 按排版预览**（#691）、手势点鼠标与滚滚轮（#721）、**能搜 Win顺 自己的数据文件夹**（#714）、对话框旁列表记住页签（#708）；修复预览标题栏卡住（#718）、插件更新闪退（#715）、PPT 表格进剪贴板（#711）。
+详见 [0.98.2 发布说明](docs/release-notes/v0.98.2.md)。
 
-详见 [0.95.1 发布说明](docs/release-notes/v0.95.1.md)。
+**0.98.1**
 
-**0.95.0**
+- ✨ **截图识别蓝框升级速度感知与落点预测**（截图与录屏 1.1.91），高速扫屏不乱跳、减速直达目标，并修复 1.1.89 启动崩溃（`0xc0000409`）。
+- 🔄 **修复崩溃停用插件更新后不自动恢复**：更新插件后自动清除旧版崩溃停用状态并重启新版本。
+- 📦 离线插件库补齐“窗内定位”分类，发布脚本新增构建依赖完整性守卫。
 
-- 📝 **Markdown 按排版预览**，预览窗口记住位置；文件夹和指定的扩展名可以不弹（#691）。
-- 🖱️ **手势能点鼠标、滚滚轮**，手势列表可拖动排序（#721）；Alt + 中键拖动窗口（#717，需手势插件 2.11.0）。
-- 🔎 **能搜 Win顺 自己的数据文件夹**（#714）；修好点预览标题栏后文档一直打不开（#718）。
+详见 [0.98.1 发布说明](docs/release-notes/v0.98.1.md)。
 
-详见 [0.95.0 发布说明](docs/release-notes/v0.95.0.md)。
+**0.98.0**
 
-**0.94.1**（自用构建）
+- 📊 **表格文件结构化预览**（搜索面板内容详情支持工作表切换与命中单元格高亮）；🖥️ 支持设置**默认打开形态**（小搜索框 / 搜索面板 / 全屏面板）与打开时清空搜索。
+- 🎯 **新增“窗内定位”插件**（经典列表/树直接打拼音定位，`Win+Alt+F` 搜全窗控件）；📄 文本/Markdown 预览支持 `Ctrl+A` 全选与**复制全部**（#755），单列视图支持左右键切文件（#762）。
+- ⚡ **搜索、240 Hz 滚动与设置页全面提速**；✨ 截图悬停框平滑过渡与防闪烁（#761）；🔍 支持 `desktop.ini` 文件夹显示名（#743）、剪贴板“仅选中”（#753）、预览失败一键导出诊断（#764）。
 
-- ⌨️ **双击三键各自配置**（上一版新增，本版保留）：Ctrl、Alt、Shift 各设动作（搜索框/剪贴板/插件动作）、目标标签（跟随上次/全部/文件/内容/应用）与只认哪边；与剪贴板页的**独立双击键**共存，冲突自动避让。🗑️ 文件夹菜单里**右键直接移除收藏**（上游新功能，适配底部图标行）。
-- 📦 上游 0.86.0–0.94.0：结果**跟着文件变化自己刷新**、对话框里**直接打字就搜**（#686）、**收藏圆盘**对选中文件弹出（#687）、清空回收站（#696）、**按大小排序时文件夹按内容总大小排**（#701）、剪贴板保留网页格式（#698）且可点一下复制、**划词工具条**单独用（#707）、内存不足时闲置插件退出、Arke 打字搜索与空格预览、俄语界面、**复制提示音**。
-- 🧩 **自建功能全部保留**：运行托盘、对话框栏「应用」视图、文件夹菜单图标行与「应用」列、置顶三项、应用视图去重、开始菜单监听、自建更新源（CNB 镜像）等。
+详见 [0.98.0 发布说明](docs/release-notes/v0.98.0.md)。
 
-详见 [0.94.1 发布说明](docs/release-notes/v0.94.1.md)。
+**0.97.0**
 
-**0.94.0**
+- 🗜️ **空格预览压缩包，直接看到里面有什么**（#739）；🧩 应用的“运行”里也列出收在**托盘里的程序**（#738）。
+- 📚 **内容搜索能读 epub 电子书**；📖 手势划词翻译的气泡里带上**词典**（#731）。
+- 📦 **离线安装包带上官方插件**，内网电脑也能装手势、翻译等；手势设置里删掉一条后再删，不会删错行；V 形手势画宽了也认得。
 
-- 🔔 **复制提示音**（默认关）：按了 `Ctrl+C`，剪贴板历史记下时轻响一声。
-- ✂️ **划词工具条可以单独用**，不必开鼠标手势（#707）；按类型统计能算上 Win顺 数据目录（#705）。
-- 📌 **Arke 里的空格预览能固定住**；以管理员身份运行时，网络盘上的文件也能预览（#702）。
-
-详见 [0.94.0 发布说明](docs/release-notes/v0.94.0.md)。以往版本见 [Releases](https://github.com/LingCore/WinShun/releases)。
-
-
+详见 [0.97.0 发布说明](docs/release-notes/v0.97.0.md)。以往版本见 [Releases](https://github.com/LingCore/WinShun/releases)。
 
 ### 常见问题
 
@@ -285,7 +281,7 @@ Listary、PowerToys 的“查找鼠标”默认也用双击 Ctrl，关掉其中�
 <details>
 <summary><b>索引很慢，或者出了问题？</b></summary>
 
-到 **设置 › 常规 › 诊断日志** 点“导出诊断日志”，把打开的文件夹里的 `WinShun-diagnostics.zip` 发到 GitHub Issues 或论坛。诊断包记的是版本、系统、磁盘、索引进度和错误、闪退时停在程序的哪个位置，以及界面显示、字体和剪贴板按键转发的状态、已装插件的版本和插件日志末尾（字显示不对时先导出再重启），不含设置、剪贴板内容、搜索历史和文档正文。
+到 **设置 › 常规 › 诊断日志** 点“导出诊断日志”（文档预览失败时也可在预览底栏直接点“导出诊断”），把打开的文件夹里的 `WinShun-diagnostics.zip` 发到 GitHub Issues 或论坛。诊断包记的是版本、系统、磁盘、索引进度和错误、闪退时停在程序的哪个位置、文档预览组件的注册概况和失败错误码，以及界面显示、字体和剪贴板按键转发的状态、已装插件的版本和插件日志末尾（字显示不对时先导出再重启），不含设置、剪贴板内容、搜索历史和文档正文。
 
 </details>
 
@@ -330,7 +326,7 @@ Listary、PowerToys 的“查找鼠标”默认也用双击 Ctrl，关掉其中�
 ./scripts/release.ps1                              # 打包安装程序和 SHA256SUMS.txt（需要 Inno Setup 6.5+）；加 -Publish 发布到 GitHub
 ```
 
-也可以用 Qt Creator 或 VS Code（CMake Tools）打开，预设见 `CMakePresets.json`。源码结构和设计见 [docs/architecture.md](docs/architecture.md)，踩过的坑见 [docs/pitfalls.md](docs/pitfalls.md)。
+也可以用 Qt Creator 或 VS Code（CMake Tools）打开，预设见 `CMakePresets.json`。项目约定和各部分的入口见 [AGENTS.md](AGENTS.md)，踩过的坑见 [docs/pitfalls.md](docs/pitfalls.md)。
 
 用 AI 助手改代码：在克隆下来的仓库里运行 `npx skills add LingCore/WinShun --skill winshun-dev`，它会先读到怎么编译、只跑哪些测试、界面规范和常见的坑（就是 [skills/winshun-dev](skills/winshun-dev/SKILL.md) 这份说明）。
 
@@ -363,8 +359,8 @@ No installer, or Scoop and WinGet? See [Download and install](#download-and-inst
 | | Feature | In one line |
 |:-:|---|---|
 | 🔍 | [File search](docs/features.en.md#file-search) | By name, pinyin or initials; local drives, USB drives, NAS and network shares, WSL |
-| 📄 | [Text inside files](docs/features.en.md#full-text-search) | Word, Excel, PowerPoint, PDF, WPS, text and code, showing the matching line; regular expressions too, and `*.docx` or `ext:py` typed among the words picks which files to read |
-| 🗂️ | [Search panel](docs/features.en.md#file-search) | `Ctrl+E` expands it: filter by kind, date, size, folder and name, save your own quick filters, sort by column, large icons |
+| 📄 | [Text inside files](docs/features.en.md#full-text-search) | Word, Excel, PowerPoint, PDF, WPS, EPUB e-books, text and code, showing the matching line; spreadsheets open in a column-aligned native table preview with smart sticky headers and lossless TSV copy; regular expressions too, and `*.docx` or `ext:py` picks which files to read |
+| 🗂️ | [Search panel](docs/features.en.md#file-search) | `Ctrl+E` expands it (or set panel / full-screen panel as the default open mode): filter by kind, date, size, folder and name, right/bottom split and focus preview, quick filters, sort by column, large icons |
 | 👀 | [Preview](docs/features.en.md#in-file-explorer) | Select a file in File Explorer or on the desktop and press **Space** to see pictures, documents, PDFs and videos without opening them, and pin it beside the folder as a preview pane; `Alt+P` in the search box |
 | 🚀 | [Apps and settings](docs/features.en.md#apps-and-settings) | Start menu apps and about 1,200 Windows settings pages; portable programs you only unzipped too, and apps under names of your own; an optional Apps tab shows the apps as a grid of icons and switches to open windows |
 | 📋 | [Clipboard history](docs/features.en.md#clipboard-history) ¹ | Replaces `Win+V` with text, pictures and files, group search, hover previews, per-entry shortcuts and customizable panel shortcuts; imports from CopyQ and Ditto |
@@ -402,6 +398,7 @@ Some plugins come with WinShun; the rest are installed when you want them from *
 | Text expander | Type `cmd` and a space anywhere and it becomes `command`, with abbreviations of your own; Backspace right after takes it back; `expander` lists and pauses them | Plugin library |
 | Explorer tabs | New File Explorer windows open as tabs, `Ctrl+Shift+T` brings back the tab just closed, and the tabs from last time come back after a logon (Windows 11 22H2 or newer) | Plugin library |
 | Always on top | `Win+Ctrl+T` keeps the window in front above the others and takes it off again; `top` lists the open windows to pick one | Plugin library |
+| [Find in window](src/window-find-plugin/package/README.md) | Type pinyin or keywords directly in classic list/tree controls to locate items, or press `Win+Alt+F` to search buttons, tabs, list items and switches across any active window with a live highlight ring | Plugin library |
 | [Archive search](src/archive-plugin/package/README.md) | Finds files by name inside zip, 7z, rar, tar.gz and other archives: just search, or type `zip name` for archives only; only the lists of files are read, nothing is unpacked | Plugin library |
 | [Cloud backup](docs/features.en.md#looks-and-settings) | Keeps the settings backup on a WebDAV server or in a private GitHub repository; `cloud` backs up; the cloud's backups restore with a choice of parts, save to this PC or are removed | Plugin library |
 | Developer tools | `json` formats, minifies or escapes the JSON on the clipboard, `Enter` opens a tree to browse and search it; JSON pasted into the box works too | Plugin library |
@@ -439,6 +436,7 @@ All keys: [docs/features.en.md](docs/features.en.md#keys).
 | `ndbg`, `niandubaogao` | Pinyin initials or full pinyin |
 | `"annual report"` | The exact phrase |
 | `!draft` | Leaves out names with “draft” |
+| `.pdf`, `.tar.gz` | Best match lists files ending in the typed suffix first |
 | `*.pdf`, `ext:pdf,docx` | By extension |
 | `report \| summary` | Either word |
 | `project\readme` | readme inside folders named project |
@@ -456,7 +454,7 @@ Get it from the [Releases page](https://github.com/w3c0929/WinShun/releases/late
 |---|---|
 | **Setup** `WinShun-<version>-x64-setup.exe` | Most people. Take “for all users” (the default for an administrator account, also on a computer only you use): it comes with the index service, the fastest; “for me only” is for accounts without administrator rights and indexes only the folders you choose |
 | **Portable** `WinShun-<version>-x64-portable.zip` | No installer. Unzip and run `WinShun.exe`; settings and index live in the `data` folder beside it, so the whole folder can travel |
-| **Offline setup** `WinShun-<version>-x64-offline-setup.exe` | PCs without internet. Includes enhanced text recognition |
+| **Offline setup** `WinShun-<version>-x64-offline-setup.exe` | PCs without internet (an intranet). Includes enhanced text recognition and the official plugins except Local models: when the plugin library cannot be reached, Settings › Plugins › Plugin library lists the setup's own copy |
 | **Scoop** | `scoop bucket add winshun https://github.com/LingCore/WinShun`, then `scoop install winshun` |
 | **WinGet** | `winget install LingCore.WinShun` |
 
@@ -506,58 +504,46 @@ Standard and portable packages install enhanced text recognition on demand. Open
 
 ### What's new
 
-**0.96.1** (a personal build)
+**0.98.3** (a personal build)
 
-- 🛠️ **The parent frame after Ctrl+click beside a dialog** takes upstream's #730 fix (only new presses count; the gesture's own Ctrl release no longer ends it); the grid view's click into a folder (`Ctrl+click` shows the parent) stays. 📦 Upstream 0.96.0: **web addresses as favorites**, **exclude a folder** from a result, punctuation hotkeys (`Ctrl+]`), the **middle-button pie** (#723), backups 3/5/10 (#728), a Chinese **dictionary** (#731), a shutter sound (#727), hotkeys **rechecked after resume** (#736), a Pulse notice.
-- 🧩 **Every self-build feature is kept**: the 运行 tray icons, the dialog bar's 应用 view, the folder menu's icon row and 应用 column, the three pinned start places, the app view dedup, the Start-menu watcher, the fork's own update source with the CNB mirror.
+- 🧩 Merges upstream 0.98.2 keeping the self-build features: the three double-tap keys (each its own action, tab and side), the dialog bar's 应用 view and grid click, the folder menu's hover 应用 column and icon row, the three pinned places, the app view dedup, the Start-menu watcher and the fork's own update source (CNB mirror). Adapted this time: the 运行 tray rows come from upstream's own tray implementation (it took over the old self-build's); the key-by-key narrowing retired with upstream's rewritten search.
+- 📦 Upstream 0.97.0–0.98.2: a default open mode (box / panel / full-screen), structured table preview, the window-find plugin, a virtualized Markdown preview (1 MB), waiting out transient clipboard locks (#768), the table-OCR merge fix (#765), capture 1.1.92, a Russian interface; and a large refactor: App and Launcher split by feature into their own files, previews and probes moved to probes/, one unified test macro.
 
-See the [0.96.1 release notes](docs/release-notes/v0.96.1.md).
+See the [0.98.3 release notes](docs/release-notes/v0.98.3.md).
 
-**0.96.0**
+### What's new
 
-- 🌐 **Web addresses can be favorites**; **leave a folder out** from a result's right-click menu.
-- ⌨️ **Shortcuts can use keys like Ctrl+]**; the middle button also brings up the favorites pie while you drag (#723).
-- 💾 Keep 3, 5 or 10 backups (#728); a **Chinese dictionary** in Translate (#731); an optional **shutter sound** (#727).
+**0.98.2**
 
-See the [0.96.0 release notes](docs/release-notes/v0.96.0.md).
-**0.95.1** (a personal build)
+- ⚡ **Virtualized block-level Markdown preview**: worker-thread parsing, on-demand list rendering, async local image decoding and a 1 MB cap cut long-document open and resize stalls from hundreds of milliseconds to ~1 ms.
+- 📊 **Fixed ruled table OCR merging narrow adjacent cells** (#765; Screenshot and recording 1.1.92 / Text in pictures 1.0.52); 📋 **wait out transient clipboard locks and log blocking processes** (#768; host / Capture / Mouse gestures 2.12.1).
+- ✨ Refined capture hover outline landing rhythm and clarified that the pin shortcut also pins copied image files (#766).
 
-- 🖱️ **Beside a dialog: a click in the results grid enters a folder again** (a click or Enter enters; `Ctrl+click` shows the parent), and the **parent's frame stays its 8 seconds** — the same gesture's Ctrl release no longer ends it.
-- 📦 Upstream 0.95.0: **Markdown previews laid out** (#691), gestures clicking and scrolling (#721), **WinShun's own data folder searchable** (#714), the dialog bar keeping its tabs (#708); a stuck preview after a title-bar click (#718), plugin updates no longer crashing (#715), PowerPoint tables in the clipboard (#711).
+See the [0.98.2 release notes](docs/release-notes/v0.98.2.md).
 
-See the [0.95.1 release notes](docs/release-notes/v0.95.1.md).
+**0.98.1**
 
-**0.95.0**
+- ✨ **Velocity-aware, predictive capture hover rhythm** (Screenshot and recording 1.1.91): calm during fast sweeps, decisive glide on landing, and fixes the 1.1.89 startup crash (`0xc0000409`).
+- 🔄 **Updating a crash-disabled plugin now automatically clears its crash state and restarts it** without manual reload or restarting WinShun.
+- 📦 Added category metadata for “Find in window” in the offline plugin library and `.ninja_deps` integrity check in release builds.
 
-- 📝 **Markdown previews laid out**, the preview opens where you left it, and folders or chosen extensions can be left alone (#691).
-- 🖱️ **Gestures can click and scroll**, and the list is reordered by dragging (#721); Alt + middle-drag moves a window (#717, gestures plugin 2.11.0).
-- 🔎 **WinShun's own data folder can be searched** (#714); a preview no longer sticks after a click on its title bar (#718).
+See the [0.98.1 release notes](docs/release-notes/v0.98.1.md).
 
-See the [0.95.0 release notes](docs/release-notes/v0.95.0.md).
+**0.98.0**
 
-**0.94.2** (a personal build)
+- 📊 **Structured table preview** for spreadsheets and CSV in the Content pane; 🖥️ **default open mode** (Search box / Search panel / Fullscreen panel) and clear-on-open setting.
+- 🎯 **New “Find in window” plugin** (type pinyin in classic lists/trees or press `Win+Alt+F` to search any window's controls); 📄 **Ctrl+A select-all & Copy all** for text/Markdown previews (#755) and Left/Right file stepping in single-column views (#762).
+- ⚡ **AVX2 SIMD search, 240 Hz scroll fluency & lazy settings**; ✨ smooth capture hover transitions (#761); 🔍 `desktop.ini` folder display names (#743), clipboard “Select only” (#753), and one-click preview diagnostics export (#764).
 
-- 🖱️ **A click on a folder beside a dialog goes into it**: in the list beside an Open or Save As dialog, a click (or Enter) on a folder takes the dialog into it; `Ctrl+click`/`Ctrl+Enter` shows it in its parent. The rest is 0.94.1.
+See the [0.98.0 release notes](docs/release-notes/v0.98.0.md).
 
-See the [0.94.2 release notes](docs/release-notes/v0.94.2.md).
+**0.97.0**
 
-**0.94.1** (a personal build)
+- 🗜️ **Space previews an archive and shows what is in it** (#739); the Apps tab “Running” also lists **programs kept in the tray** (#738).
+- 📚 **Content search reads EPUB e-books**; the mouse gestures' selection translation shows a **dictionary** under the translation (#731).
+- 📦 **The offline installer carries the official plugins**, so an intranet PC can install gestures, Translate and the rest; deleting a gesture no longer makes the next delete remove the wrong one, and a V drawn wide is recognized.
 
-- ⌨️ **The three double-tap keys, each its own** (kept from the last build): action, tab and side per key, beside the clipboard's own double tap. 🗑️ A **right click removes a favorite** in the folder menu (upstream, as the icon row's add/remove).
-- 📦 Upstream 0.86.0–0.94.0: results **refresh as files change**, typing **in dialogs searches** (#686), the **favorites pie** for selected files (#687), an emptier Recycle Bin (#696), folders **sorted by what they hold** (#701), clipboard formats kept (#698) and a click to copy, the word-selection toolbar alone (#707), idle plugins exiting on low memory, Arke typing and Space preview, a Russian interface, a **copy sound**.
-- 🧩 **Every self-build feature is kept**: the 运行 tray icons, the dialog bar's 应用 view, the folder menu's icon row and 应用 column, the three pinned start places, the app view dedup, the Start-menu watcher, the fork's own update source with the CNB mirror.
-
-See the [0.94.1 release notes](docs/release-notes/v0.94.1.md).
-
-**0.94.0**
-
-- 🔔 **A copy sound** (off by default): `Ctrl+C` rings softly once the clipboard has it.
-- ✂️ **The word-selection toolbar works alone**, without gestures (#707); type counts include the WinShun data folder (#705).
-- 📌 **Space preview pins in Arke**; a network drive's files preview while running as administrator (#702).
-
-See the [0.94.0 release notes](docs/release-notes/v0.94.0.md). Earlier versions are on [Releases](https://github.com/LingCore/WinShun/releases).
-
-
+See the [0.97.0 release notes](docs/release-notes/v0.97.0.md). Earlier versions are on [Releases](https://github.com/LingCore/WinShun/releases).
 
 ### FAQ
 
@@ -593,7 +579,7 @@ With “Direct (administrator)” chosen, WinShun runs as administrator, and Win
 <details>
 <summary><b>Indexing is slow, or something is wrong?</b></summary>
 
-Under **Settings › General › Diagnostic logs**, click “Export diagnostic logs” and attach the `WinShun-diagnostics.zip` from the folder that opens to a GitHub issue. It holds the version, system, disks, indexing progress and errors, where the program stopped if it crashed, the installed plugins' versions and the tail of the plugin log, not your settings, clipboard, search history or document text.
+Under **Settings › General › Diagnostic logs**, click “Export diagnostic logs” (or click “Export diagnostics” directly in a failed document preview bar) and attach the `WinShun-diagnostics.zip` from the folder that opens to a GitHub issue. It holds the version, system, disks, indexing progress and errors, where the program stopped if it crashed, registered document preview handlers and recent failure codes, the installed plugins' versions and the tail of the plugin log, not your settings, clipboard, search history or document text.
 
 </details>
 
@@ -636,7 +622,7 @@ To build without the full history, clone with `git clone --filter=blob:none http
 ./scripts/release.ps1                              # package the installer and SHA256SUMS.txt (needs Inno Setup 6.5+); -Publish makes the GitHub release
 ```
 
-Architecture, design notes and benchmarks (in Chinese) are in [docs/architecture.md](docs/architecture.md).
+The project's rules and where to start for each part (in Chinese) are in [AGENTS.md](AGENTS.md), the pitfalls in [docs/pitfalls.md](docs/pitfalls.md).
 
 With an AI assistant: run `npx skills add LingCore/WinShun --skill winshun-dev` in your clone. It tells the assistant how to build, which tests to run, the UI rules and the usual pitfalls ([skills/winshun-dev](skills/winshun-dev/SKILL.md)).
 

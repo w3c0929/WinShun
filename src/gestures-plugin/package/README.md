@@ -4,7 +4,7 @@
 
 ## 能做什么
 
-- **画手势**：上下左右组合（最多 6 段），还能**画圈**（顺时针、逆时针），或斜着画一笔（↗ ↘ ↙ ↖，2.5.0，设置了才识别；没设置时提示里写“没有设置”）。默认：← 后退，→ 前进，↑ 回到顶部，↓ 到底部，↓→ 关闭窗口，↓← 最小化，↑↓ 打开 Win顺 搜索框。手势列表里按住每行左边的把手拖动排序。
+- **画手势**：上下左右组合（最多 6 段），还能**画圈**（顺时针、逆时针），或斜着画一笔（↗ ↘ ↙ ↖，2.5.0，设置了才识别；没设置时提示里写“没有设置”）。默认：← 后退，→ 前进，↑ 回到顶部，↓ 到底部，↓→ 关闭窗口，↓← 最小化，↑↓ 打开 Win顺 搜索框。画 V 就是 ↓↑，倒过来的 V 就是 ↑↓，开口大一点也认得（2.12.0）。手势列表里按住每行左边的把手拖动排序。
 - **换按键、组合手势**（#436）：设置窗口“常规”页的“触发手势的鼠标按键”里，右键、中键、侧键（后退）、侧键（前进）可以同时启用几个，至少留一个。左键只能当组合手势的第二个键，平常的点击和拖动不受影响。组合手势是按住手势键再点另一个键（比如按住右键点左键），也可以先画一段再点（比如画 ↓ 再点左键）。录手势时可以选它只认当时按的那个键，还是任意启用的键都算。
 - **按住 Ctrl、Alt 或 Shift 画**（#472）：同一个手势按着这些键画是另一个手势，比如平常 → 是前进，按住 Shift 画 → 可以设成切到下一个标签页。在设置窗口的画板上按住这些键画就能录。没设带键手势的地方，按着这些键点右键还是程序原来的功能（比如 Shift+右键的扩展菜单）。动作在松开按键后才执行，松开 Alt 不会打开菜单栏，松开 Shift 不会切换输入法。
 - **划词工具条**（2.9.0，默认关）：在设置窗口“选中文字时”一页打开后，拖选或双击一段文字，旁边弹出一排按钮：复制、搜索、翻译、二维码，点一下就用这段字。按钮可以增删、换顺序，也能换成别的动作（比如带 {query} 的网址）。点别处、按任意键、滚滚轮、切换窗口时收起。弹出时不读文字也不碰剪贴板，点了按钮才读。浏览器里也能用。
@@ -16,7 +16,7 @@
 - **贴着屏幕边滚滚轮**（2.4.0，#570）：把鼠标推到屏幕边上顶住，再滚滚轮，滚一格做一次，每条边的向上滚、向下滚各设一个动作，比如左边调音量、右边调亮度、上边切换标签页。顶住的时候那条边上亮起一小段，表示这里的滚轮现在归手势；离开边缘哪怕几个像素，滚轮就照常滚页面。按着 Ctrl、Alt、Shift、Win 或鼠标键时不算，全屏的程序和排除名单里的程序里也不算。在设置窗口“角落和屏幕边”一页下面设置，默认都没设置。
 - **按住手势键滚滚轮**：默认切换上一个、下一个标签页；滚过滚轮，松开按键不弹菜单。不同的手势键可以设不同的动作。
 - **每个程序单独设置**：某个手势只在某个程序里换成别的动作，或设成“什么都不做”在那里关掉它。
-- **动作**：后退、前进、刷新、回到顶部、到底部；新建、关闭、重新打开、切换标签页；关闭、最小化、最大化、置顶窗口，显示桌面、任务视图、切到上一个窗口、这个程序里不用手势（排除当前程序）；复制、剪切、粘贴、撤销、重做、全选，网页搜索、用 Win顺 搜、翻译、生成二维码；鼠标左键、右键、中键单击，后退键、前进键，滚轮上下一格或五格（在手势起笔的地方做）；打开 Win顺 搜索框，截图、贴图、识别文字；静音、音量、亮度、播放暂停、上一首下一首；锁屏、关闭屏幕、睡眠、关机、重启、注销。也可以按任意组合键、打开文件夹或程序、打开网址、运行命令、输入一段文字。
+- **动作**：后退、前进、刷新、回到顶部、到底部；新建、关闭、重新打开、切换标签页；关闭、最小化、最大化、置顶窗口，显示桌面、任务视图、切到上一个窗口、这个程序里不用手势（排除当前程序）；复制、剪切、粘贴、撤销、重做、全选，网页搜索、用 Win顺 搜、翻译、生成二维码；鼠标左键、右键、中键单击，后退键、前进键，滚轮上下一格或五格（在手势起笔的地方做；贴着屏幕边滚时，边上是空的桌面，就滚前面那个窗口）；打开 Win顺 搜索框，截图、贴图、识别文字；静音、音量、亮度、播放暂停、上一首下一首；锁屏、关闭屏幕、睡眠、关机、重启、注销。也可以按任意组合键、打开文件夹或程序、打开网址、运行命令、输入一段文字。
 - **打开下载文件夹这类**：“打开文件夹或程序…”里下载、桌面、文档、此电脑、回收站点一下就设好；别的文件夹、文件、程序可以选或直接写。
 - **运行命令**（要 Win顺 0.85.0）：和在“运行”框（Win+R）里输入一样，比如 `ipconfig /all`、`D:\脚本\备份.bat`，命令行的结果留在窗口里；可以选“不显示窗口”“以管理员身份运行”。
 - **用选中的文字**：网址和命令里写 `{query}`，执行时换成选中的文字，比如 `https://search.bilibili.com/all?keyword={query}`、`ping {query}`。要经过命令提示符而选中的文字里有 `& | < > %` 这类符号时不运行。
@@ -27,6 +27,7 @@
 - **提示文字**（#472）：画手势时轨迹旁写的是要做的动作，比如“Ctrl+Up”。在设置窗口里点动作，在弹出面板最下面的“提示文字”里写上自己的说法（比如“上移段落”），提示里就显示这句，列表里这一行也用它当标题；不填就还是动作的名字。触发角、摩擦边和快捷键的提示也一样。关机这类先倒数的动作，倒数卡片上照旧写实际要做的事。
 - **亮度加、亮度减**（2.4.0；自定义步长 #623）：调鼠标所在那块屏幕的亮度，默认每次 5%，可在“常规 › 亮度调节步长”按 1%–25% 自定义（离散档位笔记本面板与小范围 DDC/CI 显示器均会自动防卡档），旁边显示调到了百分之几。笔记本自己的屏幕直接调；外接显示器要显示器支持 DDC/CI 并在它的菜单里开着，调不了时会提示。
 - **关机、重启、注销、睡眠先倒数**：屏幕中间出现一张卡片倒数 5 秒，按 Esc 或点“取消”就不做；有没保存的程序时，Windows 照常会问。
+- **轨迹和文字提示各有开关**（#747，2.12.0）：设置 › 常规 里，“画出轨迹”管画的那条线（和屏幕边上的小标记），“显示文字提示”管线头旁写着松开会做什么，以及“已复制”这类小提示。可以只留线、只留字或都关。原来把“画出轨迹和将要做的事”关着的，两项都保持关着。
 
 ## 用起来
 
@@ -40,6 +41,8 @@
 - 1.0 里改过的手势，升级后自动搬到新的设置里。
 
 ## 最近的版本
+
+- **2.12.0**：划词翻译的气泡里，选中的是一个词或短语（一行、40 个字以内）时，译文下面多出词典里的读音和释义，字小一点、颜色淡一点，最多八行；点一下仍只复制译文。要先在“翻译”的 `dict` 里下载过词库，并要 Win顺 0.97.0 和翻译 2.12.0；没有这个词就只有译文。画 V 和倒过来的 V，开口大一点也认作 ↓↑ 和 ↑↓，不再当成 ↓→ 之类别的手势。权限不变。
 
 - **2.11.1**：录快捷键时，Ctrl+] 这类标点键也能录了（以前只认字母、数字、功能键和 `）。权限不变。
 
@@ -114,6 +117,7 @@ A resident C++ plugin from the plugin library (Settings → Plugins → Plugin l
 - **Screen off without sleeping** (#636): on laptops with Modern Standby, turning the display off puts the whole computer to sleep and stops what is playing. There, “screen off” blacks the screens out instead; the computer and playback go on, and moving the mouse or pressing a key brings the screen back. Other computers turn the display off as before.
 - **Hint text** (#472): the hint by the trail names the action, such as “Ctrl+Up”. Click the action in the settings window and write your own words in 提示文字 at the bottom of its panel (“Move paragraph up”): the hint shows them, and so does the gesture's row; left empty, it is the action's name again. Hot corners, rubbed edges and shortcuts show them too. The countdown card of shut down and the like still says what it will do.
 - **Shut down, restart, sign out and sleep count down first**: a card counts down 5 seconds; Esc or Cancel stops it. Programs with unsaved work can still hold Windows up.
+- **The trail and the text hints have a switch each** (#747, 2.12.0): in the settings window under General, “Draw the trail” is the line you draw (and the small mark at a screen's edge); “Show text hints” is the words by the line's end that say what letting go will do, and the small notes such as “Copied”. Keep the line without the words, the words without the line, or turn both off. Anyone who had “Draw the trail and what it will do” off keeps both off.
 
 A plain click of a gesture button still does what it did (the menu for the right button); to drag with it, hold still a moment first. A button with a chord set waits as long as it is held still for the second button, and drags once it moves (#436). Esc or a left click while drawing cancels (unless the left button completes a chord there). Not with Win held, nor with Ctrl, Alt or Shift unless a gesture is set for those keys; not in the programs listed in the settings, full-screen games and video (unless turned on; an ordinary maximized window is not full screen, even with an auto-hiding taskbar, #635), or touch and pen. In windows run as administrator they work when WinShun runs as administrator too (the plugin card offers the restart; with UAC off or on the built-in Administrator account they work everywhere anyway, WinShun 0.71.0 or later). `gestures` lists them; Enter on the first row pauses or resumes. Gestures changed in 1.0 are carried over.
 

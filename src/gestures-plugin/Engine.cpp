@@ -70,6 +70,7 @@ constexpr ULONGLONG kShortcutLetGoMs = 1000; // a shortcut's modifiers held long
 constexpr ULONGLONG kHeldKeysLetGoMs = 5000; // a gesture's keys held longer: it is dropped (it would press the wrong keys)
 constexpr DWORD kKeysHoldMs = 40; // a shortcut's keys held down this long before they are let go (sendKeys, #472)
 constexpr DWORD kClickHoldMs = 30; // a click this plugin sends: the button down this long before it is let go (sendButton, #588)
+constexpr DWORD kPointerThereMs = 20; // ... and the pointer this long where it is put before (whereBegun): WPF takes the wheel only where it has seen the pointer come
 
 Engine* g_engine = nullptr;
 
@@ -96,11 +97,11 @@ POINT unpackPoint(WPARAM w)
     return {static_cast<LONG>(static_cast<std::int32_t>(w & 0xffffffff)), static_cast<LONG>(static_cast<std::int32_t>(w >> 32))};
 }
 
-// What the hook thread read of a drawing: SessionResult's gesture, loose and slant.
+// What the hook thread read of a drawing: SessionResult's gesture, loose and shape.
 struct Drawn {
     std::string gesture;
     std::string loose;
-    std::string slant;
+    std::string shape;
 };
 
 bool tooLongGesture(std::string_view gesture)
@@ -185,6 +186,20 @@ bool shellWindow(HWND root)
 {
     const std::wstring c = className(root);
     return c == L"Progman" || c == L"WorkerW" || c == L"Shell_TrayWnd" || c == L"Shell_SecondaryTrayWnd";
+}
+
+// The middle of `root`, for the wheel, when `at` has only the desktop, the
+// taskbar or nothing under it: turned at a side of the screen it is meant for
+// the window in front, which need not reach that side (GitHub #745). None:
+// `at` is on a window, or `root` cannot be reached there.
+std::optional<POINT> middleForWheel(HWND root, POINT at)
+{
+    const HWND there = ::GetAncestor(::WindowFromPoint(at), GA_ROOT);
+    RECT r {};
+    if (!root || shellWindow(root) || (there && !shellWindow(there)) || !::GetWindowRect(root, &r))
+        return std::nullopt;
+    const POINT middle {(r.left + r.right) / 2, (r.top + r.bottom) / 2};
+    return ::GetAncestor(::WindowFromPoint(middle), GA_ROOT) == root ? std::optional(middle) : std::nullopt;
 }
 
 // Windows' own panels (Start, search, the notification centre, task view):
@@ -486,14 +501,15 @@ bool copyPicture(HWND owner, const QrCode& code)
     for (int y = picture.side - 1; y >= 0; --y) // a bitmap's rows go from the bottom
         out = std::copy_n(picture.pixels.data() + static_cast<std::size_t>(y) * picture.side, picture.side, out);
     ::GlobalUnlock(memory);
-    for (int attempt = 0; attempt < 10; ++attempt, ::Sleep(10)) {
-        if (!::OpenClipboard(owner))
-            continue;
-        const bool done = ::EmptyClipboard() && ::SetClipboardData(CF_DIB, memory) != nullptr;
-        ::CloseClipboard();
-        if (!done)
-            ::GlobalFree(memory); // still ours
-        return done;
+    for (int attempt = 0; attempt < 30; ++attempt) {
+        if (::OpenClipboard(owner)) {
+            const bool done = ::EmptyClipboard() && ::SetClipboardData(CF_DIB, memory) != nullptr;
+            ::CloseClipboard();
+            if (!done)
+                ::GlobalFree(memory); // still ours
+            return done;
+        }
+        ::Sleep(attempt < 5 ? 10 : 30);
     }
     ::GlobalFree(memory);
     return false;
@@ -843,13 +859,13 @@ void Engine::applySessionResult(const SessionResult& res, POINT at)
     case SessionResult::Event::None:
         break;
     case SessionResult::Event::Move: {
-        auto* drawn = new Drawn {res.gesture, res.loose, res.slant};
+        auto* drawn = new Drawn {res.gesture, res.loose, res.shape};
         if (!::PostMessageW(m_window, kMove, packPoint(at), reinterpret_cast<LPARAM>(drawn)))
             delete drawn;
         break;
     }
     case SessionResult::Event::End: {
-        auto* drawn = new Drawn {res.gesture, res.loose, res.slant};
+        auto* drawn = new Drawn {res.gesture, res.loose, res.shape};
         if (!::PostMessageW(m_window, kEnd, packPoint(at), reinterpret_cast<LPARAM>(drawn)))
             delete drawn;
         break;
@@ -1134,6 +1150,8 @@ bool Engine::edgeWheeled(const Shared& s, POINT pt, int delta)
 {
     if (delta == 0 || m_paused || anyButtonDown() || heldModifiers() != 0 || winDown())
         return false;
+    if (m_pointerAway)
+        pt = unpackPoint(m_handAt); // whereBegun has it elsewhere for a moment: the hand is still there
     const std::optional<Screen> screen = screenAt(pt);
     const int edge = screen ? edgeTouched(pt.x, pt.y, *screen) : -1;
     const bool up = delta > 0;
@@ -1225,8 +1243,8 @@ LRESULT Engine::onWindowMessage(HWND window, UINT message, WPARAM wParam, LPARAM
             m_points.push_back(pt);
         m_gesture = drawn ? std::move(drawn->gesture) : std::string();
         m_loose = drawn ? std::move(drawn->loose) : std::string();
-        m_slant = drawn ? std::move(drawn->slant) : std::string();
-        if (!shared()->settings.trail)
+        m_shape = drawn ? std::move(drawn->shape) : std::string();
+        if (!shared()->settings.trail && !shared()->settings.hints)
             return 0;
         m_dirty = true;
         if (!m_timer) {
@@ -1248,7 +1266,7 @@ LRESULT Engine::onWindowMessage(HWND window, UINT message, WPARAM wParam, LPARAM
             ::KillTimer(window, kPendingTimer);
             if (m_pending) {
                 m_selectionKnown = true;
-                finish(taken(m_pendingGesture, m_pendingLoose, m_pendingSlant), m_pendingEnd);
+                finish(taken(m_pendingGesture, m_pendingLoose, m_pendingShape), m_pendingEnd);
             }
         } else if (wParam == kScreenOffTimer) {
             ::KillTimer(window, kScreenOffTimer);
@@ -1287,11 +1305,11 @@ LRESULT Engine::onWindowMessage(HWND window, UINT message, WPARAM wParam, LPARAM
             m_pending = true;
             m_pendingGesture = read.gesture;
             m_pendingLoose = read.loose;
-            m_pendingSlant = read.slant;
+            m_pendingShape = read.shape;
             m_pendingEnd = end;
             ::SetTimer(window, kPendingTimer, kSelectionWaitMs, nullptr);
         } else {
-            finish(taken(read.gesture, read.loose, read.slant), end);
+            finish(taken(read.gesture, read.loose, read.shape), end);
         }
         return 0;
     }
@@ -1309,8 +1327,8 @@ LRESULT Engine::onWindowMessage(HWND window, UINT message, WPARAM wParam, LPARAM
         m_target.context.selection = !m_selection.empty();
         if (m_pending) {
             ::KillTimer(window, kPendingTimer);
-            finish(taken(m_pendingGesture, m_pendingLoose, m_pendingSlant), m_pendingEnd);
-        } else if (m_drawing && shared()->settings.trail) {
+            finish(taken(m_pendingGesture, m_pendingLoose, m_pendingShape), m_pendingEnd);
+        } else if (m_drawing && shared()->settings.hints) {
             render(); // the hint may say something else now
         }
         return 0;
@@ -1421,7 +1439,7 @@ void Engine::began(POINT down, HWND under, MouseButton button, Modifiers modifie
     m_points.assign(1, down);
     m_gesture.clear();
     m_loose.clear();
-    m_slant.clear();
+    m_shape.clear();
     m_scale = scaleAt(down);
     m_drawing = true;
     m_pending = false;
@@ -1481,15 +1499,15 @@ void Engine::hideTrail()
 // What the hint says for the gesture so far: its arrows (or button combo),
 // the corner it counts for, and what letting go now will do (with the words
 // it will do it on).
-std::string Engine::taken(const std::string& gesture, const std::string& loose, const std::string& slant) const
+std::string Engine::taken(const std::string& gesture, const std::string& loose, const std::string& shape) const
 {
     const std::shared_ptr<const Shared> s = shared();
-    std::string read = settled(s->settings.rules, gesture, loose, m_target.context, slant);
+    std::string read = settled(s->settings.rules, gesture, loose, m_target.context, shape);
     if (m_selectionUnread && !match(s->settings.rules, read, m_target.context)) {
         // Only a rule for words selected may mean it (ruleFor).
         Context withWords = m_target.context;
         withWords.selection = true;
-        std::string other = settled(s->settings.rules, gesture, loose, withWords, slant);
+        std::string other = settled(s->settings.rules, gesture, loose, withWords, shape);
         if (match(s->settings.rules, other, withWords))
             return other;
     }
@@ -1588,7 +1606,8 @@ Gdiplus::REAL widthOf(Gdiplus::Graphics& g, const std::wstring& text, const Gdip
 } // namespace
 
 // The trail and, once it has a direction (or a button chord), the hint: the
-// arrows/buttons and what they do. The window covers only them, not the screen.
+// arrows/buttons and what they do. Each has its switch (the trail, the words: #747);
+// the window covers only what is drawn, not the screen.
 void Engine::render()
 {
     m_dirty = false;
@@ -1597,9 +1616,12 @@ void Engine::render()
     const std::shared_ptr<const Shared> s = shared();
     const Look& look = s->look;
     const float pen = static_cast<float>(4 * m_scale);
+    const bool trailed = s->settings.trail && m_points.size() >= 2;
 
-    RECT box {m_points[0].x, m_points[0].y, m_points[0].x, m_points[0].y};
-    for (const POINT& p : m_points) {
+    // The trail's room; with it off the hint's alone, by the last point.
+    RECT box {m_points.back().x, m_points.back().y, m_points.back().x, m_points.back().y};
+    for (std::size_t i = s->settings.trail ? 0 : m_points.size() - 1; i < m_points.size(); ++i) {
+        const POINT& p = m_points[i];
         box.left = std::min(box.left, p.x);
         box.top = std::min(box.top, p.y);
         box.right = std::max(box.right, p.x);
@@ -1612,11 +1634,19 @@ void Engine::render()
     // soft shadow) holding the arrows on a chip (the accent when letting go
     // does something, grey when not), then the corner in the caption colour,
     // what it does in the text colour and the words in the caption colour.
-    // A slant alone reads as no direction (it favours neither axis): what it is taken as says whether there is a hint.
-    std::string read = taken(m_gesture, m_loose, m_slant);
-    if (read.empty())
-        read = m_slant; // a slant not set is said too ("↗ 没有设置"): with no word of it, slants looked unsupported
+    // A slant alone, or a V of two, reads as no direction (it favours neither axis): what it is taken as says whether
+    // there is a hint.
+    std::string read = s->settings.hints ? taken(m_gesture, m_loose, m_shape) : std::string();
+    if (read.empty() && s->settings.hints)
+        read = m_shape; // one not set is said too ("↗ 没有设置"): with no word of it, slants looked unsupported
     const bool hinted = !read.empty();
+    if (!trailed && !hinted) { // nothing to draw now (the words off and no line yet, or no hint yet): what was drawn goes
+        if (m_shown) {
+            ::ShowWindow(m_window, SW_HIDE);
+            m_shown = false;
+        }
+        return;
+    }
     const Hint hint = hinted ? hintFor(read) : Hint {};
     const auto px = [this](double logical) { return static_cast<Gdiplus::REAL>(std::round(logical * m_scale)); };
     Gdiplus::FontFamily textFamily(look.chinese ? L"Microsoft YaHei UI" : L"Segoe UI");
@@ -1702,7 +1732,7 @@ void Engine::render()
         g.Clear(Gdiplus::Color(0, 0, 0, 0));
         g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
         g.SetPixelOffsetMode(Gdiplus::PixelOffsetModeHalf);
-        if (m_points.size() >= 2) {
+        if (trailed) {
             std::vector<Gdiplus::PointF> points;
             points.reserve(m_points.size());
             for (const POINT& p : m_points)
@@ -1871,12 +1901,19 @@ void Engine::whereBegun(const Target& target, const std::function<void()>& act)
 {
     const POINT to = target.from.value_or(target.at);
     POINT was {};
-    const bool moved = ::GetCursorPos(&was) && (was.x != to.x || was.y != to.y) && ::SetCursorPos(to.x, to.y);
+    const bool away = ::GetCursorPos(&was) && (was.x != to.x || was.y != to.y);
+    if (away)
+        m_handAt = static_cast<std::uint64_t>(packPoint(was));
+    m_pointerAway = away;
+    const bool moved = away && ::SetCursorPos(to.x, to.y);
+    if (moved)
+        ::Sleep(kPointerThereMs);
     act();
     if (moved) {
         ::Sleep(kClickHoldMs);
         ::SetCursorPos(was.x, was.y);
     }
+    m_pointerAway = false;
 }
 
 // The press held back, sent again: with its release (a click), or alone
@@ -2038,7 +2075,7 @@ NoteIcon triggerIcon(std::string_view on)
 // `lead` (a trigger and " · ") is said quietly before `text`.
 void Engine::note(POINT at, NoteIcon icon, const std::wstring& text, const std::wstring& lead)
 {
-    if (shared()->settings.trail && !text.empty())
+    if (shared()->settings.hints && !text.empty())
         m_cards.flash(at, icon, lead, text);
 }
 
@@ -2180,7 +2217,7 @@ void Engine::triggered(std::string_view on, POINT at)
 }
 
 // The mark on the side the pointer is pushed against (-1: none), where the
-// wheel does something; not shown with the trail and the notes turned off.
+// wheel does something; a drawing, so with the trail's switch (the words' is the note's).
 void Engine::markEdge(int edge, POINT at)
 {
     const std::shared_ptr<const Shared> s = shared();
@@ -2376,7 +2413,13 @@ void Engine::performBuiltin(Builtin builtin, const Target& target)
     case Builtin::WheelUp:
     case Builtin::WheelDown:
     case Builtin::ScrollUp:
-    case Builtin::ScrollDown: whereBegun(target, [&] { sendWheel(wheelNotches(builtin)); }); break;
+    case Builtin::ScrollDown: {
+        Target to = target;
+        if (const auto middle = middleForWheel(root, target.from.value_or(target.at)))
+            to.from = middle;
+        whereBegun(to, [&] { sendWheel(wheelNotches(builtin)); });
+        break;
+    }
     case Builtin::Top: keysTo(root, {VK_CONTROL, VK_HOME}); break;
     case Builtin::Bottom: keysTo(root, {VK_CONTROL, VK_END}); break;
     case Builtin::NewTab: keysTo(root, {VK_CONTROL, 'T'}); break;
@@ -2560,7 +2603,7 @@ void Engine::textAction(Builtin builtin, const Target& target)
             switch (t.state) {
             // The click that fixes it is in the bubble's header: what is said is only what is wrong.
             case Translation::State::Ok:
-                m_cards.update(BubbleState::Result, t.text);
+                m_cards.update(BubbleState::Result, t.text, t.dictionary);
                 break;
             case Translation::State::NoService: // the plugin's own words when it said what (a key refused)
                 m_cards.update(BubbleState::NoService,

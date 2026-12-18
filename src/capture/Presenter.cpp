@@ -24,7 +24,7 @@ namespace {
 // The models' picture: the compositor draws on nothing (transparent), so
 // nothing ever reads it; it only gives the canvas its size. Zero pages from
 // VirtualAlloc are in no working set until written, so even at 4K it costs
-// commit (33 MB), not memory (docs/design-presenter.md 4.3).
+// commit (33 MB), not memory.
 QImage zeroPicture(QSize size)
 {
     if (size.isEmpty())
@@ -834,3 +834,5 @@ QCursor Presenter::cursorOf(const CursorLook& look, qreal dpr)
 }
 
 } // namespace ws::capture
+
+#include "moc_Presenter.cpp"

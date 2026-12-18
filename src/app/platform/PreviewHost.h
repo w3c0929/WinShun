@@ -1,16 +1,20 @@
 #pragma once
 
+#include "FrontKeeper.h"
+#include "PreviewHelper.h"
+
 #include <QElapsedTimer>
+#include <QJsonObject>
 #include <QObject>
 #include <QString>
+#include <QStringList>
 #include <QTimer>
 #include <QRect>
 #include <QUuid>
 
+#include <chrono>
 #include <memory>
 #include <optional>
-
-using HWND = struct HWND__*;
 
 namespace ws {
 
@@ -30,11 +34,15 @@ namespace ws {
 // The class factories stay (locked) while previews come, so Word or Excel
 // starts once, not for every file; a minute without a preview lets them go.
 // One whose program has gone meanwhile is started again, the file still shown.
+//
+// With a `startHelper` that starts one, all of this is in a process with the
+// user's own rights (PreviewHelper: Win顺 run as administrator), and this
+// passes on what is asked and how it went.
 class PreviewHost : public QObject {
     Q_OBJECT
 
 public:
-    PreviewHost();
+    explicit PreviewHost(PreviewHelper::Start startHelper = {});
     ~PreviewHost() override;
 
     // The preview handler registered for the file's type, if any (the
@@ -55,17 +63,82 @@ public:
     // taking the focus as it starts).
     bool owns(HWND window) const;
     std::optional<QRect> visibleRect() const;
+    HWND popup() const;
+
+    // Why the last file that failed did: where its handler stopped, with the
+    // error it gave there (an HRESULT), or that it did not answer in time.
+    struct Failure {
+        enum Step { Starting, Making, Giving, SettingWindow, Drawing, NoAnswer, AreaNotReady } step = Starting;
+        long error = 0;
+        enum Detail : unsigned {
+            NoDetail = 0,
+            TriedStream = 1u << 0,
+            TriedFile = 1u << 1,
+            TriedItem = 1u << 2,
+            Retried = 1u << 3,
+            TriedAlternate = 1u << 4,
+        };
+        unsigned detail = NoDetail;
+        bool viaHelper = false;
+    };
+    // Registry metadata for a type's preview handler (never user paths or file names).
+    struct HandlerInfo {
+        QString extension; // ".docx"
+        QString progId;
+        QUuid clsid;
+        QString name; // CLSID default value
+        QString server; // LocalServer32 or DllSurrogate executable basename
+        QString inproc; // InprocServer32 DLL basename
+        QString localServer; // LocalServer32 executable basename
+        QString appId;
+        QString surrogate; // DllSurrogate basename, "dllhost.exe" when empty REG_SZ, "" when absent
+        QString scope; // comma-joined hkcu/hklm/hkcu-wow64/hklm-wow64, or "missing"
+        QString hkcuShellex; // CLSID directly under HKCU\Software\Classes\<ext>\shellex
+        QString hklmShellex; // CLSID directly under HKLM\Software\Classes\<ext>\shellex
+        std::optional<bool> serverFileExists; // local drive target exists; nullopt when bare/remote/absent
+    };
+    static HandlerInfo inspect(const QString& pathOrExtension, const QUuid& knownClsid = {}, bool checkFile = true);
+    // Healthy registered alternate preview handlers for `pathOrExtension` besides `primary`
+    // (HKCU/HKLM shellex, OpenWithProgids, and intact Microsoft Office previewers for Office types).
+    static QList<QUuid> alternateHandlers(const QString& pathOrExtension, const QUuid& primary, bool checkFile = true);
+    static QString stepName(Failure::Step step);
+    static QStringList initAttempts(unsigned detail);
+    static QString failureMessage(const Failure& failure, const HandlerInfo& info, bool skippedEarlier = false);
+    static QJsonObject handlerJson(const HandlerInfo& info);
+    static QJsonObject failureJson(const Failure& failure, const HandlerInfo& info, bool elevated);
+
+    Failure failure() const { return m_failure; }
+    QUuid lastHandler() const { return m_handler; }
+
+    // The end of it: the handler unloaded and the programs kept for the next
+    // file let go, waited for (the helper's process only; Win顺 does not wait).
+    void finish(std::chrono::milliseconds atMost);
 
 signals:
+    void shown(quint64 ticket); // the popup is up, the file in it
     void failed(quint64 ticket);
+    void fallbackUsed(const QString& path, const QUuid& primary, const QUuid& alternate);
 
 private:
     struct Worker;
     std::shared_ptr<Worker> worker();
+    bool useHelper();
+    void dropHelper();
+    void showHere(const PreviewHelper::Request& request);
+    void answered(quint64 ticket, const QUuid& usedHandler = {});
+    void fail(quint64 ticket, Failure why);
+    void timedOut();
     void lieOver(HWND window, HWND popup); // `window` watched (keepPopupOver); nullptr: none
 
     std::shared_ptr<Worker> m_worker;
+    PreviewHelper::Start m_startHelper;
+    std::unique_ptr<PreviewHelper> m_helper;
+    HWND m_helperPopup = nullptr; // the helper's popup, once it told of it
+    QTimer m_helperIdle; // no preview for a while: the helper goes
+    PreviewHelper::Request m_request; // the last one
+    Failure m_failure;
     HWND m_over = nullptr; // the window watched
+    FrontKeeper m_front; // as a file is let go
     QTimer m_watchdog;
     quint64 m_waiting = 0; // the ticket the watchdog waits on
     QElapsedTimer m_since; // since show(): the handler's program counts as ours for a few seconds

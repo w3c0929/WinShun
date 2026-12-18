@@ -1,6 +1,7 @@
 #include "PathText.h"
 
 #include "Query.h"
+#include "ShellDisplayName.h"
 #include "Unc.h"
 #include "Win32Util.h"
 #include "Wtf8.h"
@@ -239,23 +240,40 @@ SearchResults listTyped(const TypedPath& typed, bool foldersOnly, int max)
         int score;
     };
     std::vector<Found> found;
+    shellname::Resolver displayNames;
+    const bool resolveLocalDisplayNames = !typed.folder.startsWith(u"\\\\");
     using Flag = QDirListing::IteratorFlag;
     for (const QDirListing::DirEntry& entry : QDirListing(typed.folder, foldersOnly ? Flag::DirsOnly : Flag::ExcludeOther)) {
         SearchResult row;
-        row.name = entry.fileName();
-        row.path = prefix + row.name;
+        const QString diskName = entry.fileName();
+        row.path = prefix + diskName;
         row.isDir = entry.isDir();
+        const QString displayName
+            = row.isDir && resolveLocalDisplayNames ? displayNames.resolveFolderQ(row.path, diskName) : QString();
+        row.name = displayName.isEmpty() ? diskName : displayName;
         row.modified = static_cast<std::uint32_t>(std::max<qint64>(0, entry.lastModified(QTimeZone::UTC).toSecsSinceEpoch()));
         if (!row.isDir)
             row.size = entry.size(); // for the sorts by size (#44)
-        const int score = all ? 0 : matcher.matchName(wtf8::fromUtf16(wtf8::view(row.name)));
-        if (score >= 0)
-            found.push_back({std::move(row), score});
+        NameMatcher::MatchResult match = all ? NameMatcher::MatchResult {0}
+                                             : matcher.matchNameDetailed(wtf8::fromUtf16(wtf8::view(diskName)));
+        if (!all && !displayName.isEmpty()) {
+            const auto displayMatch = matcher.matchNameDetailed(wtf8::fromUtf16(wtf8::view(displayName)));
+            if (displayMatch.matched()
+                && (!match.matched() || (match.fuzzy && !displayMatch.fuzzy)
+                    || (match.fuzzy == displayMatch.fuzzy && displayMatch.score > match.score)))
+                match = displayMatch;
+        }
+        if (match.matched()) {
+            row.exact = !row.isDir && match.exactSuffix;
+            found.push_back({std::move(row), match.score});
+        }
     }
     QCollator collator; // Explorer's order: "2" before "10", case aside
     collator.setNumericMode(true);
     collator.setCaseSensitivity(Qt::CaseInsensitive);
     const auto before = [&](const Found& a, const Found& b) {
+        if (a.row.exact != b.row.exact)
+            return a.row.exact;
         if (a.row.isDir != b.row.isDir)
             return a.row.isDir;
         if (a.score != b.score)
@@ -273,7 +291,10 @@ SearchResults listTyped(const TypedPath& typed, bool foldersOnly, int max)
         SearchResult row;
         row.path = typed.folder;
         const qsizetype slash = typed.folder.lastIndexOf(u'\\');
-        row.name = slash < 0 || slash == typed.folder.size() - 1 ? typed.folder : typed.folder.mid(slash + 1);
+        const QString diskName = slash < 0 || slash == typed.folder.size() - 1 ? typed.folder : typed.folder.mid(slash + 1);
+        const QString displayName
+            = resolveLocalDisplayNames ? displayNames.resolveFolderQ(typed.folder, diskName) : QString();
+        row.name = displayName.isEmpty() ? diskName : displayName;
         row.isDir = true;
         row.modified = static_cast<std::uint32_t>(std::max<qint64>(0, folderInfo.lastModified(QTimeZone::UTC).toSecsSinceEpoch()));
         rows.append(std::move(row));
@@ -532,6 +553,36 @@ QString xyplorerQuoted(const QString& text)
     QString quoted = text;
     quoted.replace(u'\'', u"''"_s);
     return u'\'' + quoted + u'\'';
+}
+
+namespace {
+
+// Sets $r to the folder on disk of the tab $t.
+constexpr QStringView kXYplorerRealPath = u"if (\"<xyver>\" >= '22.40.0244') { $r = pathreal($t); } else { $r = $t; }";
+
+} // namespace
+
+QString xyplorerAskScript(const QString& ours)
+{
+    // get('#800'): whether both panes are shown (dualpane() is of 27.20.0707).
+    // Flag e: no empty token, whose pathreal() would be the item focused.
+    return u"::$a = ''; foreach($t, get('tabs_sf', '|', 'a'), '|', 'e') { %1 $a = $a . '|' . $r; }"
+           u" $b = ''; foreach($t, get('tabs_sf', '|', 'i'), '|', 'e') { %1 $b = $b . '|' . $r; }"
+           u" copydata %2, get('#800') . \"<crlf>\" . $a . \"<crlf>\" . $b, 0;"_s.arg(kXYplorerRealPath, ours);
+}
+
+QString xyplorerGoScript(const QString& folder, const QStringList& names)
+{
+    QString key = folder.toLower();
+    while (key.size() > 2 && key.endsWith(u'\\'))
+        key.chop(1); // a tab on a drive is "C:"
+    QString script = u"::$p = %1; $k = 0; $n = 0; foreach($t, get('tabs', '|', 'a'), '|', 'e') { $n++; %2"
+                     u" if ($k == 0 && recase($r) == $p) { $k = $n; } }"
+                     u" if ($k > 0) { if ($k != tab('get')) { seltab $k; } } else { tab('new', %3); }"_s.arg(
+        xyplorerQuoted(key), kXYplorerRealPath, xyplorerQuoted(folder));
+    if (!names.isEmpty())
+        script += u' ' + xyplorerSelectScript(names);
+    return script + u" focus 'XY';"_s;
 }
 
 QString xyplorerSelectScript(const QStringList& names)

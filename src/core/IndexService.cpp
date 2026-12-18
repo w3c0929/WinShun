@@ -5,6 +5,7 @@
 #include "Ntfs.h"
 #include "NtfsIndexer.h"
 #include "SaveDue.h"
+#include "ShellDisplayName.h"
 #include "Snapshot.h"
 #include "Unc.h"
 #include "Win32Util.h"
@@ -22,6 +23,7 @@
 #include <QtGlobal>
 
 #include <windows.h>
+#include <winioctl.h>
 
 #include <algorithm>
 #include <chrono>
@@ -1160,6 +1162,7 @@ void IndexService::start()
     m_saveTimer.start();
     m_verifyTimer.start();
     m_prewarmer = std::jthread([this](std::stop_token stop) { prewarmLoop(stop); });
+    m_displayNamesWorker = std::jthread([this](std::stop_token stop) { displayNamesLoop(stop); });
     prewarmSoon(kPrewarmAfterStart);
 }
 
@@ -1678,6 +1681,10 @@ void IndexService::shutdown()
         m_prewarmer.request_stop();
         m_prewarmer.join();
     }
+    if (m_displayNamesWorker.joinable()) {
+        m_displayNamesWorker.request_stop();
+        m_displayNamesWorker.join();
+    }
     m_contentIndexer->stop();
     // Network shares stop where they are but are waited for only after the
     // save: a pass may be waiting on a server that went away, and at the end
@@ -1904,6 +1911,7 @@ void IndexService::run(std::stop_token stop, Pass pass)
             }
             noteFoldersChanged();
             setState(State::Ready);
+            scheduleDisplayNameRefresh(true);
             // The volumes and their journal positions are known from here
             // on. A pass launched before this one is through (a drive
             // plugged in, the settings edited, the index service
@@ -2922,6 +2930,7 @@ bool IndexService::syncWithDisk(std::stop_token stop, const std::vector<std::siz
     compactIfWasteful(treeRead.load());
     ::HeapCompact(::GetProcessHeap(), 0); // hand scratch memory back to the OS
     setState(State::Ready);
+    scheduleDisplayNameRefresh(true);
     // A start that found the index exactly as its file holds it rewrites no
     // 25 MB: the journal positions it got to go beside the file, in
     // scope.json (saveScope), and only when something in the index itself
@@ -3109,6 +3118,49 @@ bool IndexService::readJournal(Followed& f, std::stop_token stop)
     }
     if (checkAutoLinks)
         pruneGoneAutoLinks(f.root);
+    // GitHub #743: refresh sparse desktop.ini folder display names when a
+    // desktop.ini file changed or a folder with one changed attributes.
+    if (!f.records.empty()) {
+        bool touchedDesktopIni = false;
+        const auto isDesktopIniName = [](std::u16string_view name) noexcept {
+            if (name.size() != 11)
+                return false;
+            constexpr std::u16string_view kTarget = u"desktop.ini";
+            for (std::size_t i = 0; i < 11; ++i) {
+                char16_t c = name[i];
+                if (c >= u'A' && c <= u'Z')
+                    c = static_cast<char16_t>(c + 32);
+                if (c != kTarget[i])
+                    return false;
+            }
+            return true;
+        };
+        for (const ntfs::UsnRecord& r : f.records) {
+            if (isDesktopIniName(r.name)) {
+                touchedDesktopIni = true;
+                break;
+            }
+        }
+        if (!touchedDesktopIni) {
+            const auto lock = f.index->readLock();
+            const EntryId rootId = f.index->findPath(f.root);
+            if (rootId != kNoEntry) {
+                for (const ntfs::UsnRecord& r : f.records) {
+                    if ((r.attributes & FILE_ATTRIBUTE_DIRECTORY) && (r.reason & USN_REASON_BASIC_INFO_CHANGE)) {
+                        const EntryId dir = f.index->folderByRecord(rootId, ntfs::recordOf(r.file));
+                        if (dir != kNoEntry && !f.index->scan(dir).isDeleted()
+                            && (f.index->findDisplayName(dir) != nullptr
+                                || f.index->findChild(dir, "desktop.ini") != kNoEntry)) {
+                            touchedDesktopIni = true;
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        if (touchedDesktopIni)
+            scheduleDisplayNameRefresh(false);
+    }
     // GitHub #350: a directory link made since, walked now if it is wanted.
     if (!links.empty() && !scope()->set())
         takeLinks(stop, {}, links, true);
@@ -3874,6 +3926,14 @@ void IndexService::onChanges(std::vector<FsChange>&& changes)
     const bool trackContent = m_watchWrites.load();
     applyChanges(*m_index.load(), changes, *crawler, m_shutdown.get_token(), {}, &links,
         trackContent ? &contentNotify : nullptr);
+    if (std::ranges::any_of(changes, [](const FsChange& c) {
+            const std::size_t slash = c.path.find_last_of(L"\\/");
+            const std::wstring_view leaf = slash == std::wstring::npos ? std::wstring_view(c.path)
+                                                                       : std::wstring_view(c.path).substr(slash + 1);
+            return leaf.size() == 11 && win32::equalsIgnoreCase(leaf, L"desktop.ini");
+        })) {
+        scheduleDisplayNameRefresh(false);
+    }
     // Win顺 writing in its own folders (in the index when asked for) is no
     // reason to save it: the save writes there too.
     if (const auto own = m_own.load(); std::ranges::any_of(changes, [&](const FsChange& c) { return !own->holds(c.path); }))
@@ -3922,6 +3982,7 @@ void IndexService::takeLinksMade(std::stop_token stop)
         std::vector<std::wstring> nested;
         if (!stop.stop_requested() && walkFolders(stop, *m_index.load(), *curCrawler, std::move(folders), false, &nested)) {
             ensureWatcher();
+            scheduleDisplayNameRefresh(false);
             if (!nested.empty() && !curScope->set())
                 takeLinks(stop, {}, nested, true);
         }
@@ -4188,6 +4249,48 @@ void IndexService::prewarm(std::stop_token stop)
     indexfolder::readIntoCache(m_content->segmentPaths(), cancelled);
 }
 
+void IndexService::scheduleDisplayNameRefresh(bool immediate)
+{
+    const auto at = std::chrono::steady_clock::now() + (immediate ? 0ms : 150ms);
+    {
+        std::lock_guard lock(m_displayNamesMutex);
+        if (!m_displayNamesAt || at < *m_displayNamesAt)
+            m_displayNamesAt = at;
+    }
+    m_displayNamesCv.notify_one();
+}
+
+void IndexService::displayNamesLoop(std::stop_token stop)
+{
+    for (;;) {
+        std::unique_lock lock(m_displayNamesMutex);
+        if (!m_displayNamesCv.wait(lock, stop, [this] { return m_displayNamesAt.has_value(); }))
+            return;
+        while (std::chrono::steady_clock::now() < *m_displayNamesAt) {
+            const auto at = *m_displayNamesAt;
+            m_displayNamesCv.wait_until(lock, stop, at, [&] { return !m_displayNamesAt || *m_displayNamesAt != at; });
+            if (stop.stop_requested())
+                return;
+            if (!m_displayNamesAt)
+                break;
+        }
+        m_displayNamesAt.reset();
+        lock.unlock();
+        if (stop.stop_requested())
+            return;
+        const auto index = m_index.load();
+        if (!index)
+            continue;
+        QElapsedTimer timer;
+        timer.start();
+        const shellname::RefreshStats stats = shellname::refreshIndex(*index, stop);
+        if (stats.changed) {
+            qInfo("WinShun: resolved %zu folder display name(s) from %zu desktop.ini in %lld ms", stats.resolved,
+                stats.candidates, static_cast<long long>(timer.elapsed()));
+        }
+    }
+}
+
 void IndexService::saveInBackground()
 {
     if (state() != State::Ready)
@@ -4388,3 +4491,5 @@ void IndexService::reportTold()
 }
 
 } // namespace ws
+
+#include "moc_IndexService.cpp"

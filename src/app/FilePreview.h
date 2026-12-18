@@ -3,6 +3,7 @@
 #include <QDeadlineTimer>
 #include <QElapsedTimer>
 #include <QImage>
+#include <QJsonObject>
 #include <QMutex>
 #include <QObject>
 #include <QPointer>
@@ -19,6 +20,8 @@
 #include <QVector>
 #include <QtQml/qqmlregistration.h>
 
+#include "ArchiveRows.h"
+#include "MarkdownPreview.h"
 #include "PictureFile.h"
 #include "PreviewPlacement.h"
 #include "Unc.h"
@@ -97,9 +100,17 @@ class FilePreview : public QObject {
     // owns it from one run to the next.
     Q_PROPERTY(bool enlarged READ enlarged WRITE setEnlarged NOTIFY enlargedChanged FINAL)
     Q_PROPERTY(bool textPicked READ hasSelection NOTIFY selectionChanged FINAL) // the header's 复制
+    Q_PROPERTY(bool allTextPicked READ allSelected NOTIFY selectionChanged FINAL)
+    Q_PROPERTY(bool hasText READ hasText NOTIFY contentChanged FINAL) // text or Markdown ready to select/copy (GitHub #755)
     // A document shown without its formatting (its text, or only what is
     // known of it): why, which PreviewBody says under it.
     Q_PROPERTY(Plain plain READ plain NOTIFY contentChanged FINAL)
+    // Specific reason when plain === HandlerFailed (what failed and what to do).
+    Q_PROPERTY(QString plainNote READ plainNote NOTIFY contentChanged FINAL)
+    // Export WinShun-diagnostics.zip straight from a failed preview.
+    Q_PROPERTY(bool canExportDiagnostics READ canExportDiagnostics NOTIFY diagnosticsChanged FINAL)
+    Q_PROPERTY(bool diagnosticsBusy READ diagnosticsBusy NOTIFY diagnosticsChanged FINAL)
+    Q_PROPERTY(QString diagnosticsNotice READ diagnosticsNotice NOTIFY diagnosticsChanged FINAL)
     // A Markdown file (GitHub #691): shown laid out unless its user chose
     // the source (toggleMarkdownSource) or words searched for are in it
     // (the source's lines mark them); `markdown`: it can be laid out.
@@ -107,9 +118,17 @@ class FilePreview : public QObject {
     Q_PROPERTY(bool markdownRendered READ markdownRendered NOTIFY contentChanged FINAL)
     Q_PROPERTY(QString markdownText READ markdownText NOTIFY contentChanged FINAL)
     Q_PROPERTY(QUrl markdownBase READ markdownBase NOTIFY contentChanged FINAL) // its folder
+    Q_PROPERTY(int markdownBlockCount READ markdownBlockCount NOTIFY contentChanged FINAL)
+    // Archive (GitHub #739): the tree of what is inside it, a folder a click
+    // opens or closes (toggleArchiveFolder); what the archive holds in all
+    // ("3 个文件夹，12 个文件 · 解压后 4.1 MB"); and what is not all there is
+    // to say of it (cut short, names hidden, a password).
+    Q_PROPERTY(QAbstractItemModel* archiveRows READ archiveRows CONSTANT FINAL)
+    Q_PROPERTY(QString archiveSummary READ archiveSummary NOTIFY contentChanged FINAL)
+    Q_PROPERTY(QString archiveNote READ archiveNote NOTIFY contentChanged FINAL)
 
 public:
-    enum Kind { Loading, Picture, Text, Handler, Facts, Message, Video };
+    enum Kind { Loading, Picture, Text, Handler, Facts, Message, Video, Archive };
     Q_ENUM(Kind)
     // Formatted: nothing to say. NoHandler: nothing on this PC draws its
     // kind. HandlerFailed: what does would not, this time. FromInternet:
@@ -227,22 +246,47 @@ public:
     // of one long line joined again. Gone with the content.
     Q_INVOKABLE void setSelection(int fromRow, int fromPos, int toRow, int toPos);
     Q_INVOKABLE QString selectedText() const;
+    Q_INVOKABLE QString allText() const;
     Q_INVOKABLE void copySelection() const; // to the clipboard; nothing picked: nothing
+    Q_INVOKABLE bool copyAllText() const; // all loaded text/Markdown to the clipboard (GitHub #755)
+    Q_INVOKABLE bool selectAll(); // selects all loaded text/Markdown (GitHub #755)
+    Q_INVOKABLE void markTextInteracted() { m_textInteracted = true; }
+    Q_INVOKABLE void setPointerInText(bool inside) { m_pointerInText = inside; }
+    Q_INVOKABLE bool textInteracted() const { return m_textInteracted || m_pointerInText || hasSelection(); }
+    void clearTextInteracted() { m_textInteracted = false; }
+    bool hasText() const { return m_kind == Text && m_lines.rowCount() > 0; }
     bool hasSelection() const { return !m_picked.isEmpty() || m_selFromRow != m_selToRow || m_selFromPos != m_selToPos; }
-    bool markdown() const { return m_kind == Text && !m_markdown.isEmpty() && m_firstMarkRow < 0; }
+    bool allSelected() const;
+    bool markdown() const { return m_kind == Text && !m_markdownDoc.blocks.empty() && m_firstMarkRow < 0; }
     bool markdownRendered() const { return markdown() && !s_markdownSource; }
-    QString markdownText() const { return markdownRendered() ? m_markdown : QString(); }
+    QString markdownText() const { return markdownRendered() ? m_markdownDoc.cleaned : QString(); }
     QUrl markdownBase() const { return m_markdownBase; }
+    int markdownBlockCount() const { return markdownRendered() ? static_cast<int>(m_markdownDoc.blocks.size()) : 0; }
+    Q_INVOKABLE int markdownBlockKind(int index) const;
+    Q_INVOKABLE QString markdownBlockText(int index) const;
+    Q_INVOKABLE QUrl markdownBlockImageUrl(int index) const;
+    Q_INVOKABLE QSize markdownBlockImageSize(int index) const;
+    Q_INVOKABLE qreal markdownBlockTopGap(int index) const;
+    Q_INVOKABLE qreal markdownBlockBottomGap(int index) const;
     // The source instead, or laid out again: every preview's from then on.
     Q_INVOKABLE void toggleMarkdownSource();
     // Kept by the app: what was chosen last, and where a new choice goes.
     static void setMarkdownSource(bool source, std::function<void(bool)> keep);
     // The words picked in the laid out view (Ctrl+C and the header's 复制).
     Q_INVOKABLE void setPickedText(const QString& text);
+    Q_INVOKABLE void setMarkdownSelection(int fromBlock, int fromPos, int toBlock, int toPos,
+        const QString& firstText = {}, const QString& lastText = {});
+    Q_INVOKABLE bool styleMarkdownBlock(QQuickTextDocument* document, qreal width, const QColor& link, const QColor& code,
+        const QColor& rule, const QColor& page, qreal line) const;
+    Q_INVOKABLE void resizeMarkdownBlockImages(QQuickTextDocument* document, qreal width) const;
     Q_INVOKABLE void styleMarkdown(QQuickTextDocument* document, qreal width, const QColor& link, const QColor& code,
         const QColor& rule, const QColor& page, qreal line) const;
     // A link clicked in it: a web or mail address is opened, nothing else.
     Q_INVOKABLE void openLink(const QString& link) const;
+    QAbstractItemModel* archiveRows() { return &m_archive; }
+    QString archiveSummary() const { return m_archiveSummary; }
+    QString archiveNote() const { return m_archiveNote; }
+    Q_INVOKABLE void toggleArchiveFolder(int row) { m_archive.toggle(row); }
     QStringList facts() const { return m_facts; }
     QString message() const { return m_message; }
     bool slow() const { return m_slow; }
@@ -263,6 +307,13 @@ public:
 
     Q_INVOKABLE void openFile(); // 打开 in the header: as Enter on the row
     Plain plain() const { return m_plain; }
+    QString plainNote() const { return m_plainNote; }
+    bool canExportDiagnostics() const { return static_cast<bool>(s_exportDiagnostics); }
+    bool diagnosticsBusy() const { return m_diagnosticsBusy; }
+    QString diagnosticsNotice() const { return m_diagnosticsNotice; }
+    Q_INVOKABLE void exportDiagnostics();
+    static void setDiagnosticsExporter(std::function<void(std::function<void(const QString& error)>)> exporter);
+    static QJsonObject diagnosticStatus();
     // The button under it: the downloaded file unblocked and drawn, or the
     // handler that failed asked once more.
     Q_INVOKABLE void showFormatted();
@@ -282,12 +333,16 @@ public:
     static void setReadProbe(std::function<void(const QString& path)> probe);
     // For the checks: the drive letters as this process has them.
     void setDrives(unc::DiskProbe drives) { m_drives = std::move(drives); }
+    // For the checks: put the preview in a specific plain-reason state to verify layout.
+    void setPlainForCheck(Plain plain, const QString& note);
 
 signals:
     void contentChanged();
+    void diagnosticsChanged();
     void slowChanged();
     void enlargedChanged();
     void selectionChanged(); // text picked, or none any more (hasSelection)
+    void selectAllRequested(); // PreviewBody selects every row or the rendered Markdown (GitHub #755)
     void closedByUser();
     void openRequested(const QString& path); // 打开: the launcher opens it, as Enter would
     void spotChosen(const QPointF& spot); // its user moved 空格预览's window there
@@ -297,6 +352,7 @@ private:
     struct Lane; // a thread files are read on, and what it is at
     class Images;
 
+    QString textRange(int firstRow, int firstPos, int lastRow, int lastPos) const;
     void load(const Item& item, bool followed = false); // followed: a handler waits until the row stayed
     void showReading(); // nothing of the file yet: its name, and that it is being read
     void apply(quint64 generation, std::shared_ptr<Loaded> loaded);
@@ -340,8 +396,22 @@ private:
     std::unique_ptr<PreviewHost> m_host;
     std::shared_ptr<Images> m_images;
 
+    struct PendingFailure {
+        int step = 0;
+        long error = 0;
+        unsigned detail = 0;
+        bool viaHelper = false;
+        QUuid handler;
+        bool recorded = false;
+    };
+    void clearDiagnosticsNotice();
+
     Kind m_kind = Loading;
     Plain m_plain = Formatted;
+    QString m_plainNote;
+    bool m_diagnosticsBusy = false;
+    QString m_diagnosticsNotice;
+    static inline std::function<void(std::function<void(const QString& error)>)> s_exportDiagnostics;
     QString m_summary;
     QString m_imageUrl;
     QSize m_imageSize;
@@ -354,9 +424,13 @@ private:
     int m_selFromRow = 0, m_selFromPos = 0, m_selToRow = 0, m_selToPos = 0; // empty when equal
     int m_lineCount = 0;
     int m_textRows = 0;
-    QString m_markdown; // the source to lay out; none: not a Markdown file (or too long)
+    markdownpreview::Document m_markdownDoc; // virtualized blocks prepared on the worker thread
     QUrl m_markdownBase;
     QString m_picked; // setPickedText
+    bool m_allPicked = false; // Markdown rendered selectAll() selected the whole document
+    bool m_selectingAll = false; // re-entrancy guard during selectAll()
+    bool m_textInteracted = false; // clicked or selected in the text/Markdown body (for Ctrl+A)
+    bool m_pointerInText = false; // pointer currently over the text/Markdown body
     static inline bool s_markdownSource = false;
     static inline std::function<void(bool)> s_keepMarkdownSource;
     PreviewSide m_side = PreviewSide::None; // placeBeside's side; None: not chosen yet
@@ -373,12 +447,16 @@ private:
     QSize m_userSize; // setUserSize; empty: none
     QStringList m_facts;
     QString m_message;
+    ArchiveRows m_archive;
+    QString m_archiveSummary;
+    QString m_archiveNote;
     bool m_slow = false;
     bool m_stalled = false;
     QTimer m_slowTimer; // Loading: slow after a moment, stalled after seconds
     QTimer m_relayout; // the launcher moved or changed size: placed again
     QTimer m_externalCheck; // Seer asked: did it show anything? (GitHub #131)
     QString m_noHandlerFor; // the file shown, its handler having failed: its text or facts instead
+    std::optional<PendingFailure> m_failedHandler;
 };
 
 } // namespace ws

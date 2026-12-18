@@ -247,8 +247,9 @@ public:
     // its spot (or over the taskbar it came from). Opening anew is always
     // the box: the panel is a mode its user asks for. Hidden as the panel,
     // it goes back quietly.
-    void setPanel(bool on, bool opening = false);
+    void setPanel(bool on, bool opening = false, QScreen* target = nullptr);
     void togglePanel();
+    void expandOnAgain(); // the footer's 启用: the shortcut pressed again expands, kept in the settings
     // Launcher::pinned changed. Pinned over Win顺's box on the taskbar, the
     // field comes back into the window and the box goes idle (as for the
     // panel): the window stays where it stands, a window of its own now.
@@ -305,6 +306,7 @@ private:
     bool createClipWindow();
     QQuickWindow* createPreviewWindow(); // FilePreview's, the first time it is wanted
     QQuickWindow* createQuickLookWindow(); // 空格预览's, likewise
+    void exportDiagnostics(std::function<void(const QString& error)> done = {});
     QQuickWindow* makePreviewWindow(
         FilePreview& preview, QuickLook* quickLook, std::unique_ptr<WindowFrame>& frame, const QString& sizeGroup);
     bool openWebSearch(const QString& query); // false when the optional provider is unavailable
@@ -371,7 +373,7 @@ private:
         bool fullScreen = false; // a window covering its monitor in front
         bool exclusive = false; // Direct3D's own full screen
         bool focusTaken = false; // so it opened with the focus, the game out of full screen for it
-        int takenBack = 0; // the front taken back since (takeClipboardFrontBack)
+        int takenBack = 0; // the front taken back since (takeClipboardFrontBack, routedForeground)
     };
     ClipOver m_clipOver;
     // It lost the front over a game that left full screen for it, not by its
@@ -880,7 +882,7 @@ private:
     std::unique_ptr<PluginHotkeys> m_pluginKeyRelay; // outlives the host's exit notifications
     std::unique_ptr<plugin::Host> m_pluginHost; // before the launcher, which asks it
     std::unique_ptr<OcrPackage> m_ocrPackage;
-    // The system switches' states (docs/design-system-switches.md); likewise.
+    // The system switches' states; likewise.
     std::unique_ptr<SwitchPlugin> m_switchPlugin;
     std::unique_ptr<Switches> m_switches;
     std::unique_ptr<Launcher> m_launcher;
@@ -1031,6 +1033,8 @@ private:
     QElapsedTimer m_pinnedLostToBox;
     PinnedStacking m_pinnedStacking; // pinned: standing back for what it just opened, or not
     bool m_keptPinned = false; // Settings::keepPinned as last applied (applySettings)
+    std::optional<Settings> m_appliedSettings; // last settings snapshot applied by applySettings()
+    bool m_appliedPluginHost = false; // whether m_pluginHost existed during the last applySettings()
     QPointer<QQuickItem> m_searchField; // the launcher's (SearchBar.qml): the input method asks it where the caret is
     taskbar::SearchBox::Text m_fieldShown; // what it last reported (mirrorField), for the box
     bool m_deliverTyping = false; // the launcher was asked for by typing in the Start menu or in Explorer

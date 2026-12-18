@@ -16,6 +16,8 @@ Item {
     property string tip: ""
     // Long segmented choices go below the explanation when they would squeeze it.
     property bool stackControl: trailingRow.implicitWidth > content.width * 0.66
+    // All the width a control has, which ScopeTabs reads: wider than this, its tabs go on lines.
+    readonly property real controlRoom: content.width
     default property alias trailing: trailingRow.data
     property alias body: bodyColumn.data
     property bool bodyShown: true // false: no room is kept for a body with nothing to show now
@@ -149,8 +151,9 @@ Item {
     property Item marks: null
     property Item tipBadge: null
     property Item unlockedLine: null
+    property bool _completed: false
     function madePart(file: string, parent: Item, properties: var): Item {
-        const part = Qt.createComponent(file)
+        const part = section && section.host ? section.host.cachedComponent(file) : Qt.createComponent(file)
         const made = part.createObject(parent, properties) as Item
         if (!made)
             console.warn("SettingRow:", file, "could not be made:", part.errorString())
@@ -161,9 +164,14 @@ Item {
             marks = madePart("SettingRowMarks.qml", row, { row: row })
         return marks
     }
-    onTipChanged: {
+    function ensureTipBadge(): void {
         if (tip.length > 0 && !tipBadge)
             tipBadge = madePart("SettingRowTip.qml", titleRow, { row: row, title: titleText })
+    }
+    onTipChanged: if (_completed) ensureTipBadge()
+    Component.onCompleted: {
+        _completed = true
+        ensureTipBadge()
     }
     onUnlockedChanged: {
         if (unlocked.length === 0 || unlockedLine)
@@ -198,7 +206,7 @@ Item {
         width: parent.width - x - row.edge
         height: row.edge
         part: row.y > 0 ? Theme.separator : null
-        extra: ({ card: true })
+        extra: row.section ? row.section.cardSeparatorExtra : ({ card: true })
         orientation: Qt.Horizontal
         dpr: row.dpr
     }

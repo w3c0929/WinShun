@@ -14,6 +14,7 @@
 #include "SearchEngine.h"
 #include "SearchScope.h"
 #include "SearchTypes.h"
+#include "TrayPrograms.h"
 #include "WebShortcut.h"
 #include "WebSuggester.h"
 #include "platform/TrayIcons.h"
@@ -87,6 +88,10 @@ class Launcher : public QObject {
     // A menu is open on a row (Main.qml): the list is not refreshed by itself
     // under it (自动刷新结果).
     Q_PROPERTY(bool rowsHeld MEMBER m_rowsHeld FINAL)
+    // The pointer is on the list (Main.qml): the rows are being read or aimed
+    // at, so they stay as they are too, and the footer says when files
+    // changed meanwhile (自动刷新结果).
+    Q_PROPERTY(bool pointerOnRows READ pointerOnRows WRITE setPointerOnRows FINAL)
     // Settings::favoriteTiles: with nothing typed in 全部, the favorites'
     // rows are the first tileRows rows, drawn as tiles over the list
     // (Main.qml), which leaves them out; favoriteTiles holds their copies.
@@ -104,6 +109,10 @@ class Launcher : public QObject {
     Q_PROPERTY(ws::PanelColumns* panelColumns READ panelColumns CONSTANT FINAL)
     Q_PROPERTY(ws::ContentPane* contentPane READ contentPane CONSTANT FINAL)
     Q_PROPERTY(QString statusText READ statusText NOTIFY statusChanged FINAL)
+    // The word that goes with the status when it can be acted on (the footer's
+    // link, takeStatusAction): 启用 after the expand hint, 暂停 / 继续 for the
+    // list that refreshes by itself; empty for every other message.
+    Q_PROPERTY(QString statusActionText READ statusActionText NOTIFY statusChanged FINAL)
     // The sign of a line to run typed alone (">", core/RunLine.h): an empty
     // list then says what to type, not that nothing was found.
     Q_PROPERTY(bool runPrompt READ runPrompt NOTIFY statusChanged FINAL)
@@ -304,7 +313,7 @@ class Launcher : public QObject {
     // Pinned (Ctrl+T, the pin at the box's corner; linux.do #157): it stays
     // up when it loses the focus or a result is opened, until Esc (or double
     // Ctrl while it is in front) hides it. Kept while hidden, until turned
-    // off or the program restarts. The app does the rest (App.cpp).
+    // off or the program restarts. The app does the rest (AppIndex.cpp).
     Q_PROPERTY(bool pinned READ pinned WRITE setPinned NOTIFY pinnedChanged FINAL)
     // Fading out (App::hideLauncher): tooltips and menus dismiss at once.
     Q_PROPERTY(bool closing READ closing NOTIFY closingChanged FINAL)
@@ -586,7 +595,11 @@ public:
     // A tile held and dropped on another's place: the favorites' order
     // changed so (Favorites::move).
     Q_INVOKABLE void moveFavoriteTile(int from, int to);
-    QString statusText() const { return m_flash.isEmpty() ? m_status : m_flash; }
+    QString statusText() const;
+    QString statusActionText() const;
+    Q_INVOKABLE void takeStatusAction();
+    bool pointerOnRows() const { return m_pointerOnRows; }
+    void setPointerOnRows(bool on);
     bool runPrompt() const;
     QString runFolder() const;
     bool runTyped() const { return !m_keyword && runLine(); }
@@ -717,6 +730,11 @@ public:
     // Enter on them switches it. `stateFile` (state.ini) remembers what was
     // told once.
     void setSwitches(Switches* switches, const QString& stateFile);
+    // The apps of the list that are running in the notification area with no
+    // window of their own, by index, which 应用 › 运行 lists after the windows
+    // (GitHub #738): ws::tray::running unless a probe puts its own in.
+    using TrayPrograms = std::function<std::vector<tray::TrayApp>(const AppList&, const SearchResults& windows)>;
+    void setTrayPrograms(TrayPrograms programs);
     void setResultOptions(KindOrder kindOrder, bool showModified, bool showFileSize, bool thumbnails, const QString& numberKeys);
     // 优先显示的文件类型 (Settings::preferredTypes): searched again in the new order when shown.
     void setPreferredTypes(const QStringList& types);
@@ -786,6 +804,7 @@ public:
     // The panel with nothing typed and no filter chosen: every file (as
     // Everything), or nothing until something is (GitHub #321).
     void setPanelListsAll(bool on);
+    void setAutoPanelForContent(bool on) { m_autoPanelForContent = on; }
     int maxRows() const { return m_maxRows; }
     void setMaxRows(int rows);
     int numberKeysLeft() const { return static_cast<int>(m_numberKeysLeft); }
@@ -1123,6 +1142,10 @@ public:
     Q_INVOKABLE QRectF previewWindowArea() const;
     // Ctrl+C with text picked in the preview: true when it was copied.
     Q_INVOKABLE bool copyPreviewSelection();
+    // Ctrl+A while interacting with or hovering a text/Markdown preview (GitHub #755).
+    Q_INVOKABLE bool previewTakesSelectAll() const;
+    Q_INVOKABLE bool selectAllPreviewText();
+    Q_INVOKABLE void clearPreviewTextInteracted();
     Q_INVOKABLE bool closePreview();
     bool panelPreviewOpen() const { return m_panelPreviewOpen; }
     Q_INVOKABLE void closePanelPreview();
@@ -1158,6 +1181,11 @@ public:
     PanelColumns* panelColumns() { return &m_columns; }
     void setPanel(bool on); // by the app, the window sized for it (App::setPanel)
     Q_INVOKABLE void togglePanel(); // panelToggleRequested: the app does it
+    // How the box came up (App::toggleLauncher): by the shortcut, not the tray
+    // or the command line, and whether pressing it again expands it already
+    // (Settings::shortcutAgain). Expanded by hand after that, the footer says
+    // that the shortcut can do it too (tellExpandHint).
+    void setOpenedByShortcut(bool byShortcut, bool againExpands);
     bool pinned() const { return m_pinned; }
     void setPinned(bool on);
     Q_INVOKABLE void togglePin() { setPinned(!m_pinned); } // Ctrl+T
@@ -1325,6 +1353,7 @@ signals:
     void panelSidebarVisibleChanged();
     void panelFiltersOnTopChanged();
     void panelToggleRequested();
+    void expandOnAgainRequested(); // the footer's 启用: the shortcut pressed again expands (the app saves it)
     void pinnedChanged();
     void closingChanged();
     void settingsRequested();
@@ -1998,6 +2027,7 @@ private:
     QString m_updateVersion;
     bool m_pureSearch = false;
     bool m_panelListsAll = true;
+    bool m_autoPanelForContent = false;
     bool m_scopeButton = false;
     bool m_typingAwaited = false; // awaitTyping, and ...
     QString m_awaitedText; // ... the box's text then, trimmed
@@ -2041,9 +2071,23 @@ private:
     AppsView m_appsView = FrequentApps; // kept in the state file (Search/AppsView)
     AppsView m_shownAppsView = FrequentApps; // of the rows on screen, as m_shownText
     QList<int> m_appCounts {0, 0, 0, 0};
-    QTimer m_runningTick; // while 运行 is on screen: have the windows or the icons changed?
-    QStringList m_runningShown; // the windows 运行 was last made from (windowKeys)
-    QStringList m_trayAllNames; // the icons it was last made from: one coming or going makes the grid again
+    QTimer m_runningTick; // while 运行 is on screen: have the windows changed?
+    QStringList m_runningShown; // the windows and tray apps 运行 was last made from (windowKeys)
+    QStringList m_trayAllNames; // the icons the old tray list was last made from
+    // 运行's apps in the tray: asked of ws::tray::running on a thread of its
+    // own (a scan is a snapshot of every process, some 10 ms the GUI thread
+    // cannot spare every 1.5 s), the answer kept with the list of apps it is of
+    // and used for five seconds; asked again after one. A change in it is
+    // shown as it comes.
+    TrayPrograms m_trayPrograms;
+    std::shared_ptr<const AppList> m_trayFor;
+    std::vector<tray::TrayApp> m_trayApps;
+    QElapsedTimer m_trayAge;
+    std::atomic<bool> m_trayScanning {false};
+    std::jthread m_trayWorker;
+    std::vector<tray::TrayApp> trayAppsNow(const std::shared_ptr<const AppList>& apps) const;
+    bool showTrayWindow(const SearchResult& app) const; // the window it hid, as its tray icon would show it
+    void scanTrayAsync(const std::shared_ptr<const AppList>& apps, const SearchResults& windows);
     void runningTicked();
     bool m_runningTray = true; // Settings: the tray icons in 运行 and 全部
     QVector<ws::traysearch::TrayItem> m_trayItems; // 运行's notification-area icons
@@ -2130,6 +2174,16 @@ private:
     int m_pinHintsTold = kPinHints;
     void setPinHintsTold(int told);
     void tellPinHint();
+    // The box expanded with Ctrl+E or its button, though the shortcut that
+    // opened it could do that (and does not yet): the footer says so with a
+    // link that turns it on, kExpandHints times at most (state.ini).
+    static constexpr int kExpandHints = 2;
+    int m_expandHintsTold = kExpandHints;
+    bool m_openedByShortcut = false;
+    bool m_againExpands = false;
+    QString m_expandHintFlash; // the footer's words while they carry the link (statusActionText)
+    void setExpandHintsTold(int told);
+    void tellExpandHint();
     // Toggles waiting for their state (Switches::Outcome::Waiting), by switch id.
     QHash<QString, SearchResult> m_switchWaiting;
     QString m_clickedSwitch; // the last click that switched, by path ...
@@ -2186,9 +2240,26 @@ private:
     };
     FileStamp fileStamp() const;
     void watchFiles();
+    void setChangesWaiting(bool waiting);
+    // What shows in the footer's link (statusActionText, takeStatusAction).
+    enum class StatusAction : std::uint8_t { None, EnableExpand, PauseLive, ResumeLive };
+    StatusAction statusAction() const;
+    // The list on screen is one that follows the files (自动刷新结果 is on,
+    // the window is up, and it is a list of files).
+    bool listIsLive() const;
+    // The list just changed by itself: the footer says so for a few seconds,
+    // with 暂停 beside it; 暂停 holds the list as it is until 继续 or until
+    // the window is hidden.
+    void noteLiveUpdate();
+    void setLivePaused(bool paused);
     bool newestOnTop() const; // the list is by time, the latest first
     bool m_liveRefresh = false;
     bool m_rowsHeld = false; // a row's menu is open (Main.qml): the rows stay as they are
+    bool m_pointerOnRows = false; // the pointer is on the rows (Main.qml): they stay as they are
+    bool m_changesWaiting = false; // files changed under the pointer: the footer says so (statusText)
+    bool m_livePaused = false; // 暂停 in the footer: nothing refreshes until 继续 (or the window is hidden)
+    bool m_pausedChanges = false; // files changed while paused: the footer says so
+    QTimer m_liveNote; // 5 s from the last refresh that changed the rows: the footer's word for it
     FileStamp m_filesSeen;
     // Why searchAgainNow calls search(): files changed, or that and no more.
     enum class Refresh : std::uint8_t { No, Files, FilesOnly };

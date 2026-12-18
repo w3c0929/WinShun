@@ -18,10 +18,9 @@
 #include "CaptureOcr.h"
 #include "CfHtml.h"
 #include "DiagnosticLog.h"
-#include "FontFile.h"
 #include "Geometry.h"
 #include "HotkeyText.h"
-#include "IdleTrim.h"
+#include "platform/IdleTrim.h"
 #include "platform/HotPages.h"
 #include "IdleGraphics.h"
 #include "ImageOrigin.h"
@@ -31,6 +30,7 @@
 #include "PictureFile.h"
 #include "PictureWrite.h"
 #include "PinKeyLook.h"
+#include "PluginWindow.h"
 #include "PinManager.h"
 #include "TranslateOverlay.h"
 #include "PinImage.h"
@@ -59,7 +59,6 @@
 #include <QEvent>
 #include <QFile>
 #include <QFont>
-#include <QFontDatabase>
 #include <QGuiApplication>
 #include <QPixmapCache>
 #include <QThread>
@@ -235,7 +234,7 @@ QString withKey(const QString& text, const QString& hotkey)
 // Word makes an equation of MathML in the "MathML" and "MathML Presentation"
 // formats (as MathType puts it there) and of MathML as text; the text is for
 // every other program too. Checked in Word 2026-11-26 (application/
-// mathml+xml alone: refused), see docs/validation/formula-ocr.
+// mathml+xml alone: refused).
 void copyMathMl(const QString& mathMl)
 {
     auto* data = new QMimeData;
@@ -506,7 +505,7 @@ void CaptureApp::requested(const QJsonValue& id, const QString& method, const QJ
                                                            : tr("快捷键 %1").arg(m_settings.options().translateHotkey),
             u"E8C1"_s, u"翻译 截图翻译 屏幕翻译 译文 translate screen ocr"_s);
         add(u"delay"_s, tr("%1 秒后截图").arg(m_settings.options().delay), tr("先打开要截的菜单或提示"), u"E916"_s, u"延时 延迟 定时 delay timer later"_s);
-        add(u"last"_s, tr("贴图"), tr("优先剪贴板图片，否则贴回最近截图并保留标注"), u"E718"_s, u"贴 钉 贴图 pin paste sticker"_s);
+        add(u"last"_s, tr("贴图"), tr("优先贴剪贴板图片、复制的图片文件或文字，否则贴回最近截图"), u"E718"_s, u"贴 钉 贴图 pin paste sticker"_s);
         add(u"present"_s, presenterOpen() ? tr("结束演示") : tr("演示 / 白板"),
             m_settings.options().presentHotkey.isEmpty() ? tr("在屏幕上画、激光笔、白板黑板") : tr("快捷键 %1").arg(m_settings.options().presentHotkey),
             u"E70F"_s, u"演示 白板 黑板 激光笔 画笔 present presenter whiteboard blackboard draw pen laser"_s);
@@ -952,6 +951,7 @@ void CaptureApp::apply()
     m_capture->setHdrFile(o.hdrFile);
     m_capture->setElementDetection(o.controlsUia);
     m_capture->setWindowsOnly(o.windowsOnly);
+    m_capture->setHoverAnimation(capture::hoverSpeedFromName(o.hoverAnimation));
     m_capture->setDelay(o.delay);
     m_capture->setHistory(QDir(m_dataDir).filePath(u"capture-history"_s), o.historyCount);
     m_capture->setColorFormat(capture::colorFormatFromName(o.colorFormat));
@@ -1305,21 +1305,10 @@ void CaptureApp::ensureUiFonts()
     if (m_fontsLoaded)
         return;
     m_fontsLoaded = true;
-    const QString fontDir = m_appDir + u"/fonts/"_s;
-    bool ascii = true;
-    for (const QChar c : fontDir)
-        ascii = ascii && c.unicode() < 128;
-    const QString path = fontDir + u"AlibabaPuHuiTi-3-55-Regular.ttf"_s;
-    const int id = ascii ? QFontDatabase::addApplicationFont(path) : ws::addFontFromFile(path);
-    const QStringList families = QFontDatabase::applicationFontFamilies(id);
-    if (!families.isEmpty()) {
-        QFont font(families.first());
-        font.setHintingPreference(QFont::PreferVerticalHinting); // vertical only: full hinting moves glyphs sideways
-        if (SystemTheme::backdropAvailable()) // grey-scale text over Mica (App::start, GitHub #12)
-            font.setStyleStrategy(QFont::StyleStrategy(font.styleStrategy() | QFont::NoSubpixelAntialias));
+    if (pluginwindow::useUiFont(pluginwindow::uiFontFile(m_appDir)) && SystemTheme::backdropAvailable()) {
+        QFont font = QGuiApplication::font(); // grey-scale text over Mica (App::start, GitHub #12)
+        font.setStyleStrategy(QFont::StyleStrategy(font.styleStrategy() | QFont::NoSubpixelAntialias));
         QGuiApplication::setFont(font);
-    } else {
-        qWarning("UI font: nothing loaded from %s, using the system font", qUtf8Printable(QDir::toNativeSeparators(fontDir)));
     }
     ws::phosphor::loadFonts();
 }
@@ -1352,18 +1341,10 @@ void CaptureApp::applyAppearance(const QJsonObject& a)
 {
     if (a.isEmpty())
         return;
-    SystemTheme::setRoundedCorners(a.value(u"corners"_s).toString(u"round"_s) == u"round");
-    SystemTheme::setUiSize(a.value(u"uiSize"_s).toString(u"standard"_s));
-    SystemTheme::setUiStyle(a.value(u"uiStyle"_s).toString());
-    SystemTheme::setGlassAppearance(a.value(u"glassTransparency"_s).toInt(50), a.value(u"glassClarity"_s).toInt(50));
+    pluginwindow::applyLook(a);
     SystemTheme::setBackdropOn(a.value(u"transparency"_s).toString(u"on"_s) == u"on");
-    SystemTheme::setHoverTips(a.value(u"hoverTips"_s).toBool(true)); // 外观 › 悬停提示
     SavedWindowSize::setRemembering(a.value(u"rememberWindowSize"_s).toBool(true)); // 外观 › 记住窗口大小
     m_uiFont = a.value(u"resolvedUiFont"_s).toString();
-    const QString theme = a.value(u"themeSetting"_s).toString();
-    QGuiApplication::styleHints()->setColorScheme(theme == u"dark" ? Qt::ColorScheme::Dark
-            : theme == u"light"                                     ? Qt::ColorScheme::Light
-                                                                    : Qt::ColorScheme::Unknown);
     win::setMenuTheme(isDarkMode());
     static QTranslator translator;
     static QString language;
@@ -3753,3 +3734,5 @@ void CaptureApp::hotkey(int id, bool listened)
 }
 
 } // namespace ws::captureplugin
+
+#include "moc_CaptureApp.cpp"

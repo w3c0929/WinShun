@@ -929,6 +929,10 @@
         <translation>Move the area, with Shift resize it</translation>
     </message>
     <message>
+        <source>四边外扩 / 内缩选区</source>
+        <translation>Expand / shrink all sides</translation>
+    </message>
+    <message>
         <source>长截图 / 录屏</source>
         <translation>Long screenshot / record</translation>
     </message>
@@ -1016,8 +1020,12 @@
         <translation>Done: the pin shows the edited picture</translation>
     </message>
     <message>
-        <source>框选前扩大 / 缩小框选范围；有工具或选中对象时改粗细</source>
-        <translation>Grows / shrinks the selection before you select; changes the size while a tool is on or an object is selected</translation>
+        <source>框选前切换识别范围；框选后四边同步扩缩 4 像素（Ctrl 1 像素、Shift 10 像素）；有工具或选中对象时改粗细，Alt+滚轮仍扩缩选区</source>
+        <translation>Before selecting: switch the detected outline; after: expand / shrink all four sides by 4 px (Ctrl: 1 px, Shift: 10 px); with a tool or selected object: change size, Alt+wheel still expands / shrinks</translation>
+    </message>
+    <message>
+        <source>框选后四边同步外扩 / 内缩 4 像素，Ctrl 1 像素（开着标注工具时也有效）</source>
+        <translation>After selecting: expand / shrink all four sides by 4 px, with Ctrl 1 px (works with an annotation tool on too)</translation>
     </message>
     <message>
         <source>框选前开关“只检测窗口”：只框整个窗口，不框里面的按钮等界面元素；下次截图沿用</source>
@@ -1034,6 +1042,22 @@
     <message>
         <source>框选时拖出正方形；拖选区的边或角时保持原来的比例</source>
         <translation>Drawing the area: a square; dragging its edge or corner: keeps its shape</translation>
+    </message>
+    <message>
+        <source>拖选区的边或角时按住 Alt</source>
+        <translation>Hold Alt while dragging an edge or corner</translation>
+    </message>
+    <message>
+        <source>以选区中心对称缩放，配合 Shift 同时保持比例</source>
+        <translation>Resize symmetrically about the centre; with Shift, keep the shape too</translation>
+    </message>
+    <message>
+        <source>框选时按住空格</source>
+        <translation>Hold Space while selecting</translation>
+    </message>
+    <message>
+        <source>选框保持大小，跟着鼠标走；松开空格，接着从新位置拉大小</source>
+        <translation>The box keeps its size and follows the mouse; let go of Space to go on stretching it from where it is</translation>
     </message>
     <message>
         <source>写完文字、放下工具、放弃标注；都没有就关闭截图</source>
@@ -1519,6 +1543,35 @@
         <translation>Find elements inside windows</translation>
     </message>
     <message>
+        <source>选框切换过渡动画</source>
+        <translation>Outline transition animation</translation>
+    </message>
+    <message>
+        <source>框选前鼠标在窗口和界面元素之间移动时，选框平滑缩放过渡，快速划过元素间隙时不闪烁。系统关闭“动画效果”时自动停用。</source>
+        <translation>Smoothly eases the outline as the pointer moves between windows and UI elements before selection, preventing flashes across narrow gaps. Disabled automatically when Windows animation effects are off.</translation>
+    </message>
+    <message>
+        <source>动画;过渡;缩放;闪烁;速率;速度;丝滑;PixPin;hover;animation;transition</source>
+        <translation>animation;transition;scale;flicker;speed;rate;smooth;PixPin;hover</translation>
+    </message>
+    <message>
+        <source>关闭</source>
+        <comment>hover animation</comment>
+        <translation>Off</translation>
+    </message>
+    <message>
+        <source>快</source>
+        <translation>Fast</translation>
+    </message>
+    <message>
+        <source>标准</source>
+        <translation>Standard</translation>
+    </message>
+    <message>
+        <source>柔和</source>
+        <translation>Gentle</translation>
+    </message>
+    <message>
         <source>挂到晾衣绳</source>
         <translation>Hang on clothesline</translation>
     </message>
@@ -1721,8 +1774,8 @@
         <translation>Pin image shortcut</translation>
     </message>
     <message>
-        <source>优先贴剪贴板里的图片或文字；连续按下会按顺序贴出之前的历史截图与贴图（并保留标注）。截图时按它直接贴出选区，可以和“截图时 › 贴到屏幕”设成同一个键。不设时仍可从托盘菜单操作</source>
-        <translation>Pins the picture or text on the clipboard first; pressing again cycles through earlier captures and closed pins (keeping annotations). While capturing it pins the selection, so it may be the same key as While capturing › Pin to screen. Still available from the tray menu if left unset</translation>
+        <source>优先贴剪贴板里的图片、复制的图片文件或文字（本地图片在资源管理器 Ctrl+C 后按此键即可贴图）；连续按下会按顺序贴出之前的历史截图与贴图（并保留标注）。截图时按它直接贴出选区，可以和“截图时 › 贴到屏幕”设成同一个键。不设时仍可从托盘菜单操作</source>
+        <translation>Pins a clipboard image, copied image file, or text first (press Ctrl+C on an image file in Explorer, then press this shortcut); pressing again cycles through earlier captures and closed pins (keeping annotations). While capturing it pins the selection, so it may be the same key as While capturing › Pin to screen. Still available from the tray menu if left unset</translation>
     </message>
     <message>
         <source>隐藏 / 显示全部贴图的快捷键</source>
@@ -3604,16 +3657,16 @@ click here to cancel</translation>
 <context>
     <name>ws::capture::LongCapture</name>
     <message>
-        <source>正在自动滚动，移动鼠标可暂停。Enter 完成，Esc 取消</source>
-        <translation>Auto-scrolling (move mouse to pause). Enter finishes, Esc cancels</translation>
+        <source>正在自动滚动，移动鼠标可暂停。Ctrl+C 复制，Enter 完成，Esc 取消</source>
+        <translation>Auto-scrolling (move mouse to pause). Ctrl+C copies, Enter finishes, Esc cancels</translation>
     </message>
     <message>
-        <source>在区域内向左或向右滚动（Shift+滚轮），滚完按 Enter 或点“完成”</source>
-        <translation>Scroll left or right in the region (Shift+wheel). Enter or “Done” finishes</translation>
+        <source>在区域内向左或向右滚动（Shift+滚轮），滚完按 Ctrl+C 复制，Enter 完成</source>
+        <translation>Scroll left or right in the region (Shift+wheel). Ctrl+C copies, Enter finishes</translation>
     </message>
     <message>
-        <source>在区域内向上或向下滚动，滚完按 Enter 或点“完成”</source>
-        <translation>Scroll up or down in the region. Enter or “Done” finishes</translation>
+        <source>在区域内向上或向下滚动，滚完按 Ctrl+C 复制，Enter 完成，Esc 取消</source>
+        <translation>Scroll up or down in the region. Ctrl+C copies, Enter finishes, Esc cancels</translation>
     </message>
     <message>
         <source>已暂停：把鼠标移回要滚动的区域继续，或点“完成”</source>
@@ -4594,8 +4647,8 @@ Original video kept at: %2</translation>
         <translation>Deleted group “%1”; its pins moved back to Default</translation>
     </message>
     <message>
-        <source>优先剪贴板图片，否则贴回最近截图并保留标注</source>
-        <translation>Pin a clipboard image, or restore the last screenshot with annotations</translation>
+        <source>优先贴剪贴板图片、复制的图片文件或文字，否则贴回最近截图</source>
+        <translation>Pin a clipboard image, copied image file, or text; otherwise restore the last capture</translation>
     </message>
     <message>
         <source>结束演示</source>

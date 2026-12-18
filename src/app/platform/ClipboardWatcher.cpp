@@ -63,7 +63,7 @@ constexpr qsizetype kMaxText = 2 * 1024 * 1024; // characters: 4 MB, Windows' ow
 constexpr qsizetype kFormattedUpTo = 64 * 1024; // UTF-16 units; longer copies keep just their text
 // Word's formats cost more than the text: measured with Word 16, a table of
 // 2640 cells took 0.43 s to save as "Native" and 0.14 s as RTF, beside 0.19 s
-// for its text (docs/validation/word-table-formats). Only a small selection
+// for its text. Only a small selection
 // keeps them; a larger one keeps its text, as every Word copy did before.
 constexpr qsizetype kWordFormattedUpTo = 8 * 1024; // UTF-16 units
 constexpr SIZE_T kMaxWordNativeBytes = 1024 * 1024;
@@ -78,6 +78,9 @@ constexpr qsizetype kLookUpTo = 4000;
 constexpr SIZE_T kMaxLookBytes = 8 * 1024 * 1024; // its metafile
 constexpr SIZE_T kMaxImageBytes = 256 * 1024 * 1024;
 constexpr qsizetype kMaxReadRecords = 16;
+// Remote-control tools (e.g. Sunlogin / 向日葵, RDP) can hold the clipboard open
+// for several hundred milliseconds while syncing a large screenshot (#768).
+constexpr int kWriteOpenWaitMs = 1200;
 
 constexpr qsizetype kMaxMisreadChars = 64 * 1024; // longer text is not kept to compare with
 constexpr std::chrono::seconds kMisreadWindow {5};
@@ -396,7 +399,7 @@ bool hasPicturePlaceholder(QStringView text)
 // Whether Word's copy (on the open clipboard) holds nothing that makes its RTF
 // large. RTF writes every picture again as a bitmap (a 1280 x 720 photo: 6 MiB
 // of it), so a few pictures keep the clipboard for seconds and freeze Word's
-// window (docs/validation/word-clipboard-f19). "Native" is the selection saved
+// window. "Native" is the selection saved
 // as a document, small even then, and the names of its parts are plain bytes:
 // a picture, an embedded object, a chart or a diagram each has one. Not
 // recognised, or too big to look at, counts as a picture.
@@ -983,23 +986,32 @@ QJsonObject ClipboardWatcher::diagnosticStatus() const
     const std::lock_guard lock(m_diagnosticsMutex);
     return {{u"running"_s, running()}, {u"listening"_s, listening()},
         {u"read_attempts"_s, m_readAttempts}, {u"max_read_records"_s, kMaxReadRecords},
-        {u"max_formats_per_read"_s, kMaxDiagnosticFormats}, {u"recent_reads"_s, m_recentReads}};
+        {u"max_formats_per_read"_s, kMaxDiagnosticFormats}, {u"recent_reads"_s, m_recentReads},
+        {u"recent_writes"_s, m_recentWrites}};
 }
 
-bool ClipboardWatcher::openClipboard(DWORD* lastError, int* attempts)
+bool ClipboardWatcher::openClipboard(DWORD* lastError, int* attempts, int maxWaitMs)
 {
-    // Another program may hold it for a moment (it is writing it, or reading
-    // it too, like us).
-    for (int attempt = 0; attempt < 10; ++attempt) {
+    // Another program may hold it for a moment (it is writing it, reading it
+    // like us, or a remote-control client is syncing a screenshot; #768).
+    const auto started = std::chrono::steady_clock::now();
+    const auto deadline = started + std::chrono::milliseconds(std::max(0, maxWaitMs));
+    int count = 0;
+    for (;;) {
+        ++count;
         if (attempts)
-            *attempts = attempt + 1;
+            *attempts = count;
         if (::OpenClipboard(m_window.load()))
             return true;
         if (lastError)
             *lastError = ::GetLastError();
-        ::Sleep(attempt < 3 ? 10 : 30);
+        const auto now = std::chrono::steady_clock::now();
+        if (now >= deadline)
+            return false;
+        const int step = count <= 3 ? 10 : count <= 10 ? 30 : 50;
+        const auto remaining = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - now).count();
+        ::Sleep(static_cast<DWORD>(std::min<long long>(step, std::max<long long>(1, remaining))));
     }
-    return false;
 }
 
 QString ClipboardWatcher::programName(const std::wstring& path)
@@ -1221,6 +1233,18 @@ void ClipboardWatcher::read()
             std::memcpy(&value, flag.constData(), sizeof value);
         if (value == 0 && !testCopy) {
             diagnostic[u"outcome"_s] = u"history-excluded"_s;
+            // This flag alone (a password manager's copy has the monitoring
+            // one too and left above): who wrote the copy and with which
+            // formats stays in the diagnostics, never the text. Without it a
+            // report of copies missing from the history cannot say whose
+            // marks they are (官网 ebdf7a67: uTools).
+            bool formatsTruncated = false;
+            DWORD formatsError = ERROR_SUCCESS;
+            diagnostic[u"formats"_s] = diagnosticFormats(f, formatsTruncated, formatsError);
+            diagnostic[u"formats_truncated"_s] = formatsTruncated;
+            diagnostic[u"formats_error"_s] = static_cast<qint64>(formatsError);
+            diagnostic[u"source_pid"_s] = static_cast<qint64>(pid);
+            diagnostic[u"source_exe"_s] = sourceExe;
             return;
         }
     }
@@ -1269,17 +1293,21 @@ void ClipboardWatcher::read()
         diagnostic[u"unicode_text"_s] = metadata;
         readRichFormats = readRichFormats && text.size() <= kFormattedUpTo;
         // Word's RTF of a small selection without a picture (GitHub #729): a
-        // table pastes back as a table, words as they looked. Its HTML is not
-        // read: Word 16 gave none on a real desktop or an unattended one, by
-        // GetClipboardData or OLE, to a program's copy or a real Ctrl+C
-        // (docs/validation/word-table-formats). The pictures and objects of
-        // Word's other formats stay unread (readRichFormats).
+        // table pastes back as a table, words as they looked. A table's HTML
+        // too, where Word gives it: PowerPoint makes a table of that alone, a
+        // text box of the RTF, in whatever order they come (measured,
+        // 2026-12-17). Not every Word does: one 16.0 refused it every time,
+        // in some 8 ms. The pictures and objects of Word's other formats stay
+        // unread (readRichFormats).
         QByteArray wordRtf;
+        QByteArray wordHtml;
         if (wordDocument && text.size() <= kWordFormattedUpTo && !hasPicturePlaceholder(text)
             && ::IsClipboardFormatAvailable(f.rtf)
             && timedRead(u"word_pictures", [&] { return wordHoldsNoPicture(f); }, f.native)) {
             wordRtf = withoutTrailingNuls(timedRead(u"rtf", [&] { return readBytes(f.rtf, kMaxFormatBytes); }, f.rtf));
             diagnostic[u"word_plain_text"_s] = wordRtf.isEmpty();
+            if (wordRtf.contains("\\trowd") && ::IsClipboardFormatAvailable(f.html))
+                wordHtml = withoutTrailingNuls(timedRead(u"html", [&] { return readBytes(f.html, kMaxFormatBytes); }, f.html));
         }
         // A table with every cell empty has only tabs and line ends for its
         // text: kept, when Word's RTF says it is a table.
@@ -1288,6 +1316,7 @@ void ClipboardWatcher::read()
             capture.kind = kindOfText(text);
             capture.text = std::move(text);
             capture.rtf = std::move(wordRtf);
+            capture.html = std::move(wordHtml);
             if (readRichFormats) {
                 if (::IsClipboardFormatAvailable(f.html))
                     capture.html = withoutTrailingNuls(timedRead(u"html", [&] { return readBytes(f.html, kMaxFormatBytes); }, f.html));
@@ -1635,10 +1664,51 @@ std::optional<DWORD> ClipboardWatcher::writeNow(const ClipWrite& data)
         add(::RegisterClipboardFormatW(kImageOriginFormat), origin.constData(), static_cast<std::size_t>(origin.size()));
     }
 
-    if (items.size() <= 1 || !openClipboard())
+    if (items.size() <= 1)
         return fail();
+
+    using Clock = std::chrono::steady_clock;
+    DWORD openError = ERROR_SUCCESS;
+    int openAttempts = 0;
+    const auto openStarted = Clock::now();
+    const bool opened = openClipboard(&openError, &openAttempts, kWriteOpenWaitMs);
+    const qint64 openElapsedUs = std::chrono::duration_cast<std::chrono::microseconds>(Clock::now() - openStarted).count();
+    const auto recordWriteDiagnostic = [&](QStringView outcome, DWORD blockerPid, const QString& blockerExe, DWORD errorCode) {
+        QJsonObject entry {
+            {u"at"_s, QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs)},
+            {u"outcome"_s, outcome.toString()},
+            {u"open_attempts"_s, openAttempts},
+            {u"open_elapsed_us"_s, openElapsedUs},
+            {u"last_open_error"_s, static_cast<qint64>(errorCode)},
+        };
+        if (blockerPid)
+            entry[u"blocker_pid"_s] = static_cast<qint64>(blockerPid);
+        if (!blockerExe.isEmpty())
+            entry[u"blocker_exe"_s] = blockerExe;
+        const std::lock_guard lock(m_diagnosticsMutex);
+        if (m_recentWrites.size() == kMaxReadRecords)
+            m_recentWrites.removeFirst();
+        m_recentWrites.append(std::move(entry));
+    };
+    if (!opened) {
+        const DWORD blocker = windowProcess(::GetOpenClipboardWindow());
+        const QString blockerExe = executableName(processPath(blocker));
+        recordWriteDiagnostic(u"open-failed", blocker, blockerExe, openError);
+        qWarning().noquote() << u"Clipboard write: OpenClipboard failed after %1 attempts (%2 ms, error %3, held by %4 pid %5)"_s
+                                    .arg(openAttempts)
+                                    .arg(openElapsedUs / 1000)
+                                    .arg(openError)
+                                    .arg(blockerExe.isEmpty() ? u"unknown"_s : blockerExe)
+                                    .arg(blocker);
+        return fail();
+    }
+    if (openAttempts > 1)
+        recordWriteDiagnostic(u"opened-after-retry", 0, {}, openError);
     if (!::EmptyClipboard()) {
+        const DWORD emptyError = ::GetLastError();
         ::CloseClipboard();
+        recordWriteDiagnostic(u"empty-failed", 0, {}, emptyError);
+        qWarning().noquote() << u"Clipboard write: EmptyClipboard failed (error %1)"_s.arg(emptyError);
         return fail();
     }
     bool ok = true;

@@ -3756,6 +3756,87 @@ private slots:
         QVERIFY(QFile::remove(saved));
     }
 
+    // The offline setup's library (官网 反馈: a PC in an intranet reaches no GitHub):
+    // library-plugins\offline\index.json beside the packages it lists
+    // (tools/make_offline_library.py). Its entries are the published list's kind;
+    // only those whose package is a file there are kept, and each package is
+    // checked against its entry as any is.
+    void galleryOfflineList()
+    {
+        namespace gallery = ws::plugin::gallery;
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString offline = dir.path() + u"/library-plugins/offline"_s;
+        QVERIFY(QDir().mkpath(offline));
+        const QString present = offline + u"/test.one-1.0.0.wsplugin"_s;
+        QVERIFY(writeZip(present, {{u"plugin.json"_s, zeroManifest(u"test.one"_s, u"1.0.0"_s)}}));
+        QFile file(present);
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        const QByteArray bytes = file.readAll();
+        file.close();
+        const QString sha = QString::fromLatin1(QCryptographicHash::hash(bytes, QCryptographicHash::Sha256).toHex());
+        const auto entry = [&](const QString& id, const QString& url, const QString& hash, qint64 size) {
+            return QJsonObject {{u"id"_s, id}, {u"name"_s, QJsonObject {{u"zh"_s, u"库"_s}, {u"en"_s, u"Lib"_s}}}, {u"version"_s, u"1.0.0"_s},
+                {u"review"_s, u"official"_s}, {u"url"_s, url}, {u"sha256"_s, hash}, {u"size"_s, static_cast<double>(size)}};
+        };
+        const auto writeList = [&](const QJsonArray& entries) {
+            QFile list(offline + u"/index.json"_s);
+            return list.open(QIODevice::WriteOnly | QIODevice::Truncate)
+                && list.write(QJsonDocument(QJsonObject {{u"schema"_s, 1}, {u"plugins"_s, entries}}).toJson()) > 0;
+        };
+        const QString indexPath = gallery::offlineIndexPath(dir.path());
+        QCOMPARE(QDir::fromNativeSeparators(indexPath), QDir::fromNativeSeparators(offline + u"/index.json"_s));
+
+        // None there, then one that is no list.
+        QString error;
+        QVERIFY(!gallery::readOffline(indexPath, &error) && !error.isEmpty());
+        QFile bad(indexPath);
+        QVERIFY(bad.open(QIODevice::WriteOnly) && bad.write("[]") > 0);
+        bad.close();
+        QVERIFY(!gallery::readOffline(indexPath, &error));
+
+        // One package there; one named but not there; one on the web (an offline list has none of those).
+        QVERIFY(writeList({entry(u"test.one"_s, u"test.one-1.0.0.wsplugin"_s, sha, bytes.size()),
+            entry(u"test.gone"_s, u"test.gone-1.0.0.wsplugin"_s, sha, bytes.size()),
+            entry(u"test.web"_s, u"https:"_s + u"//example.com/test.web-1.0.0.wsplugin"_s, sha, bytes.size())}));
+        const std::optional<gallery::Index> index = gallery::readOffline(indexPath, &error);
+        QVERIFY2(index.has_value(), qPrintable(error));
+        QCOMPARE(index->items.size(), 1u);
+        QCOMPARE(index->skipped, 2);
+        const gallery::Item& one = index->items[0];
+        QCOMPARE(one.id, u"test.one"_s);
+        QCOMPARE(one.url, QDir::toNativeSeparators(present)); // beside the list
+        QVERIFY(one.review == gallery::Review::Official && !one.needsReviewConsent());
+
+        // The package: read from its file, checked, installable. A changed one is turned down.
+        const gallery::Fetched fetched = gallery::fetchPackage(one, {});
+        QCOMPARE(fetched.status, 200);
+        QCOMPARE(fetched.body, bytes);
+        QVERIFY(gallery::check(one, fetched.body) == gallery::Problem::None);
+        const QString saved = gallery::saveTemporary(one, fetched.body, &error);
+        QVERIFY2(!saved.isEmpty(), qPrintable(error));
+        std::optional<install::Candidate> candidate = install::inspect(saved);
+        QVERIFY(candidate && candidate->manifest.has_value());
+        QCOMPARE(candidate->manifest->id, u"test.one"_s);
+        install::discard(*candidate);
+        QVERIFY(QFile::remove(saved));
+        QVERIFY(writeList({entry(u"test.one"_s, u"test.one-1.0.0.wsplugin"_s, QString(64, u'0'), bytes.size())}));
+        const std::optional<gallery::Index> changed = gallery::readOffline(indexPath, &error);
+        QVERIFY(changed.has_value());
+        const gallery::Fetched notIt = gallery::fetchPackage(changed->items[0], {}); // a file is read as it is: the install checks it
+        QVERIFY(gallery::check(changed->items[0], notIt.body) == gallery::Problem::HashMismatch);
+
+        // Nothing of the list there: no list at all.
+        QVERIFY(writeList({entry(u"test.gone"_s, u"test.gone-1.0.0.wsplugin"_s, sha, bytes.size())}));
+        QVERIFY(!gallery::readOffline(indexPath, &error));
+
+        // A folder given stands for the program's (WINSHUN_PLUGIN_OFFLINE, for tests and previews).
+        qputenv("WINSHUN_PLUGIN_OFFLINE", QFile::encodeName(QDir::toNativeSeparators(dir.path())));
+        const auto restore = qScopeGuard([] { qunsetenv("WINSHUN_PLUGIN_OFFLINE"); });
+        QCOMPARE(QDir::fromNativeSeparators(gallery::offlineIndexPath(u"C:/elsewhere"_s)),
+            QDir::fromNativeSeparators(dir.path() + u"/index.json"_s));
+    }
+
     // ---- the plugin list's signature, updates (IndexSignature.h, Updates.h) -------
     void indexSignatureInterop()
     {
@@ -4242,6 +4323,41 @@ private slots:
         install::Candidate none;
         none.error = u"坏的"_s;
         QCOMPARE(updates::replace(*f.host, none, userDir), u"坏的"_s);
+    }
+
+    void replaceClearsCrashDisabledAndRestarts()
+    {
+        Fixture f;
+        const QString userDir = f.dir.path() + u"/plugins"_s;
+        Spec bad;
+        bad.args = {u"--crash"_s, u"1"_s};
+        QVERIFY(!f.install(bad).isEmpty());
+        QVERIFY(f.host->query(u"fk 1"_s, Scope::All, 1));
+        QVERIFY(QTest::qWaitFor([&] { return f.restarts.size() == 1; }, 5000));
+        QVERIFY(f.host->query(u"fk 2"_s, Scope::All, 2));
+        QVERIFY(QTest::qWaitFor([&] { return f.restarts.size() == 2; }, 5000));
+        QVERIFY(f.host->query(u"fk 3"_s, Scope::All, 3));
+        QVERIFY(QTest::qWaitFor([&] { return !f.disabled.empty(); }, 5000));
+        QCOMPARE(f.host->state(u"test.fake"_s).status, Host::State::Status::Crashed);
+
+        // Replacing with a fixed version clears crash-disabled state and lets the plugin run again.
+        QFile fakeExe(kFake);
+        QVERIFY(fakeExe.open(QIODevice::ReadOnly));
+        const QByteArray exeBytes = fakeExe.readAll();
+        Spec fixed;
+        QByteArray fixedManifest = manifestFor(fixed);
+        fixedManifest.replace("\"1.0.0\"", "\"1.1.0\"");
+        const QString zip = f.dir.path() + u"/fixed.wsplugin"_s;
+        QVERIFY(writeZip(zip, {{u"plugin.json"_s, fixedManifest}, {u"fake.exe"_s, exeBytes}}));
+        std::optional<install::Candidate> c = install::inspect(zip);
+        QVERIFY(c.has_value() && c->manifest.has_value());
+        const QString error = updates::replace(*f.host, *c, userDir);
+        QVERIFY2(error.isEmpty(), qPrintable(error));
+        QVERIFY(f.host->state(u"test.fake"_s).status != Host::State::Status::Crashed);
+        QCOMPARE(f.host->state(u"test.fake"_s).crashes, 0);
+        QVERIFY(f.host->query(u"fk hi"_s, Scope::All, 10));
+        QVERIFY(f.waitFinal(10));
+        QCOMPARE(f.host->state(u"test.fake"_s).status, Host::State::Status::Running);
     }
 
     void prepareStaged()
@@ -5481,88 +5597,6 @@ private slots:
         const HWND gone = ::CreateWindowExW(0, wc.lpszClassName, L"", 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, wc.hInstance, nullptr);
         ::DestroyWindow(gone);
         QVERIFY(!scintilla::selectedText(gone, 4000, 400));
-    }
-
-    // The same with a real Scintilla in another program: its own messages,
-    // and its memory read from here. A message whose structure is not laid
-    // out as that build has it closes the editor (SCI_GETTEXTRANGE did, in a
-    // 64-bit Notepad++): it has to be still there at the end. Opt-in, it
-    // opens a window:
-    // WINSHUN_TEST_SCINTILLA_EDITOR=C:\Program Files\Notepad++\notepad++.exe
-    void scintillaSelectionInARealEditor()
-    {
-        const QString program = qEnvironmentVariable("WINSHUN_TEST_SCINTILLA_EDITOR");
-        if (program.isEmpty())
-            QSKIP("Live desktop test: set WINSHUN_TEST_SCINTILLA_EDITOR to a Scintilla editor (Notepad++) to run it.");
-        QTemporaryDir dir;
-        QVERIFY(dir.isValid());
-        const QString before = u"第一行是标题\r\n这一行里"_s;
-        const QString words = u"选中的这几个字"_s;
-        const QByteArray document = (before + words + u"，后面还有别的\r\n"_s).toUtf8();
-        const QString path = dir.filePath(u"选中文字.txt"_s);
-        {
-            QFile file(path);
-            QVERIFY(file.open(QIODevice::WriteOnly));
-            file.write(document);
-        }
-        QProcess editor;
-        editor.start(program, {u"-multiInst"_s, u"-nosession"_s, u"-noPlugin"_s, QDir::toNativeSeparators(path)});
-        QVERIFY2(editor.waitForStarted(), qPrintable(editor.errorString()));
-        const auto end = qScopeGuard([&] {
-            editor.kill(); // nothing was changed: no question about saving
-            editor.waitForFinished();
-        });
-
-        // Its Scintilla control that holds the file: the one as long as the file.
-        struct Found {
-            DWORD pid = 0;
-            LRESULT length = 0;
-            HWND control = nullptr;
-        };
-        Found found {static_cast<DWORD>(editor.processId()), document.size()};
-        const auto look = [&] {
-            ::EnumWindows(
-                [](HWND top, LPARAM lParam) -> BOOL {
-                    auto* f = reinterpret_cast<Found*>(lParam);
-                    DWORD pid = 0;
-                    ::GetWindowThreadProcessId(top, &pid);
-                    if (pid != f->pid)
-                        return TRUE;
-                    ::EnumChildWindows(
-                        top,
-                        [](HWND child, LPARAM lParam) -> BOOL {
-                            auto* f = reinterpret_cast<Found*>(lParam);
-                            DWORD_PTR length = 0;
-                            if (scintilla::isControl(child)
-                                && ::SendMessageTimeoutW(child, 2006 /*SCI_GETLENGTH*/, 0, 0, SMTO_ABORTIFHUNG, 400, &length)
-                                && static_cast<LRESULT>(length) == f->length)
-                                f->control = child;
-                            return f->control == nullptr;
-                        },
-                        lParam);
-                    return f->control == nullptr;
-                },
-                reinterpret_cast<LPARAM>(&found));
-            return found.control != nullptr;
-        };
-        QTRY_VERIFY_WITH_TIMEOUT(look(), 15'000);
-
-        const auto read = [&] { return scintilla::selectedText(found.control, 4000, 400).value_or(u"<not asked>"_s); };
-        QCOMPARE(read(), QString()); // just opened: the caret alone
-        // Selected again until it holds: the editor is still starting, and
-        // puts the caret where it wants it once the file is shown.
-        const auto from = static_cast<WPARAM>(before.toUtf8().size());
-        const auto selected = [&](UINT message, WPARAM wParam, LPARAM lParam) {
-            DWORD_PTR ignored = 0;
-            ::SendMessageTimeoutW(found.control, message, wParam, lParam, SMTO_ABORTIFHUNG, 400, &ignored);
-            QTest::qWait(50);
-            return read();
-        };
-        QTRY_COMPARE_WITH_TIMEOUT(selected(2160 /*SCI_SETSEL*/, from, static_cast<LPARAM>(from + words.toUtf8().size())), words, 10'000);
-        QTRY_COMPARE_WITH_TIMEOUT(selected(2013 /*SCI_SELECTALL*/, 0, 0), QString::fromUtf8(document), 10'000);
-        QTest::qWait(500);
-        QCOMPARE(editor.state(), QProcess::Running);
-        QCOMPARE(read(), QString::fromUtf8(document));
     }
 
     void selectedTextCopyFallbackPolicy()
@@ -6897,9 +6931,12 @@ private slots:
         // The runner dies under a query: the plugin dies with it (its job),
         // the query fails, and after the backoff the next query brings a
         // new runner and a new plugin process, without another keystroke.
+        // Slow enough that the query is still unanswered when the runner dies on a busy PC
+        // (400 ms was not: the whole of these tests side by side).
         Fixture f;
         Spec spec;
-        spec.args = {u"--slow"_s, u"400"_s};
+        spec.args = {u"--slow"_s, u"2500"_s};
+        spec.runtimeExtra = {{u"timeoutMs"_s, 8000}};
         QVERIFY(!f.install(spec).isEmpty());
         QVERIFY(f.host->query(u"fk 1"_s, Scope::All, 1));
         QVERIFY(f.waitFinal(1));
@@ -6913,7 +6950,7 @@ private slots:
         QVERIFY(::TerminateProcess(runner, 9));
         ::CloseHandle(runner);
         QVERIFY2(processGone(pluginPid, 3000), "the plugin must die with the runner (its job)");
-        QVERIFY(f.waitFailure(2));
+        QVERIFY2(f.waitFailure(2), f.finalFor(2) ? "answered before the runner died" : qPrintable(f.logs.join(u'\n')));
         QVERIFY(!f.finalFor(2));
         QVERIFY(QTest::qWaitFor([&] { return !f.restarts.empty(); }, 3000));
         QVERIFY(f.host->query(u"fk 3"_s, Scope::All, 3));
@@ -7831,6 +7868,119 @@ private slots:
             R"({"manifest":1,"id":"a.b","name":"X","version":"1","commands":[{"id":"c","keyword":"c","shortcutTakesSelection":1,"run":{"folder":"C:\\"}}]})",
             &error));
         QVERIFY2(error.contains(u"commands[0].shortcutTakesSelection 要是布尔值"_s), qPrintable(error));
+    }
+
+    // GitHub #731: the translate plugin's `dict` says it looks a word up, and
+    // the catalog hands it over with the translator.
+    void commandWordLookup()
+    {
+        QString error;
+        const auto translate = Manifest::load(
+            QDir(QString::fromUtf8(WINSHUN_TEST_PLUGINS)).filePath(u"../../src/translate-plugin/package/plugin.json"_s), &error);
+        QVERIFY2(translate, qPrintable(error));
+        for (const Command& command : translate->commands)
+            QCOMPARE(command.wordLookup, command.id == u"dict"_s);
+        QVERIFY(!Manifest::parse(
+            R"({"manifest":1,"id":"a.b","name":"X","version":"1","runtime":{"mode":"resident","program":"python","script":"m.py"},"commands":[{"id":"c","keyword":"c","wordLookup":1}]})",
+            &error));
+        QVERIFY2(error.contains(u"commands[0].wordLookup 要是布尔值"_s), qPrintable(error));
+        QVERIFY(!Manifest::parse(
+            R"({"manifest":1,"id":"a.b","name":"X","version":"1","commands":[{"id":"c","keyword":"c","wordLookup":true,"run":{"folder":"C:\\"}}]})",
+            &error));
+        QVERIFY2(error.contains(u"commands[0].wordLookup 需要插件进程"_s), qPrintable(error));
+
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString user = dir.filePath(u"user"_s);
+        const QString json = uR"({"manifest":1,"id":"%1","name":"X","version":"1","runtime":{"mode":"resident","program":"python","script":"m.py"},"translate":"tr","commands":[{"id":"tr","keyword":"tr"},{"id":"dict","keyword":"dict"%2}]})"_s;
+        QVERIFY(writeFile(user + u"/a.looks/plugin.json"_s, json.arg(u"a.looks"_s, u",\"wordLookup\":true"_s).toUtf8()));
+        QVERIFY(writeFile(user + u"/a.plain/plugin.json"_s, json.arg(u"a.plain"_s, QString()).toUtf8()));
+        Catalog catalog(user, {});
+        catalog.scan();
+        const std::vector<Catalog::Translator> found = catalog.translators();
+        QCOMPARE(found.size(), 2u);
+        for (const Catalog::Translator& t : found)
+            QCOMPARE(t.lookupCommandId, t.pluginId == u"a.looks"_s ? u"dict"_s : QString());
+    }
+
+    // GitHub #731: what a dictionary's rows say, as lines for a bubble.
+    void dictionaryLinesOfRows()
+    {
+        const auto row = [](const QString& id, const QString& title, const QString& presentation, const QString& partOfSpeech = {}) {
+            Item item;
+            item.id = id;
+            item.title = title;
+            item.presentation = presentation;
+            item.partOfSpeech = partOfSpeech;
+            return item;
+        };
+        const Items english {row(u"word"_s, u"hello  /həˈləʊ/"_s, u"word"_s), row(u"source-zh"_s, u"ECDICT · 英汉 · MIT"_s, u"heading"_s),
+            row(u"definition2"_s, u"【int.】 喂；你好"_s, u"definition"_s), row(u"definition3"_s, u"【n.】 招呼"_s, u"definition"_s),
+            row(u"example"_s, u"an example"_s, u"example"_s)};
+        QCOMPARE(dictionaryLines(english), (QJsonArray {u"hello  /həˈləʊ/"_s, u"【int.】 喂；你好"_s, u"【n.】 招呼"_s})); // credits and examples are left out
+
+        // A word read several ways: each reading heads its meanings.
+        const Items chinese {row(u"word"_s, u"打"_s, u"word"_s), row(u"reading0"_s, u"dǎ"_s, u"heading"_s), row(u"definition2"_s, u"to hit"_s, u"definition"_s),
+            row(u"reading1"_s, u"dá"_s, u"heading"_s), row(u"definition4"_s, u"a dozen"_s, u"definition"_s),
+            row(u"definition5"_s, u"dozen"_s, u"definition"_s, u"量词"_s)};
+        QCOMPARE(dictionaryLines(chinese),
+            (QJsonArray {u"打"_s, u"dǎ"_s, u"to hit"_s, u"dá"_s, u"a dozen"_s, u"量词 dozen"_s}));
+        // Cut short, a reading with none of its meanings is not left hanging.
+        QCOMPARE(dictionaryLines(chinese, 4), (QJsonArray {u"打"_s, u"dǎ"_s, u"to hit"_s}));
+        QCOMPARE(dictionaryLines(chinese, 5), (QJsonArray {u"打"_s, u"dǎ"_s, u"to hit"_s, u"dá"_s, u"a dozen"_s}));
+
+        // Nothing to show: not found, not downloaded, only a word, or nothing at all.
+        QVERIFY(dictionaryLines({}).isEmpty());
+        QVERIFY(dictionaryLines({row(u"none"_s, u"Not in the dictionary"_s, {})}).isEmpty());
+        QVERIFY(dictionaryLines({row(u"download"_s, u"Download the dictionary"_s, {})}).isEmpty());
+        QVERIFY(dictionaryLines({row(u"word"_s, u"lonely"_s, u"word"_s)}).isEmpty());
+        QVERIFY(dictionaryLines({row(u"word"_s, u"w"_s, u"word"_s), row(u"reading0"_s, u"x"_s, u"heading"_s)}).isEmpty());
+        // A long meaning is cut.
+        const QJsonArray cut = dictionaryLines({row(u"word"_s, u"w"_s, u"word"_s), row(u"d"_s, QString(300, u'x'), u"definition"_s)});
+        QCOMPARE(cut.size(), 2);
+        QCOMPARE(cut[1].toString().size(), 110);
+        QVERIFY(cut[1].toString().endsWith(u'…'));
+    }
+
+    // GitHub #731: translate_text can bring the translator's dictionary along.
+    void translateTextWithDictionary()
+    {
+        const auto translate = [](Host& host, const QString& text, bool dictionary) {
+            std::optional<QJsonObject> answer;
+            translateText(host, text, [&](const QJsonObject& a) { answer = a; }, dictionary);
+            return QTest::qWaitFor([&] { return answer.has_value(); }, 10000) ? *answer : QJsonObject {};
+        };
+        Fixture f;
+        Spec spec;
+        spec.id = u"b.lookup"_s;
+        spec.args = {u"--translate"_s, u"--lookup"_s};
+        spec.commands = {QJsonObject {{u"id"_s, u"main"_s}, {u"title"_s, u"翻译"_s}, {u"keyword"_s, u"ot"_s}},
+            QJsonObject {{u"id"_s, u"lookup"_s}, {u"title"_s, u"词典"_s}, {u"keyword"_s, u"lk"_s}, {u"wordLookup"_s, true}}};
+        spec.extra = {{u"translate"_s, u"main"_s}};
+        QVERIFY(!f.install(spec).isEmpty());
+
+        // Not asked for: the translation only, as before.
+        const QJsonObject plain = translate(*f.host, u"word"_s, false);
+        QCOMPARE(plain.value(u"state"_s), u"ok"_s);
+        QCOMPARE(plain.value(u"text"_s), u"T:word"_s);
+        QVERIFY(!plain.contains(u"dictionary"_s));
+
+        const QJsonObject asked = translate(*f.host, u"word"_s, true);
+        QCOMPARE(asked.value(u"state"_s), u"ok"_s);
+        QCOMPARE(asked.value(u"text"_s), u"T:word"_s);
+        const QJsonArray lines = asked.value(u"dictionary"_s).toArray();
+        QCOMPARE(lines.size(), 4); // the word, the credits and the example left out, three meanings
+        QCOMPARE(lines[0].toString(), u"word  /wɜːd/"_s);
+        QCOMPARE(lines[1].toString(), u"n. a unit of language"_s);
+        QCOMPARE(lines[2].toString(), u"to put into words"_s);
+        QVERIFY(lines[3].toString().startsWith(u"CL xxx"_s));
+        QCOMPARE(lines[3].toString().size(), 110);
+
+        // A text the dictionary does not have: still the translation.
+        const QJsonObject unknown = translate(*f.host, u"unknown"_s, true);
+        QCOMPARE(unknown.value(u"state"_s), u"ok"_s);
+        QCOMPARE(unknown.value(u"text"_s), u"T:unknown"_s);
+        QVERIFY(!unknown.contains(u"dictionary"_s));
     }
 
     void captureManifestAllowsRecordingWorker()

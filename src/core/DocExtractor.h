@@ -1,7 +1,9 @@
 #pragma once
 
+#include "ArchiveProtocol.h"
 #include "DocText.h"
 #include "Protocol.h"
+#include "TableProtocol.h"
 #include "Win32Util.h"
 
 #include <windows.h>
@@ -73,6 +75,29 @@ public:
     };
     static constexpr std::uint32_t kLargestPicture = 4096;
     Rendered renderFile(std::wstring_view path, std::uint32_t largest, const std::function<bool()>& cancelled);
+    // What is inside an archive (zip, 7z, rar, tar.gz...), for the preview
+    // (GitHub #739): what the reader lists of it in `budget` at the most
+    // (a .tar.gz is read from its start, so a large one comes back cut: its
+    // list says so). Status: Ok, the list; Encrypted, its names are behind a
+    // password; Unsupported, not an archive it reads; Broken, damaged from
+    // its start; Failed, it could not be read. As extractFile for what cannot
+    // be opened or is not on this computer.
+    struct Listed {
+        extractproto::Status status = extractproto::Status::Failed;
+        archiveproto::List list; // when Ok
+        bool retry = false;
+    };
+    Listed listArchive(std::wstring_view path, std::chrono::milliseconds budget, const std::function<bool()>& cancelled);
+    // Structured cells of a spreadsheet (.xlsx, .xls, .et, HTML/XML .xls),
+    // preserving column indices and formatted dates for the content pane's
+    // table preview. Runs in WinShunExtract.exe, never in WinShun.
+    struct TableResult {
+        extractproto::Status status = extractproto::Status::Failed;
+        tableproto::Workbook workbook; // when Ok
+        bool retry = false;
+        bool large = false;
+    };
+    TableResult extractTableFile(std::wstring_view path, std::int64_t maxBytes, const std::function<bool()>& cancelled);
     void closeIdle(); // ends the extractor processes not reading now
 
     static std::wstring programPath(); // WinShunExtract.exe, next to this program

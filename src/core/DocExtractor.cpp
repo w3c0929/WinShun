@@ -509,6 +509,91 @@ DocExtractor::Rendered DocExtractor::renderFile(
     return result;
 }
 
+DocExtractor::Listed DocExtractor::listArchive(
+    std::wstring_view path, std::chrono::milliseconds budget, const std::function<bool()>& cancelled)
+{
+    Listed result;
+    const win32::UniqueHandle file(::CreateFileW(win32::longPath(path).c_str(), GENERIC_READ,
+        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, FILE_FLAG_RANDOM_ACCESS, nullptr));
+    FILE_BASIC_INFO basic {};
+    LARGE_INTEGER size {};
+    if (!file.valid() || !::GetFileInformationByHandleEx(file.get(), FileBasicInfo, &basic, sizeof basic)
+        || !::GetFileSizeEx(file.get(), &size))
+        return result;
+    constexpr DWORD kNotHere = FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_OFFLINE | FILE_ATTRIBUTE_RECALL_ON_OPEN
+        | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS;
+    if ((basic.FileAttributes & kNotHere) || size.QuadPart <= 0)
+        return result;
+    std::string payload;
+    extractproto::Status status = extractproto::Status::Failed;
+    // The process stays for the next one: a list is made of small strings.
+    if (!ask(file.get(), static_cast<std::uint64_t>(size.QuadPart), extractproto::kListMagic,
+            static_cast<std::uint64_t>(std::max<std::int64_t>(budget.count(), 0)), archiveproto::kMaxPayload, false, cancelled,
+            status, payload, result.retry))
+        return result;
+    result.status = status;
+    if (status != extractproto::Status::Ok)
+        return result;
+    if (auto list = archiveproto::parse(payload))
+        result.list = std::move(*list);
+    else
+        result.status = extractproto::Status::Failed;
+    return result;
+}
+
+DocExtractor::TableResult DocExtractor::extractTableFile(
+    std::wstring_view path, std::int64_t maxBytes, const std::function<bool()>& cancelled)
+{
+    TableResult result;
+    const win32::UniqueHandle file(::CreateFileW(win32::longPath(path).c_str(), GENERIC_READ,
+        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN,
+        nullptr));
+    FILE_BASIC_INFO basic {};
+    LARGE_INTEGER size {};
+    if (!file.valid() || !::GetFileInformationByHandleEx(file.get(), FileBasicInfo, &basic, sizeof basic)
+        || !::GetFileSizeEx(file.get(), &size))
+        return result;
+    constexpr DWORD kNotHere = FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_OFFLINE | FILE_ATTRIBUTE_RECALL_ON_OPEN
+        | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS;
+    if ((basic.FileAttributes & kNotHere) || size.QuadPart <= 0)
+        return result;
+    if (size.QuadPart > maxBytes) {
+        result.large = true;
+        return result;
+    }
+    FILE_IO_PRIORITY_HINT_INFO hint {};
+    hint.PriorityHint = IoPriorityHintLow;
+    ::SetFileInformationByHandle(file.get(), FileIoPriorityHintInfo, &hint, sizeof hint);
+    const std::uint64_t fileBytes = static_cast<std::uint64_t>(size.QuadPart);
+    const bool alone = m_alone > 0 && fileBytes >= m_alone;
+    if (alone && !takeAlone(cancelled)) {
+        result.retry = true;
+        return result;
+    }
+    const struct Alone {
+        DocExtractor* extractor;
+        bool on;
+        ~Alone()
+        {
+            if (on)
+                extractor->releaseAlone();
+        }
+    } aloneTaken {this, alone};
+    std::string payload;
+    extractproto::Status status = extractproto::Status::Failed;
+    if (!ask(file.get(), fileBytes, extractproto::kTableMagic, tableproto::kMaxTextBytes, tableproto::kMaxPayload,
+            alone, cancelled, status, payload, result.retry))
+        return result;
+    result.status = status;
+    if (status == extractproto::Status::Ok) {
+        if (auto wb = tableproto::parse(payload))
+            result.workbook = std::move(*wb);
+        else
+            result.status = extractproto::Status::Failed;
+    }
+    return result;
+}
+
 DocExtractor::Result DocExtractor::extract(HANDLE file, std::uint64_t size, const std::function<bool()>& cancelled)
 {
     Result result;

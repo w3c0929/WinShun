@@ -21,6 +21,8 @@
 
 namespace ws {
 
+struct SearchAccel;
+
 using EntryId = std::uint32_t;
 inline constexpr EntryId kNoEntry = 0xFFFF'FFFFu;
 
@@ -286,6 +288,11 @@ public:
     // looked at. Cheap and lock-free, for a list on screen to ask whether it
     // is worth searching again (Launcher's 自动刷新结果).
     std::uint64_t writeCount() const noexcept { return m_writes.load(std::memory_order_acquire); }
+    // Finer-grained write versions for derived caches (not bumped by setModified;
+    // topologyVersion and structureVersion are not bumped by setSize either).
+    std::uint64_t topologyVersion() const noexcept { return m_topologyVersion.load(std::memory_order_acquire); }
+    std::uint64_t structureVersion() const noexcept { return m_structureVersion.load(std::memory_order_acquire); }
+    std::uint64_t sizeVersion() const noexcept { return m_sizeVersion.load(std::memory_order_acquire); }
 
     // The read lock, for reading long (saving the index, a pass over all of
     // it). Writers wait at their gate meanwhile, not on the lock: Windows'
@@ -319,14 +326,43 @@ public:
     EntryId parent(EntryId id) const noexcept { return scan(id).parent; }
     std::string_view name(const EntryScan& e) const noexcept { return nameAt(e.nameOffset); }
     std::string_view name(EntryId id) const noexcept { return name(scan(id)); }
+
+    // Sparse Windows Shell display names (desktop.ini LocalizedResourceName,
+    // GitHub #743): only for folders whose Explorer display name differs from
+    // their disk name. Sorted by EntryId; empty until populated (<10 KB even
+    // with hundreds of localized folders).
+    struct DisplayName {
+        EntryId id = kNoEntry;
+        std::string name; // WTF-8
+        bool hasHan = false;
+        friend bool operator==(const DisplayName&, const DisplayName&) = default;
+    };
+    bool hasDisplayNames() const noexcept { return !m_displayNames.empty(); }
+    std::span<const DisplayName> displayNames() const noexcept { return m_displayNames; }
+    const DisplayName* findDisplayName(EntryId id) const noexcept;
+    std::string_view displayName(EntryId id) const noexcept;
+    std::string_view displayNameOrName(EntryId id) const noexcept;
     // Bytes after the last '.' of a file's name; 0 for folders and names without one.
     std::size_t extLength(const EntryScan& e) const noexcept { return e.isDir() ? 0 : nameExtLength(e.nameOffset); }
     // A file's name and its extLength, from one read of the record (for passes over every file).
     std::string_view fileName(const EntryScan& e, std::size_t& extLength) const noexcept
     {
-        const char* record = nameRecord(m_names, e.nameOffset);
+        return nameWithExt(e.nameOffset, extLength);
+    }
+    std::string_view nameWithExt(std::uint32_t offset, std::size_t& extLength) const noexcept
+    {
+        const char* record = nameRecord(m_names, offset);
         const std::string_view name = storedName(record);
-        extLength = static_cast<unsigned char>(name.data()[-1]) & 0x7F;
+        extLength = static_cast<unsigned char>(name.data()[-1]) & 0x7Fu;
+        return name;
+    }
+    std::string_view nameWithTraits(std::uint32_t offset, std::size_t& extLength, bool& hasHan) const noexcept
+    {
+        const char* record = nameRecord(m_names, offset);
+        const std::string_view name = storedName(record);
+        const auto traits = static_cast<unsigned char>(name.data()[-1]);
+        extLength = traits & 0x7Fu;
+        hasHan = (traits & 0x80u) != 0;
         return name;
     }
     // Kept apart from what name searches go through: only the matches have
@@ -349,6 +385,7 @@ public:
         std::size_t intern = 0;
         std::size_t privateChunks = 0;
         std::size_t mappedFiles = 0;
+        std::size_t hotMappedFiles = 0;
         std::size_t mappingFailures = 0;
     };
     MemoryUse memoryUse() const noexcept;
@@ -373,6 +410,23 @@ public:
     // held indexes after IdleTrim. Large mapped indexes stay demand-paged.
     // Caller holds a read lock.
     void warm() const noexcept;
+
+    // Derived read caches (built lazily under readLock(), dropped by trimCaches() / compact()).
+    std::shared_ptr<const std::vector<std::uint32_t>> cachedFolderRanks() const;
+    std::shared_ptr<const std::vector<FileSize>> cachedFolderSizes() const;
+
+    static constexpr std::size_t kAccelMaxSlots = 10'000'000;
+    static constexpr std::size_t kAccelMaxTail = 8192;
+    static constexpr std::size_t kAccelMaxMoved = 4096;
+    bool accelEligible() const noexcept;
+    bool hasSearchAccel() const noexcept { return m_hasAccel.load(std::memory_order_acquire); }
+    std::mutex& accelBuildMutex() const noexcept { return m_accelBuildMutex; }
+    std::shared_ptr<const SearchAccel> cachedSearchAccel(std::vector<EntryId>& movedOut, std::uint64_t& trimEpochOut) const;
+    std::shared_ptr<const SearchAccel> installSearchAccel(
+        std::shared_ptr<const SearchAccel> accel, std::uint64_t trimEpoch, std::vector<EntryId>& movedOut) const;
+    std::shared_ptr<void> searchCache() const;
+    void setSearchCache(std::shared_ptr<void> cache) const;
+    void trimCaches() const noexcept;
 
     // The entries of a chunk, each put together as entry() does: for a pass
     // that reads all of an entry. One that reads what a search reads takes
@@ -475,12 +529,13 @@ public:
     }
     void setSize(EntryId id, FileSize size) noexcept
     {
-        if (scan(id).isDir())
-            return;
-        FileSize& slot = linksMut(id).childOrSize;
-        if (slot != size) {
-            slot = size;
-            m_revision.fetch_add(1, std::memory_order_relaxed);
+        if (!scan(id).isDir()) {
+            EntryLinks& l = linksMut(id);
+            if (l.childOrSize != size) {
+                l.childOrSize = size;
+                m_revision.fetch_add(1, std::memory_order_relaxed);
+                bumpVersion(m_sizeVersion);
+            }
         }
     }
 
@@ -587,6 +642,8 @@ public:
     // f(offset, name) for every name stored in chunk `chunk` in order, also
     // those no entry has any more. Caller holds a read lock.
     std::size_t nameChunkCount() const noexcept { return m_names.size(); }
+    const char* nameChunkData(std::size_t chunk) const noexcept { return m_names[chunk].get(); }
+    static std::string_view storedNameView(const char* record) noexcept { return storedName(record); }
     template <typename F> void forEachName(std::size_t chunk, F&& f) const
     {
         const char* const base = m_names[chunk].get();
@@ -595,6 +652,18 @@ public:
         while (at < kNameChunkSize && base[at] != 0) {
             const std::string_view name = storedName(base + at);
             f(start + static_cast<std::uint32_t>(at), name);
+            at = static_cast<std::size_t>(name.data() + name.size() - base);
+        }
+    }
+    template <typename F> void forEachNameWithTraits(std::size_t chunk, F&& f) const
+    {
+        const char* const base = m_names[chunk].get();
+        const auto start = static_cast<std::uint32_t>(chunk << kNameChunkBits);
+        std::size_t at = 0;
+        while (at < kNameChunkSize && base[at] != 0) {
+            const std::string_view name = storedName(base + at);
+            const auto traits = static_cast<unsigned char>(name.data()[-1]);
+            f(start + static_cast<std::uint32_t>(at), name, std::size_t {traits & 0x7Fu}, (traits & 0x80u) != 0);
             at = static_cast<std::size_t>(name.data() + name.size() - base);
         }
     }
@@ -608,6 +677,11 @@ public:
     EntryId folderByRecord(EntryId root, std::uint32_t record) const noexcept;
     void forgetFolderRecord(EntryId root, std::uint32_t record) noexcept;
     const RecordTable* folderRecords(EntryId root) const noexcept;
+
+    // Replaces or updates the sparse folder display-name table (caller holds
+    // writeLock()). Returns true when the table changed.
+    bool setDisplayNames(std::vector<DisplayName> entries);
+    void setDisplayName(EntryId id, std::string_view name);
 
 private:
     unsigned char nameTraits(std::uint32_t offset) const noexcept
@@ -667,6 +741,11 @@ private:
         m_changesLost = true;
         std::vector<EntryId>().swap(m_changes);
     }
+    static void bumpVersion(std::atomic<std::uint64_t>& v) noexcept
+    {
+        v.store(v.load(std::memory_order_relaxed) + 1, std::memory_order_release);
+    }
+    void noteAccelMoved(EntryId id);
 
     mutable std::shared_mutex m_mutex;
     mutable std::shared_mutex m_writerGate; // see longReadLock()
@@ -685,10 +764,14 @@ private:
     std::atomic<std::uint64_t> m_revision {0}; // see revision()
     std::atomic<std::uint64_t> m_nameRevision {0}; // see nameRevision()
     std::atomic<std::uint64_t> m_writes {0}; // writeLock() taken, see writeCount()
+    std::atomic<std::uint64_t> m_topologyVersion {0};
+    std::atomic<std::uint64_t> m_structureVersion {0};
+    std::atomic<std::uint64_t> m_sizeVersion {0};
     std::vector<EntryId> m_roots;
     std::vector<std::uint64_t> m_intern; // open addressing: offset<<32 | length<<16 | hash tag; 0 = empty
     std::size_t m_internCount = 0;
     std::vector<std::pair<EntryId, RecordTable>> m_folderRecords; // by volume root
+    std::vector<DisplayName> m_displayNames; // sorted by EntryId (GitHub #743)
     std::unordered_map<EntryId, ChildTable> m_childTables; // by folder; compact() drops them all
     // takeChanges(): written under the write lock, taken under a read lock.
     std::vector<EntryId> m_changes;
@@ -696,6 +779,18 @@ private:
     bool m_changesLost = false;
     bool m_foldersMoved = false;
     std::mutex m_changesTaking; // one caller at a time
+    // Lazily built derived read caches (freed by trimCaches() and compact()).
+    mutable std::mutex m_accelBuildMutex;
+    mutable std::mutex m_cacheMutex;
+    mutable std::uint64_t m_trimEpoch = 0;
+    mutable std::atomic<bool> m_hasAccel {false};
+    mutable std::shared_ptr<const SearchAccel> m_accel;
+    mutable std::vector<EntryId> m_accelMoved;
+    mutable std::uint64_t m_folderRanksVersion = ~std::uint64_t {0};
+    mutable std::shared_ptr<const std::vector<std::uint32_t>> m_folderRanksCache;
+    mutable std::uint64_t m_folderSizesVersion = ~std::uint64_t {0};
+    mutable std::shared_ptr<const std::vector<FileSize>> m_folderSizesCache;
+    mutable std::shared_ptr<void> m_searchCache;
 };
 
 std::uint8_t extensionLength(std::string_view name, bool isDir) noexcept;
