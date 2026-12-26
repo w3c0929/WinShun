@@ -1,6 +1,6 @@
 // Loads the saved index and reports memory use and search timings.
 //
-//   wsbench [snapshot] [--stats] [--check] [--narrow] [--top] [--limit N] [--runs N] [--cancel-after MS] [--prefer exe,bat] [query ...]
+//   wsbench [snapshot] [--stats] [--check] [--top] [--limit N] [--runs N] [--cancel-after MS] [--prefer exe,bat] [--prefer-folder DIR] [query ...]
 //                      --prefer: those file types first among comparable
 //                      matches (the launcher's 优先显示的文件类型);
 //                      --stats: how the entries and names are made up;
@@ -5928,6 +5928,22 @@ int main(int argc, char* argv[])
             std::printf("newest %zu files: %zu listed (%016llx), %.1f ms (best of 10)\n", limit, listed,
                 static_cast<unsigned long long>(hash), best);
         }
+        // The first page from folders chosen for it alone (the arguments left).
+        std::vector<ws::EntryId> within;
+        for (const QString& folder : args)
+            if (const ws::EntryId id = index->findPath(folder.toStdWString()); id != ws::kNoEntry)
+                within.push_back(id);
+        if (!within.empty()) {
+            std::ranges::sort(within);
+            best = 1e9;
+            std::size_t listed = 0;
+            for (int run = 0; run < 10; ++run) {
+                t.start();
+                listed = ws::newestFiles(*index, {.limit = 256, .perFolder = 256, .perTree = 256, .within = within}, pool, {}).hits.size();
+                best = std::min(best, static_cast<double>(t.nsecsElapsed()) / 1e6);
+            }
+            std::printf("newest 256 files of %zu folders: %zu listed, %.1f ms (best of 10)\n", within.size(), listed, best);
+        }
         return 0;
     }
     if (args.removeAll(u"--stats"_s) > 0) {
@@ -6054,9 +6070,6 @@ int main(int argc, char* argv[])
 
     const bool showTop = args.removeAll(u"--top"_s) > 0; // list the first hits of each query
     const bool check = args.removeAll(u"--check"_s) > 0; // compare with matching every entry
-    // Typed key by key: each prefix's matches become the next one's scanIds
-    // (SearchEngine's narrowing), every key checked against the whole index.
-    const bool narrow = args.removeAll(u"--narrow"_s) > 0;
     // Each query's first run right after the working set is emptied: what a
     // search costs once Windows has trimmed the index (pages on standby).
     const bool trim = args.removeAll(u"--trim"_s) > 0;
@@ -6109,6 +6122,20 @@ int main(int argc, char* argv[])
             preferred.push_back(ext.toLower().toStdString());
         args.remove(at, 2);
     }
+    // --prefer-folder FOLDER (more than once): what lies in it first among
+    // comparable matches, as 优先显示的文件夹 has it (NameSearchOptions::preferredFolders).
+    std::vector<ws::EntryId> preferredFolders;
+    for (qsizetype at = args.indexOf(u"--prefer-folder"_s); at >= 0 && at + 1 < args.size(); at = args.indexOf(u"--prefer-folder"_s)) {
+        const auto lock = index->readLock();
+        const ws::EntryId id = index->findPath(ws::pathtext::pathFromText(args[at + 1]).toStdWString());
+        if (id == ws::kNoEntry) {
+            std::fprintf(stderr, "not in the index: %s\n", qPrintable(args[at + 1]));
+            return 1;
+        }
+        preferredFolders.push_back(id);
+        args.remove(at, 2);
+    }
+    std::ranges::sort(preferredFolders);
     // --inside FOLDER: typed in that folder's window (GitHub #110), each query
     // also with the folder's rows first (one pass, NameSearchOptions::
     // insideFirst), only there (a filter), and as the path typed before the
@@ -6131,47 +6158,8 @@ int main(int argc, char* argv[])
         const ws::ParsedQuery parsed = ws::parseQuery(q);
         const ws::NameMatcher matcher(parsed, autoFuzzy);
         const ws::NameSearchOptions options {
-            .limit = limit, .filter = parsed.filter, .order = order, .preferred = ws::PreferredTypes(preferred)};
-        if (narrow) {
-            // Each prefix looked at as SearchEngine does: the one before's
-            // matches as scanIds while they fit kMaxCollectedIds, else the
-            // whole index; and each also over the whole index, compared.
-            std::vector<ws::EntryId> ids;
-            bool cached = false;
-            for (qsizetype n = 1; n <= q.size(); ++n) {
-                const QString key = q.left(n);
-                const ws::ParsedQuery keyParsed = ws::parseQuery(key);
-                const ws::NameMatcher keyMatcher(keyParsed);
-                ws::NameSearchOptions keyOptions = options;
-                keyOptions.filter = keyParsed.filter;
-                keyOptions.collectIds = true;
-                if (cached)
-                    keyOptions.scanIds = &ids;
-                timer.restart();
-                ws::NameSearchOutput out = ws::searchNames(*index, keyMatcher, keyOptions, pool, {});
-                const double ms = static_cast<double>(timer.nsecsElapsed()) / 1e6;
-                const std::size_t candidates = cached ? ids.size() : 0;
-                const bool narrowed = cached;
-                cached = out.idsTotal <= ws::kMaxCollectedIds;
-                // Pinyin and initials switch on at two characters: a key of
-                // one holds no bound for the next (SearchEngine: termsExtended).
-                if (!keyParsed.terms.empty() && keyParsed.terms.back().text.size() < 2)
-                    cached = false;
-                ids = std::move(out.ids);
-                ws::NameSearchOptions wholeOptions = keyOptions;
-                wholeOptions.scanIds = nullptr;
-                timer.restart();
-                const ws::NameSearchOutput whole = ws::searchNames(*index, keyMatcher, wholeOptions, pool, {});
-                const double wholeMs = static_cast<double>(timer.nsecsElapsed()) / 1e6;
-                bool same = whole.totalMatches == out.totalMatches && whole.hits.size() == out.hits.size();
-                for (std::size_t i = 0; same && i < out.hits.size(); ++i)
-                    same = whole.hits[i].id == out.hits[i].id;
-                std::printf("  \"%s\": %6.2f ms%s (%zu of %zu matches), whole %6.2f ms, %s\n", qPrintable(key), ms,
-                    narrowed ? qPrintable(u" narrowed"_s) : "", out.totalMatches, candidates, wholeMs,
-                    same ? "same" : "DIFFERENT");
-                failures += same ? 0 : 1;
-            }
-        }
+            .limit = limit, .filter = parsed.filter, .order = order, .preferred = ws::PreferredTypes(preferred),
+            .preferredFolders = preferredFolders};
         double best = 1e9;
         std::vector<double> timings;
         ws::NameSearchOutput out;

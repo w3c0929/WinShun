@@ -48,7 +48,7 @@ class QFont;
 namespace ws::capture::annot {
 
 enum class Kind : quint8 { Rect, Ellipse, Arrow, Line, Pen, Marker, Text, Number, Redact, Spotlight };
-// Soft is the stroke's colour at 20 % opacity.
+// Soft is the stroke's colour at Style::fillOpacity.
 enum class Fill : quint8 { None, Soft, Solid };
 // Smooth fills the area from the background around it, with no noise.
 enum class RedactMode : quint8 { Mosaic, Blur, Solid, Smooth };
@@ -57,7 +57,7 @@ enum class RedactShape : quint8 { Box, Brush };
 // Spotlight cutout shape: multiple spotlights union into one veil (discontinuous selection).
 // Freehand: any shape, the area inside an outline drawn by hand (isLasso()).
 enum class SpotlightShape : quint8 { Rect, Ellipse, Freehand };
-enum class LineMode : quint8 { Straight, Polyline, Bezier };
+enum class LineMode : quint8 { Straight, Polyline, Bezier, Spline };
 enum class LineStyle : quint8 { Solid, Dashed, Dotted };
 enum class MarkerMode : quint8 { Freehand, Line, Rectangle };
 QString lineModeName(LineMode mode);
@@ -82,7 +82,9 @@ constexpr int kNumberFormatCount = 5;
 struct Style {
     QRgb color = qRgb(0xE5, 0x39, 0x35);
     int width = 6; // line width, image px
+    int opacity = 100; // Arrow, Line, Pen: 10..100 %
     Fill fill = Fill::None;
+    int fillOpacity = 20; // Rect, Ellipse: the soft fill's, 10..100 %
     int fontPx = 27; // Text and Number, image px
     bool bold = false;
     bool boxed = false; // Text: a coloured box behind white words
@@ -90,16 +92,23 @@ struct Style {
     QRgb textStrokeColor = 0; // Text: the outline's colour, opaque; 0: automatic (textStrokeColorOf)
     RedactMode redact = RedactMode::Mosaic;
     RedactShape shape = RedactShape::Box;
-    int cell = 18; // mosaic cell or blur strength, image px
+    int cell = 18; // mosaic cell or blur strength, image px (blurs of the picture itself: PictureBlur::sigmaOf())
     LineMode lineMode = LineMode::Straight;
     LineStyle lineStyle = LineStyle::Solid; // Rect, Ellipse, Line, Arrow
     int cornerRadius = 0; // Rect, Marker rectangle: corner radius, image px (0 = sharp corners)
     bool hollowArrow = false;
+    bool taperedArrow = false; // Arrow: tapered shaft from pointed tail to swept-back head (#783)
+    bool doubleArrow = false; // Arrow: a head at its start too (#811); not with taperedArrow, whose tail is its point
     bool endBars = false; // Line: a dimension line, a short bar across each end
     MarkerMode markerMode = MarkerMode::Freehand;
     int markerOpacity = 100; // Marker: opacity 10..100 %
     SpotlightShape spotlightShape = SpotlightShape::Rect; // Spotlight: rectangle or ellipse cutout
     int spotlightOpacity = 60; // Spotlight: veil opacity outside cutouts, 10..100 %
+    // Text: a watermark (#805), the words over and over across the whole picture (tileGrid()), neither boxed nor outlined.
+    bool tiled = false;
+    int tileOpacity = 30; // 10..100 %
+    int tileAngle = 30; // degrees, up to the right; -90..90
+    int tileGap = 60; // between two of the words, image px
     bool operator==(const Style&) const = default;
 };
 
@@ -115,6 +124,10 @@ struct Item {
     quint32 series = 0; // Number: its group
     std::optional<int> pinned; // Number: a number set by hand; the next ones count on from it
     quint64 seed = 0; // Redact: the noise's seed, drawn at random when made and saved with it
+    // Redact: Blur softens the picture itself, so that it still shows what sort of thing is there (#814): a box or
+    // a stroke drawn by hand. Off for what 智能打码 and a click on a line of text hide, which must leave no trace,
+    // and for files saved before there was such a blur: theirs is made up from around the item, as Mosaic.
+    bool ofPicture = false;
     bool closed = false; // a polyline joins its last vertex to its first
     bool operator==(const Item&) const = default;
 };
@@ -145,6 +158,8 @@ bool isLine(Kind kind);
 bool isStroke(Kind kind);
 // A Redact item drawn as a brush stroke.
 bool isBrush(const Item& item);
+// A redaction made of the pixels under it, softened (Item::ofPicture). The others never read theirs.
+bool blursPicture(const Item& item);
 // A Spotlight whose cutout is an outline drawn by hand.
 bool isLasso(const Item& item);
 // The area a lasso lights: its outline closed, every loop of it filled. Empty
@@ -219,8 +234,8 @@ QList<QRect> redactionBoxes(const Document& doc);
 // 255 where a pixel's centre is within half the width of the stroke. Not
 // antialiased: every pixel is covered or not. Null for any other item.
 QImage brushCoverage(const Item& item);
-// Only what determines coverage. A new colour, cell size or seed must
-// not invalidate every other patch or the shared mask.
+// Only what the other patches depend on: the coverage, and whether what is under the item may be read
+// (blursPicture()). A new colour, cell size or seed must not invalidate every other patch or the shared masks.
 QList<Item> redactionShapes(const Document& doc);
 // The two points a box item keeps for `box`.
 QList<QPointF> boxPoints(const QRect& box);
@@ -242,8 +257,11 @@ qreal arrowHeadLength(int width, qreal dpr);
 // inside the head's root and never reaches the tip; both wind the same way
 // so that one non-zero fill joins them. The shaft is empty when the arrow is
 // no longer than its head; both are empty for an arrow of zero length.
+// `back`: a double arrow's other head (tip at the start point), else empty;
+// each of the two is at most half the arrow.
 struct ArrowShape {
     QPolygonF head;
+    QPolygonF back;
     QPolygonF shaft;
 };
 ArrowShape arrowShape(const Item& item, qreal dpr);
@@ -323,6 +341,32 @@ struct TextGeometry {
 };
 TextGeometry textGeometry(const Item& item);
 
+// A Text that is a watermark (Style::tiled).
+bool isTiled(const Item& item);
+// Where a watermark's words are: copies of them turned by Style::tileAngle, in
+// rows along that slope, every other row half a step on. The copy at `centre`
+// (the middle of the item's own words) is one of them; the others lie on whole
+// pixels too, so every tile and the export blend the same picture of the words.
+struct TileGrid {
+    QPoint centre;
+    QSize word; // one copy, not turned
+    qreal angle = 0; // degrees, up to the right
+    qreal stepX = 1; // from one copy to the next in its row
+    qreal stepY = 1; // from row to row
+
+    QPoint at(int column, int row) const;
+    QPoint copyAt(QPointF p) const; // the middle of the copy whose cell holds `p`
+    QList<QPoint> copiesIn(const QRectF& area) const; // those with their middle inside `area`
+    bool onWords(QPointF p, qreal tolerance) const;
+    QRectF frame(QPoint middle) const; // the upright box round the copy at `middle`
+
+private:
+    QPointF turned(QPointF p) const; // from the picture to along and across the rows
+    int rowAt(qreal across) const;
+    int columnAt(qreal along, int row) const;
+};
+TileGrid tileGrid(const Item& item);
+
 // Where a Number item's parts are: a disc about 1.5 x the font size, a
 // capsule for two digits and more.
 struct NumberGeometry {
@@ -350,7 +394,7 @@ QRgb numberWordsColor(const Item& item);
 QRgb numberOutlineColor();
 
 // Every pixel the item may paint (line width, arrow head, text box and glyphs
-// included). Export, dirty regions and hit testing go by it. `dpr` is the
+// included; a watermark's are everywhere). Export, dirty regions and hit testing go by it. `dpr` is the
 // document's (the arrow head), `number` what a Number shows (two digits make
 // a capsule).
 QRectF bounds(const Item& item, qreal dpr, int number = 1, NumberFormat format = NumberFormat::Arabic);
@@ -359,7 +403,8 @@ QRectF bounds(const Document& doc, const Item& item);
 // The topmost item at `p` (the pixel under it). Lines count within half
 // their width plus `tolerance` (4 logical px, given in image px); filled
 // boxes inside, open ones near their edge; texts, numbers and redactions by
-// their box. The redactions are at the bottom, so they come last.
+// their box. The redactions are at the bottom, so they come last; but for a
+// watermark, which is under everything else for the mouse, wherever it lies.
 std::optional<quint32> hitTest(const Document& doc, QPointF p, qreal tolerance);
 
 // The handles of a box (Rect, Ellipse, Redact) in the order handles() lists

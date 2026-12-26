@@ -52,9 +52,12 @@ QUrl qmlFolder()
             [](QQmlEngine*, QJSEngine*) -> QObject* { return new SystemTheme; });
         qmlRegisterType<PhosphorGlyph>("WinShun", 1, 0, "PhosphorGlyph");
         qmlRegisterType<StyleHook>("WinShun", 1, 0, "StyleHook");
+        qmlRegisterUncreatableType<WindowFrame>("WinShun", 1, 0, "WindowFrame", u"Provided by the test"_s);
         const QUrl url = QUrl::fromLocalFile(QStringLiteral(WINSHUN_QML_DIR) + u'/');
         qmlRegisterSingletonType(url.resolved(QUrl(u"Theme.qml"_s)), "WinShun", 1, 0, "Theme");
         qmlRegisterSingletonType(url.resolved(QUrl(u"SearchKeys.qml"_s)), "WinShun", 1, 0, "SearchKeys");
+        for (const char* name : {"FlatButton", "Glyph", "Hook", "WindowEdge", "FocusRing"})
+            qmlRegisterType(url.resolved(QUrl(QString::fromLatin1(name) + u".qml"_s)), "WinShun", 1, 0, name);
         return url;
     }();
     return folder;
@@ -89,6 +92,13 @@ QString settled(const QString& file)
     return file;
 }
 
+class FakeOcrBubbleHost : public QObject {
+    Q_OBJECT
+public:
+    QString edited;
+    Q_INVOKABLE void editOcrText(const QString& text) { edited = text; }
+};
+
 class AppearanceTest : public QObject {
     Q_OBJECT
 
@@ -114,6 +124,148 @@ private slots:
         QCOMPARE(part->property("currentIndex").toInt(), 1);
         const QVariant segments = part->property("segments");
         QCOMPARE((segments.canConvert<QJSValue>() ? segments.value<QJSValue>().toVariant() : segments).toList().size(), qsizetype(2));
+    }
+
+    // The settings window has a QML engine of its own: what is chosen there
+    // reaches the search box's engine too, whichever of the two was made
+    // last, and once the settings' is gone.
+    void aChangeReachesEveryEngine()
+    {
+        qmlFolder();
+        const auto restore = qScopeGuard([style = SystemTheme::uiStyle(), size = SystemTheme::uiSize()] {
+            SystemTheme::setUiStyle(style);
+            SystemTheme::setUiSize(size);
+        });
+        const auto bound = [](QQmlEngine& engine) {
+            QQmlComponent component(&engine);
+            component.setData("import QtQml\nimport WinShun\n"
+                              "QtObject { property string style: SystemTheme.uiStyle; property string size: SystemTheme.uiSize }",
+                QUrl());
+            return std::unique_ptr<QObject>(component.create());
+        };
+        QQmlEngine search;
+        const std::unique_ptr<QObject> box = bound(search);
+        QVERIFY(box);
+        QObject listener; // C++ that draws for itself
+        int told = 0;
+        SystemTheme::onAppearanceChanged(&listener, [&told] { ++told; });
+        {
+            QQmlEngine settings;
+            const std::unique_ptr<QObject> window = bound(settings);
+            QVERIFY(window);
+            SystemTheme::setUiStyle(u"brand"_s);
+            SystemTheme::setUiSize(u"compact"_s);
+            QCOMPARE(window->property("style").toString(), u"brand"_s);
+            QCOMPARE(box->property("style").toString(), u"brand"_s);
+            QCOMPARE(box->property("size").toString(), u"compact"_s);
+        }
+        SystemTheme::setUiStyle(u"tactile"_s);
+        SystemTheme::setUiSize(u"roomy"_s);
+        QCOMPARE(box->property("style").toString(), u"tactile"_s);
+        QCOMPARE(box->property("size").toString(), u"roomy"_s);
+        QCOMPARE(told, 2);
+    }
+
+    // A window that grows shows the system's material in the new part until
+    // it has drawn that: a grey strip under the warm opaque holiday looks.
+    // They have none, and the looks that stand on it have it back.
+    void anOpaqueLookHasNoMaterial()
+    {
+        if (!win::backdropSupported())
+            QSKIP("This Windows has no material for windows");
+        qmlFolder();
+        const auto restore = qScopeGuard([available = SystemTheme::backdropAvailable(), mode = SystemTheme::seasonalMode(),
+                                             full = SystemTheme::seasonalFullTheme()] {
+            SystemTheme::setSeasonalFullTheme(full);
+            SystemTheme::setSeasonalMode(mode);
+            SystemTheme::setBackdropAvailable(available);
+        });
+        SystemTheme::setBackdropAvailable(true);
+        QWindow window;
+        window.setFlags(Qt::Window | Qt::FramelessWindowHint);
+        win::styleFramelessWindow(&window, true);
+        window.create();
+        const auto material = [&window] {
+            int value = -1;
+            ::DwmGetWindowAttribute(reinterpret_cast<HWND>(window.winId()), 38 /* DWMWA_SYSTEMBACKDROP_TYPE */, &value, sizeof value);
+            return value;
+        };
+        QQmlEngine engine;
+        QQmlComponent component(&engine);
+        component.setData("import QtQml\nimport WinShun\nQtObject { property bool backdrop: Theme.backdrop }", QUrl());
+        const std::unique_ptr<QObject> look(component.create());
+        QVERIFY2(look, qPrintable(component.errorString()));
+        QVERIFY(look->property("backdrop").toBool());
+        QCOMPARE(material(), 2); // Mica
+        for (const QString& holiday : {u"christmas"_s, u"spring"_s}) {
+            SystemTheme::setSeasonalMode(holiday);
+            SystemTheme::setSeasonalFullTheme(true);
+            QVERIFY(!look->property("backdrop").toBool());
+            QTRY_COMPARE_WITH_TIMEOUT(material(), 1, 3000); // none, once the opaque look is drawn
+            SystemTheme::setSeasonalFullTheme(false);
+            QCOMPARE(material(), 2);
+        }
+    }
+
+    // The holiday looks' corner pictures: the search box grows and shrinks
+    // with the scope (全部, 文件, 内容, 应用) and as words are typed; the
+    // pictures at its top stay as they are, in place, size and strength.
+    // They went by the height up to 260 px, so changed under the user's eyes.
+    void holidayCornersStayAsTheWindowGrows()
+    {
+        qmlFolder();
+        const auto restore = qScopeGuard([mode = SystemTheme::seasonalMode(), full = SystemTheme::seasonalFullTheme(),
+                                             scheme = QGuiApplication::styleHints()->colorScheme()] {
+            QGuiApplication::styleHints()->setColorScheme(scheme);
+            SystemTheme::setSeasonalFullTheme(full);
+            SystemTheme::setSeasonalMode(mode);
+        });
+        QQmlEngine engine;
+        QQmlComponent component(&engine);
+        component.setData("import QtQuick\nimport WinShun\n"
+                          "Item { width: 760; height: 215\n"
+                          "    property Item body: frame.item\n"
+                          "    Loader { id: frame; anchors.fill: parent; sourceComponent: Theme.windowFrame } }\n",
+            QUrl());
+        std::unique_ptr<QObject> made(component.create());
+        QVERIFY2(made, qPrintable(component.errorString()));
+        auto* window = qobject_cast<QQuickItem*>(made.get());
+        QVERIFY(window);
+        // The pictures held at the top: from the nearer side, their size and strength.
+        const auto atTheTop = [&] {
+            QStringList seen;
+            const auto* body = made->property("body").value<QQuickItem*>();
+            for (const QQuickItem* child : body ? body->childItems() : QList<QQuickItem*> {}) {
+                if (!child->inherits("QQuickImage") || !child->isVisible() || child->y() > 0)
+                    continue;
+                const qreal side = std::min(child->x(), window->width() - child->x() - child->width());
+                seen << u"%1,%2 %3x%4 %5"_s.arg(side).arg(child->y()).arg(child->width()).arg(child->height()).arg(child->opacity());
+            }
+            return seen;
+        };
+        for (const QString& holiday : {u"christmas"_s, u"spring"_s}) {
+            for (const Qt::ColorScheme scheme : {Qt::ColorScheme::Light, Qt::ColorScheme::Dark}) {
+                SystemTheme::setSeasonalMode(holiday);
+                SystemTheme::setSeasonalFullTheme(true);
+                QGuiApplication::styleHints()->setColorScheme(scheme);
+                QCoreApplication::processEvents();
+                window->setHeight(215); // a row or two
+                const QStringList first = atTheTop();
+                QVERIFY2(!first.isEmpty(), qPrintable(holiday));
+                for (const qreal height : {56.0, 150.0, 260.0, 300.0, 635.0}) { // the box alone ... 应用's grid
+                    window->setHeight(height);
+                    QVERIFY2(atTheTop() == first, qPrintable(u"%1 %2 at %3 px: %4, at 215 px: %5"_s.arg(holiday)
+                                                                  .arg(scheme == Qt::ColorScheme::Dark ? u"dark"_s : u"light"_s)
+                                                                  .arg(height).arg(atTheTop().join(u"; "_s), first.join(u"; "_s))));
+                    // Nor do the bottom's pictures come up into the search row and the strip.
+                    const auto* body = made->property("body").value<QQuickItem*>();
+                    for (const QQuickItem* child : body->childItems()) {
+                        if (child->inherits("QQuickImage") && child->isVisible() && child->y() > 0)
+                            QVERIFY2(child->y() >= 96, qPrintable(u"%1 at %2 px: a picture at %3"_s.arg(holiday).arg(height).arg(child->y())));
+                    }
+                }
+            }
+        }
     }
 
     void styleRoundTrip()
@@ -566,6 +718,124 @@ private slots:
         QVERIFY(!unknown->property("fontDrawn").toBool()); // nor the system font's
         QVERIFY(!unknown->property("fontPart").value<QQuickItem*>());
         QCOMPARE(unknown->property("implicitWidth").toReal(), 20.0);
+    }
+
+    // GitHub #838: moving the pointer from OcrBubble's draggable body onto its
+    // 编辑 / 钉住 / 关闭 buttons (HTCLIENT FlatButtons with MouseArea) used to
+    // drop bubble.hovered to false and start the 300 ms leaveTimer, dismissing
+    // the card right under the cursor before the click completed. SettingsNotice
+    // had the same sibling-HoverHandler bug over its buttons.
+    void ocrBubbleAndNoticeStayHoveredOverButtons()
+    {
+        const QUrl appQml = qmlFolder();
+        const QUrl captureQml = QUrl::fromLocalFile(QStringLiteral(WINSHUN_CAPTURE_QML_DIR) + u'/');
+        QQmlEngine engine;
+        engine.addImportPath(QStringLiteral(WINSHUN_QML_DIR));
+
+        // --- OcrBubble.qml ---
+        {
+            WindowFrame frame(false);
+            FakeOcrBubbleHost host;
+            QQmlComponent comp(&engine, captureQml.resolved(QUrl(u"OcrBubble.qml"_s)));
+            QVERIFY2(!comp.isError(), qPrintable(comp.errorString()));
+            std::unique_ptr<QObject> obj(comp.createWithInitialProperties({
+                {u"frame"_s, QVariant::fromValue(&frame)},
+                {u"host"_s, QVariant::fromValue<QObject*>(&host)},
+                {u"hideSeconds"_s, 2},
+            }));
+            QVERIFY2(obj, qPrintable(comp.errorString()));
+            auto* window = qobject_cast<QQuickWindow*>(obj.get());
+            QVERIFY(window);
+            window->create();
+            frame.setWindow(window);
+            frame.setNoActivate(true);
+            QVERIFY(QMetaObject::invokeMethod(window, "present",
+                Q_ARG(QVariant, u"copied"_s), Q_ARG(QVariant, u"第一行\n第二行"_s), Q_ARG(QVariant, QString())));
+            window->setPosition(100, 100);
+            window->show();
+            QVERIFY(QTest::qWaitForWindowExposed(window));
+            QTest::qWait(50);
+
+            auto* editBtn = window->findChild<QQuickItem*>(u"ocrBubbleEdit"_s);
+            auto* pinBtn = window->findChild<QQuickItem*>(u"ocrBubblePin"_s);
+            auto* closeBtn = window->findChild<QQuickItem*>(u"ocrBubbleClose"_s);
+            QVERIFY(editBtn && pinBtn && closeBtn);
+            QVERIFY(editBtn->isVisible() && editBtn->width() > 0 && editBtn->height() > 0);
+
+            const auto centerOf = [](QQuickItem* item) {
+                return item->mapToScene(QPointF(item->width() / 2.0, item->height() / 2.0)).toPoint();
+            };
+
+            // Simulate pointer entering the draggable card body (hadHover = true),
+            // then moving onto the 编辑 button and resting 450 ms (> 300 ms leaveTimer).
+            const QPoint bodyPt(20, window->height() - 20);
+            QTest::mouseMove(window, bodyPt);
+            QTest::qWait(30);
+            // Force hadHover as happens over HTCAPTION dragSurface in real Win32 hover.
+            window->setProperty("hadHover", true);
+            const QPoint editPt = centerOf(editBtn);
+            QTest::mouseMove(window, editPt);
+            QTest::qWait(450);
+
+            QVERIFY2(window->property("hovered").toBool(), "OcrBubble lost hovered state over 编辑 button");
+            QVERIFY2(window->isVisible(), "OcrBubble dismissed itself while hovering 编辑 button");
+
+            // Clicking 编辑 must still invoke editOcrText and dismiss the bubble.
+            QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, editPt);
+            QTRY_COMPARE(host.edited, u"第一行\n第二行"_s);
+            QTRY_VERIFY(!window->isVisible());
+
+            // Also verify 钉住 and 关闭 keep hovered == true.
+            QVERIFY(QMetaObject::invokeMethod(window, "present",
+                Q_ARG(QVariant, u"copied"_s), Q_ARG(QVariant, u"hello"_s), Q_ARG(QVariant, QString())));
+            window->show();
+            QVERIFY(QTest::qWaitForWindowExposed(window));
+            QTest::qWait(30);
+            for (QQuickItem* btn : {pinBtn, closeBtn}) {
+                QTest::mouseMove(window, centerOf(btn));
+                QTest::qWait(30);
+                QVERIFY2(window->property("hovered").toBool(), qPrintable(u"OcrBubble lost hovered over "_s + btn->objectName()));
+            }
+            window->hide();
+        }
+
+        // --- SettingsNotice.qml (same sibling HoverHandler pattern) ---
+        {
+            WindowFrame frame(false);
+            QObject host;
+            QQmlComponent comp(&engine, appQml.resolved(QUrl(u"SettingsNotice.qml"_s)));
+            QVERIFY2(!comp.isError(), qPrintable(comp.errorString()));
+            std::unique_ptr<QObject> obj(comp.createWithInitialProperties({
+                {u"frame"_s, QVariant::fromValue(&frame)},
+                {u"host"_s, QVariant::fromValue<QObject*>(&host)},
+            }));
+            QVERIFY2(obj, qPrintable(comp.errorString()));
+            auto* window = qobject_cast<QQuickWindow*>(obj.get());
+            QVERIFY(window);
+            window->create();
+            frame.setWindow(window);
+            frame.setNoActivate(true);
+            const QVariantMap batch {
+                {u"id"_s, 1}, {u"client"_s, u"Test"_s}, {u"count"_s, 1},
+                {u"items"_s, QVariantList {QVariantMap {{u"title"_s, u"设置项"_s}, {u"old_text"_s, u"旧"_s}, {u"new_text"_s, u"新"_s}}}},
+            };
+            QVERIFY(QMetaObject::invokeMethod(window, "present", Q_ARG(QVariant, batch)));
+            window->setPosition(100, 100);
+            window->show();
+            QVERIFY(QTest::qWaitForWindowExposed(window));
+            QTest::qWait(50);
+
+            auto* undoBtn = window->findChild<QQuickItem*>(u"settingsNoticeUndo"_s);
+            auto* closeBtn = window->findChild<QQuickItem*>(u"settingsNoticeClose"_s);
+            QVERIFY(undoBtn && closeBtn);
+            for (QQuickItem* btn : {undoBtn, closeBtn}) {
+                const QPoint pt = btn->mapToScene(QPointF(btn->width() / 2.0, btn->height() / 2.0)).toPoint();
+                QTest::mouseMove(window, pt);
+                QTest::qWait(30);
+                QVERIFY2(window->property("hovered").toBool(), qPrintable(u"SettingsNotice lost hovered over "_s + btn->objectName()));
+            }
+            window->hide();
+        }
     }
 
 };

@@ -4,12 +4,14 @@
 
 #include "ClipImage.h"
 #include "ClipMisread.h"
+#include "Favorites.h"
 #include "Mojibake.h"
 #include "OleClipboard.h"
 
 #include <QBuffer>
 #include <QDebug>
 #include <QDateTime>
+#include <QDir>
 #include <QFile>
 #include <QFileInfo>
 #include <QImage>
@@ -41,6 +43,7 @@ constexpr wchar_t kClassName[] = L"WinShun.ClipboardWatcher";
 constexpr UINT kWriteMessage = WM_APP + 1; // lParam: a WriteJob
 constexpr UINT kOptionsMessage = WM_APP + 2;
 constexpr UINT kRecordHeldMessage = WM_APP + 3;
+constexpr UINT kReadPlainTextMessage = WM_APP + 4; // lParam: a ReadPlainTextJob
 constexpr UINT_PTR kReadTimer = 1;
 constexpr UINT_PTR kIdleTimer = 2;
 constexpr UINT_PTR kHoldTimer = 3;
@@ -114,6 +117,7 @@ struct Formats {
     UINT png = ::RegisterClipboardFormatW(L"PNG");
     UINT pngMime = ::RegisterClipboardFormatW(L"image/png");
     UINT dropEffect = ::RegisterClipboardFormatW(CFSTR_PREFERREDDROPEFFECT);
+    UINT shellItems = ::RegisterClipboardFormatW(CFSTR_SHELLIDLIST); // a file manager's copy of files
     // An equation or an embedded object (GitHub #58).
     UINT mathMl = ::RegisterClipboardFormatW(L"MathML");
     UINT objectDescriptor = ::RegisterClipboardFormatW(L"Object Descriptor");
@@ -130,6 +134,9 @@ struct Formats {
     // Chrome, Edge and every program built on Chromium, and Firefox.
     UINT chromiumData = ::RegisterClipboardFormatW(L"Chromium Web Custom MIME Data Format");
     UINT firefoxData = ::RegisterClipboardFormatW(L"application/x-moz-custom-clipdata");
+    // Which page a copy in a Chromium browser was made on.
+    UINT chromiumPage = ::RegisterClipboardFormatW(L"Chromium internal source URL");
+    UINT chromiumFrame = ::RegisterClipboardFormatW(L"Chromium internal source RFH token");
     // Not for clipboard history (Windows' own documented formats).
     UINT excludeMonitoring = ::RegisterClipboardFormatW(L"ExcludeClipboardContentFromMonitorProcessing");
     UINT canIncludeInHistory = ::RegisterClipboardFormatW(L"CanIncludeInClipboardHistory");
@@ -170,7 +177,8 @@ QJsonArray diagnosticFormats(const Formats& f, bool& truncated, DWORD& error)
         {f.embeddedObject, "Embedded Object"}, {f.embedSource, "Embed Source"},
         {f.wpsDocument, "Kingsoft WPS 9.0 Format"}, {f.officeTable, "Art::Table ClipFormat"},
         {f.chromiumData, "Chromium Web Custom MIME Data Format"},
-        {f.firefoxData, "application/x-moz-custom-clipdata"}, {f.excludeMonitoring, "ExcludeClipboardContentFromMonitorProcessing"},
+        {f.firefoxData, "application/x-moz-custom-clipdata"}, {f.chromiumPage, "Chromium internal source URL"},
+        {f.chromiumFrame, "Chromium internal source RFH token"}, {f.excludeMonitoring, "ExcludeClipboardContentFromMonitorProcessing"},
         {f.canIncludeInHistory, "CanIncludeInClipboardHistory"}, {f.viewerIgnore, "Clipboard Viewer Ignore"},
         {f.ours, "WinShun.ClipboardEntry"},
     };
@@ -433,6 +441,34 @@ DecodedClipImage decodedImage(UINT format, QByteArray bytes)
     return format == CF_DIBV5 || format == CF_DIB ? encodeClipImage(imageFromDib(bytes)) : decodeClipImage(std::move(bytes));
 }
 
+// In the temporary folder, or in one a program keeps within its own (WeChat's
+// "FileStorage\Temp", "temp\RWTemp"). Not "D:\temp": that is someone's own.
+bool isTemporaryFile(const QString& path)
+{
+    const QString clean = QDir::cleanPath(QDir::fromNativeSeparators(path));
+    if (clean.startsWith("//"_L1)) // a network's: not read while copies wait
+        return false;
+    if (clean.startsWith(QDir::cleanPath(QDir::tempPath()) + u'/', Qt::CaseInsensitive))
+        return true;
+    const QList<QStringView> folders = QStringView(clean).split(u'/'); // the drive first, the file last
+    return folders.size() > 3 && std::any_of(folders.cbegin() + 2, folders.cend() - 1, [](QStringView folder) {
+        return folder.compare("temp"_L1, Qt::CaseInsensitive) == 0 || folder.compare("tmp"_L1, Qt::CaseInsensitive) == 0;
+    });
+}
+
+// The picture in a file; null for any other file, or one gone.
+DecodedClipImage pictureInFile(const QString& path)
+{
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly) || file.size() > kClipMaxImageBytes)
+        return {};
+    const QByteArray bytes = file.readAll();
+    DecodedClipImage picture = decodeClipImage(bytes);
+    if (picture.firstFrame.isNull() && !picture.tooBig) // a format the history does not keep (WebP): as PNG
+        picture = encodeClipImage(QImage::fromData(bytes));
+    return picture;
+}
+
 // A picture copied alone by a program that copied through OLE, asked of
 // it through OLE, the clipboard closed (GitHub #538; OleClipboard.h).
 // Asked in this order, of what it has: a GIF, kept if it moves; then the
@@ -668,6 +704,35 @@ QStringView appName(QStringView exe)
     return exe.endsWith(u".exe", Qt::CaseInsensitive) ? exe.chopped(4) : exe;
 }
 
+// Windows' own Remote Desktop: its windows on this side (Hyper-V's too), and
+// the program that puts copies on the clipboard inside a session. Both write
+// CanIncludeInClipboardHistory = 0 beside every copy they bring across, and
+// leave out what the program over there had put there (seen in rdpclip.exe and
+// mstscax.dll 10.0.26100): from them it says nothing about the copy. The marks
+// password managers add for clipboard monitors are not among those left out.
+bool isRemoteDesktop(QStringView exe)
+{
+    constexpr std::array names {"mstsc"_L1, "msrdc"_L1, "rdpclip"_L1, "vmconnect"_L1, "RDCMan"_L1};
+    return std::ranges::any_of(
+        names, [name = appName(exe)](QLatin1StringView each) { return name.compare(each, Qt::CaseInsensitive) == 0; });
+}
+
+// What a copy marked as not for the history is, when a browser made it: words
+// of a page in a private window, or that window's address bar's, not a password
+// out of the browser's own password manager. Chrome and Edge put the same marks
+// on all of them (GitHub #789; seen in both, and in Chromium's source): a
+// page's copy says which page it is from, and a password is bare words, as an
+// address is, which no password looks like. The clipboard is open.
+bool isFromPrivateWindow(const Formats& f)
+{
+    if (::IsClipboardFormatAvailable(f.chromiumPage) || ::IsClipboardFormatAvailable(f.chromiumFrame))
+        return true;
+    QJsonObject unused;
+    qint64 tooBig = 0;
+    bool refused = false;
+    return ::IsClipboardFormatAvailable(CF_UNICODETEXT) && isWebAddress(readText(&tooBig, unused, &refused));
+}
+
 // The formats `nameOf` keeps, in the order the program put them (the
 // clipboard is open); none if one is too big, or all of them more than
 // kMaxObjectBytes: some of them might paste as something else.
@@ -766,6 +831,10 @@ HGLOBAL globalDib(const BITMAPINFOHEADER* header, std::size_t headerSize, const 
 struct ClipboardWatcher::WriteJob {
     ClipWrite data;
     std::function<void(std::optional<DWORD>)> done;
+};
+
+struct ClipboardWatcher::ReadPlainTextJob {
+    std::function<void(std::optional<QString>)> done;
 };
 
 namespace {
@@ -898,6 +967,36 @@ void ClipboardWatcher::write(ClipWrite data, std::function<void(std::optional<DW
         job->done(std::nullopt);
 }
 
+void ClipboardWatcher::readPlainText(std::function<void(std::optional<QString>)> done)
+{
+    auto job = std::make_unique<ReadPlainTextJob>(ReadPlainTextJob{std::move(done)});
+    {
+        std::lock_guard lock(m_lifecycleMutex);
+        startWorker(false);
+        ++m_pendingWrites;
+        if (const HWND hwnd = m_window.load(); hwnd && ::PostMessageW(hwnd, kReadPlainTextMessage, 0, reinterpret_cast<LPARAM>(job.get()))) {
+            job.release();
+            return;
+        }
+        --m_pendingWrites;
+    }
+    if (job->done)
+        job->done(std::nullopt);
+}
+
+std::optional<QString> ClipboardWatcher::readPlainTextNow()
+{
+    if (!openClipboard(nullptr, nullptr, 300))
+        return std::nullopt;
+    ClipboardLock lock(true);
+    if (!::IsClipboardFormatAvailable(CF_UNICODETEXT))
+        return QString();
+    qint64 tooBig = 0;
+    QJsonObject metadata;
+    bool refused = false;
+    return readText(&tooBig, metadata, &refused);
+}
+
 void ClipboardWatcher::recordHeldNow()
 {
     if (const HWND hwnd = m_window.load())
@@ -935,6 +1034,7 @@ LRESULT CALLBACK ClipboardWatcher::wndProc(HWND hwnd, UINT msg, WPARAM wParam, L
     case WM_CLIPBOARDUPDATE:
         if (self && self->m_listening) {
             self->m_asked = 0; // a new copy
+            self->m_readRetries = 0;
             ::SetTimer(hwnd, kReadTimer, kSettleMs, nullptr); // read once they are done
         }
         return 0;
@@ -958,6 +1058,19 @@ LRESULT CALLBACK ClipboardWatcher::wndProc(HWND hwnd, UINT msg, WPARAM wParam, L
         const auto sequence = self ? self->writeNow(job->data) : std::nullopt;
         if (job->done)
             job->done(sequence);
+        delete job;
+        if (self) {
+            --self->m_pendingWrites;
+            if (!self->recordingEnabled())
+                ::SetTimer(hwnd, kIdleTimer, kIdleMs, nullptr);
+        }
+        return 0;
+    }
+    case kReadPlainTextMessage: {
+        auto* job = reinterpret_cast<ReadPlainTextJob*>(lParam);
+        const auto text = self ? self->readPlainTextNow() : std::nullopt;
+        if (job->done)
+            job->done(text);
         delete job;
         if (self) {
             --self->m_pendingWrites;
@@ -1126,7 +1239,7 @@ void ClipboardWatcher::read()
     const Formats& f = formats();
     // Our own write, put back by another program (one that restores the
     // clipboard after using it). Our writes themselves are not read back.
-    const bool ours = ::IsClipboardFormatAvailable(f.ours);
+    bool ours = ::IsClipboardFormatAvailable(f.ours);
     // The copy held back goes now, one way or the other: this is the next
     // change. Made by a program in the background, neither the one that made
     // that copy nor this one, it is a program putting back what it borrowed
@@ -1145,7 +1258,7 @@ void ClipboardWatcher::read()
     // A live test's own copy (WINSHUN_TEST_NO_CLIP_HISTORY, --duplicates-check):
     // marked to stay out of Windows' history and of the Win顺 that runs, and
     // recorded here all the same, as the copy of a program that it stands for.
-    const bool testCopy = ::IsClipboardFormatAvailable(f.testCopy) && qEnvironmentVariableIsSet("WINSHUN_TEST_NO_CLIP_HISTORY");
+    bool testCopy = ::IsClipboardFormatAvailable(f.testCopy) && qEnvironmentVariableIsSet("WINSHUN_TEST_NO_CLIP_HISTORY");
     if (!ours
         && (!options.record
             || (!testCopy && (::IsClipboardFormatAvailable(f.excludeMonitoring) || ::IsClipboardFormatAvailable(f.viewerIgnore))))) {
@@ -1161,13 +1274,13 @@ void ClipboardWatcher::read()
     DWORD pid = 0;
     if (const HWND owner = ::GetClipboardOwner())
         ::GetWindowThreadProcessId(owner, &pid);
-    const bool fromOwner = pid != 0;
+    bool fromOwner = pid != 0;
     if (pid == 0) {
         if (const HWND foreground = ::GetForegroundWindow())
             ::GetWindowThreadProcessId(foreground, &pid);
     }
-    const std::wstring path = processPath(pid);
-    const QString sourceExe = executableName(path);
+    std::wstring path = processPath(pid);
+    QString sourceExe = executableName(path);
     if (!ours && options.excludedApps.contains(appName(sourceExe), Qt::CaseInsensitive)) {
         m_lastSequence = sequence;
         diagnostic.remove(u"owner_pid_before"_s);
@@ -1192,11 +1305,12 @@ void ClipboardWatcher::read()
         return;
     }
     m_readRetries = 0;
-    m_lastSequence = sequence;
-    const bool initial = sequence == m_startSequence;
+    const DWORD sequenceOpened = ::GetClipboardSequenceNumber();
+    m_lastSequence = sequenceOpened;
+    const bool initial = sequence == m_startSequence && sequenceOpened == m_startSequence;
     ClipboardLock lock(true);
     Clock::duration lockedFor {};
-    diagnostic[u"sequence_opened"_s] = static_cast<qint64>(::GetClipboardSequenceNumber());
+    diagnostic[u"sequence_opened"_s] = static_cast<qint64>(sequenceOpened);
     diagnostic[u"initial"_s] = initial;
     // Take the end sample before closing: later image conversion and callbacks
     // must not be mistaken for changes *during* a clipboard read. A changed
@@ -1214,6 +1328,44 @@ void ClipboardWatcher::read()
         if (lock.isOpen())
             finishReading();
     });
+    // The clipboard may have changed during OpenClipboard retries (e.g. user switched to a
+    // password manager): re-verify privacy flags and excluded apps under the lock before reading.
+    if (sequenceOpened != sequence) {
+        if (clipboard_borrow::active()) {
+            m_lastSequence = 0;
+            diagnostic[u"outcome"_s] = u"borrow-pending"_s;
+            ::SetTimer(m_window.load(), kReadTimer, 200, nullptr);
+            return;
+        }
+        if (clipboard_borrow::borrowed(sequenceOpened)) {
+            diagnostic[u"outcome"_s] = u"borrowed"_s;
+            return;
+        }
+        ours = ::IsClipboardFormatAvailable(f.ours);
+        testCopy = ::IsClipboardFormatAvailable(f.testCopy) && qEnvironmentVariableIsSet("WINSHUN_TEST_NO_CLIP_HISTORY");
+        if (!ours
+            && (!options.record
+                || (!testCopy && (::IsClipboardFormatAvailable(f.excludeMonitoring) || ::IsClipboardFormatAvailable(f.viewerIgnore))))) {
+            diagnostic[u"outcome"_s] = options.record ? u"monitoring-excluded"_s : u"disabled"_s;
+            return;
+        }
+        DWORD currentPid = 0;
+        if (const HWND owner = ::GetClipboardOwner())
+            ::GetWindowThreadProcessId(owner, &currentPid);
+        fromOwner = currentPid != 0;
+        if (currentPid == 0) {
+            if (const HWND foreground = ::GetForegroundWindow())
+                ::GetWindowThreadProcessId(foreground, &currentPid);
+        }
+        pid = currentPid;
+        path = processPath(pid);
+        sourceExe = executableName(path);
+        if (!ours && options.excludedApps.contains(appName(sourceExe), Qt::CaseInsensitive)) {
+            diagnostic.remove(u"owner_pid_before"_s);
+            diagnostic[u"outcome"_s] = u"app-excluded"_s;
+            return;
+        }
+    }
     if (ours) {
         const QByteArray id = readBytes(f.ours, 64);
         diagnostic[u"outcome"_s] = u"own-write"_s;
@@ -1231,7 +1383,25 @@ void ClipboardWatcher::read()
         DWORD value = 1;
         if (flag.size() >= static_cast<qsizetype>(sizeof value))
             std::memcpy(&value, flag.constData(), sizeof value);
-        if (value == 0 && !testCopy) {
+        const bool remoteDesktop = value == 0 && fromOwner && isRemoteDesktop(sourceExe);
+        if (remoteDesktop)
+            diagnostic[u"remote_desktop"_s] = true;
+        // Only a browser's: from another program the flag may well mark a password.
+        const bool known = fromOwner && m_callbacks.isBrowser; // whose copy it is, and whether that is a browser
+        const bool browser = known && m_callbacks.isBrowser(sourceExe);
+        const bool privateWindow = value == 0 && options.privateWindows && browser && isFromPrivateWindow(f);
+        if (privateWindow)
+            diagnostic[u"private_window"_s] = true;
+        // A page shown in a program built on Chromium (uTools' plugins, 官网
+        // ebdf7a67): Chromium marks every copy made in a session it keeps in
+        // memory only, as in a private window, though nobody asked for it. Its
+        // page's formats tell it from a password a program marked itself, which
+        // is bare words; a browser's private window stays the setting's.
+        const bool appPage = value == 0 && known && !browser
+            && (::IsClipboardFormatAvailable(f.chromiumPage) || ::IsClipboardFormatAvailable(f.chromiumFrame));
+        if (appPage)
+            diagnostic[u"app_page"_s] = true;
+        if (value == 0 && !testCopy && !remoteDesktop && !privateWindow && !appPage) {
             diagnostic[u"outcome"_s] = u"history-excluded"_s;
             // This flag alone (a password manager's copy has the monitoring
             // one too and left above): who wrote the copy and with which
@@ -1277,11 +1447,14 @@ void ClipboardWatcher::read()
     if (wordDocument)
         diagnostic[u"word_plain_text"_s] = true;
     bool readRichFormats = !wordDocument;
+    QString temporaryFile; // the one file copied, when it may be gone soon
     if (::IsClipboardFormatAvailable(CF_HDROP)) {
         bool fileListTruncated = false;
-        QStringList files = timedRead(u"file_list", [&] { return readFiles(&refused, &fileListTruncated); }, CF_HDROP);
+        const QStringList files = timedRead(u"file_list", [&] { return readFiles(&refused, &fileListTruncated); }, CF_HDROP);
         if (fileListTruncated)
             diagnostic[u"file_list_truncated"_s] = true;
+        if (options.images && files.size() == 1 && !::IsClipboardFormatAvailable(f.shellItems) && isTemporaryFile(files.front()))
+            temporaryFile = files.front();
         if (!files.isEmpty()) {
             capture.kind = ClipKind::Files;
             capture.text = files.join(u'\n');
@@ -1426,6 +1599,17 @@ void ClipboardWatcher::read()
     if (lock.isOpen()) {
         finishReading();
         lock.close();
+    }
+    if (!temporaryFile.isEmpty()) {
+        // A program's picture handed over as a temporary file (WeChat's from an
+        // article, 官网 b5f94529): kept itself, for the file goes with the
+        // program and the entry would only say it is missing.
+        picture = pictureInFile(temporaryFile);
+        diagnostic[u"temporary_file"_s] = picture.firstFrame.isNull() ? u"kept-as-file"_s : u"kept-as-picture"_s;
+        if (picture.firstFrame.isNull())
+            picture = {};
+        else
+            capture.text.clear();
     }
     if (!object.isEmpty()) {
         // Listed by the picture it came with, else by its metafile drawn

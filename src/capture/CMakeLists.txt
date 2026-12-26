@@ -57,9 +57,11 @@ add_library(wscapture STATIC
     WindowSnapshot.cpp WindowSnapshot.h
     Grabber.cpp Grabber.h
     EditView.cpp EditView.h
+    Align.cpp Align.h
     Annotation.cpp Annotation.h
     AnnotationCommands.cpp AnnotationCommands.h
     AnnotationRender.cpp AnnotationRender.h
+    PictureBlur.cpp PictureBlur.h
     AnnotationFormat.cpp AnnotationFormat.h
     AnnotationStyles.cpp AnnotationStyles.h
     SmartRedact.cpp SmartRedact.h
@@ -76,17 +78,22 @@ add_library(wscapture STATIC
     PinGroups.cpp PinGroups.h
     PinKeep.cpp PinKeep.h
     Clothesline.cpp Clothesline.h
+    Collage.cpp Collage.h
     PinHistory.cpp PinHistory.h
     PictureWrite.cpp PictureWrite.h
+    SavePrefs.h
     RoundedCorners.cpp RoundedCorners.h
     CaptureTools.cpp CaptureTools.h
     HoverMotion.h
+    LineWeight.h
     CaptureHistory.cpp CaptureHistory.h
+    CaptureAutoSave.cpp CaptureAutoSave.h
     UiaProbe.cpp UiaProbe.h
     PictureElements.cpp PictureElements.h
     CountdownWindow.cpp CountdownWindow.h
     PinKeyCard.cpp PinKeyCard.h
     PinPill.cpp PinPill.h
+    PinTranslateChrome.cpp PinTranslateChrome.h
     CaptureDiagnostics.cpp CaptureDiagnostics.h
     LaserTrail.cpp LaserTrail.h
     LiveStroke.cpp LiveStroke.h
@@ -95,9 +102,9 @@ add_library(wscapture STATIC
     LatexSymbols.cpp LatexSymbols.h
 )
 target_include_directories(wscapture PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
-# miniz: the projects' zip (AnnotationFormat). ole32: UI Automation (ScrollInput).
+# miniz: the projects' zip (AnnotationFormat). webp: PictureWrite. ole32: UI Automation (ScrollInput).
 target_link_libraries(wscapture PUBLIC winshun_options Qt6::Gui
-    PRIVATE miniz ZXing::ZXing windowsapp windowscodecs d3d11 d2d1 dxgi mfplat mfreadwrite mfuuid oleaut32 dwmapi user32 gdi32 advapi32 ole32 winmm)
+    PRIVATE miniz webp ZXing::ZXing windowsapp windowscodecs d3d11 d2d1 dxgi mfplat mfreadwrite mfuuid oleaut32 dwmapi user32 gdi32 advapi32 ole32 shell32 winmm)
 
 # 公式识别's formulas drawn as TeX draws them (FormulaPicture): MicroTeX with
 # Latin Modern Math (third_party/microtex), the font's outlines in the

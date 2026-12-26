@@ -1,5 +1,7 @@
 #include "Engine.h"
 
+#include "ChineseAmount.h"
+
 #include <shellscalingapi.h>
 
 #include <algorithm>
@@ -22,6 +24,7 @@ constexpr WORD kMaskKey = 0xE8; // unassigned VK: breaks bare Alt/Win/Shift rele
 constexpr ULONG_PTR kTouchMask = 0xFFFFFF00; // mouse messages made from touch or a pen
 constexpr ULONG_PTR kTouchSignature = 0xFF515700;
 constexpr UINT kHoldMs = 350; // held still this long: the press goes through
+constexpr UINT kWheelHoldMs = 850; // ... this much longer where the wheel is set for it (SessionResult::longHold, #769)
 constexpr int kStartDistance = 6; // logical pixels moved: a gesture
 constexpr int kStroke = 24; // logical pixels along a direction: it counts
 constexpr UINT kSelectionWaitMs = 250; // let go before the selection is known: waited for this long at most
@@ -51,10 +54,11 @@ enum : UINT {
     kLook,
     kShortcuts, // the rules, paused or recording changed: the shortcuts registered again
     kMask, // a press taken with Ctrl, Alt or Shift held: their lone release is masked (maskHeldKeys)
-    kDragBegin, // w: where the middle button went down; l: the window now dragged (dragBegan)
+    kDragBegin, // l: new DragBeginPayload (window, start point, mode, modifiers)
     kDragMove, // the dragged window goes to m_dragAt
+    kDragEnd, // the drag button went up or was dropped: release Esc and clear state
     // To the hook thread.
-    kAbort, // Esc while drawing
+    kAbort, // Esc while drawing or dragging
 };
 constexpr UINT_PTR kFrameTimer = 1;
 constexpr UINT_PTR kPendingTimer = 2;
@@ -85,6 +89,14 @@ struct WheelPayload {
     POINT at {};
     HWND root = nullptr;
     MouseButton button = MouseButton::Right;
+    Modifiers modifiers = 0;
+};
+
+struct DragBeginPayload {
+    HWND root = nullptr;
+    POINT down {};
+    bool resize = false;
+    Modifiers modifiers = 0;
 };
 
 WPARAM packPoint(POINT p)
@@ -262,6 +274,7 @@ BarButton barButton(const Rule& rule, bool chinese)
         case Builtin::FindInWinShun: set(BarIcon::Find, L"找文件", L"Find"); break;
         case Builtin::Translate: set(BarIcon::Translate); break;
         case Builtin::QrCode: set(BarIcon::QrCode, L"二维码", L"QR code"); break;
+        case Builtin::ChineseAmount: set(BarIcon::ChineseAmount, L"大写金额", L"RMB"); break;
         default: break;
         }
         break;
@@ -670,8 +683,11 @@ void Engine::hookThread(std::promise<bool>* ready)
             continue;
         }
         if (msg.hwnd == nullptr && msg.message == kAbort) {
-            // Esc while drawing: nothing on release.
-            applySessionResult(m_session.onAbort(), {});
+            // Esc while dragging a window, or while drawing a gesture: nothing on release.
+            if (m_drag.state() != WindowDrag::State::Idle)
+                m_drag.cancel();
+            else
+                applySessionResult(m_session.onAbort(), {});
             continue;
         }
         ::DispatchMessageW(&msg);
@@ -705,7 +721,7 @@ bool Engine::eligible(POINT pt, MouseButton button, HWND& under, std::wstring& p
     const std::shared_ptr<const Shared> s = shared();
     if (!s->settings.fullScreen && root == ::GetForegroundWindow() && fullScreen(root))
         return false;
-    return modifiers == 0 || modifiersMatter(s->settings.rules, modifiers, button, program);
+    return modifiers == 0 || modifiersMatter(s->settings.rules, modifiers, button, program, s->settings.groups);
 }
 
 HWND Engine::takeableAt(POINT pt, HWND& under, std::wstring& program)
@@ -743,20 +759,30 @@ HWND Engine::takeableAt(POINT pt, HWND& under, std::wstring& program)
     return root;
 }
 
-// ---- Alt + the middle button moves the window under the pointer ----
+// ---- modifier + mouse button moves or resizes the window under the pointer ----
 
-// Null: not a press this moves a window with, or a window it leaves alone
-// (those gestures leave alone, and those nobody drags about).
-HWND Engine::movableAt(POINT pt)
+// Null: not a press this moves or resizes a window with, or a window it leaves
+// alone (those gestures leave alone, shell/full-screen/hung windows, and for
+// resize also maximized, minimized or fixed-size windows without WS_THICKFRAME).
+HWND Engine::dragTargetAt(POINT pt, DragMode mode, MouseButton button, Modifiers expectedMods)
 {
-    if (m_paused || winDown() || heldModifiers() != kModAlt || buttonPhysicallyDown(MouseButton::Left)
-        || buttonPhysicallyDown(MouseButton::Right))
+    if (m_paused || winDown() || heldModifiers() != expectedMods)
         return nullptr;
+    for (const MouseButton other : {MouseButton::Left, MouseButton::Right, MouseButton::Middle, MouseButton::X1, MouseButton::X2}) {
+        if (other != button && buttonPhysicallyDown(other))
+            return nullptr;
+    }
     HWND under = nullptr;
     std::wstring program;
     const HWND root = takeableAt(pt, under, program);
     if (!root || shellWindow(root) || shellFlyout(root) || (!shared()->settings.fullScreen && fullScreen(root)) || ::IsHungAppWindow(root))
         return nullptr;
+    if (mode == DragMode::Resize) {
+        if (::IsZoomed(root) || ::IsIconic(root))
+            return nullptr;
+        if ((::GetWindowLongPtrW(root, GWL_STYLE) & WS_THICKFRAME) == 0)
+            return nullptr;
+    }
     return root;
 }
 
@@ -773,8 +799,11 @@ std::optional<bool> Engine::dragWindow(WPARAM message, const MSLLHOOKSTRUCT& inf
         if (m_drag.state() == WindowDrag::State::Idle)
             return std::nullopt;
         const WindowDrag::Step step = m_drag.move(info.pt.x, info.pt.y);
-        if (step == WindowDrag::Step::Begin)
-            ::PostMessageW(m_window, kDragBegin, packPoint(m_dragDown), reinterpret_cast<LPARAM>(m_dragRoot));
+        if (step == WindowDrag::Step::Begin) {
+            auto* payload = new DragBeginPayload {m_dragRoot, m_dragDown, m_dragMode == DragMode::Resize, m_dragModifiers};
+            if (!::PostMessageW(m_window, kDragBegin, 0, reinterpret_cast<LPARAM>(payload)))
+                delete payload;
+        }
         if (step == WindowDrag::Step::Begin || step == WindowDrag::Step::Move)
             dragPointerTo(info.pt);
         return false; // the pointer goes on; no gesture, corner or edge meanwhile
@@ -784,11 +813,17 @@ std::optional<bool> Engine::dragWindow(WPARAM message, const MSLLHOOKSTRUCT& inf
     if (!button)
         return std::nullopt;
     if (m_drag.state() != WindowDrag::State::Idle) {
-        if (*button == MouseButton::Middle && !isDown) {
-            if (m_drag.release() == WindowDrag::Step::Click)
-                ::PostMessageW(m_window, kClick, static_cast<WPARAM>(MouseButton::Middle), 0);
-            else
+        if (*button == m_dragButton && !isDown) {
+            const MouseButton released = std::exchange(m_dragButton, MouseButton::Any);
+            m_dragMode = DragMode::None;
+            m_dragModifiers = 0;
+            const WindowDrag::Step step = m_drag.release();
+            if (step == WindowDrag::Step::Click) {
+                ::PostMessageW(m_window, kClick, static_cast<WPARAM>(released), 0);
+            } else if (step == WindowDrag::Step::End) {
                 dragPointerTo(info.pt);
+                ::PostMessageW(m_window, kDragEnd, 0, 0);
+            }
             // Let go in a corner: not the pointer coming into it.
             if (const std::optional<Screen> screen = screenAt(info.pt))
                 m_cornerWatch.move(info.pt.x, info.pt.y, *screen, static_cast<std::int64_t>(::GetTickCount64()));
@@ -797,19 +832,35 @@ std::optional<bool> Engine::dragWindow(WPARAM message, const MSLLHOOKSTRUCT& inf
         if (!isDown)
             return std::nullopt;
         m_drag.drop(); // the release was missed, or another button: the window stays put
+        m_dragButton = MouseButton::Any;
+        m_dragMode = DragMode::None;
+        m_dragModifiers = 0;
+        ::PostMessageW(m_window, kDragEnd, 0, 0);
     }
-    if (*button != MouseButton::Middle || !isDown || !shared()->settings.altDrag || m_session.state() != GestureSession::State::Idle)
+    if (!isDown || m_session.state() != GestureSession::State::Idle)
         return std::nullopt;
-    const HWND root = movableAt(info.pt);
+    const std::shared_ptr<const Shared> s = shared();
+    const Modifiers held = heldModifiers();
+    DragMode wanted = DragMode::None;
+    if (s->settings.altDrag && *button == s->settings.dragCombo.button && held == s->settings.dragCombo.modifiers)
+        wanted = DragMode::Move;
+    else if (s->settings.altResize && *button == s->settings.resizeCombo.button && held == s->settings.resizeCombo.modifiers)
+        wanted = DragMode::Resize;
+    if (wanted == DragMode::None)
+        return std::nullopt;
+    const HWND root = dragTargetAt(info.pt, wanted, *button, held);
     if (!root)
         return std::nullopt;
     m_dragRoot = root;
     m_dragDown = info.pt;
+    m_dragMode = wanted;
+    m_dragButton = *button;
+    m_dragModifiers = held;
     m_drag.press(info.pt.x, info.pt.y, static_cast<int>(std::lround(kStartDistance * scaleAt(info.pt))));
     m_cornerWatch.reset();
     m_rubWatch.reset();
     touchEdge(-1, info.pt);
-    ::PostMessageW(m_window, kMask, 0, 0); // Alt let go afterwards must not open the program's menu
+    ::PostMessageW(m_window, kMask, 0, 0); // Alt/Shift let go afterwards must not trigger menu or IME
     return true;
 }
 
@@ -837,7 +888,7 @@ void Engine::endPress()
         ::KillTimer(nullptr, std::exchange(m_holdTimer, 0));
 }
 
-void Engine::applySessionResult(const SessionResult& res, POINT at)
+void Engine::applySessionResult(const SessionResult& res, POINT at, Modifiers wheelModifiers)
 {
     if (res.stopHoldTimer)
         endPress();
@@ -849,7 +900,7 @@ void Engine::applySessionResult(const SessionResult& res, POINT at)
     if (res.cancelBefore)
         ::PostMessageW(m_window, kCancel, 0, 0);
     if (res.startHoldTimer)
-        m_holdTimer = ::SetTimer(nullptr, 0, kHoldMs, nullptr);
+        m_holdTimer = ::SetTimer(nullptr, 0, res.longHold ? kWheelHoldMs : kHoldMs, nullptr);
     if (res.startBeforeMove) {
         auto* payload = new StartPayload {m_down, m_under, res.button, m_modifiers};
         if (!::PostMessageW(m_window, kStart, 0, reinterpret_cast<LPARAM>(payload)))
@@ -881,7 +932,7 @@ void Engine::applySessionResult(const SessionResult& res, POINT at)
         break;
     case SessionResult::Event::Wheel:
         for (int i = 0; i < res.wheelNotches; ++i) {
-            auto* payload = new WheelPayload {at, m_pressedRoot, res.button};
+            auto* payload = new WheelPayload {at, m_pressedRoot, res.button, wheelModifiers};
             if (!::PostMessageW(m_window, res.wheelUp ? kWheeledUp : kWheeledDown, 0, reinterpret_cast<LPARAM>(payload)))
                 delete payload;
         }
@@ -969,10 +1020,17 @@ bool Engine::onMouse(WPARAM message, const MSLLHOOKSTRUCT& info)
         const int delta = static_cast<short>(HIWORD(info.mouseData));
         if (s->edgeWheel && m_session.state() == GestureSession::State::Idle && edgeWheeled(*s, info.pt, delta))
             return true;
+        // Read live held modifiers so both "Ctrl + trigger + wheel" and
+        // "trigger + then press Ctrl + wheel" match modifier wheel rules (#769).
+        const Modifiers mods = heldModifiers();
         const Context ctx {.zone = m_downZone, .selection = false, .program = m_program, .button = m_session.activeButton(),
-            .modifiers = m_modifiers};
+            .modifiers = mods};
         const SessionResult res = m_session.onWheel(delta, s->wheel, s->settings, ctx);
-        applySessionResult(res, info.pt);
+        if (res.swallow && (mods & ~m_modifiers) != 0) {
+            m_modifiers |= mods;
+            ::PostMessageW(m_window, kMask, 0, 0);
+        }
+        applySessionResult(res, info.pt, mods);
         return res.swallow;
     }
 
@@ -1333,12 +1391,18 @@ LRESULT Engine::onWindowMessage(HWND window, UINT message, WPARAM wParam, LPARAM
         }
         return 0;
     }
-    case kDragBegin:
-        dragBegan(reinterpret_cast<HWND>(lParam), unpackPoint(wParam));
+    case kDragBegin: {
+        std::unique_ptr<DragBeginPayload> payload(reinterpret_cast<DragBeginPayload*>(lParam));
+        if (payload)
+            dragBegan(payload->root, payload->down, payload->resize ? DragMode::Resize : DragMode::Move, payload->modifiers);
         return 0;
+    }
     case kDragMove:
         m_dragPosted = false; // before reading: a later move posts again
         dragTo(unpackPoint(static_cast<WPARAM>(m_dragAt.load())));
+        return 0;
+    case kDragEnd:
+        dragEnded(false);
         return 0;
     case kClick:
         replayButton(static_cast<MouseButton>(wParam), true);
@@ -1350,7 +1414,7 @@ LRESULT Engine::onWindowMessage(HWND window, UINT message, WPARAM wParam, LPARAM
     case kWheeledDown: {
         std::unique_ptr<WheelPayload> payload(reinterpret_cast<WheelPayload*>(lParam));
         if (payload)
-            wheel(message == kWheeledUp, payload->at, payload->root, payload->button);
+            wheel(message == kWheeledUp, payload->at, payload->root, payload->button, payload->modifiers);
         return 0;
     }
     case kTrigger: {
@@ -1387,7 +1451,10 @@ LRESULT Engine::onWindowMessage(HWND window, UINT message, WPARAM wParam, LPARAM
         return 0;
     case WM_HOTKEY:
         if (wParam == kEscapeHotkey || wParam == kEscapeWithKeysHotkey) {
-            unregisterEscape();
+            if (m_moving)
+                dragEnded(true);
+            else
+                unregisterEscape();
             ::PostThreadMessageW(m_hookThreadId, kAbort, 0, 0);
         } else if (wParam >= 1 && wParam <= m_shortcuts.size()) {
             const std::string& on = m_shortcuts[wParam - 1];
@@ -1410,6 +1477,7 @@ LRESULT Engine::onWindowMessage(HWND window, UINT message, WPARAM wParam, LPARAM
         ::DestroyWindow(window);
         return 0;
     case WM_DESTROY:
+        unregisterEscape();
         for (std::size_t i = 0; i < m_shortcuts.size(); ++i)
             ::UnregisterHotKey(window, static_cast<int>(i + 1));
         m_shortcuts.clear();
@@ -1447,11 +1515,11 @@ void Engine::began(POINT down, HWND under, MouseButton button, Modifiers modifie
     m_selectionUnread = false;
     ++m_ask;
     const auto wantsWords = [&] {
-        if (selectionMatters(s->settings.rules, "", m_target.context.program, m_target.context.button, modifiers))
+        if (selectionMatters(s->settings.rules, "", m_target.context.program, m_target.context.button, modifiers, s->settings.groups))
             return true;
         return std::ranges::any_of(s->settings.rules, [&](const Rule& r) {
             return needsWords(r.action) && (r.triggerButton() == MouseButton::Any || r.triggerButton() == m_target.context.button)
-                && r.modifiers() == modifiers && (r.apps.empty() || listed(r.apps, m_target.context.program));
+                && r.modifiers() == modifiers && ruleAppliesToProgram(r, m_target.context.program, s->settings.groups);
         });
     };
     m_selectionAsked = m_target.root && m_target.root == ::GetAncestor(::GetForegroundWindow(), GA_ROOT) && wantsWords();
@@ -1502,13 +1570,13 @@ void Engine::hideTrail()
 std::string Engine::taken(const std::string& gesture, const std::string& loose, const std::string& shape) const
 {
     const std::shared_ptr<const Shared> s = shared();
-    std::string read = settled(s->settings.rules, gesture, loose, m_target.context, shape);
-    if (m_selectionUnread && !match(s->settings.rules, read, m_target.context)) {
+    std::string read = settled(s->settings.rules, gesture, loose, m_target.context, shape, s->settings.groups);
+    if (m_selectionUnread && !match(s->settings.rules, read, m_target.context, s->settings.groups)) {
         // Only a rule for words selected may mean it (ruleFor).
         Context withWords = m_target.context;
         withWords.selection = true;
-        std::string other = settled(s->settings.rules, gesture, loose, withWords, shape);
-        if (match(s->settings.rules, other, withWords))
+        std::string other = settled(s->settings.rules, gesture, loose, withWords, shape, s->settings.groups);
+        if (match(s->settings.rules, other, withWords, s->settings.groups))
             return other;
     }
     return read;
@@ -1518,12 +1586,12 @@ const Rule* Engine::ruleFor(const Shared& s, const std::string& gesture, bool* f
 {
     if (forWords)
         *forWords = false;
-    const Rule* rule = match(s.settings.rules, gesture, m_target.context);
+    const Rule* rule = match(s.settings.rules, gesture, m_target.context, s.settings.groups);
     if (!m_selectionUnread || (rule && rule->action.kind != Action::Kind::Nothing))
         return rule;
     Context withWords = m_target.context;
     withWords.selection = true;
-    const Rule* other = match(s.settings.rules, gesture, withWords);
+    const Rule* other = match(s.settings.rules, gesture, withWords, s.settings.groups);
     if (!other || !other->selection || other->action.kind == Action::Kind::Nothing)
         return rule;
     if (forWords)
@@ -1816,29 +1884,52 @@ void Engine::render()
     }
 }
 
-// The window the pointer holds from here on. A maximized one is restored
-// first, as a drag by its title restores it.
-void Engine::dragBegan(HWND root, POINT down)
+// The window the pointer moves or resizes from here on. A maximized window is
+// restored first for Move; Esc cancels either mode and puts the window back.
+void Engine::dragBegan(HWND root, POINT down, DragMode mode, Modifiers modifiers)
 {
-    m_moving = nullptr;
+    dragEnded(false);
     RECT box {};
     if (!::IsWindow(root) || !::GetWindowRect(root, &box))
         return;
-    SIZE size {box.right - box.left, box.bottom - box.top};
     const bool maximized = ::IsZoomed(root);
-    if (maximized) {
-        WINDOWPLACEMENT placement {sizeof placement};
-        if (!::GetWindowPlacement(root, &placement))
-            return;
-        const RECT& normal = placement.rcNormalPosition;
-        size = {normal.right - normal.left, normal.bottom - normal.top};
+    if (mode == DragMode::Resize && (maximized || ::IsIconic(root)))
+        return;
+    m_moveOrigin = {box.left, box.top, box.right, box.bottom};
+    m_moveWasMaximized = maximized;
+    if (mode == DragMode::Move) {
+        SIZE size {box.right - box.left, box.bottom - box.top};
+        if (maximized) {
+            WINDOWPLACEMENT placement {sizeof placement};
+            if (!::GetWindowPlacement(root, &placement))
+                return;
+            const RECT& normal = placement.rcNormalPosition;
+            size = {normal.right - normal.left, normal.bottom - normal.top};
+        }
+        m_grab = grabAt(down.x, down.y, m_moveOrigin, size.cx, size.cy);
+    } else {
+        m_resizeGrab = ResizeGrab {m_moveOrigin, down.x, down.y, resizeEdgesAt(down.x, down.y, m_moveOrigin)};
+        MINMAXINFO mmi {};
+        mmi.ptMinTrackSize.x = ::GetSystemMetrics(SM_CXMINTRACK);
+        mmi.ptMinTrackSize.y = ::GetSystemMetrics(SM_CYMINTRACK);
+        mmi.ptMaxTrackSize.x = ::GetSystemMetrics(SM_CXMAXTRACK);
+        mmi.ptMaxTrackSize.y = ::GetSystemMetrics(SM_CYMAXTRACK);
+        DWORD_PTR unused = 0;
+        ::SendMessageTimeoutW(root, WM_GETMINMAXINFO, 0, reinterpret_cast<LPARAM>(&mmi), SMTO_ABORTIFHUNG | SMTO_NORMAL, 50, &unused);
+        m_resizeLimits.minWidth = mmi.ptMinTrackSize.x > 0 ? mmi.ptMinTrackSize.x : 120;
+        m_resizeLimits.minHeight = mmi.ptMinTrackSize.y > 0 ? mmi.ptMinTrackSize.y : 80;
+        m_resizeLimits.maxWidth = mmi.ptMaxTrackSize.x > 0 ? mmi.ptMaxTrackSize.x : 0;
+        m_resizeLimits.maxHeight = mmi.ptMaxTrackSize.y > 0 ? mmi.ptMaxTrackSize.y : 0;
     }
-    m_grab = grabAt(down.x, down.y, {box.left, box.top, box.right, box.bottom}, size.cx, size.cy);
     m_moving = root;
-    // Brought up as a drag by the title brings it, where it takes focus at all.
+    m_movingMode = mode;
+    m_escape = ::RegisterHotKey(m_window, kEscapeHotkey, MOD_NOREPEAT, VK_ESCAPE) != 0;
+    m_escapeWithKeys = modifiers != 0
+        && ::RegisterHotKey(m_window, kEscapeWithKeysHotkey, MOD_NOREPEAT | hotkeyModifiers(modifiers), VK_ESCAPE) != 0;
+    // Brought up as a drag by the title or border brings it, where it takes focus at all.
     if (!(::GetWindowLongPtrW(root, GWL_EXSTYLE) & WS_EX_NOACTIVATE))
         bringToFront(root);
-    if (maximized)
+    if (mode == DragMode::Move && maximized)
         ::ShowWindowAsync(root, SW_RESTORE);
 }
 
@@ -1847,12 +1938,35 @@ void Engine::dragTo(POINT at)
     RECT box {};
     if (!m_moving || !::GetWindowRect(m_moving, &box))
         return;
+    if (m_movingMode == DragMode::Resize) {
+        const Rect to = resizedTo(m_resizeGrab, at.x, at.y, m_resizeLimits);
+        ::SetWindowPos(m_moving, nullptr, to.left, to.top, to.right - to.left, to.bottom - to.top,
+            SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS);
+        return;
+    }
     // Still maximized: its restore is on the way, and its size is the one to come.
     const bool restoring = ::IsZoomed(m_moving);
     const Rect to = draggedTo(m_grab, at.x, at.y, restoring ? m_grab.width : box.right - box.left,
         restoring ? m_grab.height : box.bottom - box.top);
     ::SetWindowPos(m_moving, nullptr, to.left, to.top, 0, 0,
         SWP_NOSIZE | SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS);
+}
+
+void Engine::dragEnded(bool restore)
+{
+    const HWND window = std::exchange(m_moving, nullptr);
+    const DragMode mode = std::exchange(m_movingMode, DragMode::None);
+    if (window)
+        unregisterEscape();
+    if (!restore || !window || !::IsWindow(window))
+        return;
+    if (mode == DragMode::Move && m_moveWasMaximized) {
+        ::ShowWindowAsync(window, SW_MAXIMIZE);
+        return;
+    }
+    ::SetWindowPos(window, nullptr, m_moveOrigin.left, m_moveOrigin.top,
+        m_moveOrigin.right - m_moveOrigin.left, m_moveOrigin.bottom - m_moveOrigin.top,
+        SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS);
 }
 
 // A button pressed and let go as a hand does it, the release a moment after
@@ -1921,6 +2035,9 @@ void Engine::whereBegun(const Target& target, const std::function<void()>& act)
 void Engine::replayButton(MouseButton button, bool click)
 {
     switch (button) {
+    case MouseButton::Left:
+        sendButton(MOUSEEVENTF_LEFTDOWN, click ? MOUSEEVENTF_LEFTUP : 0, 0);
+        break;
     case MouseButton::Right:
         sendButton(MOUSEEVENTF_RIGHTDOWN, click ? MOUSEEVENTF_RIGHTUP : 0, 0, true);
         break;
@@ -2179,7 +2296,7 @@ void Engine::noWords(POINT at, bool readable)
 // (the top-level window it had then, m_pressedRoot), whatever the earlier
 // notches changed in it. The window under the pointer when it is still in
 // that one, else that one itself.
-void Engine::wheel(bool up, POINT at, HWND root, MouseButton button)
+void Engine::wheel(bool up, POINT at, HWND root, MouseButton button, Modifiers modifiers)
 {
     Target t;
     t.root = root && ::IsWindow(root) ? root : nullptr;
@@ -2188,8 +2305,9 @@ void Engine::wheel(bool up, POINT at, HWND root, MouseButton button)
     t.at = at;
     t.context.program = programOfWindow(t.root);
     t.context.button = button;
+    t.context.modifiers = modifiers;
     const std::shared_ptr<const Shared> s = shared();
-    if (const Rule* rule = match(s->settings.rules, up ? gestures::kWheelUp : gestures::kWheelDown, t.context))
+    if (const Rule* rule = match(s->settings.rules, up ? gestures::kWheelUp : gestures::kWheelDown, t.context, s->settings.groups))
         perform(*rule, t);
 }
 
@@ -2203,7 +2321,7 @@ void Engine::triggered(std::string_view on, POINT at)
     t.at = at;
     t.context.program = programOfWindow(t.root);
     const std::shared_ptr<const Shared> s = shared();
-    const Rule* rule = match(s->settings.rules, on, t.context);
+    const Rule* rule = match(s->settings.rules, on, t.context, s->settings.groups);
     if (!rule || rule->action.kind == Action::Kind::Nothing)
         return;
     const bool builtin = rule->action.kind == Action::Kind::Builtin;
@@ -2310,11 +2428,11 @@ void Engine::shortcutPressed(const std::string& on)
     t.context.program = programOfWindow(t.root);
     const std::shared_ptr<const Shared> s = shared();
     const bool wantsWords = std::ranges::any_of(s->settings.rules, [&](const Rule& r) {
-        return r.on == on && r.action.kind != Action::Kind::Nothing && (r.apps.empty() || listed(r.apps, t.context.program))
+        return r.on == on && r.action.kind != Action::Kind::Nothing && ruleAppliesToProgram(r, t.context.program, s->settings.groups)
             && (r.selection || needsWords(r.action));
     });
     if (!wantsWords || !t.root) {
-        if (const Rule* rule = match(s->settings.rules, on, t.context); rule && rule->action.kind != Action::Kind::Nothing)
+        if (const Rule* rule = match(s->settings.rules, on, t.context, s->settings.groups); rule && rule->action.kind != Action::Kind::Nothing)
             perform(*rule, t);
         else if (wantsWords)
             noWords(t.at, true);
@@ -2329,7 +2447,7 @@ void Engine::shortcutPressed(const std::string& on)
             target.wordsRead = true;
             target.context.selection = !selected.text.empty();
             const std::shared_ptr<const Shared> s = shared();
-            if (const Rule* rule = match(s->settings.rules, on, target.context); rule && rule->action.kind != Action::Kind::Nothing
+            if (const Rule* rule = match(s->settings.rules, on, target.context, s->settings.groups); rule && rule->action.kind != Action::Kind::Nothing
                 && (!needsWords(rule->action) || !target.words.empty())) {
                 perform(*rule, target);
                 return;
@@ -2469,6 +2587,7 @@ void Engine::performBuiltin(Builtin builtin, const Target& target)
         textAction(builtin, target);
         break;
     case Builtin::QrCode: showQrCode(target); break;
+    case Builtin::ChineseAmount: copyChineseAmount(target); break;
     case Builtin::Search: m_options.showSearch(); break;
     case Builtin::Screenshot:
     case Builtin::PinPicture:
@@ -2569,6 +2688,36 @@ void Engine::showQrCode(const Target& target)
             note(at, NoteIcon::Info, zh ? L"没能复制：剪贴板正被别的程序占用" : L"Not copied: another program holds the clipboard");
     });
     m_bubbleShown = m_cards.bubbleShown();
+}
+
+// Converts the selected numeric amount to Chinese financial uppercase RMB,
+// copies it straight to the clipboard, and flashes the full result by the
+// pointer so the user can verify every character before pasting.
+void Engine::copyChineseAmount(const Target& target)
+{
+    const bool zh = shared()->look.chinese;
+    const winshun::ChineseAmountResult res = winshun::toChineseAmount(utf8(target.words));
+    if (!res.ok()) {
+        std::wstring msg;
+        switch (res.error) {
+        case winshun::ChineseAmountError::TooManyDecimals:
+            msg = zh ? L"最多支持两位小数（分）" : L"Amounts support at most two decimal places";
+            break;
+        case winshun::ChineseAmountError::TooLarge:
+            msg = zh ? L"金额超出支持范围" : L"Amount is too large to convert";
+            break;
+        case winshun::ChineseAmountError::Invalid:
+        case winshun::ChineseAmountError::None:
+            msg = zh ? L"选中的文字不是有效金额" : L"Selected text is not a valid amount";
+            break;
+        }
+        m_cards.flash(target.at, NoteIcon::Info, {}, msg, 2000);
+        return;
+    }
+    const std::wstring upper = fromUtf8(res.text);
+    if (m_options.copy)
+        m_options.copy(upper);
+    m_cards.flash(target.at, NoteIcon::Check, zh ? L"已复制 · " : L"Copied · ", upper, 2400);
 }
 
 // Searched, found or translated: the words selected where the gesture was

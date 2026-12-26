@@ -14,9 +14,11 @@
 #include "platform/FileDialog.h"
 #include "platform/FileManagers.h"
 
+#include <QKeySequence>
 #include <QObject>
 #include <QPointer>
 #include <QQuickWindow>
+#include <QRectF>
 #include <QStringList>
 #include <QTimer>
 #include <QtQml/qqmlregistration.h>
@@ -31,6 +33,7 @@
 
 namespace ws {
 
+class FilePreview;
 class SearchEngine;
 
 // The search bar under an Open or Save dialog of another program, as in
@@ -85,8 +88,8 @@ class DialogBar : public QObject {
     Q_PROPERTY(bool foldersOnly READ foldersOnly NOTIFY dialogKindChanged FINAL) // a folder picker
     Q_PROPERTY(bool canOpen READ canOpen NOTIFY dialogKindChanged FINAL) // a dialog that opens files: Enter opens one (#353)
     Q_PROPERTY(bool copyOnly READ copyOnly NOTIFY dialogKindChanged FINAL)
-    // Why the dialog is copy-only, for the bar's hint: "tessoa" (Tessoa's own
-    // window, filedialog::isTessoaPicker: nothing can take it anywhere); or,
+    // Why the dialog is copy-only, for the bar's hint: "tessoa" (older or
+    // elevated Tessoa window, or path copied after unsuccessful navigation); or,
     // for an elevated one, "service" (no service runs: installing it lets this
     // copy jump), "other" (the service was installed by another copy of Win顺
     // and keeps the navigator for it), or "" (no reason worth telling, e.g. an
@@ -133,6 +136,9 @@ class DialogBar : public QObject {
     Q_PROPERTY(int letterJumpOnOpenDelayMs READ letterJumpOnOpenDelayMs NOTIFY resultOptionsChanged FINAL)
     Q_PROPERTY(QString letterJumpKey READ letterJumpKey NOTIFY resultOptionsChanged FINAL)
     Q_PROPERTY(QString letterJumpKeys READ letterJumpKeys NOTIFY resultOptionsChanged FINAL)
+    // Preview shortcut (Settings::previewHotkey, GitHub #836); "" disables the
+    // configured shortcut (Space on an empty box and middle-click still work).
+    Q_PROPERTY(QString previewHotkey READ previewHotkey NOTIFY resultOptionsChanged FINAL)
     // Focused empty-query view toggled from the toolbar's Favorites / Recent
     // buttons (or Alt+B / Alt+R); resets to AllView on typing or losing focus.
     Q_PROPERTY(QuickView quickView READ quickView NOTIFY quickViewChanged FINAL)
@@ -189,6 +195,7 @@ public:
     enum Action {
         Go, // the row: there (a file selected in its folder); Ctrl+Enter where Enter opens
         GoAndOpen, // a file in a dialog that opens files: there, and open it (Enter)
+        Preview, // look at the row's file without picking it (GitHub #836)
         Enter, // a folder: its path in the box, to list what it holds (Tab)
         CopyPath,
         Pin, // the row into the favorites (first in the list with nothing typed)
@@ -232,6 +239,26 @@ public:
 
     void setWindow(QQuickWindow* window); // DialogBarWindow.qml, created by the app
     QQuickWindow* window() const { return m_window; }
+    void setPreview(FilePreview* preview); // file quick preview (GitHub #836)
+    QString previewHotkey() const { return m_previewHotkey; }
+    void setPreviewHotkey(const QString& shortcut);
+    void setPreviewFollowsPointer(bool on) { m_previewFollowsPointer = on; }
+    Q_INVOKABLE bool isPreviewKey(int key, int modifiers) const;
+    Q_INVOKABLE bool takesSpacePreview(int key, int modifiers, bool queryEmpty, bool selectionMoved) const;
+    Q_INVOKABLE bool previewOpen() const;
+    Q_INVOKABLE void togglePreview(int row);
+    Q_INVOKABLE bool closePreview();
+    Q_INVOKABLE void chooseRow(int row);
+    Q_INVOKABLE void previewHover(int row);
+    Q_INVOKABLE void previewPointerMoved();
+    Q_INVOKABLE QRectF previewWindowArea() const;
+    Q_INVOKABLE bool copyPreviewSelection();
+    Q_INVOKABLE bool previewTakesSelectAll() const;
+    Q_INVOKABLE bool selectAllPreviewText();
+    Q_INVOKABLE void clearPreviewTextInteracted();
+    Q_INVOKABLE bool scrollPreview(int action);
+    Q_INVOKABLE bool previewTakesZoom() const;
+    Q_INVOKABLE bool zoomPreview(int action);
     // Off: what was opened lately is neither offered nor ranks first.
     void setRecordHistory(bool on);
     void historyCleared(); // Settings cleared History: refresh cached recent folders
@@ -240,6 +267,7 @@ public:
     // The installed apps: beside a dialog that takes programs, an app's name
     // finds its program (dialogbar::appPrograms, GitHub #569).
     void setApps(AppCatalog* apps) { m_apps = apps; }
+    void setPreferredFolders(const QStringList& folders) { m_preferredFolders = folders; } // Settings::preferredFolders
     void setExcludedFiles(const QStringList& types, const QStringList& names) // Settings::excludedTypes, excludedFileNames
     {
         m_excludedTypes = types;
@@ -486,10 +514,13 @@ private:
     bool canRevealFile() const;
     bool hidden() const; // not under this dialog: HideHere, HideInApp
     void setFavorite(const QString& path, bool isDir, bool on); // into the favorites, or out
+    bool previewOwnsForeground() const;
+    void followPreview();
 
     SearchEngine* m_engine;
     History* m_history;
     QPointer<Favorites> m_favorites;
+    QPointer<FilePreview> m_preview;
     Mover m_mover;
     ResultModel m_results;
     QStringList m_tags;
@@ -498,10 +529,12 @@ private:
     QString m_dialogApp; // its program file, "notepad.exe"
     filedialog::Kind m_kind = filedialog::Kind::None;
     bool m_opens = false; // pressing its button opens the file: Ctrl+Enter (filedialog::opensFiles, #353)
-    // Search is available, applying the path is manual: Tessoa's own window,
-    // or UIPI (an elevated dialog, no service helper).
+    // Search is available, applying the path is manual: older/elevated Tessoa
+    // window, or UIPI (an elevated dialog, no service helper).
     bool m_copyOnly = false;
     bool m_tessoa = false; // Tessoa's own window (filedialog::isTessoaPicker)
+    QString m_pickerFolder; // live pipe snapshot taken on the worker when the bar gains focus
+    QString currentFolder() const;
     bool m_elevated = false; // the dialog is of a higher-integrity (elevated) process
     bool m_elevatedNavAvailable = false; // the service can drive elevated dialogs (#104)
     QString m_copyOnlyHint = QStringLiteral("service"); // as for no service, until App says otherwise
@@ -510,6 +543,7 @@ private:
     bool m_dragged = false; // m_dialog is being moved or sized by its frame
     bool m_recordHistory = true;
     FuzzyMode m_fuzzyMode = FuzzyMode::Fallback;
+    QStringList m_preferredFolders;
     AppCatalog* m_apps = nullptr;
     int m_appPrograms = 0; // the first rows are apps' programs, tagged with the apps' names
     int m_foundAppPrograms = 0; // of the rows onResults is handing to setRows
@@ -552,6 +586,10 @@ private:
     int m_letterJumpOnOpenDelayMs = 0;
     QString m_letterJumpKey = QStringLiteral("auto");
     QString m_letterJumpKeys = QStringLiteral("ASDFGHJKLQWERTYUIOPZXCVBNM");
+    QString m_previewHotkey = QStringLiteral("Alt+P");
+    QKeySequence m_previewSequence {QStringLiteral("Alt+P")};
+    bool m_previewFollowsPointer = true;
+    int m_currentRow = -1;
     bool m_askAutoJump = false;
     bool m_asking = false;
     bool m_askFits = true; // the line that asks has room by the dialog as it is now
@@ -560,6 +598,7 @@ private:
     bool m_nothingFound = false;
     QStringList m_explorer; // open in file managers, front first
     QList<filemanager::Kind> m_explorerKinds; // where each is open
+    bool m_firstManualOnly = false; // no auto-jump prompt for a background tab
     QStringList m_recent; // folders used lately, newest first
     // ... and, beside a dialog that opens files, the files used lately of the
     // type it shows, newest first.

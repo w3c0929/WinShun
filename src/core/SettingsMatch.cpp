@@ -71,12 +71,15 @@ constexpr int kScore[FieldCount][HowCount] = {
 struct Found {
     Span span;
     How how = Inside;
+    // The word itself, not only its start: "ws" in "Команда ws", not in "WSL".
+    bool wholeWord = false;
 
     int score(Field field) const
     {
-        // A little more when the pinyin starts the text ("kj" in 快捷键).
+        // A little more when the pinyin starts the text ("kj" in 快捷键). One more for the
+        // word itself than for a word it starts, wherever each stands (never past the next kind).
         const bool leading = (how == Pinyin || how == Initials) && span.start == 0;
-        return kScore[field][how] + (leading ? 2 : 0);
+        return kScore[field][how] + (leading ? 2 : 0) + (wholeWord ? 1 : 0);
     }
 };
 
@@ -87,7 +90,8 @@ std::optional<Found> findWord(const Term& term, QStringView text)
          at = text.indexOf(term.text, at + 1, Qt::CaseInsensitive)) {
         if (startsWord(text, at)) {
             const How how = at > 0 ? Word : term.text.size() == text.size() ? Whole : Start;
-            return Found {{at, term.text.size()}, how};
+            const qsizetype end = at + term.text.size();
+            return Found {{at, term.text.size()}, how, end == text.size() || startsWord(text, end)};
         }
         if (inside < 0)
             inside = at;
@@ -237,6 +241,10 @@ Match match(const Query& query, const Fields& fields)
                 consider(found->score(Description));
                 result.description.append(found->span);
             }
+            if (const auto found = findWord(term, fields.tip)) {
+                consider(found->score(Description));
+                result.tip.append(found->span);
+            }
             for (qsizetype i = 0; i < fields.values.size(); ++i) {
                 if (const auto found = findWord(term, fields.values[i])) {
                     consider(found->score(Value));
@@ -261,6 +269,7 @@ Match match(const Query& query, const Fields& fields)
     result.score = total;
     merge(result.title);
     merge(result.description);
+    merge(result.tip);
     std::sort(result.values.begin(), result.values.end());
     std::sort(result.inner.begin(), result.inner.end());
     return result;

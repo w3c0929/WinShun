@@ -8,7 +8,8 @@ import WinShun
 // (VideoPreview), the start of a text
 // file, the files inside an archive, a document through the handler
 // Explorer's preview pane uses (a
-// window of its own over the content area, see PreviewHost), or a large
+// window of its own over the content area, see PreviewHost), a PDF's pages
+// where there is none (PdfPreview), or a large
 // thumbnail and what is known about the file. In the preview's own window
 // (PreviewWindow.qml) and in the search panel's 预览 tab (ContentPreviewView,
 // GitHub #224), the same.
@@ -18,8 +19,35 @@ Item {
     required property FilePreview preview
     required property real dpr
     property int padding: 16
+    property real resizeMargin: 0
 
     function onPixel(v) { return Math.round(v * dpr) / dpr }
+    function scrollList(view, action, lineStep) {
+        if (!view || !view.visible)
+            return
+        view.cancelFlick()
+        const minY = view.originY
+        const maxY = minY + Math.max(0, view.contentHeight - view.height)
+        if (maxY <= minY)
+            return
+        const pageStep = Math.max(lineStep, Math.round(view.height * 0.85))
+        let next = view.contentY
+        if (action === FilePreview.LineDown)
+            next += lineStep
+        else if (action === FilePreview.LineUp)
+            next -= lineStep
+        else if (action === FilePreview.PageDown)
+            next += pageStep
+        else if (action === FilePreview.PageUp)
+            next -= pageStep
+        else if (action === FilePreview.Top)
+            next = minY
+        else if (action === FilePreview.Bottom)
+            next = maxY
+        else
+            return
+        view.contentY = Math.max(minY, Math.min(maxY, next))
+    }
 
     clip: true
 
@@ -38,18 +66,26 @@ Item {
     // double click toggles fitted and its own size.
     Flickable {
         id: picture
+        objectName: "previewPictureFlick"
         readonly property bool shown: body.preview.kind === FilePreview.Picture
         readonly property size natural: Qt.size(body.preview.imageSize.width / body.dpr,
                                                 body.preview.imageSize.height / body.dpr)
-        readonly property real fitScale: natural.width > 0 && natural.height > 0
-            ? Math.min(1, (width - 2 * body.padding) / natural.width, (height - 2 * body.padding) / natural.height) : 1
-        property real zoom: 0 // 0: fitted
+        readonly property real acrossScale: natural.width > 0
+            ? Math.min(1, Math.max(1, width - 2 * body.padding) / natural.width) : 1
+        readonly property real downScale: natural.height > 0
+            ? Math.min(1, Math.max(1, height - 2 * body.padding) / natural.height) : 1
+        readonly property real wholeFitScale: natural.width > 0 && natural.height > 0
+            ? Math.min(acrossScale, downScale) : 1
+        readonly property bool longPicture: natural.width > 0 && natural.height > 0
+            && wholeFitScale < 0.5 && Math.max(acrossScale, downScale) >= wholeFitScale * 2.0
+        readonly property real fitScale: longPicture ? Math.max(acrossScale, downScale) : wholeFitScale
+        property real zoom: 0 // 0: fitted (short-side fit for long pictures)
         readonly property real scale: zoom > 0 ? zoom : fitScale
         readonly property bool atNative: Math.abs(scale - 1) < 0.0001
 
         function zoomAt(factor, px, py) { // px, py: in the view
             const old = scale
-            const next = Math.max(Math.min(fitScale, 0.05), Math.min(16, old * factor))
+            const next = Math.max(Math.min(wholeFitScale, 0.05), Math.min(16, old * factor))
             if (Math.abs(next - old) < 0.0001)
                 return
             const cx = (contentX + px - image.x) / old
@@ -65,11 +101,50 @@ Item {
         contentWidth: Math.max(width, natural.width * scale + 2 * body.padding)
         contentHeight: Math.max(height, natural.height * scale + 2 * body.padding)
         boundsBehavior: Flickable.StopAtBounds
-        interactive: zoom > 0 && (contentWidth > width || contentHeight > height)
+        interactive: contentWidth > width || contentHeight > height
 
         Connections {
             target: body.preview
             function onContentChanged() { picture.zoom = 0; picture.contentX = 0; picture.contentY = 0 }
+            function onZoomRequested(action) {
+                if (!picture.shown)
+                    return
+                if (action === FilePreview.ZoomIn)
+                    picture.zoomAt(1.2, picture.width / 2, picture.height / 2)
+                else if (action === FilePreview.ZoomOut)
+                    picture.zoomAt(1 / 1.2, picture.width / 2, picture.height / 2)
+                else if (action === FilePreview.ZoomReset) {
+                    picture.zoom = 0
+                    picture.contentX = 0
+                    picture.contentY = 0
+                }
+            }
+            function onScrollRequested(action) {
+                if (!picture.shown || (picture.contentWidth <= picture.width && picture.contentHeight <= picture.height))
+                    return
+                picture.cancelFlick()
+                const maxX = Math.max(0, picture.contentWidth - picture.width)
+                const maxY = Math.max(0, picture.contentHeight - picture.height)
+                const stepY = Math.max(40, Math.round(picture.height * 0.15))
+                const pageY = Math.max(stepY, Math.round(picture.height * 0.75))
+                const stepX = Math.max(40, Math.round(picture.width * 0.15))
+                if (action === FilePreview.LineDown)
+                    picture.contentY = Math.min(maxY, picture.contentY + stepY)
+                else if (action === FilePreview.LineUp)
+                    picture.contentY = Math.max(0, picture.contentY - stepY)
+                else if (action === FilePreview.PageDown)
+                    picture.contentY = Math.min(maxY, picture.contentY + pageY)
+                else if (action === FilePreview.PageUp)
+                    picture.contentY = Math.max(0, picture.contentY - pageY)
+                else if (action === FilePreview.LineLeft)
+                    picture.contentX = Math.max(0, picture.contentX - stepX)
+                else if (action === FilePreview.LineRight)
+                    picture.contentX = Math.min(maxX, picture.contentX + stepX)
+                else if (action === FilePreview.Top)
+                    picture.contentY = 0
+                else if (action === FilePreview.Bottom)
+                    picture.contentY = maxY
+            }
         }
 
         Image {
@@ -90,6 +165,24 @@ Item {
         WheelHandler {
             acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
             onWheel: (event) => {
+                const alt = (event.modifiers & Qt.AltModifier) !== 0
+                const shift = (event.modifiers & Qt.ShiftModifier) !== 0
+                const maxX = Math.max(0, picture.contentWidth - picture.width)
+                const maxY = Math.max(0, picture.contentHeight - picture.height)
+                if (alt || (shift && maxX > 0)) {
+                    // Qt turns Alt+wheel sideways (vertical delta arrives in angleDelta.x).
+                    const raw = event.angleDelta.y !== 0 ? event.angleDelta.y : event.angleDelta.x
+                    const delta = -raw / 120 * 108
+                    if ((shift && maxX > 0) || (maxY === 0 && maxX > 0))
+                        picture.contentX = Math.max(0, Math.min(maxX, picture.contentX + delta))
+                    else if (maxY > 0)
+                        picture.contentY = Math.max(0, Math.min(maxY, picture.contentY + delta))
+                    return
+                }
+                if (event.angleDelta.x !== 0 && event.angleDelta.y === 0 && maxX > 0) {
+                    picture.contentX = Math.max(0, Math.min(maxX, picture.contentX - event.angleDelta.x / 120 * 108))
+                    return
+                }
                 const steps = event.angleDelta.y / 120
                 if (steps !== 0)
                     picture.zoomAt(Math.pow(1.2, steps), event.x, event.y)
@@ -97,12 +190,27 @@ Item {
         }
         TapHandler {
             onDoubleTapped: (eventPoint) => {
-                if (picture.zoom > 0)
+                if (picture.zoom > 0) {
                     picture.zoom = 0
-                else
+                    picture.contentX = 0
+                    picture.contentY = 0
+                } else if (picture.longPicture && picture.fitScale >= 0.99) {
+                    picture.zoomAt(picture.wholeFitScale / picture.scale, eventPoint.position.x, eventPoint.position.y)
+                } else {
                     picture.zoomAt(1 / picture.scale, eventPoint.position.x, eventPoint.position.y)
+                }
             }
         }
+    }
+    ListScrollBar {
+        objectName: "previewPictureBar"
+        visible: picture.shown
+        dpr: body.dpr
+        flickable: picture
+        anchors.right: parent.right
+        anchors.rightMargin: body.resizeMargin
+        anchors.top: parent.top
+        anchors.bottom: parent.bottom
     }
 
     // The start of a text file, a line a row (long ones in pieces): numbered, monospaced, wrapped.
@@ -194,16 +302,22 @@ Item {
             target: body.preview
             function onContentChanged() {
                 lines.pick(0, 0, 0, 0)
-                // The first line with a word searched for in it, in sight.
-                const row = body.preview.firstMarkRow
+                // The page of a PDF that was being looked at (togglePages);
+                // else the first line with a word searched for in it, in sight.
+                const start = body.preview.startRow
+                const row = start > 0 ? start : body.preview.firstMarkRow
                 if (lines.shown && row > 0)
-                    Qt.callLater(() => lines.positionViewAtIndex(Math.min(row, lines.count - 1), ListView.Center))
+                    Qt.callLater(() => lines.positionViewAtIndex(Math.min(row, lines.count - 1),
+                                                                 start > 0 ? ListView.Beginning : ListView.Center))
             }
             function onSelectAllRequested() {
                 if (lines.shown && lines.count > 0) {
                     const last = lines.count - 1
                     lines.pick(0, 0, last, body.preview.lineAt(last).length)
                 }
+            }
+            function onScrollRequested(action) {
+                body.scrollList(lines, action, Math.max(40, Math.round(lines.height * 0.12)))
             }
         }
 
@@ -333,8 +447,143 @@ Item {
         visible: lines.shown && lines.contentHeight > lines.height // none when it all fits
         flickable: lines
         anchors.right: parent.right
+        anchors.rightMargin: body.resizeMargin
         anchors.top: lines.top
         anchors.bottom: lines.bottom
+    }
+
+    // Left heading-outline sidebar for Markdown documents with >= 2 headings (GitHub #843).
+    readonly property bool showMarkdownOutline: markdown.shown && body.preview.markdownOutline
+        && body.preview.markdownHeadings.length >= 2 && body.width >= 560
+    readonly property int markdownOutlineWidth: 192 // multiple of 4: whole device pixels at 100/125/150/175 %
+
+    Item {
+        id: mdOutlineRail
+        objectName: "previewMarkdownOutline"
+        visible: body.showMarkdownOutline
+        anchors.left: parent.left
+        anchors.top: parent.top
+        anchors.bottom: why.visible ? why.top : parent.bottom
+        width: visible ? body.markdownOutlineWidth : 0
+        clip: true
+        Accessible.role: Accessible.Pane
+        Accessible.name: qsTr("文档目录")
+
+        Rectangle {
+            anchors.fill: parent
+            color: Theme.layer
+            opacity: Theme.backdrop && SystemTheme.materials ? 0.6 : 1
+        }
+
+        Text {
+            id: mdOutlineHeader
+            x: 12
+            y: 10
+            width: parent.width - 24
+            text: qsTr("目录")
+            textFormat: Text.PlainText
+            elide: Text.ElideRight
+            color: Theme.faint
+            font.pixelSize: Theme.uiSmall
+            font.weight: Theme.fontStrong
+        }
+
+        ListView {
+            id: mdOutlineList
+            objectName: "previewMarkdownOutlineList"
+            anchors.left: parent.left
+            anchors.right: mdOutlineRule.left
+            anchors.top: mdOutlineHeader.bottom
+            anchors.topMargin: 6
+            anchors.bottom: parent.bottom
+            bottomMargin: 8
+            spacing: 2
+            clip: true
+            boundsBehavior: Flickable.StopAtBounds
+            model: body.showMarkdownOutline ? body.preview.markdownHeadings : []
+            Accessible.role: Accessible.List
+            Accessible.name: qsTr("文档目录")
+
+            ListWheelScroll {
+                view: mdOutlineList
+                logicalPixelSteps: true
+                animate: SystemTheme.animations
+            }
+
+            delegate: Item {
+                id: headingItem
+                objectName: "previewMarkdownHeading"
+                required property int index
+                required property var modelData
+                readonly property bool current: markdown.currentHeading === index
+                readonly property real indentPx: 10 + (modelData.indent ?? 0) * 10
+
+                function jump() {
+                    markdown.cancelFlick()
+                    markdown.currentHeading = index
+                    markdown.positionViewAtIndex(modelData.block, ListView.Beginning)
+                }
+
+                width: mdOutlineList.width
+                height: Math.max(26, headingLabel.implicitHeight + 10)
+                Accessible.role: Accessible.ListItem
+                Accessible.name: modelData.title ?? ""
+                Accessible.onPressAction: jump()
+
+                Rectangle {
+                    anchors.fill: parent
+                    anchors.leftMargin: 6
+                    anchors.rightMargin: 6
+                    radius: Theme.smallControlRadius
+                    color: headingItem.current ? Theme.selection : headingArea.containsMouse ? Theme.hover : "transparent"
+                }
+
+                Text {
+                    id: headingLabel
+                    anchors.left: parent.left
+                    anchors.leftMargin: headingItem.indentPx + 4
+                    anchors.right: parent.right
+                    anchors.rightMargin: 12
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: headingItem.modelData.title ?? ""
+                    textFormat: Text.PlainText
+                    elide: Text.ElideRight
+                    color: headingItem.current ? Theme.accent : (headingItem.modelData.indent ?? 0) === 0 ? Theme.text : Theme.subtext
+                    font.pixelSize: Theme.uiCaption
+                    font.weight: headingItem.current || (headingItem.modelData.indent ?? 0) === 0 ? Theme.fontStrong : Font.Normal
+                    font.contextFontMerging: true
+                }
+
+                MouseArea {
+                    id: headingArea
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: headingItem.jump()
+                }
+            }
+        }
+
+        ListScrollBar {
+            objectName: "previewMarkdownOutlineBar"
+            dpr: body.dpr
+            visible: body.showMarkdownOutline && mdOutlineList.contentHeight > mdOutlineList.height
+            flickable: mdOutlineList
+            anchors.right: mdOutlineRule.left
+            anchors.top: mdOutlineList.top
+            anchors.bottom: mdOutlineList.bottom
+        }
+
+        Hook {
+            id: mdOutlineRule
+            anchors.right: parent.right
+            anchors.top: parent.top
+            anchors.bottom: parent.bottom
+            width: Theme.edge(body.dpr)
+            part: Theme.separator
+            orientation: Qt.Vertical
+            dpr: body.dpr
+        }
     }
 
     // A Markdown file laid out as virtualized blocks (GitHub #691): parsed off
@@ -345,6 +594,31 @@ Item {
         objectName: "previewMarkdown"
         readonly property bool shown: body.preview.markdownRendered
         readonly property real ruleWidth: Theme.edge(body.dpr)
+        property int currentHeading: 0
+
+        function syncCurrentHeading() {
+            if (!body.showMarkdownOutline || count === 0)
+                return
+            const headings = body.preview.markdownHeadings
+            if (headings.length === 0)
+                return
+            const topBlock = indexAt(body.padding + 1, contentY + 24)
+            if (topBlock < 0)
+                return
+            let active = 0
+            for (let i = 0; i < headings.length; ++i) {
+                if (headings[i].block <= topBlock)
+                    active = i
+                else
+                    break
+            }
+            if (currentHeading !== active) {
+                currentHeading = active
+                mdOutlineList.positionViewAtIndex(active, ListView.Contain)
+            }
+        }
+        onContentYChanged: syncCurrentHeading()
+
         // Cross-block selection: anchor/focus block index and character position.
         property int anchorBlock: 0
         property int anchorPos: 0
@@ -424,7 +698,10 @@ Item {
         }
 
         visible: shown
-        anchors.fill: parent
+        anchors.left: mdOutlineRail.right
+        anchors.right: parent.right
+        anchors.top: parent.top
+        anchors.bottom: parent.bottom
         anchors.topMargin: 8
         anchors.bottomMargin: why.visible ? why.height : 8
         clip: true
@@ -438,6 +715,7 @@ Item {
             target: body.preview
             function onContentChanged() {
                 markdown.contentY = 0
+                markdown.currentHeading = 0
                 markdown.clearPick()
             }
             function onSelectAllRequested() {
@@ -448,6 +726,9 @@ Item {
                     markdown.focusBlock = markdown.count - 1
                     markdown.focusPos = 1000000000
                 }
+            }
+            function onScrollRequested(action) {
+                body.scrollList(markdown, action, Math.max(48, Math.round(markdown.height * 0.12)))
             }
         }
 
@@ -606,6 +887,12 @@ Item {
                     font.pixelSize: Theme.uiCaption + 1
                     font.contextFontMerging: true
                 }
+                LineHighlighter {
+                    textDocument: codeText.textDocument
+                    spans: mdBlock.blockKind === 1 ? (mdBlock.rev, body.preview.markdownBlockSpans(mdBlock.index)) : []
+                    colors: lines.syntaxColors
+                    basePixelSize: codeText.font.pixelSize
+                }
             }
 
             // Kind 2: Standalone local image (decoded asynchronously, zero GUI-thread disk I/O)
@@ -727,6 +1014,7 @@ Item {
         visible: markdown.shown && markdown.contentHeight > markdown.height
         flickable: markdown
         anchors.right: parent.right
+        anchors.rightMargin: body.resizeMargin
         anchors.top: markdown.top
         anchors.bottom: markdown.bottom
     }
@@ -793,6 +1081,7 @@ Item {
             anchors.right: parent.right
             anchors.bottom: parent.bottom
             anchors.bottomMargin: 6
+            visible: !archivePicture.shown // kept as it was underneath: back from a picture, the list is where it was left
             clip: true
             model: archive.shown ? body.preview.archiveRows : null
             boundsBehavior: Flickable.StopAtBounds
@@ -801,6 +1090,9 @@ Item {
             Connections {
                 target: body.preview
                 function onContentChanged() { archiveList.positionViewAtBeginning() }
+                function onScrollRequested(action) {
+                    body.scrollList(archiveList, action, archive.rowHeight * 3)
+                }
             }
 
             delegate: Item {
@@ -814,26 +1106,28 @@ Item {
                 required property string items
                 required property bool locked
                 required property bool more
+                required property int picture
                 readonly property real indent: body.padding + Math.min(row.depth, 12) * 16
+                readonly property bool clickable: row.folder || row.picture >= 0
 
                 width: archiveList.width
                 height: archive.rowHeight
 
-                Rectangle { // a folder is a button: it answers the pointer
+                Rectangle { // a folder, or a picture, is a button: it answers the pointer
                     anchors.fill: parent
                     anchors.leftMargin: 6
                     anchors.rightMargin: 6
                     radius: Theme.smallControlRadius
                     color: Theme.hover
-                    visible: row.folder && pointer.hovered
+                    visible: row.clickable && pointer.hovered
                 }
                 HoverHandler {
                     id: pointer
-                    cursorShape: row.folder ? Qt.PointingHandCursor : Qt.ArrowCursor
+                    cursorShape: row.clickable ? Qt.PointingHandCursor : Qt.ArrowCursor
                 }
                 TapHandler {
-                    enabled: row.folder
-                    onTapped: body.preview.toggleArchiveFolder(row.index)
+                    enabled: row.clickable
+                    onTapped: row.folder ? body.preview.toggleArchiveFolder(row.index) : body.preview.openArchivePicture(row.picture)
                 }
 
                 Glyph {
@@ -850,7 +1144,7 @@ Item {
                     x: row.indent + 18
                     anchors.verticalCenter: parent.verticalCenter
                     size: 18
-                    iconName: row.folder ? (row.open ? "folder-open" : "folder") : "file"
+                    iconName: row.folder ? (row.open ? "folder-open" : "folder") : row.picture >= 0 ? "image" : "file"
                     color: Theme.subtext
                     visible: !row.more
                 }
@@ -892,11 +1186,141 @@ Item {
         }
         ListScrollBar {
             dpr: body.dpr
-            visible: archive.shown && archiveList.contentHeight > archiveList.height
+            visible: archive.shown && !archivePicture.shown && archiveList.contentHeight > archiveList.height
             flickable: archiveList
             anchors.right: parent.right
+            anchors.rightMargin: body.resizeMargin
             anchors.top: archiveList.top
             anchors.bottom: archiveList.bottom
+        }
+
+        // A picture of the archive, where its list was (官网 66d5f578): a bar
+        // to go back with its name and which of how many it is, the one
+        // before and after at its sides. A click on it goes back to the list.
+        Item {
+            id: archivePicture
+            objectName: "previewArchivePicture"
+            readonly property bool shown: archive.shown && body.preview.archivePicture >= 0
+            readonly property bool loading: shown && body.preview.archivePictureUrl.length === 0 && body.preview.archivePictureNote.length === 0
+            visible: shown
+            anchors.top: archiveRule.bottom
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.bottom: parent.bottom
+
+            Item {
+                id: pictureBar
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.leftMargin: 6
+                anchors.rightMargin: body.padding
+                height: 40
+
+                FlatButton {
+                    id: backToList
+                    objectName: "previewArchiveBack"
+                    dpr: body.dpr
+                    anchors.left: parent.left
+                    anchors.verticalCenter: parent.verticalCenter
+                    height: 32
+                    flat: true
+                    keyboardActivation: false
+                    glyph: "ph:arrow-left"
+                    text: qsTr("返回清单")
+                    onClicked: body.preview.closeArchivePicture()
+                }
+                Text {
+                    id: pictureCount
+                    objectName: "previewArchivePictureCount"
+                    anchors.right: parent.right
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: qsTr("第 %1 / %2 张").arg(body.preview.archivePicture + 1).arg(body.preview.archivePictureCount)
+                    textFormat: Text.PlainText
+                    color: Theme.faint
+                    font.pixelSize: Theme.uiCaption
+                    font.features: { "tnum": 1 }
+                }
+                Text {
+                    objectName: "previewArchivePictureName"
+                    anchors.left: backToList.right
+                    anchors.leftMargin: 12
+                    anchors.right: pictureCount.left
+                    anchors.rightMargin: 12
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: body.preview.archivePictureName
+                    textFormat: Text.PlainText
+                    elide: Text.ElideMiddle
+                    color: Theme.text
+                    font.pixelSize: Theme.uiBody
+                    font.contextFontMerging: true
+                }
+            }
+
+            Item {
+                id: pictureArea
+                anchors.top: pictureBar.bottom
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.bottom: parent.bottom
+                anchors.margins: 8
+
+                TapHandler {
+                    onTapped: body.preview.closeArchivePicture()
+                }
+                Image {
+                    id: archiveImage
+                    objectName: "previewArchiveImage"
+                    anchors.fill: parent
+                    anchors.leftMargin: 44
+                    anchors.rightMargin: 44
+                    source: body.preview.archivePictureUrl
+                    fillMode: Image.PreserveAspectFit
+                    cache: false
+                    smooth: true
+                    mipmap: true
+                }
+                Text {
+                    anchors.centerIn: parent
+                    width: parent.width - 2 * 48
+                    visible: archivePicture.loading || body.preview.archivePictureNote.length > 0
+                    text: archivePicture.loading ? qsTr("正在从压缩包里取出图片…") : body.preview.archivePictureNote
+                    textFormat: Text.PlainText
+                    horizontalAlignment: Text.AlignHCenter
+                    wrapMode: Text.Wrap
+                    color: Theme.faint
+                    font.pixelSize: Theme.uiBody
+                }
+                FlatButton {
+                    objectName: "previewArchivePrevious"
+                    dpr: body.dpr
+                    anchors.left: parent.left
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: 36
+                    height: 36
+                    flat: true
+                    keyboardActivation: false
+                    glyph: "ph:caret-left"
+                    glyphSize: 20
+                    enabled: body.preview.archivePicture > 0
+                    Accessible.name: qsTr("上一张")
+                    onClicked: body.preview.stepArchivePicture(-1)
+                }
+                FlatButton {
+                    objectName: "previewArchiveNext"
+                    dpr: body.dpr
+                    anchors.right: parent.right
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: 36
+                    height: 36
+                    flat: true
+                    keyboardActivation: false
+                    glyph: "ph:caret-right"
+                    glyphSize: 20
+                    enabled: body.preview.archivePicture < body.preview.archivePictureCount - 1
+                    Accessible.name: qsTr("下一张")
+                    onClicked: body.preview.stepArchivePicture(1)
+                }
+            }
         }
     }
     // A document through its preview handler: drawn by the handler in a
@@ -913,6 +1337,25 @@ Item {
         onShownChanged: if (shown) body.preview.setHandlerArea(handlerArea)
         onWidthChanged: if (shown) body.preview.setHandlerArea(handlerArea)
         onHeightChanged: if (shown) body.preview.setHandlerArea(handlerArea)
+    }
+
+    // A PDF's pages.
+    PdfPreview {
+        id: pdf
+        anchors.fill: parent
+        preview: body.preview
+        dpr: body.dpr
+        resizeMargin: body.resizeMargin
+
+        Connections {
+            target: pdf.shown ? body.preview : null
+            function onScrollRequested(action) {
+                if (action === FilePreview.LineLeft || action === FilePreview.LineRight)
+                    pdf.view.moveBy((action === FilePreview.LineLeft ? -1 : 1) * Math.max(40, Math.round(pdf.width * 0.15)), 0)
+                else
+                    body.scrollList(pdf.view, action, Math.max(40, Math.round(pdf.height * 0.12)))
+            }
+        }
     }
 
     // A video, played by Windows, its controls under it.
@@ -958,6 +1401,7 @@ Item {
         }
         Grid {
             id: factsTable
+            property real labels: 0 // the widest of them, which a narrow window's values leave room for
             anchors.horizontalCenter: parent.horizontalCenter
             visible: !facts.opening
             columns: 2
@@ -974,11 +1418,13 @@ Item {
                     color: index % 2 === 0 ? Theme.subtext : Theme.text
                     font.pixelSize: Theme.uiBody
                     horizontalAlignment: index % 2 === 0 ? Text.AlignRight : Text.AlignLeft
-                    width: index % 2 === 0 ? implicitWidth : Math.min(implicitWidth, facts.width - 120)
+                    width: index % 2 === 0 ? implicitWidth
+                         : Math.min(implicitWidth, facts.width - Math.max(120, factsTable.labels + factsTable.columnSpacing))
+                    Component.onCompleted: if (index % 2 === 0) factsTable.labels = Math.max(factsTable.labels, implicitWidth)
                     // A long value (a deep folder, the note on a downloaded
                     // file) goes on over a line or two, not cut off.
                     wrapMode: index % 2 === 0 ? Text.NoWrap : Text.WrapAtWordBoundaryOrAnywhere
-                    maximumLineCount: 3
+                    maximumLineCount: 4
                     elide: Text.ElideRight
                 }
             }
@@ -997,10 +1443,14 @@ Item {
         readonly property bool showRetry: body.preview.plain === FilePreview.FromInternet || body.preview.plain === FilePreview.HandlerFailed
         readonly property bool showDiagnostics: body.preview.plain === FilePreview.HandlerFailed && body.preview.canExportDiagnostics
         readonly property bool hasButtons: showRetry || showDiagnostics
+        readonly property real buttonsRowWidth: (showDiagnostics ? diagnosticsButton.implicitWidth : 0)
+            + (showRetry ? formatButton.implicitWidth : 0)
+            + (showDiagnostics && showRetry ? 4 : 0)
+        readonly property bool buttonsWrap: hasButtons && buttonsRowWidth > width - 16
         readonly property real inlineRoom: hasButtons
-            ? width - body.padding - 12 - whyButtons.width - 8
+            ? width - body.padding - 12 - buttonsRowWidth - 8
             : width - 2 * body.padding
-        readonly property bool stacked: hasButtons && reasonMetrics.width > inlineRoom && inlineRoom < 280
+        readonly property bool stacked: hasButtons && (buttonsWrap || (reasonMetrics.width > inlineRoom && inlineRoom < 280))
         height: visible ? (stacked ? reason.implicitHeight + whyButtons.height + 20 : Math.max(44, reason.implicitHeight + 16)) : 0
 
         Hook {
@@ -1032,9 +1482,10 @@ Item {
             color: Theme.subtext
             font.pixelSize: Theme.uiCaption
         }
-        Row {
+        Flow {
             id: whyButtons
             visible: why.hasButtons
+            width: why.buttonsWrap ? Math.max(0, why.width - 16) : why.buttonsRowWidth
             anchors.right: parent.right
             anchors.rightMargin: 8
             anchors.bottom: parent.bottom

@@ -3,6 +3,7 @@
 #include "FuzzyMatch.h"
 #include "History.h"
 #include "Mojibake.h"
+#include "PackagedApp.h"
 #include "Pinyin.h"
 #include "Query.h"
 #include "TextUtil.h"
@@ -247,7 +248,7 @@ bool sameApps(const AppList& a, const AppList& b)
         return x.name == y.name && x.id == y.id && x.target == y.target && x.arguments == y.arguments
             && x.kind == y.kind && x.elevatable == y.elevatable && x.installedNames == y.installedNames
             && x.portable == y.portable && x.ownName == y.ownName && x.aliases == y.aliases
-            && x.linkTarget == y.linkTarget && x.linkArguments == y.linkArguments;
+            && x.linkTarget == y.linkTarget && x.linkArguments == y.linkArguments && x.packagedProgram == y.packagedProgram;
     });
 }
 
@@ -520,7 +521,7 @@ void AppInfo::prepare(const AppAliases& table)
     const QString stem = kind == AppKind::Desktop && suffix == u"exe" ? file.left(dot) : QString();
     hosted = !stem.isEmpty() && runsSomethingElse(stem, arguments);
     const QString own = hosted ? QString() : stem;
-    program = wtf8::fromUtf16(wtf8::view(own));
+    program = wtf8::fromUtf16(wtf8::view(kind == AppKind::Desktop ? own : packagedProgram));
 
     otherNames.clear();
     otherNamesUtf8.clear();
@@ -1242,14 +1243,43 @@ AppList portablePrograms(const QStringList& folders, const std::stop_token& stop
             if (apps.size() >= kMaxPortablePrograms || stop.stop_requested())
                 return apps;
             const QString dir = base + u'\\' + sub;
-            const QStringList programs = programsOf(listFolder(dir).files);
-            QStringList chosen;
-            for (const QString& file : programs) {
-                if (namedAfter(sub, file))
-                    chosen.push_back(file);
+            const Listing subListing = listFolder(dir);
+            const QStringList programs = programsOf(subListing.files);
+            if (!programs.isEmpty()) {
+                QStringList chosen;
+                for (const QString& file : programs) {
+                    if (namedAfter(sub, file))
+                        chosen.push_back(file);
+                }
+                for (const QString& file : chosen.isEmpty() ? programs : chosen)
+                    add(dir + u'\\' + file);
+                continue;
             }
-            for (const QString& file : chosen.isEmpty() ? programs : chosen)
-                add(dir + u'\\' + file);
+            // No programs directly in `sub` (e.g. vendor/category folder like
+            // Tencent\Weixin\Weixin.exe or wrapper folder like App\bin\App.exe):
+            // check one more level, never descending into version/helper subfolders
+            // of an app folder that already had programs at level 1.
+            for (const QString& sub2 : subListing.folders) {
+                if (apps.size() >= kMaxPortablePrograms || stop.stop_requested())
+                    return apps;
+                const QString dir2 = dir + u'\\' + sub2;
+                const QStringList programs2 = programsOf(listFolder(dir2).files);
+                if (programs2.isEmpty())
+                    continue;
+                QStringList chosen;
+                for (const QString& file : programs2) {
+                    if (namedAfter(sub2, file))
+                        chosen.push_back(file);
+                }
+                if (chosen.isEmpty()) {
+                    for (const QString& file : programs2) {
+                        if (namedAfter(sub, file))
+                            chosen.push_back(file);
+                    }
+                }
+                for (const QString& file : chosen.isEmpty() ? programs2 : chosen)
+                    add(dir2 + u'\\' + file);
+            }
         }
     }
     return apps;
@@ -1356,7 +1386,7 @@ quint64 portableFingerprint(const QStringList& folders)
         WIN32_FILE_ATTRIBUTE_DATA info {};
         if (::GetFileAttributesExW(reinterpret_cast<LPCWSTR>((base + u'\\').utf16()), GetFileExInfoStandard, &info))
             hash.add(&info.ftLastWriteTime, sizeof info.ftLastWriteTime);
-        addFolderTree(hash, base.toStdWString(), 8); // its folders, not theirs: as deep as portablePrograms looks
+        addFolderTree(hash, base.toStdWString(), 7); // two levels of folders: as deep as portablePrograms looks
     }
     return hash.value();
 }
@@ -1831,6 +1861,7 @@ AppList loadInstalledApps(const std::stop_token& stop)
         if (!packageName.isEmpty()) {
             app.target = stringProperty(properties.Get(), kPackageInstallPath);
             app.kind = packageKind(packageName, app.target, windowsDir);
+            app.packagedProgram = packagedProgramName(readPackageManifest(app.target), app.id);
             ULONG host = 0;
             app.elevatable = SUCCEEDED(properties->GetUInt32(kHostEnvironment, &host)) && host == 2;
         } else {

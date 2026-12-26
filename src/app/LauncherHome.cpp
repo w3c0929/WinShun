@@ -522,6 +522,26 @@ void Launcher::setAppsView(AppsView view)
     }
 }
 
+void Launcher::setRowsAreApps(bool apps)
+{
+    if (m_rowsAreApps == apps)
+        return;
+    m_rowsAreApps = apps;
+    emit rowsAreAppsChanged();
+}
+
+// Rows changed outside showRows: of 应用's, one with a new name or one
+// uninstalled, and their tiles do too; else another scope's coming in.
+void Launcher::followRows()
+{
+    if (m_replacingRows)
+        return;
+    if (m_scope == Apps && m_rowsAreApps)
+        m_appTiles.assign(m_results.items(), {});
+    else if (m_scope != Apps)
+        setRowsAreApps(false);
+}
+
 void Launcher::cycleAppsView(int delta)
 {
     static constexpr AppsView kOrder[] {RunningApps, FrequentApps, FavoriteApps, AllApps}; // as the strip shows them
@@ -580,9 +600,46 @@ std::vector<tray::TrayApp> Launcher::trayAppsNow(const std::shared_ptr<const App
     return m_trayApps;
 }
 
-// An app that is in the tray with no window of its own (运行 lists it): its main
-// window is hidden, not gone, and the tray icon shows it. So does Enter, when
-// one is there to show; starting the app again would not do what the icon does
+QSet<QString> Launcher::trayHiddenWindowPaths(const std::shared_ptr<const AppList>& apps) const
+{
+    QSet<QString> paths;
+    if (!m_searchApps || !m_searchWindows || !m_trayFor || !m_trayAge.isValid() || m_trayAge.hasExpired(5000))
+        return paths;
+    // Use m_trayFor's launch paths even if m_apps->refresh() just swapped in a
+    // new AppList pointer while a fresh tray scan is in flight (avoids flicker).
+    Q_UNUSED(apps);
+    for (const tray::TrayApp& t : m_trayApps) {
+        if (t.hasHiddenMainWindow && t.app < m_trayFor->size())
+            paths.insert((*m_trayFor)[t.app].launchPath());
+    }
+    return paths;
+}
+
+void Launcher::refreshTrayApps()
+{
+    if (!m_searchApps || !m_searchWindows || !m_apps)
+        return;
+    const std::shared_ptr<const AppList> appList = m_apps->apps();
+    if (!appList || appList->empty())
+        return;
+    scanTrayAsync(appList, windowsearch::snapshot(windowsearch::Own::Included));
+}
+
+void Launcher::applyTrayMarks()
+{
+    if (m_scope == Apps)
+        return;
+    const QSet<QString> paths = m_apps ? trayHiddenWindowPaths(m_apps->apps()) : QSet<QString>();
+    const bool changed = m_results.setInTray(paths);
+    m_tiles.setInTray(paths);
+    if (changed)
+        refreshKeyHints();
+}
+
+// An app that is in the tray with no window of its own (运行 lists it, and 全部
+// marks it when it holds a hidden main window, GitHub #859): its main window is
+// hidden, not gone, and the tray icon shows it. So does Enter, when one is
+// there to show; starting the app again would not do what the icon does
 // (WeChat then opens its login window, a second process, instead of the chat).
 bool Launcher::showTrayWindow(const SearchResult& app) const
 {
@@ -590,7 +647,7 @@ bool Launcher::showTrayWindow(const SearchResult& app) const
         return false;
     for (const tray::TrayApp& inTray : m_trayApps) {
         if (inTray.app < m_trayFor->size() && (*m_trayFor)[inTray.app].launchPath() == app.path)
-            return tray::showHiddenWindow(inTray.programs);
+            return tray::showHiddenWindow(inTray.programs, app.name);
     }
     return false;
 }
@@ -615,8 +672,12 @@ void Launcher::scanTrayAsync(const std::shared_ptr<const AppList>& apps, const S
             self->m_trayFor = apps;
             self->m_trayApps = std::move(found);
             self->m_trayAge.start();
-            if (changed && self->m_scope == Apps && self->m_window && self->m_window->isVisible())
-                self->showApps();
+            if (self->m_window && self->m_window->isVisible()) {
+                if (changed && self->m_scope == Apps)
+                    self->showApps();
+                else if (self->m_scope != Apps)
+                    self->applyTrayMarks();
+            }
         }, Qt::QueuedConnection);
     });
 }
@@ -661,7 +722,7 @@ void Launcher::showApps()
     std::vector<std::size_t> inTray = appsOf(trayAppsNow(appList));
     counts[RunningApps] = static_cast<int>(running.size() + inTray.size());
     if (m_appsView == RunningApps)
-        rows = text.trimmed().isEmpty() ? running : windowsearch::matching(running, text, regexTerms());
+        rows = text.trimmed().isEmpty() ? running : windowsearch::matching(running, text, regexTerms(), appList.get());
     m_runningShown = windowKeys(running) + trayKeys(appList, inTray);
     if (const std::shared_ptr<const AppList>& apps = appList) {
         const qint64 now = QDateTime::currentMSecsSinceEpoch();

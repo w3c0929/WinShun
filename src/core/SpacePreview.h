@@ -19,6 +19,8 @@
 
 #include <bitset>
 #include <cstdint>
+#include <optional>
+#include <vector>
 
 namespace ws::spacepreview {
 
@@ -33,7 +35,9 @@ inline constexpr std::uint32_t kPeekMs = 600;
 inline constexpr std::uint32_t kRepeatMs = 1500;
 
 inline constexpr unsigned kVkBack = 0x08, kVkReturn = 0x0D, kVkEscape = 0x1B, kVkSpace = 0x20, kVkPrior = 0x21,
-                          kVkLeft = 0x25, kVkRight = 0x27, kVkDown = 0x28, kVkDelete = 0x2E, kVkF2 = 0x71;
+                          kVkNext = 0x22, kVkEnd = 0x23, kVkHome = 0x24, kVkLeft = 0x25, kVkUp = 0x26,
+                          kVkRight = 0x27, kVkDown = 0x28, kVkDelete = 0x2E, kVkNumpad0 = 0x60, kVkAdd = 0x6B,
+                          kVkSubtract = 0x6D, kVkF2 = 0x71, kVkOemPlus = 0xBB, kVkOemMinus = 0xBD;
 
 // The keys that move Explorer's selection: Page Up, Page Down, End, Home and the arrows.
 inline constexpr bool moves(unsigned vk) noexcept
@@ -48,11 +52,38 @@ inline constexpr bool steps(unsigned vk) noexcept
     return vk == kVkLeft || vk == kVkRight;
 }
 
+// Ctrl+J/N/K/P/U/D (matching WinShun's Ctrl navigation keys) and
+// Ctrl+arrows/PageUp/PageDown/Home/End scroll or page the preview (#795).
+inline constexpr bool scrollKey(unsigned vk) noexcept
+{
+    return vk == 'J' || vk == 'N' || vk == 'K' || vk == 'P' || vk == 'U' || vk == 'D' || moves(vk);
+}
+
+inline constexpr bool zoomInKey(unsigned vk) noexcept
+{
+    return vk == kVkOemPlus || vk == kVkAdd;
+}
+
+inline constexpr bool zoomOutKey(unsigned vk) noexcept
+{
+    return vk == kVkOemMinus || vk == kVkSubtract;
+}
+
+inline constexpr bool zoomResetKey(unsigned vk) noexcept
+{
+    return vk == '0' || vk == kVkNumpad0;
+}
+
+inline constexpr bool zoomKey(unsigned vk) noexcept
+{
+    return zoomInKey(vk) || zoomOutKey(vk) || zoomResetKey(vk);
+}
+
 // Whether the key is looked at at all (the rest cost the hook nothing).
 inline constexpr bool concerns(unsigned vk) noexcept
 {
     return vk == kVkSpace || vk == kVkEscape || vk == kVkReturn || vk == kVkBack || vk == kVkDelete || vk == kVkF2 || moves(vk)
-        || searchtyping::startsTyping(vk);
+        || zoomKey(vk) || searchtyping::startsTyping(vk);
 }
 
 enum class Act : unsigned char {
@@ -64,12 +95,25 @@ enum class Act : unsigned char {
     SelectAll, // select all text in the preview, not Explorer's files (GitHub #755)
     Release,   // the preview has the file open (a video, a document): closed, then the key typed again
     Step,      // Left / Right in a single-column list: taken and stepped to the previous / next item (#762)
+    Scroll,    // Ctrl+J/K/N/P/U/D or Ctrl+arrows/PageUp/PageDown/Home/End: scroll/page preview content (#795)
+    Zoom,      // Ctrl++ / Ctrl+= / Ctrl+- / Ctrl+0: zoom previewed picture (#795)
 };
 
 struct Decision {
     Act act = Act::None;
     bool take = false; // the key goes to nobody else
     bool operator==(const Decision&) const = default;
+};
+
+// Why a Space press returned Act::None (for space-preview diagnostics, #831).
+enum class IgnoreReason : unsigned char {
+    None,
+    AlreadyTaken,   // m_taken[VK_SPACE] was still set (repeat or unseen release)
+    NotFiles,       // file list did not have the keyboard focus
+    Modifiers,      // Ctrl / Shift / Alt / Win / CapsLock held
+    Dragging,       // mouse button held down
+    OthersRunning,  // QuickLook or Seer is running
+    TypingCooldown, // within kTypingMs of typing letters in the folder
 };
 
 // What holds as the key goes down.
@@ -85,6 +129,8 @@ struct Context {
     bool hasText = false; // ... showing selectable text or Markdown (GitHub #755)
     bool holdsFile = false; // ... and the file still open
     bool singleColumn = false; // ... over a single-column list (Details, Content) where Left/Right do not switch files
+    bool canScroll = false; // ... showing scrollable/pageable content (PDF/document, text, archive, picture; #795)
+    bool canZoom = false; // ... showing zoomable content (picture; #795)
 };
 
 class Keys {
@@ -94,6 +140,8 @@ public:
     Decision key(unsigned vk, bool press, const Context& now, std::uint32_t ticks) noexcept
     {
         vk &= 0xFF;
+        if (press && vk == kVkSpace)
+            m_lastIgnore = IgnoreReason::None;
         if (!press) {
             if (!m_taken[vk])
                 return {};
@@ -108,12 +156,21 @@ public:
                 const bool plain = !now.ctrl && !now.shift && !now.altOrWin;
                 if (steps(vk) && now.files && now.showing && now.singleColumn && plain && !now.dragging)
                     return {Act::Step, true}; // held Left / Right keeps stepping through files
+                if (now.files && now.showing && matchesScroll(vk, now) && vk != kVkHome && vk != kVkEnd)
+                    return {Act::Scroll, true}; // held Ctrl+scroll key keeps scrolling/paging (#795)
+                if (now.files && now.showing && matchesZoom(vk, now) && !zoomResetKey(vk))
+                    return {Act::Zoom, true}; // held Ctrl++ / Ctrl+- keeps zooming (#795)
+                if (vk == kVkSpace)
+                    m_lastIgnore = IgnoreReason::AlreadyTaken;
                 return {Act::None, true}; // held down: once for one press
             }
             m_taken[vk] = false; // let go unseen
         }
-        if (!now.files)
+        if (!now.files) {
+            if (vk == kVkSpace)
+                m_lastIgnore = IgnoreReason::NotFiles;
             return {};
+        }
         const bool plain = !now.ctrl && !now.shift && !now.altOrWin;
         if (vk == kVkSpace)
             return space(now, plain, ticks);
@@ -134,6 +191,10 @@ public:
             return took(vk, Act::Copy, ticks);
         if (vk == 'A' && now.ctrl && !now.shift && !now.altOrWin && now.hasText)
             return took(vk, Act::SelectAll, ticks);
+        if (matchesScroll(vk, now))
+            return took(vk, Act::Scroll, ticks);
+        if (matchesZoom(vk, now))
+            return took(vk, Act::Zoom, ticks);
         if ((vk == kVkDelete || vk == kVkF2) && now.holdsFile && !now.ctrl && !now.altOrWin)
             return took(vk, Act::Release, ticks);
         if (steps(vk) && plain && !now.dragging && now.singleColumn)
@@ -146,8 +207,19 @@ public:
     // Another window came to the front: the name being typed there is over.
     // Keys taken stay so until they are let go.
     void frontChanged() noexcept { m_typing = false; }
+    IgnoreReason lastIgnore() const noexcept { return m_lastIgnore; }
 
 private:
+    static constexpr bool matchesScroll(unsigned vk, const Context& now) noexcept
+    {
+        return now.canScroll && now.ctrl && !now.shift && !now.altOrWin && !now.dragging && scrollKey(vk);
+    }
+
+    static constexpr bool matchesZoom(unsigned vk, const Context& now) noexcept
+    {
+        return now.canZoom && now.ctrl && !now.altOrWin && !now.dragging
+            && (zoomInKey(vk) || (!now.shift && (zoomOutKey(vk) || zoomResetKey(vk))));
+    }
     Decision took(unsigned vk, Act act, std::uint32_t ticks) noexcept
     {
         m_taken[vk] = true;
@@ -157,10 +229,21 @@ private:
 
     Decision space(const Context& now, bool plain, std::uint32_t ticks) noexcept
     {
-        if (!plain || now.dragging || (now.others && !now.showing))
+        if (!plain) {
+            m_lastIgnore = IgnoreReason::Modifiers;
             return {};
+        }
+        if (now.dragging) {
+            m_lastIgnore = IgnoreReason::Dragging;
+            return {};
+        }
+        if (now.others && !now.showing) {
+            m_lastIgnore = IgnoreReason::OthersRunning;
+            return {};
+        }
         if (m_typing && ticks - m_typedAt < kTypingMs) {
             m_typedAt = ticks; // "my report": the name goes on
+            m_lastIgnore = IgnoreReason::TypingCooldown;
             return {};
         }
         m_typing = false;
@@ -175,6 +258,7 @@ private:
     std::uint32_t m_typedAt = 0;
     std::uint32_t m_spaceAt = 0;
     std::uint32_t m_downAt = 0; // the last press taken, or its last repeat
+    IgnoreReason m_lastIgnore = IgnoreReason::None;
 };
 
 // What Space leaves alone (GitHub #691): folders unless they are previewed,
@@ -187,6 +271,77 @@ inline bool skipped(QStringView path, bool folder, const QStringList& types, boo
     if (dot < 0 || path.lastIndexOf(u'\\') > dot || path.lastIndexOf(u'/') > dot)
         return false;
     return types.contains(path.mid(dot + 1), Qt::CaseInsensitive);
+}
+
+// One on-disk entry in a file dialog's folder that may correspond to the item
+// selected in its Shell view (GitHub #845).
+struct DialogCandidate {
+    QString path;        // full path on disk
+    QString fileName;    // actual leaf name on disk (including extension)
+    QString displayName; // Shell display name (SHGFI_DISPLAYNAME)
+    QString typeName;    // Shell type name (SHGFI_TYPENAME), optional
+    bool folder = false;
+};
+
+// Picks the single on-disk entry matching what a file dialog's Shell view
+// shows as selected. Resolves hidden extensions using the dialog's file-type
+// filter (`filterExtensions`, lower-case without dots; empty for *.*) and
+// Details view's type text (`itemType`). Refuses to guess when ambiguous.
+inline std::optional<DialogCandidate> pickDialogCandidate(QStringView selectedName, QStringView itemType,
+    const QStringList& filterExtensions, const std::vector<DialogCandidate>& candidates)
+{
+    if (selectedName.isEmpty() || candidates.empty())
+        return std::nullopt;
+
+    std::vector<const DialogCandidate*> matches;
+    matches.reserve(candidates.size());
+    for (const DialogCandidate& c : candidates) {
+        if (c.displayName.compare(selectedName, Qt::CaseInsensitive) == 0)
+            matches.push_back(&c);
+    }
+    if (matches.empty()) {
+        for (const DialogCandidate& c : candidates) {
+            if (c.fileName.compare(selectedName, Qt::CaseInsensitive) == 0)
+                matches.push_back(&c);
+        }
+    }
+    if (matches.empty())
+        return std::nullopt;
+    if (matches.size() == 1)
+        return *matches.front();
+
+    // Folders are always shown alongside filtered file types in file dialogs.
+    if (!filterExtensions.isEmpty()) {
+        std::vector<const DialogCandidate*> filtered;
+        filtered.reserve(matches.size());
+        for (const DialogCandidate* c : matches) {
+            if (c->folder) {
+                filtered.push_back(c);
+                continue;
+            }
+            const qsizetype dot = c->fileName.lastIndexOf(u'.');
+            if (dot >= 0 && filterExtensions.contains(c->fileName.mid(dot + 1), Qt::CaseInsensitive))
+                filtered.push_back(c);
+        }
+        if (!filtered.empty())
+            matches = std::move(filtered);
+        if (matches.size() == 1)
+            return *matches.front();
+    }
+
+    // Details view exposes System.ItemTypeText, matching SHGFI_TYPENAME.
+    if (!itemType.isEmpty()) {
+        std::vector<const DialogCandidate*> byType;
+        byType.reserve(matches.size());
+        for (const DialogCandidate* c : matches) {
+            if (!c->typeName.isEmpty() && c->typeName.compare(itemType, Qt::CaseInsensitive) == 0)
+                byType.push_back(c);
+        }
+        if (byType.size() == 1)
+            return *byType.front();
+    }
+
+    return std::nullopt;
 }
 
 } // namespace ws::spacepreview

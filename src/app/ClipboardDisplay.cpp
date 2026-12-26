@@ -35,8 +35,8 @@ QVariant call(Clipboard* object, const QString& name, const QVariantList& values
         u"togglePin"_s, u"remove"_s, u"undo"_s, u"moveToGroup"_s, u"canMove"_s, u"moveRow"_s,
         u"addGroup"_s, u"enterGroup"_s, u"renameGroup"_s, u"toggleSelected"_s, u"selectRange"_s, u"clearSelection"_s,
         u"selectAll"_s, u"keepSpot"_s, u"cycleCategory"_s, u"moveTab"_s, u"cycleSeparator"_s, u"close"_s, u"wantKeys"_s, u"wantFocus"_s,
-        u"turnOn"_s, u"preview"_s, u"menuItems"_s, u"categoryMenuItems"_s, u"trigger"_s,
-        u"triggerCategory"_s, u"groupNameRequested"_s, u"pasteText"_s, u"setNote"_s, u"setText"_s,
+        u"turnOn"_s, u"preview"_s, u"menuItems"_s, u"categoryMenuItems"_s, u"typeFilterMenuItems"_s, u"trigger"_s,
+        u"triggerCategory"_s, u"triggerTypeFilter"_s, u"setTypeFilter"_s, u"groupNameRequested"_s, u"pasteText"_s, u"setNote"_s, u"setText"_s,
         u"adjustUiSize"_s, u"chooseSource"_s, u"clearHistory"_s};
     ok = false;
     if (!allowed.contains(name) || values.size() > 3)
@@ -388,7 +388,7 @@ void ClipboardDisplay::synchronize()
         {u"room"_s, m_placement->room()}, {u"above"_s, m_placement->above()},
         {u"dark"_s, QGuiApplication::styleHints()->colorScheme() == Qt::ColorScheme::Dark},
         {u"uiSize"_s, SystemTheme::uiSize()}, {u"language"_s, QLocale().name()},
-        {u"rounded"_s, win::roundedCorners()}, {u"uiStyle"_s, SystemTheme::uiStyle()}, {u"backdrop"_s, SystemTheme::backdrop()},
+        {u"rounded"_s, win::roundedCorners()}, {u"uiStyle"_s, SystemTheme::uiStyle()}, {u"seasonalMode"_s, SystemTheme::seasonalMode()}, {u"seasonalFullTheme"_s, SystemTheme::seasonalFullTheme()}, {u"backdrop"_s, SystemTheme::backdrop()},
         {u"glassTransparency"_s, SystemTheme::glassTransparency()}, {u"glassClarity"_s, SystemTheme::glassClarity()},
         {u"hoverTips"_s, SystemTheme::hoverTips()}, {u"hoverTipsInterface"_s, SystemTheme::hoverTipsInterface()},
         {u"hoverTipsActions"_s, SystemTheme::hoverTipsActions()}, {u"hoverTipsPaths"_s, SystemTheme::hoverTipsPaths()}});

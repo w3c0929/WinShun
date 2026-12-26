@@ -736,6 +736,14 @@ void SettingsEditor::setKeepPinned(bool on)
     commit();
 }
 
+void SettingsEditor::setPinnedCloses(bool on)
+{
+    if (m_settings.pinnedCloses == on)
+        return;
+    m_settings.pinnedCloses = on;
+    commit();
+}
+
 void SettingsEditor::setReopenWhereLeft(bool on)
 {
     if (m_settings.reopenWhereLeft == on)
@@ -1891,9 +1899,12 @@ QVariantMap SettingsEditor::stepUiSize(int delta)
 QStringList SettingsEditor::uiFonts() const { return uifont::families(); }
 bool SettingsEditor::uiFontAvailable() const { return uifont::available(m_settings.uiFont); }
 QString SettingsEditor::uiFontPreview() const { return uifont::resolvedFamily(m_settings.uiFont); }
+int SettingsEditor::uiFontPreviewWeight() const { return uifont::resolvedWeight(m_settings.uiFont); }
 bool SettingsEditor::fontRestartRequired() const
 {
-    return uiFontPreview().compare(QGuiApplication::font().family(), Qt::CaseInsensitive) != 0;
+    const QFont active = QGuiApplication::font();
+    return uiFontPreview().compare(active.family(), Qt::CaseInsensitive) != 0
+        || uiFontPreviewWeight() != active.weight();
 }
 
 void SettingsEditor::setUiFont(const QString& family)
@@ -1918,6 +1929,23 @@ void SettingsEditor::setUiStyle(const QString& style)
     if (m_settings.uiStyle == style || (style != u"fluent" && style != u"brand" && style != u"tactile" && style != u"liquid"))
         return;
     m_settings.uiStyle = style;
+    commit();
+}
+
+void SettingsEditor::setSeasonalTheme(const QString& mode)
+{
+    const QString normalized = mode == u"off" ? u"off"_s : u"auto"_s;
+    if (m_settings.seasonalTheme == normalized)
+        return;
+    m_settings.seasonalTheme = normalized;
+    commit();
+}
+
+void SettingsEditor::setSeasonalFullTheme(bool on)
+{
+    if (m_settings.seasonalFullTheme == on)
+        return;
+    m_settings.seasonalFullTheme = on;
     commit();
 }
 
@@ -2059,6 +2087,14 @@ void SettingsEditor::setFileManagerRevealCommand(const QString& command)
     if (m_settings.fileManagerRevealCommand == value)
         return;
     m_settings.fileManagerRevealCommand = value;
+    commit();
+}
+
+void SettingsEditor::setOpenInOriginTab(bool on)
+{
+    if (m_settings.openInOriginTab == on)
+        return;
+    m_settings.openInOriginTab = on;
     commit();
 }
 
@@ -3162,7 +3198,10 @@ void SettingsEditor::setClipboardMaxItems(int items)
 
 void SettingsEditor::setClipboardMaxDays(int days)
 {
-    if (m_settings.clipboardMaxDays == days || days < 0)
+    if (days < 0)
+        return;
+    days = std::clamp(days, 0, 3650);
+    if (m_settings.clipboardMaxDays == days)
         return;
     m_settings.clipboardMaxDays = days;
     commit();
@@ -3539,6 +3578,14 @@ void SettingsEditor::setClipboardImages(bool on)
     commit();
 }
 
+void SettingsEditor::setClipboardPrivateWindows(bool on)
+{
+    if (m_settings.clipboardPrivateWindows == on)
+        return;
+    m_settings.clipboardPrivateWindows = on;
+    commit();
+}
+
 void SettingsEditor::setClipboardCopySound(bool on)
 {
     if (m_settings.clipboardCopySound == on)
@@ -3728,6 +3775,22 @@ void SettingsEditor::removeClipboardExcludedApp(int index)
     if (index < 0 || index >= m_settings.clipboardExcludedApps.size())
         return;
     m_settings.clipboardExcludedApps.removeAt(index);
+    commit();
+}
+
+bool SettingsEditor::addClipboardShiftInsertApp(const QString& name)
+{
+    if (!addProgram(m_settings.clipboardShiftInsertApps, name))
+        return false;
+    commit();
+    return true;
+}
+
+void SettingsEditor::removeClipboardShiftInsertApp(int index)
+{
+    if (index < 0 || index >= m_settings.clipboardShiftInsertApps.size())
+        return;
+    m_settings.clipboardShiftInsertApps.removeAt(index);
     commit();
 }
 
@@ -5714,6 +5777,7 @@ void SettingsEditor::refreshOnReturnAsync(bool full, bool knownPlaces)
         std::vector<unc::Known> knownShares;
         std::vector<wsl::Distribution> knownWsl;
         std::vector<Settings::KnownFolder> knownFolders;
+        std::vector<receivedfolders::Found> receivedFolders;
     };
 
     QThreadPool::globalInstance()->start([guard = QPointer<SettingsEditor>(this), full, knownPlaces, button, arkeProg,
@@ -5747,6 +5811,7 @@ void SettingsEditor::refreshOnReturnAsync(bool full, bool knownPlaces)
             snap.opus = probeOpusFolderMenu(opusLeft, opusMiddle);
         }
         if (full) {
+            snap.receivedFolders = receivedfolders::in(Settings::localDocuments());
             snap.hasMcp = true;
             snap.mcpClients = mcpclients::toVariant(mcpclients::detect());
             snap.mcpRelayPath = mcpclients::relayPath();
@@ -5775,10 +5840,12 @@ void SettingsEditor::refreshOnReturnAsync(bool full, bool knownPlaces)
                     guard->applyDoubleCtrlClash(snap.powerToysCtrl, snap.pulseCtrl);
                 if (snap.hasOpus)
                     guard->applyOpusFolderMenu(snap.opus.state, snap.opus.taken, snap.opus.running);
-                if (snap.hasMcp)
+                if (snap.hasMcp) {
+                    guard->setReceivedFolders(std::move(snap.receivedFolders));
                     guard->applyMcpClients(std::move(snap.mcpClients), std::move(snap.mcpRelayPath));
-                else if (snap.hasSkill)
+                } else if (snap.hasSkill) {
                     guard->applySkillState(snap.skillFile, snap.skillThere);
+                }
                 if (snap.hasKnownPlaces) {
                     guard->applyKnownPlaces(std::move(snap.knownShares), std::move(snap.knownWsl),
                         std::move(snap.knownFolders));
@@ -5826,8 +5893,10 @@ void SettingsEditor::applyKnownPlaces(std::vector<unc::Known> shares, std::vecto
     m_knownFolders = std::move(folders);
     if (knownShares() != prevShares || wslFolders() != prevDistros)
         emit sharesChanged();
-    if (commonFolders() != prevCommon)
+    if (commonFolders() != prevCommon) {
         emit foldersChanged();
+        emit changed(); // newestFolderOffers
+    }
 }
 
 void SettingsEditor::refreshKnownPlaces()

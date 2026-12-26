@@ -419,6 +419,54 @@ private slots:
         QCOMPARE(store.clips().size(), std::size_t(9));
     }
 
+    // Texts differing only in the last two characters are never deduplicated,
+    // even when an earlier entry is pinned, masked and noted (#782); exact
+    // duplicates report their prior metadata for privacy-safe diagnostics.
+    void dedupDistinguishesTrailingCharsAndReportsMerge()
+    {
+        QTemporaryDir dir;
+        ClipStore store(dir.path());
+        QVERIFY(store.open(kStart));
+        QVERIFY(!store.keepsDuplicates());
+
+        std::optional<ClipStore::AddDeduplicated> dedup;
+        const qint64 first = store.add(text(u"Passw0rd!2026aa"_s), kStart, &dedup);
+        QVERIFY(first > 0);
+        QVERIFY(!dedup.has_value());
+        store.setNote(first, u"密码"_s);
+        store.setMasked(std::span(&first, 1), true);
+        store.setGroup(std::span(&first, 1), ClipStore::kPinned);
+
+        const qint64 second = store.add(text(u"Passw0rd!2026bb"_s), kStart + 1000, &dedup);
+        QVERIFY(second > 0);
+        QVERIFY(second != first);
+        QVERIFY(!dedup.has_value());
+        QCOMPARE(store.clips().size(), std::size_t(2));
+
+        // Exact repeat merges into the pinned/masked/noted entry and reports it.
+        const qint64 merged = store.add(text(u"Passw0rd!2026aa"_s), kStart + 5000, &dedup);
+        QCOMPARE(merged, first);
+        QVERIFY(dedup.has_value());
+        QCOMPARE(dedup->previousUsed, kStart);
+        QCOMPARE(dedup->group, ClipStore::kPinned);
+        QVERIFY(dedup->masked);
+        QVERIFY(dedup->hasNote);
+        QCOMPARE(store.clips().size(), std::size_t(2));
+
+        // Initial clipboard read is not reported as a dedup merge.
+        ClipCapture initial = text(u"Passw0rd!2026aa"_s);
+        initial.initial = true;
+        QCOMPARE(store.add(initial, kStart + 6000, &dedup), first);
+        QVERIFY(!dedup.has_value());
+
+        // With keepsDuplicates on (past kSameCopyMs), a repeat creates a new row.
+        store.setKeepsDuplicates(true);
+        const qint64 kept = store.add(text(u"Passw0rd!2026aa"_s), kStart + 10000, &dedup);
+        QVERIFY(kept != first);
+        QVERIFY(!dedup.has_value());
+        QCOMPARE(store.clips().size(), std::size_t(3));
+    }
+
     // An entry's own shortcut (Clip::hotkey): one entry each, kept in 固定,
     // on disk, and back with the entry on undo.
     void entryHotkeys()
@@ -791,6 +839,12 @@ private slots:
         QVERIFY(searchFillOf({}).isEmpty());
         QCOMPARE(searchFillOf(QString(200, u'a')).size(), 200);
         QVERIFY(searchFillOf(QString(201, u'a')).isEmpty());
+        // A link copied from a shop's or a search page's address bar runs
+        // past 200 with its query; it is still one thing to open.
+        const QString link = u"https://item.taobao.com/item.htm?id=1234567890&spm="_s + QString(300, u'x');
+        QCOMPARE(searchFillOf(link + u"\r\n"_s), link);
+        QVERIFY(searchFillOf(u"https://a.com/ "_s + QString(300, u'x')).isEmpty()); // words after it: a sentence
+        QVERIFY(searchFillOf(u"https://a.com/"_s + QString(2048, u'x')).isEmpty()); // longer than a link is
     }
 
     // An entry's text changed by the user (GitHub #267).
@@ -2179,6 +2233,8 @@ private slots:
         QCOMPARE(linkpage::host(u"www.example.com/x"), u"example.com"_s);
         QCOMPARE(linkpage::host(u"https://WWW.Example.com:8080/"), u"example.com"_s);
         QVERIFY(linkpage::host(u"ftp://example.com").isEmpty());
+        QCOMPARE(linkpage::shortAddress(u" HTTPS://www.example.com/ "), u"example.com"_s);
+        QCOMPARE(linkpage::shortAddress(u"http://localhost:3000/admin?a=1#b"), u"localhost:3000/admin?a=1#b"_s);
     }
 
     // Edge copies an address from its bar with the page's title in the HTML Format.
@@ -2342,6 +2398,133 @@ private slots:
         QVERIFY(!isAnsiMisread(QString(), date, 936));
         QVERIFY(!isAnsiMisread(date, date, 936));
         QVERIFY(!isAnsiMisread(QString(QChar(0)), u"ab"_s, 936));
+    }
+
+    // GitHub #781: when pinnedFirst is off (newest-first browsing), typing a
+    // content query promotes up to kSearchPinnedPromoted matching "固定" items
+    // to the top (note matches first, then pinned rank order) so pinned items
+    // are easy to reach without burying recent copies under broad matches.
+    void searchPromotesPinnedWithinCap()
+    {
+        QTemporaryDir dir;
+        ClipStore store(dir.path());
+        QVERIFY(store.open(kStart));
+
+        const auto addText = [&](const QString& body, qint64 at, const QString& source = u"记事本"_s) {
+            return store.add(text(body, source), at);
+        };
+
+        // Five pinned entries matching "地址", added earlier than the transient copies.
+        const qint64 p1 = addText(u"固定地址1"_s, kStart, u"微信"_s);
+        const qint64 p2 = addText(u"固定地址2"_s, kStart + 1, u"浏览器"_s);
+        const qint64 p3 = addText(u"固定地址3"_s, kStart + 2, u"微信"_s);
+        const qint64 p4 = addText(u"固定地址4"_s, kStart + 3, u"记事本"_s);
+        const qint64 p5 = addText(u"常用条目5"_s, kStart + 4, u"记事本"_s); // matches "地址" via note only
+        // Pin p1..p5 so rank order in "固定" is p5, p4, p3, p2, p1.
+        for (const qint64 id : {p1, p2, p3, p4, p5})
+            store.setGroup(std::span(&id, 1), ClipStore::kPinned);
+        // Move p5 to the bottom of "固定" rank order, then give p5 a note containing "地址":
+        // note-matched pinned entries should still outrank body-only pinned matches.
+        store.moveInGroup(p5, p1);
+        store.setNote(p5, u"公司地址"_s);
+        // Expected pinned rank order now: p4, p3, p2, p1, p5.
+        QCOMPARE(store.groupOrder(ClipStore::kPinned), (std::vector<qint64> {p4, p3, p2, p1, p5}));
+
+        // Newer unpinned entries matching "地址" (newest first: u2, u1).
+        const qint64 u1 = addText(u"临时地址1"_s, kStart + 10, u"微信"_s);
+        const qint64 u2 = addText(u"临时地址2"_s, kStart + 11, u"微信"_s);
+
+        // 1. Empty query with pinnedFirst=false: pure chronological, leading == 0.
+        int leading = -1;
+        QCOMPARE(texts(store, store.find({}, &leading)),
+            (QStringList {u"临时地址2"_s, u"临时地址1"_s, u"常用条目5"_s, u"固定地址4"_s, u"固定地址3"_s, u"固定地址2"_s, u"固定地址1"_s}));
+        QCOMPARE(leading, 0);
+
+        // 2. Source-only query ("@微信") with pinnedFirst=false: pure chronological, leading == 0.
+        QCOMPARE(texts(store, store.find({ClipFilter::Category::All, 0, u"@微信"_s, false}, &leading)),
+            (QStringList {u"临时地址2"_s, u"临时地址1"_s, u"固定地址3"_s, u"固定地址1"_s}));
+        QCOMPARE(leading, 0);
+
+        // 3. Broad keyword query ("地址") with pinnedFirst=false:
+        //    promotes at most kSearchPinnedPromoted (3) pinned items (note-match p5 first, then p4, p3 by rank),
+        //    followed by newest unpinned copies (u2, u1) and remaining pinned matches (p2, p1) in chronological order.
+        QCOMPARE(ClipStore::kSearchPinnedPromoted, 3);
+        QCOMPARE(texts(store, store.find({ClipFilter::Category::All, 0, u"地址"_s, false}, &leading)),
+            (QStringList {u"常用条目5"_s, u"固定地址4"_s, u"固定地址3"_s, u"临时地址2"_s, u"临时地址1"_s, u"固定地址2"_s, u"固定地址1"_s}));
+        QCOMPARE(leading, 3);
+
+        // 4. Narrower query ("地址1") where only 1 pinned item matches: promoted right to row 0.
+        QCOMPARE(texts(store, store.find({ClipFilter::Category::All, 0, u"地址1"_s, false}, &leading)),
+            (QStringList {u"固定地址1"_s, u"临时地址1"_s}));
+        QCOMPARE(leading, 1);
+
+        // 5. Combined source + keyword ("@微信 地址"): promotes matching pinned clips from WeChat.
+        QCOMPARE(texts(store, store.find({ClipFilter::Category::All, 0, u"@微信 地址"_s, false}, &leading)),
+            (QStringList {u"固定地址3"_s, u"固定地址1"_s, u"临时地址2"_s, u"临时地址1"_s}));
+        QCOMPARE(leading, 2);
+
+        // 6. pinnedFirst=true: all 5 pinned matches stay promoted in exact pinned rank order (unchanged).
+        QCOMPARE(texts(store, store.find({ClipFilter::Category::All, 0, u"地址"_s, true}, &leading)),
+            (QStringList {u"固定地址4"_s, u"固定地址3"_s, u"固定地址2"_s, u"固定地址1"_s, u"常用条目5"_s, u"临时地址2"_s, u"临时地址1"_s}));
+        QCOMPARE(leading, 5);
+
+        // 7. Inside "固定" group tab: stays in group rank order, leading == 0 (no divider).
+        QCOMPARE(texts(store, store.find({ClipFilter::Category::Group, ClipStore::kPinned, u"地址"_s, false}, &leading)),
+            (QStringList {u"固定地址4"_s, u"固定地址3"_s, u"固定地址2"_s, u"固定地址1"_s, u"常用条目5"_s}));
+        QCOMPARE(leading, 0);
+
+        Q_UNUSED(u1);
+        Q_UNUSED(u2);
+    }
+
+    // #786 #17 & #18: restore() writes masked/note/hotkey atomically in the same
+    // transaction as the row, and project() clears the in-memory flag when a
+    // .wsedit file is missing so remove()+restore() does not resurrect project=1.
+    void restoreAtomicAndLostProjectClearsInMemory()
+    {
+        QTemporaryDir dir;
+        ClipStore store(dir.path());
+        QVERIFY(store.open(kStart));
+
+        // #17: masked + note + hotkey restored atomically (immediately visible in SQLite).
+        const qint64 secretId = store.add(text(u"sk-secret-value"_s), kStart);
+        store.setNote(secretId, u"API 密钥"_s, 2);
+        store.setMasked(std::span(&secretId, 1), true);
+        store.setHotkey(secretId, u"Ctrl+Alt+9"_s);
+        std::vector<ClipRecord> removedSecret = store.remove(std::span(&secretId, 1));
+        QCOMPARE(removedSecret.size(), std::size_t(1));
+        store.restore(std::move(removedSecret));
+        // Even without waiting on any post() queue, reopening immediately sees masked/note/hotkey.
+        store.close();
+        QVERIFY(store.open(kStart + 1));
+        const Clip* restored = store.clip(secretId);
+        QVERIFY(restored);
+        QVERIFY(restored->masked);
+        QCOMPARE(restored->note, u"API 密钥"_s);
+        QCOMPARE(restored->noteColor, 2);
+        QCOMPARE(restored->hotkey, u"Ctrl+Alt+9"_s);
+
+        // #18: missing .wsedit clears both SQL and in-memory Clip::project.
+        ClipCapture shot;
+        shot.kind = ClipKind::Image;
+        shot.imageData = "fake-png";
+        shot.hash = QByteArray("img-hash-18");
+        shot.width = 10;
+        shot.height = 10;
+        shot.screenshot = true;
+        shot.project = "wsedit-bytes";
+        const qint64 imgId = store.add(shot, kStart + 2);
+        store.flush();
+        QVERIFY(store.clip(imgId)->project);
+        QVERIFY(QFile::remove(store.projectPath(imgId)));
+        QVERIFY(store.project(imgId).isEmpty());
+        QVERIFY(!store.clip(imgId)->project);
+        std::vector<ClipRecord> removedImg = store.remove(std::span(&imgId, 1));
+        store.restore(std::move(removedImg));
+        QVERIFY(!store.clip(imgId)->project);
+        store.close();
+        QVERIFY(store.open(kStart + 3));
+        QVERIFY(!store.clip(imgId)->project);
     }
 };
 

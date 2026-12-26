@@ -14,6 +14,7 @@ Column {
     required property ActionPicker picker
     property int mode: 0
     property string app
+    property bool isGroup: false
     property real dpr: Screen.devicePixelRatio
     property Flickable flick: null // the page's, to scroll the row just drawn into view
     readonly property bool wheel: mode !== 1
@@ -114,7 +115,7 @@ Column {
 
         SettingRow {
             title: qsTr("选中文字后弹出工具条")
-            description: qsTr("拖选或双击一段文字，旁边弹出一排按钮，点一下就用这段字，浏览器里也能用。点别处或按任意键收起")
+            tip: qsTr("拖选或双击文字后弹出快捷操作条（含浏览器），点击别处或按任意键收起")
 
             ToggleSwitch {
                 objectName: "barSwitch"
@@ -126,7 +127,7 @@ Column {
         }
         SettingRow {
             title: qsTr("仅使用划词工具条")
-            description: qsTr("开启后自动打开工具条，停用画手势、角落、屏幕边、滚轮和插件快捷键。原有规则会保留")
+            description: qsTr("停用画手势、角落、屏幕边、滚轮和快捷键，原规则保留")
 
             ToggleSwitch {
                 objectName: "barOnlySwitch"
@@ -202,10 +203,14 @@ Column {
     SettingsSection {
         id: rowsSection
         width: parent.width
-        title: list.mode === 1 ? qsTr("选中文字时的手势") : list.mode === 2 ? qsTr("这个程序里的手势") : qsTr("画出的手势")
+        title: list.mode === 1 ? qsTr("选中文字时的手势")
+             : list.mode === 2 ? (list.isGroup ? qsTr("这个分组里的手势") : qsTr("这个程序里的手势"))
+             : qsTr("画出的手势")
         glyph: "ph:hand-pointing"
         note: list.mode === 1 ? qsTr("先选中一段文字，再按住手势键画：只在有选中文字时生效，没选中时还是上一页的手势。浏览器、VS Code、微信里画的时候看不到选中的字：上一页也设了的手势按上一页的做，只在这一页设的松手后照样生效")
-            : list.mode === 2 ? qsTr("这些手势只在这个程序里生效，并且优先于其它页上的同一个手势；设成“什么都不做”可以在这个程序里关掉某个手势")
+            : list.mode === 2 ? (list.isGroup
+                ? qsTr("这些手势在分组里的所有程序中生效，并优先于全局手势；单个程序里设了同一个手势时会覆盖分组；设成“什么都不做”可以在分组里关掉某个手势")
+                : qsTr("这些手势只在这个程序里生效，并且优先于分组和其它页上的同一个手势；设成“什么都不做”可以在这个程序里关掉某个手势"))
             : ""
 
         Repeater {
@@ -319,7 +324,7 @@ Column {
             picker: list.picker
             trigger: "wheel:up"
             title: qsTr("向上滚")
-            caption: list.mode === 2 ? qsTr("没设置：沿用通用设置") : qsTr("滚轮向上滚一格做一次")
+            caption: list.mode === 2 ? (list.isGroup ? qsTr("没设置：沿用通用设置") : qsTr("没设置：沿用分组或通用设置")) : qsTr("滚轮向上滚一格做一次")
             app: list.app
             dpr: list.dpr
         }
@@ -328,9 +333,133 @@ Column {
             picker: list.picker
             trigger: "wheel:down"
             title: qsTr("向下滚")
-            caption: list.mode === 2 ? qsTr("没设置：沿用通用设置") : qsTr("滚轮向下滚一格做一次")
+            caption: list.mode === 2 ? (list.isGroup ? qsTr("没设置：沿用通用设置") : qsTr("没设置：沿用分组或通用设置")) : qsTr("滚轮向下滚一格做一次")
             app: list.app
             dpr: list.dpr
+        }
+        Repeater {
+            model: {
+                list.editor.revision
+                return list.editor.modifierWheelSlots(list.app)
+            }
+
+            delegate: SlotRow {
+                required property var modelData
+                editor: list.editor
+                picker: list.picker
+                trigger: modelData.trigger
+                title: modelData.title
+                caption: qsTr("按住修饰键和手势键滚一格做一次")
+                app: list.app
+                dpr: list.dpr
+            }
+        }
+        Item { // GitHub #769: add modifier + trigger + wheel rules (Ctrl, Shift, Alt combinations)
+            id: addModWheelRow
+
+            property bool modCtrl: false
+            property bool modShift: false
+            property bool modAlt: false
+            property bool wheelUp: true
+            readonly property bool hasMod: modCtrl || modShift || modAlt
+            readonly property real edge: Theme.edge(list.dpr)
+
+            width: parent.width
+            height: Theme.snapUp(modWheelFlow.implicitHeight + 24, list.dpr)
+
+            Hook {
+                x: addModWheelRow.edge
+                width: parent.width - 2 * addModWheelRow.edge
+                height: addModWheelRow.edge
+                part: Theme.separator
+                extra: ({ card: true })
+                orientation: Qt.Horizontal
+                dpr: list.dpr
+            }
+
+            Flow {
+                id: modWheelFlow
+                x: 18
+                y: 12
+                width: parent.width - 36
+                spacing: 8
+
+                Text {
+                    height: 30
+                    verticalAlignment: Text.AlignVCenter
+                    text: qsTr("修饰键组合")
+                    color: Theme.subtext
+                    font.pixelSize: Theme.fontCaption
+                }
+                FlatButton {
+                    objectName: "wheelModCtrl"
+                    dpr: list.dpr
+                    implicitHeight: 30
+                    fontSize: Theme.fontCaption
+                    highlighted: addModWheelRow.modCtrl
+                    text: "Ctrl"
+                    onClicked: addModWheelRow.modCtrl = !addModWheelRow.modCtrl
+                }
+                FlatButton {
+                    objectName: "wheelModShift"
+                    dpr: list.dpr
+                    implicitHeight: 30
+                    fontSize: Theme.fontCaption
+                    highlighted: addModWheelRow.modShift
+                    text: "Shift"
+                    onClicked: addModWheelRow.modShift = !addModWheelRow.modShift
+                }
+                FlatButton {
+                    objectName: "wheelModAlt"
+                    dpr: list.dpr
+                    implicitHeight: 30
+                    fontSize: Theme.fontCaption
+                    highlighted: addModWheelRow.modAlt
+                    text: "Alt"
+                    onClicked: addModWheelRow.modAlt = !addModWheelRow.modAlt
+                }
+                FlatButton {
+                    objectName: "wheelDirUp"
+                    dpr: list.dpr
+                    implicitHeight: 30
+                    fontSize: Theme.fontCaption
+                    glyphSize: 14
+                    glyph: "ph:arrow-line-up"
+                    highlighted: addModWheelRow.wheelUp
+                    text: qsTr("向上滚")
+                    onClicked: addModWheelRow.wheelUp = true
+                }
+                FlatButton {
+                    objectName: "wheelDirDown"
+                    dpr: list.dpr
+                    implicitHeight: 30
+                    fontSize: Theme.fontCaption
+                    glyphSize: 14
+                    glyph: "ph:arrow-line-down"
+                    highlighted: !addModWheelRow.wheelUp
+                    text: qsTr("向下滚")
+                    onClicked: addModWheelRow.wheelUp = false
+                }
+                FlatButton {
+                    id: addModWheelBtn
+                    objectName: "wheelModAdd"
+                    dpr: list.dpr
+                    implicitHeight: 30
+                    fontSize: Theme.fontCaption
+                    glyphSize: 14
+                    glyph: "ph:plus"
+                    text: qsTr("添加")
+                    enabled: addModWheelRow.hasMod
+                    onClicked: {
+                        const trigger = list.editor.wheelTrigger(
+                            addModWheelRow.modCtrl, addModWheelRow.modShift, addModWheelRow.modAlt, addModWheelRow.wheelUp)
+                        const existing = list.editor.slot(trigger, list.app)
+                        list.picker.ask(addModWheelBtn, existing,
+                            (kind, value, name) => list.editor.setSlot(trigger, list.app, kind, value, name),
+                            null, (name) => list.editor.setSlotName(trigger, list.app, name))
+                    }
+                }
+            }
         }
     }
 }

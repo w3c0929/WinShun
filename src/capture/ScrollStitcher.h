@@ -95,6 +95,16 @@ public:
     QImage result() const;
     // The end most recently extended, scaled to `box`'s width (horizontal: its height).
     QImage preview(QSize box) const;
+    // That end is the result's start (grown upwards, or to the left).
+    bool previewAtStart() const { return m_previewTop; }
+    // 截到这里, for a page scrolled too far and back: the rows of that end
+    // past the frame last stitched, what the region shows now. 0 when that
+    // frame is at the end, or where it is not known (lost, at the limit).
+    int pastView() const;
+    // Those rows go: the result ends (or starts) with that frame as it is,
+    // its footer (header) included. Scrolled on, it grows again from there.
+    // The rows taken off.
+    int cutAtView();
     // Gives the memory back (the result was taken); add() starts over.
     void release();
     // Rows at the frame's top that a window of ours stood over after the
@@ -128,6 +138,11 @@ private:
     bool bounced(const Analysis& end, const Analysis& now, int gone, bool top = false) const;
     int limitHeight() const;
     const uint32_t* resultRow(int y) const; // content coordinate, with the original uncovered header
+    int activeFixedLeft() const;
+    int activeFixedRight() const;
+    std::vector<uint32_t> fixedColumnBackground(int leftFix, int rightFix) const;
+    void copyResultRow(int y, uint32_t* dst, int leftFix, int rightFix, const std::vector<uint32_t>& bg) const;
+    void updateFixedColumns(const Analysis& a, const Analysis& b, int dy, int zoneFrom, int zoneTo);
     QImage strip(QSize box) const; // preview() as stitched
 
     QSize m_size;
@@ -171,6 +186,17 @@ private:
     bool m_bandsKnown = false;
     std::array<char, 16> m_fixedCols {};
     bool m_fixedColsKnown = false;
+    // Pixel-exact edge-contiguous bands parallel to the scroll axis that never
+    // move (sidebars when scrolling vertically; fixed headers/footers above or
+    // below a horizontally scrolling table). Kept intact once from the start
+    // viewport and cleanly extended with their background so they never smear.
+    int m_fixedLeftPx = 0;
+    int m_fixedRightPx = 0;
+    int m_fixedLeftCap = -1;
+    int m_fixedRightCap = -1;
+    int m_fixedLeftTravel = 0;
+    int m_fixedRightTravel = 0;
+    bool m_fixedRightIgnoredMoved = false;
     int m_velocity = 0; // the last dy that moved
     int m_lost = 0; // frames lost in a row
     int m_frames = 0;

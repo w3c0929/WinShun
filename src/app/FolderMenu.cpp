@@ -54,8 +54,56 @@ namespace ws {
 
 namespace {
 
+// The hotkey's chord modifiers as the system has them now (Windows' own
+// state: what Explorer and the shell will read when the user next clicks).
+constexpr unsigned kChordCtrl = 1;
+constexpr unsigned kChordShift = 2;
+constexpr unsigned kChordAlt = 4;
+
+unsigned chordModifiersDown()
+{
+    unsigned down = 0;
+    if (::GetAsyncKeyState(VK_CONTROL) & 0x8000)
+        down |= kChordCtrl;
+    if (::GetAsyncKeyState(VK_SHIFT) & 0x8000)
+        down |= kChordShift;
+    if (::GetAsyncKeyState(VK_MENU) & 0x8000)
+        down |= kChordAlt;
+    return down;
+}
+
+// Lets go of the modifiers in `bits` (both sides of each, as Windows does
+// not tell which one a synthetic chord pressed), marked as WinShun's own.
+void releaseChordModifiers(unsigned bits)
+{
+    std::vector<INPUT> ups;
+    const auto add = [&ups](WORD vk) {
+        INPUT input {};
+        input.type = INPUT_KEYBOARD;
+        input.ki.wVk = vk;
+        input.ki.dwFlags = KEYEVENTF_KEYUP;
+        input.ki.dwExtraInfo = kOwnInput;
+        ups.push_back(input);
+    };
+    if (bits & kChordCtrl) {
+        add(VK_LCONTROL);
+        add(VK_RCONTROL);
+    }
+    if (bits & kChordShift) {
+        add(VK_LSHIFT);
+        add(VK_RSHIFT);
+    }
+    if (bits & kChordAlt) {
+        add(VK_LMENU);
+        add(VK_RMENU);
+    }
+    if (!ups.empty())
+        ::SendInput(static_cast<UINT>(ups.size()), ups.data(), sizeof(INPUT));
+}
+
 constexpr int kMaxRecent = 20; // bounded shell history, with room beyond the ten direct rows
 constexpr int kMaxJournal = 24; // different stories of the double click a run (journal())
+constexpr QStringView kThisPcKey = u"winshun/this-pc"; // SystemCatalog / FavoritesSettings: This PC (#848)
 
 // The DPI awareness a window was made with, for the journal.
 const char* awarenessOf(HWND window)
@@ -677,6 +725,7 @@ void FolderMenu::hotkeyPressed()
         qInfo() << "Folder menu: the hotkey again while asking; dropped";
         return;
     case Action::Open:
+        armHotkeyModifierGuard();
         break;
     }
     if (m_blocked && m_blocked())
@@ -718,6 +767,7 @@ void FolderMenu::hotkeyPressed()
     }
     hit.pt = hotkeyAnchor(root);
     const int ask = ++m_asks;
+    m_hotkeyAsk = ask;
     m_toggle.asked(ask);
     const bool recordHistory = m_recordHistory;
     qInfo().noquote() << u"Folder menu: hotkey over %1 at %2,%3"_s.arg(QLatin1StringView(nameOf(hit.surface)))
@@ -820,10 +870,72 @@ void FolderMenu::gatherHere(const folderview::Hit& hit, int ask, const QString& 
     QMetaObject::invokeMethod(this, [this, hit, ask, found = std::move(found)] {
         m_toggle.answered(ask); // the hotkey's, maybe; shown or not
         if (ask == m_asks)
-            show(hit, found);
+            showWhenReady(hit, found, ask);
     }, Qt::QueuedConnection);
     if (recent) // the menu is on its way: a folder gone or back, for the next one
         m_recentReader.recheck();
+}
+
+// Called on the GUI thread for the latest ask. A hotkey sent by a remapper
+// (MyKeymap's right button + W sends Ctrl+Alt+Shift+F9) is a chord still
+// being typed out when its WM_HOTKEY arrives: the modifiers go down, the key
+// goes down, the releases follow a few milliseconds later. Putting the
+// menu's keyboard hook (or a masking key) into the middle of that chord can
+// leave a modifier held (the remapper's release lost: Shift stuck down, a
+// click on the desktop selecting more than the icon clicked). So a menu
+// opened by the hotkey waits, briefly, for the chord to finish; a modifier
+// still down after a hand would have repeated it is let go of.
+void FolderMenu::showWhenReady(const folderview::Hit& hit, const Found& found, int ask)
+{
+    if (ask != m_asks)
+        return;
+    if (ask == m_hotkeyAsk && chordModifiersDown()) {
+        if (!m_showWaitAt)
+            m_showWaitAt = static_cast<long long>(::GetTickCount64());
+        if (static_cast<long long>(::GetTickCount64()) - m_showWaitAt < 400) {
+            QTimer::singleShot(10, this, [this, hit, found, ask] { showWhenReady(hit, found, ask); });
+            return;
+        }
+    }
+    m_showWaitAt = 0;
+    show(hit, found);
+}
+
+// A modifier still down after the hotkey's chord, with no key activity
+// behind it (no auto-repeat of a hand on the key), is a left-over: the
+// remapper's release did not get through. Let go of it. Polled until the
+// chord's modifiers are up, or 8 s at the most.
+void FolderMenu::armHotkeyModifierGuard()
+{
+    const unsigned down = chordModifiersDown();
+    if (!down)
+        return;
+    m_hotkeyGuardMods |= down;
+    m_hotkeyGuardAt = static_cast<long long>(::GetTickCount64());
+    auto* timer = new QTimer(this);
+    timer->setInterval(120);
+    connect(timer, &QTimer::timeout, this, [this, timer] {
+        const long long now = static_cast<long long>(::GetTickCount64());
+        const unsigned still = m_hotkeyGuardMods & chordModifiersDown();
+        if (!still || now - m_hotkeyGuardAt > 8000) {
+            m_hotkeyGuardMods = 0;
+            timer->stop();
+            timer->deleteLater();
+            return;
+        }
+        LASTINPUTINFO last {sizeof last, 0};
+        if (!::GetLastInputInfo(&last))
+            return;
+        const unsigned long quiet = static_cast<unsigned long>(static_cast<DWORD>(now) - last.dwTime);
+        if (!menuhotkey::leftOver(now - m_hotkeyGuardAt, quiet))
+            return;
+        qWarning() << "Folder menu: a modifier of its hotkey stayed down with no input behind it; let go of it";
+        releaseChordModifiers(still);
+        m_hotkeyGuardMods &= ~still;
+        timer->stop();
+        timer->deleteLater();
+    });
+    timer->start();
 }
 
 void FolderMenu::show(const folderview::Hit& hit, const Found& found)
@@ -1015,7 +1127,8 @@ void FolderMenu::populate(const QString& folder, const QStringList& recent, cons
             QVariantMap row = action(Kind::Favorite, f.path, f.name.isEmpty() ? nameOf(f.path) : f.name, f.keyword,
                 glyph, icon, tooltip);
             row.insert(u"favorite"_s, true); // its right click takes it out of the favorites
-            if (f.kind == Favorite::Kind::Folder)
+            if (f.kind == Favorite::Kind::Folder
+                || (f.kind == Favorite::Kind::Place && placeKeyOf(f.path) == kThisPcKey))
                 row.insert(u"folder"_s, f.path);
             if (!customGroups.isEmpty() && !f.group.isEmpty() && indexOfFavoriteGroup(customGroups, f.group) >= 0) {
                 groupedRows[f.group].append(row);
@@ -1209,21 +1322,27 @@ void FolderMenu::dismiss()
     emit hideRequested();
 }
 
-void FolderMenu::trigger(int index)
+bool FolderMenu::administratorKeysHeld() const
+{
+    return QGuiApplication::queryKeyboardModifiers() == (Qt::ControlModifier | Qt::ShiftModifier);
+}
+
+void FolderMenu::trigger(int index, bool asAdministrator)
 {
     if (index < 0 || index >= static_cast<int>(m_actions.size()))
         return;
-    runEntry(m_actions[static_cast<size_t>(index)]);
+    runEntry(m_actions[static_cast<size_t>(index)], asAdministrator);
 }
 
 void FolderMenu::triggerTool(int index)
 {
     if (index < 0 || index >= static_cast<int>(m_toolActions.size()))
         return;
-    runEntry(m_toolActions[static_cast<size_t>(index)]);
+    // Ctrl+Shift held: a terminal or a command runs as administrator (GitHub #170).
+    runEntry(m_toolActions[static_cast<size_t>(index)], administratorKeysHeld());
 }
 
-void FolderMenu::runEntry(const Entry& entry)
+void FolderMenu::runEntry(const Entry& entry, bool asAdministrator)
 {
     if (entry.path.isEmpty() && entry.kind != Kind::Settings)
         return;
@@ -1265,10 +1384,11 @@ void FolderMenu::runEntry(const Entry& entry)
             m_favorites->remove(entry.path);
         break;
     case Kind::Terminal:
-        shell::openTerminal(entry.path, done);
-        break;
     case Kind::PowerShell:
-        shell::openPowerShell(entry.path, done);
+        if (const bool powerShell = entry.kind == Kind::PowerShell; m_terminalOpener)
+            m_terminalOpener(entry.path, powerShell, asAdministrator);
+        else
+            (powerShell ? shell::openPowerShell : shell::openTerminal)(entry.path, done, asAdministrator);
         break;
     case Kind::Favorite: {
         const auto favoriteIndex = m_favorites ? indexOfFavorite(m_favorites->items(), entry.path) : -1;
@@ -1288,7 +1408,7 @@ void FolderMenu::runEntry(const Entry& entry)
                 shell::open(favorite.path);
             break;
         case Favorite::Kind::App:
-            shell::launchApp(favorite.path);
+            shell::launchApp(favorite.path, asAdministrator);
             break;
         case Favorite::Kind::Place: {
             const auto places = m_places ? m_places->places() : nullptr;
@@ -1333,7 +1453,7 @@ void FolderMenu::runEntry(const Entry& entry)
                 break;
             }
             shell::runCustom(favorite.command, favorite.workingDirectory.isEmpty() ? m_folder : favorite.workingDirectory,
-                m_folder, done, {favorite.silent, favorite.runAsAdmin});
+                m_folder, done, {favorite.silent, favorite.runAsAdmin || asAdministrator});
             break;
         case Favorite::Kind::Plugin: // by the plugin, as Enter on its row in the launcher
             emit pluginFavoriteRequested(favorite.path);
@@ -1439,10 +1559,76 @@ FolderMenu::Listing FolderMenu::listing(const QString& folder, bool files, qsize
     return found;
 }
 
+QList<FolderMenu::Drive> FolderMenu::drives()
+{
+    QList<Drive> out;
+    const DWORD mask = ::GetLogicalDrives();
+    for (int i = 0; i < 26; ++i) {
+        if (!(mask & (1u << i)))
+            continue;
+        const QChar letter(char16_t(u'A' + i));
+        const QString root = QString(letter) + u":\\"_s;
+        const std::wstring wideRoot = root.toStdWString();
+        const UINT type = ::GetDriveTypeW(wideRoot.c_str());
+        if (type == DRIVE_UNKNOWN || type == DRIVE_NO_ROOT_DIR)
+            continue;
+        QString label;
+        if (type != DRIVE_REMOTE) {
+            wchar_t volumeName[MAX_PATH + 1] {};
+            if (::GetVolumeInformationW(wideRoot.c_str(), volumeName, static_cast<DWORD>(std::size(volumeName)), nullptr,
+                    nullptr, nullptr, nullptr, 0)) {
+                const QString name = QString::fromWCharArray(volumeName).trimmed();
+                if (!name.isEmpty())
+                    label = u"%1 (%2:)"_s.arg(name, QString(letter));
+            } else if ((type == DRIVE_REMOVABLE || type == DRIVE_CDROM) && ::GetLastError() == ERROR_NOT_READY) {
+                continue; // empty optical drive or card-reader slot
+            }
+        }
+        if (label.isEmpty()) {
+            if (type == DRIVE_FIXED)
+                label = tr("本地磁盘 (%1:)").arg(letter);
+            else if (type == DRIVE_REMOVABLE)
+                label = tr("可移动磁盘 (%1:)").arg(letter);
+            else if (type == DRIVE_REMOTE)
+                label = tr("网络驱动器 (%1:)").arg(letter);
+            else
+                label = QString(letter) + u':';
+        }
+        out.append({root, label});
+    }
+    return out;
+}
+
 void FolderMenu::listFolder(const QString& folder)
 {
     if (folder.isEmpty() || !m_open)
         return;
+    if (placeKeyOf(folder) == kThisPcKey) {
+        QThreadPool::globalInstance()->start([guard = QPointer(this), folder, shown = m_shown] {
+            QList<Drive> found = drives();
+            QMetaObject::invokeMethod(qApp, [guard, folder, shown, found = std::move(found)] {
+                FolderMenu* const menu = guard.data();
+                if (!menu || !menu->m_open || menu->m_shown != shown)
+                    return;
+                QVariantList rows;
+                rows.reserve(found.size());
+                for (const Drive& d : found) {
+                    const int index = static_cast<int>(menu->m_actions.size());
+                    menu->m_actions.push_back({Kind::Folder, d.root, d.label});
+                    rows.append(QVariantMap {
+                        {u"text"_s, d.label},
+                        {u"action"_s, index},
+                        {u"glyph"_s, u"ph:hard-drive"_s},
+                        {u"icon"_s, FileIconProvider::iconUrl(d.root, true)},
+                        {u"tooltip"_s, d.root},
+                        {u"folder"_s, d.root},
+                    });
+                }
+                emit menu->folderListed(folder, rows);
+            }, Qt::QueuedConnection);
+        });
+        return;
+    }
     const bool files = m_listFiles && m_hit.surface != folderview::Surface::Dialog;
     // Not on the menu's own worker: a share that does not answer would keep
     // the next menu waiting behind it.

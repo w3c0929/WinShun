@@ -1,3 +1,4 @@
+#include "MakePdf.h"
 #include "TestJunction.h"
 #include "AppCatalog.h"
 #include "AppLogo.h"
@@ -35,6 +36,7 @@
 #include "IndexFolder.h"
 #include "IndexService.h"
 #include "NameSearch.h"
+#include "SearchAccel.h"
 #include "Ntfs.h"
 #include "NtfsBulk.h"
 #include "NtfsIndexer.h"
@@ -412,46 +414,6 @@ QByteArray makeCfb(const std::vector<std::pair<std::u16string, QByteArray>>& str
         out += s;
     out.append(reinterpret_cast<const char*>(fat.data()), static_cast<qsizetype>(fat.size() * 4));
     return out;
-}
-
-// A PDF of pages, each a list of lines (Helvetica, so ASCII only), with a
-// cross-reference table that points right.
-QByteArray makePdf(const std::vector<std::vector<std::string>>& pages)
-{
-    std::vector<std::string> objects;
-    const auto pageCount = pages.size();
-    std::string kids;
-    for (std::size_t p = 0; p < pageCount; ++p)
-        kids += std::to_string(3 + 2 * p) + " 0 R ";
-    const std::size_t font = 3 + 2 * pageCount;
-    objects.push_back("<< /Type /Catalog /Pages 2 0 R >>");
-    objects.push_back("<< /Type /Pages /Kids [" + kids + "] /Count " + std::to_string(pageCount) + " >>");
-    for (std::size_t p = 0; p < pageCount; ++p) {
-        std::string content = "BT /F1 12 Tf 20 180 Td";
-        for (const std::string& line : pages[p])
-            content += " (" + line + ") Tj 0 -20 Td";
-        content += " ET";
-        objects.push_back("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 400 200] /Contents " + std::to_string(4 + 2 * p)
-            + " 0 R /Resources << /Font << /F1 " + std::to_string(font) + " 0 R >> >> >>");
-        objects.push_back("<< /Length " + std::to_string(content.size()) + " >>\nstream\n" + content + "\nendstream");
-    }
-    objects.push_back("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>");
-    std::string pdf = "%PDF-1.4\n";
-    std::vector<std::size_t> offsets;
-    for (std::size_t i = 0; i < objects.size(); ++i) {
-        offsets.push_back(pdf.size());
-        pdf += std::to_string(i + 1) + " 0 obj\n" + objects[i] + "\nendobj\n";
-    }
-    const std::size_t xref = pdf.size();
-    pdf += "xref\n0 " + std::to_string(objects.size() + 1) + "\n0000000000 65535 f \n";
-    for (const std::size_t o : offsets) {
-        char line[24];
-        std::snprintf(line, sizeof line, "%010zu 00000 n \n", o);
-        pdf += line;
-    }
-    pdf += "trailer\n<< /Size " + std::to_string(objects.size() + 1) + " /Root 1 0 R >>\nstartxref\n"
-        + std::to_string(xref) + "\n%%EOF\n";
-    return QByteArray::fromStdString(pdf);
 }
 
 // A Photoshop file with nothing but its flattened picture: `planes` one
@@ -1718,12 +1680,19 @@ private slots:
 
     void folderFromAddress()
     {
+        using pathtext::addressLabel;
         using pathtext::folderFromAddress;
         QCOMPARE(folderFromAddress(u"地址: C:\\Windows\\System32"_s), u"C:\\Windows\\System32"_s);
         QCOMPARE(folderFromAddress(u"Address: D:\\"_s), u"D:\\"_s);
         QCOMPARE(folderFromAddress(u"Adresse : \\\\nas\\photos\\2024"_s), u"\\\\nas\\photos\\2024"_s);
         QVERIFY(folderFromAddress(u"地址: 此电脑"_s).isEmpty());
         QVERIFY(folderFromAddress(u"Address: Libraries\\Documents"_s).isEmpty());
+        QCOMPARE(addressLabel(u"地址: 桌面"_s), u"桌面"_s);
+        QCOMPARE(addressLabel(u"地址：下载"_s), u"下载"_s);
+        QCOMPARE(addressLabel(u"Address: Desktop"_s), u"Desktop"_s);
+        QCOMPARE(addressLabel(u"Adresse : Téléchargements"_s), u"Téléchargements"_s);
+        QCOMPARE(addressLabel(u"桌面"_s), u"桌面"_s);
+        QVERIFY(addressLabel(u"   "_s).isEmpty());
         QVERIFY(pathtext::sameFolder(u"c:\\users\\ME\\"_s, u"C:\\Users\\me"_s));
         QVERIFY(!pathtext::sameFolder(u"C:\\Users"_s, u"C:\\Users\\me"_s));
         QVERIFY(!pathtext::sameFolder({}, {}));
@@ -1927,12 +1896,18 @@ private slots:
 
         // A function the running version lacks opens its error window (GitHub #740):
         // pathreal() (22.40.0244) only behind the version, dualpane() (27.20.0707) not at all.
-        for (QString script : {pathtext::xyplorerAskScript(u"123"_s), pathtext::xyplorerGoScript(u"D:\\It's\\"_s, {u"a.txt"_s})}) {
+        for (QString script : {pathtext::xyplorerAskScript(u"123"_s), pathtext::xyplorerGoScript(u"D:\\It's\\"_s, {u"a.txt"_s}),
+                 pathtext::xyplorerCurrentTabScript(u"D:\\It's\\"_s, {u"a.txt"_s})}) {
             script.remove(u"if (\"<xyver>\" >= '22.40.0244') { $r = pathreal($t); }"_s);
             QVERIFY2(!script.contains(u"pathreal"_s) && !script.contains(u"dualpane"_s), qUtf8Printable(script));
             QVERIFY2(!script.contains(u'%'), qUtf8Printable(script));
         }
         QVERIFY(pathtext::xyplorerGoScript(u"D:\\It's\\"_s, {}).contains(u"$p = 'd:\\it''s';"_s));
+        const QString inTab = pathtext::xyplorerCurrentTabScript(u"D:\\It's\\"_s, {u"a.txt"_s});
+        QVERIFY(inTab.startsWith(u"::goto 'D:\\It''s\\';"_s));
+        QVERIFY(inTab.contains(u"selectitems 'a.txt', , 1;"_s));
+        QVERIFY(inTab.endsWith(u"focus 'XY';"_s));
+        QVERIFY(!inTab.contains(u"tab('new'"_s));
     }
 
     // What Pulse keeps in its session.json (filemanager::, GitHub #41).
@@ -2057,11 +2032,12 @@ private slots:
     void rustyfilesState()
     {
         using pathtext::rustyfilesWindows;
-        // Two windows, the second with the keyboard: it comes first.
+        // Two windows, the second with the keyboard: it comes first; hwnd parsed
+        // from decimal (as Rustyfiles 1.3.2+ sends) or hex, 0 when absent.
         const QByteArray reply = R"({"version":1,"windows":[
-            {"active":false,"active_tab":0,"tabs":[
+            {"hwnd":"264400","pid":8224,"active":false,"active_tab":0,"tabs":[
                 {"path":"C:\\Users\\me","kind":"folder","selection":["C:\\Users\\me\\a.txt"]}]},
-            {"active":true,"active_tab":1,"future":7,"tabs":[
+            {"hwnd":"0x408d4","active":true,"active_tab":1,"future":7,"tabs":[
                 {"path":"D:\\Behind","kind":"folder","selection":[]},
                 {"path":"D:\\Work\\文档\\","kind":"folder","selection":[],
                     "other_path":"\\\\?\\UNC\\nas\\share","other_kind":"folder","other_selection":[]},
@@ -2070,6 +2046,7 @@ private slots:
                 {"path":"E:\\Old","kind":"folder","selection":[],"other_path":null,"other_kind":"recycle_bin"}]}]})";
         const QList<pathtext::RustyfilesWindow> windows = rustyfilesWindows(reply);
         QCOMPARE(windows.size(), 2);
+        QCOMPARE(windows[0].window, quintptr(0x408d4));
         QVERIFY(windows[0].active);
         QCOMPARE(windows[0].folders.size(), 4);
         QCOMPARE(windows[0].folders[0].path, u"D:\\Work\\文档"_s);
@@ -2080,15 +2057,17 @@ private slots:
         QCOMPARE(windows[0].folders[2].state, 0);
         QCOMPARE(windows[0].folders[3].path, u"E:\\Old"_s); // a search's folder is no folder shown
         QCOMPARE(windows[0].folders[3].state, 0);
+        QCOMPARE(windows[1].window, quintptr(264400));
         QVERIFY(!windows[1].active);
         QCOMPARE(windows[1].folders.size(), 1);
         QCOMPARE(windows[1].folders[0].path, u"C:\\Users\\me"_s);
         QCOMPARE(windows[1].folders[0].state, 1);
-        // The active tab shows no folder: nothing in front.
+        // The active tab shows no folder: nothing in front; absent hwnd stays 0.
         const QList<pathtext::RustyfilesWindow> home
             = rustyfilesWindows(R"({"version":1,"windows":[{"active":true,"active_tab":0,"tabs":[
                 {"path":null,"kind":"home","selection":[]},{"path":"C:","kind":"folder","selection":[]}]}]})");
         QCOMPARE(home.size(), 1);
+        QCOMPARE(home[0].window, quintptr(0));
         QCOMPARE(home[0].folders.size(), 1);
         QCOMPARE(home[0].folders[0].path, u"C:\\"_s);
         QCOMPARE(home[0].folders[0].state, 0);
@@ -2167,6 +2146,59 @@ private slots:
         QVERIFY(!pathtext::arkePreviewMatches(u"other.exe "_s + quoted + u" --preview {file}"_s, exe));
         QVERIFY(!pathtext::arkePreviewMatches(quoted + u" --preview old.txt {file}"_s, exe));
         QVERIFY(!pathtext::arkePreviewMatches(quoted + u" --preview {file}"_s, u"D:\\WinShunSearch.exe"_s));
+    }
+
+    // Arke 0.14+ file-list accessible label matching (GitHub #856): ordinary
+    // folders, localized known / desktop.ini folders, drive roots, custom
+    // place names and UNC shares; search results and unrelated lists stay out.
+    void arkeListLabel()
+    {
+        using pathtext::arkeCustomPlaceName;
+        using pathtext::arkeListLabelMatches;
+
+        // Ordinary folders (case-insensitive, trailing separator)
+        QVERIFY(arkeListLabelMatches(u"Reports", u"D:\\Work\\Reports"));
+        QVERIFY(arkeListLabelMatches(u"reports", u"D:\\Work\\Reports\\"));
+        QVERIFY(arkeListLabelMatches(u"工作文档", u"D:\\工作文档"));
+        QVERIFY(!arkeListLabelMatches(u"Work", u"D:\\Work\\Reports"));
+        QVERIFY(!arkeListLabelMatches(u"Results", u"D:\\Work\\Reports"));
+        QVERIFY(!arkeListLabelMatches(u"Search in Reports", u"D:\\Work\\Reports"));
+        QVERIFY(!arkeListLabelMatches(u"在“此电脑”中搜索", u"D:\\Work\\Reports"));
+        QVERIFY(!arkeListLabelMatches(u"", u"D:\\Work\\Reports"));
+        QVERIFY(!arkeListLabelMatches(u"Reports", u""));
+
+        // Localized known folders and desktop.ini names via Shell display name
+        QVERIFY(arkeListLabelMatches(u"桌面", u"C:\\Users\\me\\Desktop", u"桌面"));
+        QVERIFY(arkeListLabelMatches(u"下载", u"C:\\Users\\me\\Downloads", u"下载"));
+        QVERIFY(arkeListLabelMatches(u"用户", u"C:\\Users", u"用户"));
+        QVERIFY(!arkeListLabelMatches(u"在 下载 中搜索", u"C:\\Users\\me\\Downloads", u"下载"));
+
+        // Drive roots: raw, without backslash, volume label or custom "(X:)"
+        QVERIFY(arkeListLabelMatches(u"C:\\", u"C:\\"));
+        QVERIFY(arkeListLabelMatches(u"C:", u"C:\\"));
+        QVERIFY(arkeListLabelMatches(u"本地磁盘 (C:)", u"C:\\"));
+        QVERIFY(arkeListLabelMatches(u"Backup (Z:)", u"Z:\\"));
+        QVERIFY(!arkeListLabelMatches(u"Backup (D:)", u"Z:\\"));
+        QVERIFY(!arkeListLabelMatches(u"Search this PC", u"C:\\"));
+
+        // UNC share roots
+        QVERIFY(arkeListLabelMatches(u"docs", u"\\\\nas\\docs"));
+        QVERIFY(arkeListLabelMatches(u"\\\\nas\\docs", u"\\\\nas\\docs"));
+        QVERIFY(arkeListLabelMatches(u"docs (nas)", u"\\\\nas\\docs"));
+        QVERIFY(!arkeListLabelMatches(u"other (nas)", u"\\\\nas\\docs"));
+
+        // Custom place names from Arke's settings.json
+        const QJsonObject settings = QJsonDocument::fromJson(R"({
+            "place_names": {
+                "z:": "NAS Backup",
+                "d:\\work\\special": "客户资料"
+            }
+        })").object();
+        QCOMPARE(arkeCustomPlaceName(settings, u"Z:\\"), u"NAS Backup (Z:)"_s);
+        QCOMPARE(arkeCustomPlaceName(settings, u"D:\\Work\\Special\\"), u"客户资料"_s);
+        QVERIFY(arkeCustomPlaceName(settings, u"D:\\Work\\Other").isEmpty());
+        QVERIFY(arkeListLabelMatches(u"客户资料", u"D:\\Work\\Special", {},
+            arkeCustomPlaceName(settings, u"D:\\Work\\Special")));
     }
 
     // What Space in Arke previews next (GitHub #669): the selection of the
@@ -8656,6 +8688,26 @@ private slots:
         QVERIFY(deeper != kNoEntry);
         QVERIFY(childOf(deeper, "deep.txt") != kNoEntry);
         QCOMPARE(index.folderByRecord(root, recordOfPath(tmp.filePath(u"docs/moved/deeper"_s))), deeper);
+
+        // #786 #24: toggling Hidden or moving a folder into/out of a LowPriority folder cascades to descendants.
+        const EntryId deepFile = childOf(deeper, "deep.txt");
+        const auto allFlag = [&](std::uint8_t flag) {
+            return (index.entry(moved).flags & flag) && (index.entry(deeper).flags & flag) && (index.entry(deepFile).flags & flag);
+        };
+        const auto noneFlag = [&](std::uint8_t flag) {
+            return !(index.entry(moved).flags & flag) && !(index.entry(deeper).flags & flag) && !(index.entry(deepFile).flags & flag);
+        };
+        QVERIFY(noneFlag(EntryFlag::Hidden));
+        applier.apply(std::vector {rec(500, 100, USN_REASON_BASIC_INFO_CHANGE | USN_REASON_CLOSE, kDir | FILE_ATTRIBUTE_HIDDEN, u"moved")}, {});
+        QVERIFY(allFlag(EntryFlag::Hidden));
+        applier.apply(std::vector {rec(500, 100, USN_REASON_BASIC_INFO_CHANGE | USN_REASON_CLOSE, kDir, u"moved")}, {});
+        QVERIFY(noneFlag(EntryFlag::Hidden));
+        const EntryId nm = index.add(docs, "node_modules", EntryFlag::Directory | EntryFlag::LowPriority);
+        index.setFolderRecord(root, 600, nm);
+        applier.apply(std::vector {rec(500, 100, USN_REASON_RENAME_OLD_NAME, kDir, u"moved"), rec(500, 600, USN_REASON_RENAME_NEW_NAME | USN_REASON_CLOSE, kDir, u"moved")}, {});
+        QVERIFY(allFlag(EntryFlag::LowPriority));
+        applier.apply(std::vector {rec(500, 600, USN_REASON_RENAME_OLD_NAME, kDir, u"moved"), rec(500, 100, USN_REASON_RENAME_NEW_NAME | USN_REASON_CLOSE, kDir, u"moved")}, {});
+        QVERIFY(noneFlag(EntryFlag::LowPriority));
     }
 
     void interning()
@@ -8908,6 +8960,8 @@ private slots:
         QVERIFY(unc::isUnc(L"\\\\nas\\docs") && !unc::isUnc(L"\\\\.\\C:") && !unc::isUnc(L"C:\\"));
         QCOMPARE(unc::host(L"\\\\nas\\docs\\a"), std::wstring_view(L"nas"));
         QCOMPARE(unc::host(L"\\\\192.168.1.10"), std::wstring_view(L"192.168.1.10")); // signing in to a server
+        QVERIFY(unc::sameHost(L"\\\\Synology-NAS\\docs\\a", L"\\\\synology-nas")); // all of its shares, after signing in
+        QVERIFY(!unc::sameHost(L"\\\\nas\\docs", L"\\\\nas2\\docs") && !unc::sameHost(L"C:\\a", L"C:\\a"));
         QVERIFY(unc::shareRoot(L"\\\\192.168.1.10").empty());
         QCOMPARE(unc::shareRoot(L"\\\\nas\\docs\\a\\b"), std::wstring_view(L"\\\\nas\\docs"));
         QVERIFY(unc::contains(L"\\\\nas\\docs", L"\\\\NAS\\Docs\\a"));
@@ -10896,39 +10950,6 @@ private slots:
         QCOMPARE(index.modified(future), 0xC000'0000u);
     }
 
-    // 优先显示的文件类型 (PreferredTypes): any case, without the dot; a
-    // name's extension as the index has it (after its last dot).
-    void preferredTypesTable()
-    {
-        const PreferredTypes none;
-        QVERIFY(none.empty());
-        QVERIFY(!none.has("exe"));
-        QVERIFY(!none.hasName("curl.exe"));
-
-        const PreferredTypes types({"exe", "PS1", "", "averyveryverylongone", "exe"});
-        QVERIFY(!types.empty());
-        QVERIFY(types.has("exe"));
-        QVERIFY(types.has("EXE"));
-        QVERIFY(types.has("ps1"));
-        QVERIFY(!types.has("ex"));
-        QVERIFY(!types.has("exe2"));
-        QVERIFY(!types.has(""));
-        QVERIFY(!types.has("averyveryverylongone")); // longer than any extension kept
-        QVERIFY(types.hasName("curl.EXE"));
-        QVERIFY(types.hasName("node-v22.tar.exe"));
-        QVERIFY(!types.hasName("curl.exe.bak"));
-        QVERIFY(!types.hasName("exe"));
-        QVERIFY(!types.hasName("curl."));
-
-        // At most 32 kept.
-        std::vector<std::string> many;
-        for (int i = 0; i < 40; ++i)
-            many.push_back("x" + std::to_string(i));
-        const PreferredTypes full(many);
-        QVERIFY(full.has("x31"));
-        QVERIFY(!full.has("x32"));
-    }
-
     void extensionRanking()
     {
         FileIndex index;
@@ -10962,152 +10983,6 @@ private slots:
         QVERIFY(!compound.matchNameDetailed("归档.tar.gz.bak").exactSuffix);
         QVERIFY(!NameMatcher(ws::parseQuery(u".pack | other"_s)).matchNameDetailed("test.pack").exactSuffix);
         QVERIFY(!NameMatcher(ws::parseQuery(u".pack | other"_s)).matchPathDetailed(u"F:\\test.pack"_s, false).exactSuffix);
-    }
-
-    // The scores the types listed first get (forum #104, #116), in the
-    // search over the index: comparable matches go their way, much better
-    // ones stay ahead, and a program named just what was typed loses nothing
-    // for being in a program folder. Only by match.
-    void nameSearchPreferredTypes()
-    {
-        FileIndex index;
-        const EntryId f = index.addRoot("F:");
-        const EntryId test = index.add(f, "wsexetest", EntryFlag::Directory);
-        const EntryId folder = index.add(test, "curl", EntryFlag::Directory);
-        const EntryId header = index.add(test, "curl.h", 0);
-        const EntryId exe = index.add(test, "curl.exe", 0);
-        index.add(test, "curl-config", 0);
-        index.add(test, "libcurl.dll", 0);
-        const EntryId notes = index.add(test, "curl tools.txt", 0); // at the start, as:
-        const EntryId updater = index.add(test, "curl-updater.exe", 0);
-        const EntryId c = index.addRoot("C:");
-        const auto aside = static_cast<std::uint8_t>(EntryFlag::Directory | EntryFlag::LowPriority);
-        const EntryId windows = index.add(c, "Windows", aside);
-        const EntryId system32 = index.add(windows, "System32", aside);
-        const EntryId systemCurl = index.add(system32, "curl.exe", EntryFlag::LowPriority);
-        const EntryId helper = index.add(system32, "curl-helper.exe", EntryFlag::LowPriority);
-        WorkerPool pool(4);
-        const NameMatcher matcher(ws::parseQuery(u"curl"_s));
-        const PreferredTypes programs({"exe", "bat", "cmd", "ps1", "msi"});
-
-        const auto scores = [&](const NameSearchOptions& options) {
-            std::unordered_map<EntryId, int> out;
-            for (const NameHit& hit : searchNames(index, matcher, options, pool, {}).hits)
-                out[hit.id] = hit.score;
-            return out;
-        };
-        auto plain = scores({.limit = 20, .kindsApart = true});
-        QCOMPARE(plain.size(), std::size_t {9});
-        // As before: the folder, the header, then the program.
-        QVERIFY(plain[folder] > plain[header]);
-        QVERIFY(plain[header] > plain[exe]);
-        QVERIFY(plain[notes] > plain[updater]);
-        QVERIFY(plain[header] > plain[systemCurl]);
-
-        auto preferred = scores({.limit = 20, .kindsApart = true, .preferred = programs});
-        QCOMPARE(preferred[exe], plain[exe] + PreferredTypes::kBonus);
-        QVERIFY(preferred[exe] > preferred[header]);
-        QVERIFY(preferred[updater] > preferred[notes]); // comparable: the program first
-        // Much better matches stay ahead: the folder named so, the header named so.
-        QVERIFY(preferred[folder] > preferred[updater]);
-        QVERIFY(preferred[header] > preferred[updater]);
-        // C:\Windows\System32\curl.exe is the curl asked for, in a program folder or not...
-        QVERIFY(preferred[systemCurl] > preferred[header]);
-        QCOMPARE(preferred[systemCurl], plain[systemCurl] + PreferredTypes::kBonus + 35);
-        // ... but the rest of a program folder stays below the user's own.
-        QVERIFY(preferred[helper] < preferred[notes]);
-        QCOMPARE(preferred[helper], plain[helper] + PreferredTypes::kBonus);
-        QCOMPARE(preferred[folder], plain[folder]);
-
-        // By time, or by a column, the scores are as they were (ties only).
-        QVERIFY(scores({.limit = 20, .rankBy = RankBy::Newest, .kindsApart = true, .preferred = programs})
-            == scores({.limit = 20, .rankBy = RankBy::Newest, .kindsApart = true}));
-        QVERIFY(scores({.limit = 20, .order = {SortKey::Name, false}, .preferred = programs})
-            == scores({.limit = 20, .order = {SortKey::Name, false}}));
-        // Empty: nothing listed first.
-        QVERIFY(scores({.limit = 20, .kindsApart = true, .preferred = PreferredTypes()}) == plain);
-        // Another list: the header's type.
-        auto headers = scores({.limit = 20, .kindsApart = true, .preferred = PreferredTypes({"H"})});
-        QVERIFY(headers[header] > headers[exe]);
-        QCOMPARE(headers[exe], plain[exe]);
-    }
-
-    // The same through the engine (arrange): among the names typed just so,
-    // the types listed first come first, in 全部 and 文件, folders first or
-    // not; a folder named so still goes before a program that only begins
-    // so; by time, nothing changes.
-    void preferredTypesFirst()
-    {
-        QTemporaryDir dir;
-        IndexService::Options options;
-        options.content.enabled = false;
-        IndexService service(dir.path() + u"/index"_s, options);
-        {
-            const auto index = service.index();
-            const auto lock = index->writeLock();
-            const EntryId f = index->addRoot("F:");
-            const EntryId test = index->add(f, "wsexetest", EntryFlag::Directory);
-            index->add(test, "curl", EntryFlag::Directory);
-            for (const char* name : {"curl.h", "curl.exe", "curl-config", "libcurl.dll", "tools-helper.exe"})
-                index->add(test, name, 0);
-            index->add(test, "tools", EntryFlag::Directory);
-            index->add(test, ".pack.exe", 0);
-            index->add(test, "folder.pack", EntryFlag::Directory);
-            index->add(test, "report.PACK", EntryFlag::LowPriority);
-            const EntryId c = index->addRoot("C:");
-            const auto aside = static_cast<std::uint8_t>(EntryFlag::Directory | EntryFlag::LowPriority);
-            const EntryId system32 = index->add(index->add(c, "Windows", aside), "System32", aside);
-            index->add(system32, "curl.exe", EntryFlag::LowPriority);
-            FileTime t = 1'700'000'000;
-            for (std::size_t i = 0; i < index->slotCount(); ++i)
-                index->setModified(static_cast<EntryId>(i), t += 100); // each a little later
-        }
-        SearchEngine engine(&service);
-        QSignalSpy spy(&engine, &SearchEngine::resultsReady);
-        const auto search = [&](const QString& text, Scope scope, const QStringList& preferred,
-                                KindOrder kindOrder = KindOrder::FilesFirst, RankBy rankBy = RankBy::Match) {
-            spy.clear();
-            SearchEngine::Request request;
-            request.text = text;
-            request.scope = scope;
-            request.preferredTypes = preferred;
-            request.kindOrder = kindOrder;
-            request.rankBy = rankBy;
-            engine.submit(std::move(request));
-            QStringList paths;
-            if (!spy.wait(5000))
-                return QStringList {u"(no results)"_s};
-            for (const SearchResult& r : spy.at(0).at(1).value<SearchResults>())
-                paths.append(r.path);
-            return paths;
-        };
-        const QStringList programs {u"exe"_s, u"bat"_s, u"cmd"_s, u"ps1"_s, u"msi"_s};
-        const QString exe = u"F:\\wsexetest\\curl.exe"_s;
-        const QString systemExe = u"C:\\Windows\\System32\\curl.exe"_s;
-        const QString folder = u"F:\\wsexetest\\curl"_s;
-        const QString header = u"F:\\wsexetest\\curl.h"_s;
-
-        // Forum #116: "curl" lists curl.exe first, not the folder curl or curl.h.
-        for (const Scope scope : {Scope::All, Scope::Files}) {
-            const auto suffix = search(u".pack"_s, scope, programs, KindOrder::FoldersFirst);
-            QCOMPARE(suffix.size(), 3);
-            QCOMPARE(suffix.first(), u"F:\\wsexetest\\report.PACK"_s);
-            const QStringList found = search(u"curl"_s, scope, programs);
-            QCOMPARE(found.mid(0, 4), (QStringList {exe, systemExe, folder, header}));
-            QCOMPARE(found.size(), 6);
-        }
-        QCOMPARE(search(u"curl"_s, Scope::All, programs, KindOrder::FoldersFirst).mid(0, 4),
-            (QStringList {exe, systemExe, folder, header}));
-        // Empty: as before.
-        QCOMPARE(search(u"curl"_s, Scope::All, {}).mid(0, 4), (QStringList {folder, header, exe, systemExe}));
-        // Another list.
-        QCOMPARE(search(u"curl"_s, Scope::All, {u"h"_s}).first(), header);
-        // The folder named "tools" before the program that only begins so.
-        QCOMPARE(search(u"tools"_s, Scope::All, programs),
-            (QStringList {u"F:\\wsexetest\\tools"_s, u"F:\\wsexetest\\tools-helper.exe"_s}));
-        // Newest first: the list does not care.
-        QCOMPARE(search(u"curl"_s, Scope::Files, programs, KindOrder::FilesFirst, RankBy::Newest),
-            search(u"curl"_s, Scope::Files, {}, KindOrder::FilesFirst, RankBy::Newest));
     }
 
     // #600: files and folders as one list (KindOrder::Mixed), each where its
@@ -14431,14 +14306,22 @@ private slots:
         catalog.setPowerCommands(true);
         QCOMPARE(catalogChanged.size(), 1); // nothing new, no new search
         SearchEngine engine(&service, &apps, &catalog);
-        QSignalSpy spy(&engine, &SearchEngine::resultsReady);
+        SearchResults rows;
+        bool done = false;
+        quint64 want = 0;
+        QObject::connect(&engine, &SearchEngine::resultsReady, &engine,
+            [&](quint64 id, const SearchResults& got) {
+                if (id == want) {
+                    rows = got;
+                    done = true;
+                }
+            });
         SearchEngine::Request req;
         req.text = u"gj"_s;
         req.scope = Scope::All;
         req.limit = 20;
-        engine.submit(std::move(req));
-        QVERIFY(spy.wait(5000));
-        const SearchResults rows = spy.first().at(1).value<SearchResults>();
+        want = engine.submit(std::move(req));
+        QTRY_VERIFY_WITH_TIMEOUT(done, 5000);
         QVERIFY(rows.size() >= 2);
         QCOMPARE(rows.first().name, u"GJ Notes"_s);
 
@@ -15311,8 +15194,13 @@ private slots:
         };
         for (const QString& file : {u"Tool.exe"_s, u"unins000.exe"_s, u"readme.txt"_s, u"Shortcut.lnk"_s, u"Hidden.exe"_s,
                  uR"(Everything-1.4\Everything.exe)"_s, uR"(Everything-1.4\es.exe)"_s,
+                 uR"(Everything-1.4\sub\nested.exe)"_s,
                  uR"(PotPlayer\PotPlayerMini64.exe)"_s, uR"(PotPlayer\Update.exe)"_s, uR"(Suite\a.exe)"_s,
-                 uR"(Suite\b.exe)"_s, uR"(Deep\x\y.exe)"_s})
+                 uR"(Suite\b.exe)"_s,
+                 uR"(MyApp\bin\MyApp.exe)"_s, uR"(MyApp\bin\cli.exe)"_s,
+                 uR"(Tencent\Weixin\Weixin.exe)"_s, uR"(Tencent\Weixin\Uninstall.exe)"_s,
+                 uR"(Tencent\Weixin\4.2.1.11\WeixinPlayer.exe)"_s,
+                 uR"(Deep\x\y\z.exe)"_s})
             make(file);
         QVERIFY(::SetFileAttributesW(reinterpret_cast<LPCWSTR>((root + uR"(\Hidden.exe)"_s).utf16()), FILE_ATTRIBUTE_HIDDEN));
         const auto namesOf = [](const AppList& apps) {
@@ -15321,24 +15209,30 @@ private slots:
                 names.append(a.name);
             return names;
         };
-        const QStringList found {u"Shortcut"_s, u"Tool"_s, u"Everything"_s, u"PotPlayerMini64"_s, u"a"_s, u"b"_s};
+        // Level 0 + level 1 + level 2 ONLY under folders with no level-1 programs (Tencent\Weixin, MyApp\bin);
+        // never descends below an app folder that already has programs (Everything-1.4\sub) or into level 3.
+        const QStringList found {
+            u"Shortcut"_s, u"Tool"_s, u"Everything"_s, u"MyApp"_s, u"PotPlayerMini64"_s, u"a"_s, u"b"_s, u"Weixin"_s};
         QCOMPARE(namesOf(portablePrograms({root})), found);
         QCOMPARE(namesOf(portablePrograms({root, root + u'\\'})), found); // the same folder twice: once
         QCOMPARE(namesOf(portablePrograms({u"Z:\\no such folder"_s})), QStringList());
         QCOMPARE(portablePrograms({root}).front().id, root + uR"(\Shortcut.lnk)"_s);
 
-        // Named program files are apps too, if they are there.
+        // Named program files are apps too, even at level 3+, if they are there.
         UserApps user;
         user.folders = {root};
-        user.names = {{root + uR"(\Deep\x\y.exe)"_s, u"深处"_s}, {root + uR"(\Deep\gone.exe)"_s, u"不在"_s},
+        user.names = {{root + uR"(\Deep\x\y\z.exe)"_s, u"深处"_s}, {root + uR"(\Deep\gone.exe)"_s, u"不在"_s},
             {u"shell:AppsFolder\\Some.App"_s, u"某应用"_s}};
-        QCOMPARE(namesOf(userPrograms(user)), found + QStringList {u"y"_s});
+        QCOMPARE(namesOf(userPrograms(user)), found + QStringList {u"z"_s});
 
-        // Something added where they are looked for changes the fingerprint.
+        // Something added where they are looked for (level 1 or level 2) changes the fingerprint.
         const quint64 before = portableFingerprint({root});
         QCOMPARE(portableFingerprint({root}), before);
         make(uR"(Suite\c.exe)"_s);
-        QVERIFY(portableFingerprint({root}) != before);
+        const quint64 afterLevel1 = portableFingerprint({root});
+        QVERIFY(afterLevel1 != before);
+        make(uR"(Tencent\QQ\QQ.exe)"_s);
+        QVERIFY(portableFingerprint({root}) != afterLevel1);
 
         // The list: the Start menu's apps, then the programs it has not;
         // named as the user named them, the hidden ones left out.
@@ -16065,7 +15959,7 @@ private slots:
         QCOMPARE(limits.of(L"D:\\Reports\\Q3.xlsx"), std::int64_t {400});
         QVERIFY(isDocumentPath(L"C:\\a\\Report.DOCX") && isDocumentPath(L"x.et") && !isDocumentPath(L"x.docxx"));
         QVERIFY(!isDocumentPath(L"C:\\a.pdf\\notes") && !isDocumentPath(L"C:\\a\\pdf") && !isDocumentPath(L"a.pdf\u00e9"));
-        QCOMPARE(documentExtensions().size(), qsizetype {29});
+        QCOMPARE(documentExtensions().size(), qsizetype {30});
         QVERIFY(isDocumentPath(L"D:\\Books\\三体.EPUB") && ContentSizeLimits::kindOf("epub") == ContentSizeLimits::Document);
         QCOMPARE(limits.of(L"C:\\src\\main.CPP"), std::int64_t {20});
         QCOMPARE(limits.of(L"C:\\a.b\\data.json"), std::int64_t {30});
@@ -16854,6 +16748,56 @@ private slots:
             [&] { return content->stats().documents == first.size() + 1 + second.size() && !indexer.reading(); }));
         QVERIFY(!indexer.status().waitingForIdle);
         QCOMPARE(matchesOf(*content, u"批量"_s).size(), first.size() + second.size());
+    }
+
+    void contentIndexerMergeBackoffAndTidyPolicy()
+    {
+        using namespace std::chrono_literals;
+        const auto t0 = std::chrono::steady_clock::time_point {} + 1h;
+
+        // Exponential backoff prevents the 250 ms coordinator loop from turning
+        // a failing merge/compaction into a full-CPU write storm.
+        ContentIndexer::MergeBackoff backoff;
+        QVERIFY(backoff.ready(t0));
+        QCOMPARE(backoff.fail(t0), std::chrono::steady_clock::duration(30s));
+        QVERIFY(!backoff.ready(t0 + 29s));
+        QVERIFY(backoff.ready(t0 + 30s));
+        QCOMPARE(backoff.fail(t0 + 30s), std::chrono::steady_clock::duration(2min));
+        QVERIFY(!backoff.ready(t0 + 2min));
+        QVERIFY(backoff.ready(t0 + 2min + 30s));
+        QCOMPARE(backoff.fail(t0 + 3min), std::chrono::steady_clock::duration(10min));
+        QCOMPARE(backoff.fail(t0 + 13min), std::chrono::steady_clock::duration(30min));
+        QCOMPARE(backoff.fail(t0 + 43min), std::chrono::steady_clock::duration(30min)); // capped
+        backoff.reset();
+        QVERIFY(backoff.ready(t0));
+        QCOMPARE(backoff.failures(), 0);
+
+        // Steady-state small edits must not rewrite a huge single segment just
+        // to fold a tiny in-memory buffer.
+        ContentIndex::Stats steady;
+        steady.documents = 400'000;
+        steady.segments = 1;
+        steady.memoryPairs = 50'000;
+        QVERIFY(!ContentIndexer::shouldTidyMerge(steady, 1071, t0, std::nullopt));
+        QVERIFY(!ContentIndexer::shouldTidyMerge(steady, 5000, t0, std::nullopt));
+
+        // Even after a second segment flushes, incremental batches wait for a
+        // meaningful share of the index (1/16) and the 30-minute cooldown.
+        steady.segments = 2;
+        QVERIFY(!ContentIndexer::shouldTidyMerge(steady, 2000, t0, std::nullopt));
+        QVERIFY(ContentIndexer::shouldTidyMerge(steady, 25'000, t0, std::nullopt));
+        QVERIFY(!ContentIndexer::shouldTidyMerge(steady, 25'000, t0 + 10min, t0));
+        QVERIFY(ContentIndexer::shouldTidyMerge(steady, 25'000, t0 + 30min, t0));
+
+        // First builds and major checkouts (>= 1/4 of the index) still compact
+        // into one segment immediately, even with 1 segment + memory.
+        ContentIndex::Stats firstBuild;
+        firstBuild.documents = 2000;
+        firstBuild.segments = 1;
+        firstBuild.memoryPairs = 10'000;
+        QVERIFY(ContentIndexer::shouldTidyMerge(firstBuild, 2000, t0, std::nullopt));
+        steady.segments = 1;
+        QVERIFY(ContentIndexer::shouldTidyMerge(steady, 100'000, t0 + 5min, t0));
     }
 
     void contentIndexerFollowsFiles()
@@ -18296,6 +18240,173 @@ private slots:
         QCOMPARE(extractBytes(makeCfb({{u"WordDocument", word}, {u"1Table", clx}})).status, extract::Status::Encrypted);
     }
 
+    void extractDocVariants()
+    {
+        // Word 6.0 / 95 non-complex (wIdent 0xA5DC, Chinese GBK by lid 0x0804).
+        {
+            QByteArray word(0x400, '\0');
+            const auto put16 = [&](int at, quint16 v) { std::memcpy(word.data() + at, &v, 2); };
+            const auto put32 = [&](int at, quint32 v) { std::memcpy(word.data() + at, &v, 4); };
+            put16(0, 0xA5DC);
+            put16(2, 0x0068);
+            put16(6, 0x0804); // zh-CN -> CP936
+            const QByteArray body = encode(u"旧版合同\r第二段\r"_s, 936);
+            put32(0x18, 0x200);
+            put32(0x1C, 0x200u + static_cast<quint32>(body.size()));
+            std::memcpy(word.data() + 0x200, body.constData(), static_cast<std::size_t>(body.size()));
+            const Extracted out = extractBytes(makeCfb({{u"WordDocument", word}}));
+            QCOMPARE(out.status, extract::Status::Ok);
+            QCOMPARE(QString::fromUtf8(out.text.text), u"旧版合同\n第二段\n"_s);
+        }
+
+        // Word 6.0 / 95 complex (Clx inside WordDocument at 0x160/0x164).
+        {
+            QByteArray word(0x600, '\0');
+            const auto put16 = [&](int at, quint16 v) { std::memcpy(word.data() + at, &v, 2); };
+            const auto put32 = [&](int at, quint32 v) { std::memcpy(word.data() + at, &v, 4); };
+            put16(0, 0xA5DC);
+            put16(2, 0x0068);
+            put16(6, 0x0804);
+            put16(0x0A, 0x0004); // fComplex
+            const QByteArray body = encode(u"复杂旧版\r"_s, 936);
+            std::memcpy(word.data() + 0x200, body.constData(), static_cast<std::size_t>(body.size()));
+            const auto n = static_cast<quint32>(body.size());
+            const QByteArray plc = le32(0) + le32(n) + le16({0}) + le32(0x200) + le16({0});
+            const QByteArray clx = QByteArray(1, '\x02') + le32(static_cast<quint32>(plc.size())) + plc;
+            std::memcpy(word.data() + 0x300, clx.constData(), static_cast<std::size_t>(clx.size()));
+            put32(0x160, 0x300);
+            put32(0x164, static_cast<quint32>(clx.size()));
+            const Extracted out = extractBytes(makeCfb({{u"WordDocument", word}}));
+            QCOMPARE(out.status, extract::Status::Ok);
+            QCOMPARE(QString::fromUtf8(out.text.text), u"复杂旧版\n"_s);
+        }
+
+        // Word 97–2003: an unclosed 0x13 field in the main story must not swallow
+        // following stories (e.g. header/textbox), and missing 0Table falls back to 1Table.
+        {
+            QByteArray word(0x1000, '\0');
+            const auto put16 = [&](int at, quint16 v) { std::memcpy(word.data() + at, &v, 2); };
+            const auto put32 = [&](int at, quint32 v) { std::memcpy(word.data() + at, &v, 4); };
+            put16(0, 0xA5EC);
+            put16(2, 0xC1);
+            put16(0x0A, 0x0000); // claims 0Table, while only 1Table exists
+            put16(0x20, 14);
+            put16(0x3E, 22);
+            const std::u16string mainStory = u"正文\x13 BROKEN\r";
+            const std::u16string headerStory = u"页眉关键字\r";
+            put32(0x4C, static_cast<quint32>(mainStory.size())); // ccpText
+            put32(0x54, static_cast<quint32>(headerStory.size())); // ccpHdd
+            put16(0x98, 0x5D);
+            const std::u16string all = mainStory + headerStory;
+            std::memcpy(word.data() + 0x800, all.data(), all.size() * 2);
+            const auto n = static_cast<quint32>(all.size());
+            const QByteArray plc = le32(0) + le32(n) + le16({0}) + le32(0x800) + le16({0});
+            const QByteArray clx = QByteArray(1, '\x02') + le32(static_cast<quint32>(plc.size())) + plc;
+            put32(0x1A2, 0);
+            put32(0x1A6, static_cast<quint32>(clx.size()));
+            const Extracted out = extractBytes(makeCfb({{u"WordDocument", word}, {u"1Table", clx}}));
+            QCOMPARE(out.status, extract::Status::Ok);
+            QCOMPARE(QString::fromUtf8(out.text.text), u"正文\n页眉关键字\n"_s);
+        }
+    }
+
+    void extractRtfDoc()
+    {
+        // RTF saved as ".doc": GBK hex escapes (\'xx), Unicode escapes (\uN with
+        // positive and negative signed 16-bit code units and \ucN fallback count),
+        // non-body groups (\fonttbl, \colortbl, \*\generator, \pict), and \binN.
+        const QByteArray rtf = QByteArrayLiteral(
+            "{\\rtf1\\ansi\\ansicpg936\\deff0"
+            "{\\fonttbl{\\f0\\fcharset134 SimSun;}}"
+            "{\\colortbl;\\red0\\green0\\blue0;}"
+            "{\\*\\generator WordPad 10;}"
+            "{\\pict\\pngblip 89504e470d0a1a0a}"
+            "\\pard \\'ba\\'cf\\'cd\\'ac\\tab \\uc1\\u25991?\\u26723? \\uc2\\u-25972??\\u25910??\\par "
+            "A\\~B\\_C\\{D\\}\\\\\\bin4")
+            + QByteArray("\x00\x01\x02\x03", 4) + QByteArrayLiteral("End\\par}");
+        const Extracted out = extractBytes(rtf);
+        QCOMPARE(out.status, extract::Status::Ok);
+        QCOMPARE(QString::fromUtf8(out.text.text), u"合同\t文档 验收\nA B-C{D}\\End\n"_s);
+
+        // RTF without \ansicpg, relying on \fcharset134 on the active font and \deff0.
+        const QByteArray byFont = QByteArrayLiteral(
+            "{\\rtf1\\ansi\\deff0{\\fonttbl{\\f0\\fcharset134 SimSun;}}"
+            "\\'b2\\'c6\\'ce\\'f1{\\field{\\*\\fldinst HYPERLINK \"http://x\"}{\\fldrslt \\'b1\\'a8\\'b1\\'ed}}\\par}");
+        const Extracted outFont = extractBytes(byFont);
+        QCOMPARE(outFont.status, extract::Status::Ok);
+        QCOMPARE(QString::fromUtf8(outFont.text.text), u"财务报表\n"_s);
+    }
+
+    void extractMhtmlDoc()
+    {
+        // MHTML saved as ".doc" with quoted-printable UTF-8 HTML and a skipped image part.
+        const QByteArray mhtml = QByteArrayLiteral(
+            "From: <Saved by Microsoft Word>\r\n"
+            "MIME-Version: 1.0\r\n"
+            "Content-Type: multipart/related; boundary=\"----=_NextPart_01\"\r\n"
+            "\r\n"
+            "------=_NextPart_01\r\n"
+            "Content-Type: text/html; charset=\"utf-8\"\r\n"
+            "Content-Transfer-Encoding: quoted-printable\r\n"
+            "\r\n"
+            "<html><body><p>=E5=90=88=E5=90=8C re=\r\n"
+            "port</p></body></html>\r\n"
+            "------=_NextPart_01\r\n"
+            "Content-Type: image/png\r\n"
+            "Content-Transfer-Encoding: base64\r\n"
+            "\r\n"
+            "iVBORw0KGgoAAAANSUhEUg==\r\n"
+            "------=_NextPart_01--\r\n");
+        const Extracted out = extractBytes(mhtml);
+        QCOMPARE(out.status, extract::Status::Ok);
+        QCOMPARE(QString::fromUtf8(out.text.text), u"合同 report\n"_s);
+
+        // MHTML with base64-encoded GBK HTML part.
+        const QByteArray gbkHtml = encode(u"<html><body><table><tr><td>报销</td><td>100</td></tr></table></body></html>"_s, 936);
+        const QByteArray mhtmlB64 = QByteArrayLiteral(
+            "MIME-Version: 1.0\r\n"
+            "Content-Type: multipart/related; boundary=BOUND\r\n"
+            "\r\n"
+            "--BOUND\r\n"
+            "Content-Type: text/html; charset=gb2312\r\n"
+            "Content-Transfer-Encoding: base64\r\n"
+            "\r\n")
+            + gbkHtml.toBase64() + QByteArrayLiteral("\r\n--BOUND--\r\n");
+        const Extracted outB64 = extractBytes(mhtmlB64);
+        QCOMPARE(outB64.status, extract::Status::Ok);
+        QCOMPARE(QString::fromUtf8(outB64.text.text), u"报销\t100\n"_s);
+    }
+
+    void extractWordXmlAndUtf16MarkupDoc()
+    {
+        // Word 2003 XML (WordprocessingML) saved as ".doc": skips binary images
+        // and field codes, and does not split CJK words across pretty-printed runs.
+        const QByteArray wordXml = QByteArrayLiteral(
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+            "<?mso-application progid=\"Word.Document\"?>\n"
+            "<w:wordDocument xmlns:w=\"http://schemas.microsoft.com/office/word/2003/wordml\">\n"
+            "  <w:body>\n"
+            "    <w:p>\n"
+            "      <w:pict><w:binData w:name=\"wordml://01.png\">QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVo=</w:binData></w:pict>\n"
+            "      <w:r><w:instrText>HYPERLINK \"http://example.com\"</w:instrText></w:r>\n"
+            "      <w:r>\n        <w:t>合</w:t>\n      </w:r>\n"
+            "      <w:r>\n        <w:t>同</w:t>\n      </w:r>\n"
+            "      <w:r><w:tab/><w:t>编号</w:t></w:r>\n"
+            "    </w:p>\n"
+            "    <w:p><w:r><w:t>第二行</w:t></w:r></w:p>\n"
+            "  </w:body>\n"
+            "</w:wordDocument>\n");
+        const Extracted outXml = extractBytes(wordXml);
+        QCOMPARE(outXml.status, extract::Status::Ok);
+        QCOMPARE(QString::fromUtf8(outXml.text.text), u"合同\t编号\n第二行\n"_s);
+
+        // UTF-16LE HTML saved as ".doc": must be detected as markup, not raw plain text.
+        const QByteArray utf16Html = QByteArray("\xFF\xFE", 2) + utf16(u"<html><body><p>年度<b>报告</b></p></body></html>");
+        const Extracted outUtf16 = extractBytes(utf16Html);
+        QCOMPARE(outUtf16.status, extract::Status::Ok);
+        QCOMPARE(QString::fromUtf8(outUtf16.text.text), u"年度报告\n"_s);
+    }
+
     void extractXls()
     {
         const QByteArray bof = le16({0x0600, 0x0005}) + QByteArray(12, '\0');
@@ -18681,6 +18792,28 @@ private slots:
         QCOMPARE(book.outcome, ContentIndexer::Outcome::Indexed);
         QVERIFY(book.document && QString::fromStdString(book.document->text).contains(u"红岸基地的信号"_s));
         QVERIFY(hasAll(book.keys, u"红岸基地"_s));
+
+        // Legacy ".doc" files exported as RTF or MHTML go through WinShunExtract.exe too.
+        const std::wstring rtfDoc = write(u"采购合同.doc"_s,
+            QByteArrayLiteral("{\\rtf1\\ansi\\ansicpg936\\pard \\'b2\\'c9\\'b9\\'ba\\'ba\\'cf\\'cd\\'ac\\par}"));
+        const ContentIndexer::FileText rtfIndexed = ContentIndexer::readFile(rtfDoc, 0, {}, &extractor);
+        QCOMPARE(rtfIndexed.outcome, ContentIndexer::Outcome::Indexed);
+        QVERIFY(rtfIndexed.document && QString::fromStdString(rtfIndexed.document->text).contains(u"采购合同"_s));
+        QVERIFY(hasAll(rtfIndexed.keys, u"采购合同"_s));
+
+        const std::wstring mhtmlDoc = write(u"月度报表.doc"_s,
+            QByteArrayLiteral("MIME-Version: 1.0\r\n"
+                              "Content-Type: multipart/related; boundary=P1\r\n\r\n"
+                              "--P1\r\n"
+                              "Content-Type: text/html; charset=utf-8\r\n"
+                              "Content-Transfer-Encoding: quoted-printable\r\n\r\n"
+                              "<html><body><p>=E6=9C=88=E5=BA=A6=E6=8A=A5=E8=A1=A8</p></body></html>\r\n"
+                              "--P1--\r\n"));
+        const ContentIndexer::FileText mhtmlIndexed = ContentIndexer::readFile(mhtmlDoc, 0, {}, &extractor);
+        QCOMPARE(mhtmlIndexed.outcome, ContentIndexer::Outcome::Indexed);
+        QCOMPARE(mhtmlIndexed.extractStatus, extractproto::Status::Ok);
+        QVERIFY(mhtmlIndexed.document && QString::fromStdString(mhtmlIndexed.document->text).contains(u"月度报表"_s));
+        QVERIFY(hasAll(mhtmlIndexed.keys, u"月度报表"_s));
         extractor.closeIdle();
     }
 
@@ -19725,6 +19858,16 @@ private slots:
         QCOMPARE(waitingBehind(1, Waiting {{1, true}, {2, true}}), 2); // behind the folder window in front
         QCOMPARE(waitingBehind(9, Waiting {{3, true}, {2, true}}), 3); // two: the first, one is enough
         QCOMPARE(waitingBehind(0, Waiting {{2, true}}), 2); // nothing in front (switching): kept, the key looks
+        // Win顺 in front with a window still waiting behind (GitHub #770):
+        // drop WH_KEYBOARD_LL unless actively holding keys (which sets aside
+        // keyboard Raw Input), so downstream hooks like AutoHotkey are never
+        // blinded while Win顺 is in front.
+        QVERIFY(!wantsHook(false, true, false, true)); // own window in front + waiting behind -> unhook
+        QVERIFY(!wantsHook(false, true, true, false)); // own window in front + watched -> unhook
+        QVERIFY(wantsHook(true, true, false, true)); // holding keys into launcher -> keep hook (RawInputAside held)
+        QVERIFY(wantsHook(false, false, false, true)); // foreign window in front + waiting behind (#648) -> keep hook
+        QVERIFY(wantsHook(false, false, true, false)); // watched window in front -> keep hook
+        QVERIFY(!wantsHook(false, false, false, false)); // nothing watched -> unhook
         // The keys typed again go by first; the ones typed meanwhile wait
         // behind the last of them (GitHub #39: "qz" came out "zq").
         Retyped retyped;
@@ -20945,6 +21088,10 @@ private slots:
         QVERIFY(same(menuhotkey::anchor(true, {500, 600}, {10, 20}, 16), Point {500, 600}));
         QVERIFY(same(menuhotkey::anchor(false, {500, 600}, {10, 20}, 16), Point {26, 36}));
         QVERIFY(same(menuhotkey::anchor(false, {500, 600}, {-1920, 0}, 24), Point {-1896, 24})); // a monitor left of the primary
+        // A modifier left down after the chord, with no input behind it.
+        QVERIFY(!menuhotkey::leftOver(899, 5000)); // first repeat of a hand-held key has not come yet
+        QVERIFY(!menuhotkey::leftOver(2000, 799)); // input is still coming: a hand (or a repeat)
+        QVERIFY(menuhotkey::leftOver(900, 800)); // quiet: left over, let go
     }
 
     // The clipboard's hotkey held after it opened the window (GitHub #107):
@@ -22358,6 +22505,23 @@ private slots:
         QVERIFY(score(u"ai"_s, connect) > 0); // a word
         QVERIFY(score(u"mc"_s, connect) > 0); // the start of one
         QCOMPARE(score(u"cp"_s, connect), -1); // not the end of MCP
+        // The word itself before a word it only starts, wherever each stands: in Russian the row
+        // is "Команда ws", and the WSL folders' "Сетевые и WSL папки" came first (both "a word
+        // starts so"), on a page before it.
+        Fields wsRussian;
+        wsRussian.title = u"Команда ws"_s;
+        Fields wslRussian;
+        wslRussian.title = u"Сетевые и WSL папки"_s;
+        QVERIFY(score(u"ws"_s, wsRussian) > score(u"ws"_s, wslRussian));
+        Fields wslChinese;
+        wslChinese.title = u"WSL 文件夹"_s;
+        QVERIFY(score(u"ws"_s, wsRow) > score(u"ws"_s, wslChinese)); // both start the title
+        QVERIFY(score(u"wsl"_s, wslRussian) > score(u"ws"_s, wslRussian));
+        // Still under a title that starts so, and that under the whole of one.
+        Fields wsAlone;
+        wsAlone.title = u"ws"_s;
+        QVERIFY(score(u"ws"_s, wslChinese) > score(u"ws"_s, wsRussian));
+        QVERIFY(score(u"ws"_s, wsAlone) > score(u"ws"_s, wsRow));
         // Three letters and more are found in the middle of a word still.
         QVERIFY(score(u"dows"_s, windows) > 0);
         QVERIFY(score(u"ndo"_s, windows) > 0);
@@ -22426,6 +22590,20 @@ private slots:
         QCOMPARE(highlight(u"a<b>\n图片"_s, {{5, 2}}, u"#0067c0"_s),
             u"a&lt;b&gt;<br><font color=\"#0067c0\">图片</font>"_s);
         QCOMPARE(highlight(u"x"_s, {{3, 1}}, u"red"_s), u"x"_s); // past the end: ignored
+
+        // Tooltip text is searchable like description, but only reports tip spans when it matches
+        // so rows with a long "i" tooltip do not expand it inline on a title-only hit.
+        Fields withTip;
+        withTip.title = u"自动检查更新"_s;
+        withTip.tip = u"访问 lcstp.com，只发送 Windows 版本和安装方式"_s;
+        const Match titleHit = match(parse(u"自动检查"_s), withTip);
+        QVERIFY(titleHit.score > 0);
+        QCOMPARE(titleHit.title, (QList<Span> {{0, 4}}));
+        QVERIFY(titleHit.tip.isEmpty());
+        const Match tipHit = match(parse(u"lcstp.com"_s), withTip);
+        QVERIFY(tipHit.score > 0);
+        QVERIFY(tipHit.title.isEmpty());
+        QCOMPARE(tipHit.tip, (QList<Span> {{3, 9}}));
     }
 
     // Clipboard entries of copied files that are gone (MissingFiles, GitHub
@@ -22676,6 +22854,27 @@ private slots:
         ::SetEnvironmentVariableW(L"WINSHUN_SERVICE", L"nonsense");
         const ServiceState real = S::state();
         QVERIFY(real >= ServiceState::Unknown && real <= ServiceState::Running);
+    }
+
+    // GitHub #860: quarantined/deleted WinShunService.exe must be reported as
+    // missing rather than "installed for this user only" or "unsafe location".
+    void serviceBinaryMissingCases()
+    {
+        using S = ntfs::ServiceVolumeAccess;
+        // Installed in SCM, stopped/disabled, registered exe missing (quarantined).
+        QVERIFY(S::isBinaryMissing(true, false, true, false, true));
+        QVERIFY(S::isBinaryMissing(true, false, true, true, false)); // portable copy still has exe, protected copy quarantined
+        // Installed and running: not missing.
+        QVERIFY(!S::isBinaryMissing(true, true, true, false, true));
+        QVERIFY(!S::isBinaryMissing(true, true, false, true, true));
+        // Installed and stopped, registered exe still exists: just stopped.
+        QVERIFY(!S::isBinaryMissing(true, false, false, true, true));
+        // Not installed in SCM: All-Users install missing WinShunService.exe IS missing.
+        QVERIFY(S::isBinaryMissing(false, false, false, false, true));
+        // Not installed in SCM: CurrentUser ("只为我安装") legitimately omits WinShunService.exe.
+        QVERIFY(!S::isBinaryMissing(false, false, false, false, false));
+        // Not installed in SCM: All-Users with exe present -> simply not installed.
+        QVERIFY(!S::isBinaryMissing(false, false, false, true, true));
     }
 
     // GitHub #52: the Run-key value that stands in for the logon task.
@@ -23518,6 +23717,305 @@ private slots:
             QVERIFY(index.displayName(curProj).empty());
         }
         Q_UNUSED(projIniId);
+    }
+
+    // GitHub #780: desktop.ini IconResource / IconFile+IconIndex parsing.
+    void desktopIniIconParsing()
+    {
+        std::wstring mod;
+        int idx = -1;
+
+        // Standard IconResource with positive index (issue #780 example)
+        QVERIFY(shellname::parseIconSpec(L"C:\\Windows\\system32\\imageres.dll,187", mod, idx));
+        QCOMPARE(QString::fromStdWString(mod), u"C:\\Windows\\system32\\imageres.dll"_s);
+        QCOMPARE(idx, 187);
+
+        // Negative resource ID
+        QVERIFY(shellname::parseIconSpec(L"%SystemRoot%\\system32\\imageres.dll,-184", mod, idx));
+        QCOMPARE(QString::fromStdWString(mod), u"%SystemRoot%\\system32\\imageres.dll"_s);
+        QCOMPARE(idx, -184);
+
+        // Optional `@` prefix (matching LocalizedResourceName indirect syntax)
+        QVERIFY(shellname::parseIconSpec(L"@D:\\Dev\\ResTool\\bin\\Release\\Res.dll,-110", mod, idx));
+        QCOMPARE(QString::fromStdWString(mod), u"D:\\Dev\\ResTool\\bin\\Release\\Res.dll"_s);
+        QCOMPARE(idx, -110);
+
+        QVERIFY(shellname::parseIconSpec(L"@shell32.dll,-4", mod, idx));
+        QCOMPARE(QString::fromStdWString(mod), u"shell32.dll"_s);
+        QCOMPARE(idx, -4);
+
+        // Quoted path with comma + index, and quoted path with comma without index
+        QVERIFY(shellname::parseIconSpec(L"\"D:\\My, Folder\\Res.dll\", -110", mod, idx));
+        QCOMPARE(QString::fromStdWString(mod), u"D:\\My, Folder\\Res.dll"_s);
+        QCOMPARE(idx, -110);
+
+        QVERIFY(shellname::parseIconSpec(L"\"D:\\My, Folder\\app.ico\"", mod, idx));
+        QCOMPARE(QString::fromStdWString(mod), u"D:\\My, Folder\\app.ico"_s);
+        QCOMPARE(idx, 0);
+
+        // Unquoted path with comma (no trailing integer) and bare relative .ico
+        QVERIFY(shellname::parseIconSpec(L"D:\\My, Folder\\app.ico", mod, idx));
+        QCOMPARE(QString::fromStdWString(mod), u"D:\\My, Folder\\app.ico"_s);
+        QCOMPARE(idx, 0);
+
+        QVERIFY(shellname::parseIconSpec(L".\\folder.ico", mod, idx));
+        QCOMPARE(QString::fromStdWString(mod), u".\\folder.ico"_s);
+        QCOMPARE(idx, 0);
+
+        // Reject malformed quoted tail or empty
+        QVERIFY(!shellname::parseIconSpec(L"", mod, idx));
+        QVERIFY(!shellname::parseIconSpec(L"\"D:\\a.dll\",abc", mod, idx));
+        QVERIFY(!shellname::parseIconSpec(L"\"D:\\a.dll\" extra", mod, idx));
+
+        // Full INI parsing: IconResource takes precedence over legacy IconFile/IconIndex
+        QVERIFY(shellname::parseIconResource(
+            "[Other]\r\nIconResource=C:\\wrong.ico,0\r\n"
+            "[.ShellClassInfo]\r\n"
+            "LocalizedResourceName=项目\r\n"
+            "IconResource=C:\\Windows\\system32\\imageres.dll,187\r\n"
+            "IconFile=C:\\legacy.ico\r\n"
+            "IconIndex=5\r\n",
+            mod, idx));
+        QCOMPARE(QString::fromStdWString(mod), u"C:\\Windows\\system32\\imageres.dll"_s);
+        QCOMPARE(idx, 187);
+
+        // Legacy IconFile + IconIndex fallback
+        QVERIFY(shellname::parseIconResource(
+            "[.ShellClassInfo]\r\nIconFile=C:\\Windows\\system32\\shell32.dll\r\nIconIndex=-235\r\n", mod, idx));
+        QCOMPARE(QString::fromStdWString(mod), u"C:\\Windows\\system32\\shell32.dll"_s);
+        QCOMPARE(idx, -235);
+
+        // Legacy IconFile without IconIndex defaults to 0
+        QVERIFY(shellname::parseIconResource("[.ShellClassInfo]\r\nIconFile=.\\my.ico\r\n", mod, idx));
+        QCOMPARE(QString::fromStdWString(mod), u".\\my.ico"_s);
+        QCOMPARE(idx, 0);
+
+        // Absent in [.ShellClassInfo]
+        QVERIFY(!shellname::parseIconResource("[.ShellClassInfo]\r\nLocalizedResourceName=只有名字\r\n", mod, idx));
+    }
+
+    // GitHub #780: desktop.ini IconResource / IconFile in FileIndex, compaction,
+    // pathtext::listTyped, and SearchEngine (including icon-only folders without LocalizedResourceName).
+    void desktopIniFolderIconsInIndexAndSearch()
+    {
+        QTemporaryDir temp;
+        QVERIFY(temp.isValid());
+        const QString rootPath = QDir::toNativeSeparators(temp.path());
+        const QDir rootDir(rootPath);
+
+        const QString bothPath = rootPath + u"\\both_folder"_s;
+        const QString iconOnlyPath = rootPath + u"\\icon_only"_s;
+        const QString legacyPath = rootPath + u"\\legacy_folder"_s;
+        const QString uncPath = rootPath + u"\\unc_icon"_s;
+        const QString missingPath = rootPath + u"\\missing_icon"_s;
+        const QString noAttrPath = rootPath + u"\\no_attr_icon"_s;
+        for (const QString& p : {bothPath, iconOnlyPath, legacyPath, uncPath, missingPath, noAttrPath})
+            QVERIFY(rootDir.mkpath(p));
+        QVERIFY(rootDir.mkpath(legacyPath + u"\\sub"_s));
+
+        const auto clearAttrs = qScopeGuard([&] {
+            for (const QString& p : {bothPath, iconOnlyPath, legacyPath, uncPath, missingPath, noAttrPath})
+                ::SetFileAttributesW(p.toStdWString().c_str(), FILE_ATTRIBUTE_DIRECTORY);
+        });
+
+        const auto writeIniUtf16 = [](const QString& folder, const std::u16string& content) {
+            QFile f(folder + u"\\desktop.ini"_s);
+            if (!f.open(QIODevice::WriteOnly))
+                return false;
+            QByteArray bytes;
+            bytes.append('\xFF');
+            bytes.append('\xFE');
+            for (const char16_t c : content) {
+                bytes.append(static_cast<char>(c & 0xFF));
+                bytes.append(static_cast<char>((c >> 8) & 0xFF));
+            }
+            return f.write(bytes) == bytes.size();
+        };
+
+        // Dummy .ico files on disk so resolveIconValue validates their existence.
+        const QString customIco = iconOnlyPath + u"\\custom.ico"_s;
+        const QString legacyIco = legacyPath + u"\\sub\\legacy.ico"_s;
+        for (const QString& ico : {customIco, legacyIco}) {
+            QFile f(ico);
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write("ico");
+        }
+
+        const QString imageres = QDir::toNativeSeparators(qEnvironmentVariable("SystemRoot", u"C:\\Windows"_s))
+            + u"\\system32\\imageres.dll"_s;
+        QVERIFY2(QFile::exists(imageres), qPrintable(imageres));
+
+        // 1. Both LocalizedResourceName and system DLL IconResource
+        QVERIFY(writeIniUtf16(bothPath,
+            u"[.ShellClassInfo]\r\nLocalizedResourceName=素材库\r\nIconResource=%SystemRoot%\\system32\\imageres.dll,187\r\n"));
+        QVERIFY(::SetFileAttributesW(bothPath.toStdWString().c_str(), FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_READONLY));
+
+        // 2. Icon-only folder (no LocalizedResourceName), relative .ico
+        QVERIFY(writeIniUtf16(iconOnlyPath, u"[.ShellClassInfo]\r\nIconResource=.\\custom.ico,0\r\n"));
+        QVERIFY(::SetFileAttributesW(iconOnlyPath.toStdWString().c_str(), FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_READONLY));
+
+        // 3. Legacy IconFile (relative subpath) + IconIndex
+        QVERIFY(writeIniUtf16(legacyPath, u"[.ShellClassInfo]\r\nIconFile=sub\\legacy.ico\r\nIconIndex=0\r\n"));
+        QVERIFY(::SetFileAttributesW(legacyPath.toStdWString().c_str(), FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_SYSTEM));
+
+        // 4. UNC IconResource: must be rejected (never hit remote shares)
+        QVERIFY(writeIniUtf16(uncPath, u"[.ShellClassInfo]\r\nIconResource=\\\\nas\\share\\a.ico,0\r\n"));
+        QVERIFY(::SetFileAttributesW(uncPath.toStdWString().c_str(), FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_READONLY));
+
+        // 5. Missing IconResource target: rejected
+        QVERIFY(writeIniUtf16(missingPath, u"[.ShellClassInfo]\r\nIconResource=.\\does_not_exist.ico,0\r\n"));
+        QVERIFY(::SetFileAttributesW(missingPath.toStdWString().c_str(), FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_READONLY));
+
+        // 6. Folder without +R / +S: Explorer ignores desktop.ini
+        QVERIFY(writeIniUtf16(noAttrPath, u"[.ShellClassInfo]\r\nIconResource=%SystemRoot%\\system32\\imageres.dll,187\r\n"));
+
+        FileIndex index;
+        const QStringList parts = rootPath.split(u'\\', Qt::SkipEmptyParts);
+        QVERIFY(!parts.isEmpty());
+        EntryId cur = index.addRoot(parts.first().toStdString());
+        for (qsizetype i = 1; i < parts.size(); ++i)
+            cur = index.add(cur, wtf8::fromUtf16(wtf8::view(parts[i])), EntryFlag::Directory);
+        const EntryId tempRootId = cur;
+
+        const auto addDirWithIni = [&](const char* name) {
+            const EntryId id = index.add(tempRootId, name, EntryFlag::Directory);
+            index.add(id, "desktop.ini", EntryFlag::Hidden);
+            return id;
+        };
+        const EntryId deadId = index.add(tempRootId, "dead_entry.tmp", 0);
+        const EntryId bothId = addDirWithIni("both_folder");
+        const EntryId iconOnlyId = addDirWithIni("icon_only");
+        const EntryId legacyId = addDirWithIni("legacy_folder");
+        const EntryId uncId = addDirWithIni("unc_icon");
+        const EntryId missingId = addDirWithIni("missing_icon");
+        const EntryId noAttrId = addDirWithIni("no_attr_icon");
+
+        const shellname::RefreshStats first = shellname::refreshIndex(index);
+        QCOMPARE(first.candidates, std::size_t {6});
+        QCOMPARE(first.resolved, std::size_t {1});
+        QCOMPARE(first.iconsResolved, std::size_t {3});
+        QVERIFY(first.changed);
+
+        // Unchanged refresh does not bump writeCount().
+        const std::uint64_t writes = index.writeCount();
+        const shellname::RefreshStats second = shellname::refreshIndex(index);
+        QVERIFY(!second.changed);
+        QCOMPARE(index.writeCount(), writes);
+
+        const QString expectedImageresSpec = imageres + u",187"_s;
+        const QString expectedCustomSpec = customIco + u",0"_s;
+        const QString expectedLegacySpec = legacyIco + u",0"_s;
+        {
+            const auto lock = index.readLock();
+            QCOMPARE(wtf8::toQString(index.displayName(bothId)), u"素材库"_s);
+            QCOMPARE(wtf8::toQString(index.folderIcon(bothId)).compare(expectedImageresSpec, Qt::CaseInsensitive), 0);
+            QVERIFY(index.displayName(iconOnlyId).empty());
+            QCOMPARE(wtf8::toQString(index.folderIcon(iconOnlyId)).compare(expectedCustomSpec, Qt::CaseInsensitive), 0);
+            QCOMPARE(wtf8::toQString(index.folderIcon(legacyId)).compare(expectedLegacySpec, Qt::CaseInsensitive), 0);
+            QVERIFY(index.folderIcon(uncId).empty());
+            QVERIFY(index.folderIcon(missingId).empty());
+            QVERIFY(index.folderIcon(noAttrId).empty());
+        }
+
+        // Compaction preserves and remaps m_folderIcons.
+        {
+            auto lock = index.writeLock();
+            index.remove(deadId);
+            index.compact(true);
+        }
+        {
+            const auto lock = index.readLock();
+            const EntryId newBoth = index.findPath(bothPath.toStdWString());
+            const EntryId newIconOnly = index.findPath(iconOnlyPath.toStdWString());
+            QVERIFY(newBoth != kNoEntry && newIconOnly != kNoEntry);
+            QCOMPARE(wtf8::toQString(index.folderIcon(newBoth)).compare(expectedImageresSpec, Qt::CaseInsensitive), 0);
+            QCOMPARE(wtf8::toQString(index.folderIcon(newIconOnly)).compare(expectedCustomSpec, Qt::CaseInsensitive), 0);
+        }
+
+        // Live directory listing (pathtext::listTyped) populates row.icon while keeping real disk path.
+        const SearchResults listed = pathtext::listTyped({rootPath, u"icon_only"_s}, false, 50);
+        QCOMPARE(listed.size(), 1);
+        QCOMPARE(listed.front().path, iconOnlyPath);
+        QCOMPARE(listed.front().icon.compare(expectedCustomSpec, Qt::CaseInsensitive), 0);
+
+        const SearchResults selfListed = pathtext::listTyped({bothPath, {}}, false, 50);
+        QVERIFY(!selfListed.isEmpty());
+        QCOMPARE(selfListed.front().path, bothPath);
+        QCOMPARE(selfListed.front().name, u"素材库"_s);
+        QCOMPARE(selfListed.front().icon.compare(expectedImageresSpec, Qt::CaseInsensitive), 0);
+
+        // End-to-end IndexService + SearchEngine: global search returns custom folder icon spec.
+        {
+            QTemporaryDir store;
+            QVERIFY(store.isValid());
+            IndexService::Options svcOptions = walkedOptions(std::vector<std::wstring> {rootPath.toStdWString()});
+            svcOptions.selectedDrives = std::vector<std::wstring> {rootPath.left(2).toStdWString()};
+            IndexService service(store.path(), svcOptions);
+            service.start();
+            QTRY_COMPARE_WITH_TIMEOUT(service.state(), IndexService::State::Ready, 15'000);
+            QTRY_VERIFY_WITH_TIMEOUT(([&] {
+                const auto idx = service.index();
+                const auto lock = idx->readLock();
+                const EntryId id = idx->findPath(iconOnlyPath.toStdWString());
+                return id != kNoEntry && !idx->folderIcon(id).empty();
+            }()), 5'000);
+
+            SearchEngine engine(&service);
+            const auto runQuery = [&](const QString& text) -> SearchResults {
+                SearchResults got;
+                bool done = false;
+                quint64 want = 0;
+                const auto conn = QObject::connect(&engine, &SearchEngine::resultsReady, &engine,
+                    [&](quint64 id, const SearchResults& rows) {
+                        if (id == want) {
+                            got = rows;
+                            done = true;
+                        }
+                    });
+                SearchEngine::Request req;
+                req.scope = Scope::Files;
+                req.text = text;
+                want = engine.submit(std::move(req));
+                if (!QTest::qWaitFor([&] { return done; }, 5'000))
+                    got.clear();
+                QObject::disconnect(conn);
+                return got;
+            };
+
+            const SearchResults bothRows = runQuery(u"素材库"_s);
+            QCOMPARE(bothRows.size(), 1);
+            QCOMPARE(bothRows.front().path, bothPath);
+            QCOMPARE(bothRows.front().name, u"素材库"_s);
+            QCOMPARE(bothRows.front().icon.compare(expectedImageresSpec, Qt::CaseInsensitive), 0);
+
+            const SearchResults iconOnlyRows = runQuery(u"icon_only"_s);
+            QCOMPARE(iconOnlyRows.size(), 1);
+            QCOMPARE(iconOnlyRows.front().path, iconOnlyPath);
+            QCOMPARE(iconOnlyRows.front().icon.compare(expectedCustomSpec, Qt::CaseInsensitive), 0);
+
+            const SearchResults noAttrRows = runQuery(u"no_attr_icon"_s);
+            QCOMPARE(noAttrRows.size(), 1);
+            QVERIFY(noAttrRows.front().icon.isEmpty());
+
+            service.shutdown();
+        }
+
+        // Removing desktop.ini drops the custom folder icon on the next refresh.
+        QVERIFY(QFile::remove(iconOnlyPath + u"\\desktop.ini"_s));
+        {
+            auto lock = index.writeLock();
+            const EntryId iniId = index.findPath((iconOnlyPath + u"\\desktop.ini"_s).toStdWString());
+            if (iniId != kNoEntry)
+                index.remove(iniId);
+        }
+        const shellname::RefreshStats afterRemove = shellname::refreshIndex(index);
+        QVERIFY(afterRemove.changed);
+        {
+            const auto lock = index.readLock();
+            const EntryId curId = index.findPath(iconOnlyPath.toStdWString());
+            QVERIFY(curId != kNoEntry);
+            QVERIFY(index.folderIcon(curId).empty());
+        }
     }
 };
 

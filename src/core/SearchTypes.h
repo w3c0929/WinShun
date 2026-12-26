@@ -24,8 +24,10 @@ enum class Scope : int { All = 0, Files = 1, Content = 2, Folders = 3 };
 // match, time or name puts it among the files.
 enum class KindOrder : std::uint8_t { FilesFirst, FoldersFirst, Mixed };
 
-// How files and folders rank, found by name or content: by how well they match (a tie goes to the one
-// written last), or by when they were last written, newest or oldest first.
+// How files and folders rank, found by name or content: by how well they match
+// (ordinary user files also receive a bounded recency boost so recent documents
+// beat stale near-equal matches, with exact ties going to the one written last),
+// or by when they were last written, newest or oldest first.
 // Not known when (0): last either way.
 enum class RankBy : std::uint8_t { Match, Newest, Oldest };
 
@@ -148,6 +150,7 @@ struct PluginRow {
     QString icon; // as the item wrote it ("file:C:\…", "glyph:U+E8E5", "icon.png"), else the command's or plugin's
     QString autocomplete; // Tab puts this in the box
     QString copy; // Ctrl+C; empty: the title
+    bool secret = false; // copied without a trace in the clipboard histories
     QString preview;
     // Done by Win顺 without asking the plugin (the default action).
     enum class OpenKind : quint8 { None, Path, Url };
@@ -243,7 +246,7 @@ struct SearchResult {
     QString workingDirectory; // a custom command's working directory; otherwise empty
     bool silent = false; // a custom command: no console window (GitHub #112)
     bool runAsAdmin = false; // a custom command: as administrator
-    QString icon; // places: PlaceInfo::icon; web: home page; commands: embedded PNG data URL
+    QString icon; // places: PlaceInfo::icon; web: home page; commands: embedded PNG data URL; folders: desktop.ini icon spec (#780)
     QString origin; // places: PlaceInfo::origin, where it is, for its row to say; empty: what kind of place it is
 
     // Places only: the system switch the row stands for (PlaceInfo::switchId,

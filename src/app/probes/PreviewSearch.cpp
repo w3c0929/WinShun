@@ -25,6 +25,7 @@
 #include "platform/WindowSearch.h"
 #include "CommandLine.h"
 #include "FilePreview.h"
+#include "QuickLook.h"
 #include "PluginSettings.h"
 #include "ResultModel.h"
 #include "Settings.h"
@@ -67,11 +68,13 @@
 #include <QScreen>
 #include <QScopeGuard>
 #include <QSettings>
+#include <QSignalBlocker>
 #include <QStyleHints>
 #include <QTemporaryDir>
 #include <QtMath>
 
 #include <windows.h>
+#include <dwmapi.h>
 #include <dbt.h>
 #include <winioctl.h>
 #include <ncrypt.h>
@@ -673,6 +676,43 @@ void checkSearchMenuKeys(Launcher& launcher, SystemCatalog& places, QQuickWindow
     QObject::disconnect(settingsConnection);
     launcher.setSearchKinds(true, true);
     launcher.setScope(previousScope);
+    // Main.qml empty-box Space preview when previewHotkey is "Space" (GitHub #836).
+    {
+        launcher.setPanel(false);
+        window->resize(760, 600);
+        launcher.setStartList(Launcher::RecentlyModified);
+        launcher.setPreviewHotkey(u"Space"_s);
+        launcher.setQuery({});
+        settingsWait.restart();
+        while ((launcher.searching() || launcher.results()->count() == 0) && settingsWait.elapsed() < 3000)
+            pump(10);
+        settle(window);
+        auto* boxField = visualNamed(window->contentItem(), u"searchField"_s);
+        QObject* boxView = window->property("view").value<QObject*>();
+        if (boxField)
+            boxField->forceActiveFocus();
+        if (boxView)
+            boxView->setProperty("currentIndex", 0);
+        preview.close();
+        key(Qt::Key_Space, Qt::ShiftModifier, u" "_s);
+        check(!preview.isOpen(), u"launcher: Shift+Space on an empty box types a space instead of previewing"_s);
+        launcher.setQuery({});
+        settingsWait.restart();
+        while ((launcher.searching() || launcher.results()->count() == 0) && settingsWait.elapsed() < 3000)
+            pump(10);
+        settle(window);
+        if (boxView)
+            boxView->setProperty("currentIndex", 0);
+        key(Qt::Key_Space, Qt::NoModifier, u" "_s);
+        check(preview.isOpen(), u"launcher: Space previews row 0 directly on an empty box when previewHotkey is Space"_s);
+        key(Qt::Key_Space, Qt::NoModifier, u" "_s);
+        check(!preview.isOpen(), u"launcher: pressing Space again closes the empty-box preview"_s);
+        launcher.setPreviewHotkey(u"Alt+P"_s);
+        launcher.setStartList(Launcher::RecentlyOpened);
+        launcher.setPanel(true);
+        window->resize(1200, 680);
+        settle(window);
+    }
     launcher.setQuery(query);
     settingsWait.restart();
     while (launcher.searching() && settingsWait.elapsed() < 3000) pump(10);
@@ -1248,7 +1288,8 @@ void checkDialogSearchKeys(IndexService& index, QQmlEngine* engine, const QDir& 
             check(!menuOpen(), u"a hidden dialog list opens no result menu"_s);
         }
         // Favorite keyword tag matches the launcher's "收藏 · <keyword>", and
-        // typing the keyword in DialogBar brings that favorite to the top.
+        // typing the keyword in DialogBar brings that favorite to the top;
+        // a folder keyword followed by space searches strictly inside that folder (#867).
         if (const SearchResult* firstItem = bar.results()->at(0)) {
             Favorite fav;
             fav.kind = firstItem->isDir ? Favorite::Kind::Folder : Favorite::Kind::File;
@@ -1261,6 +1302,30 @@ void checkDialogSearchKeys(IndexService& index, QQmlEngine* engine, const QDir& 
             while ((bar.tags().isEmpty() || !bar.tags().first().contains(u"zp"_s)) && timeout.elapsed() < 2000) pump(10);
             check(!bar.tags().isEmpty() && bar.tags().first() == DialogBar::tr("收藏 · %1").arg(u"zp"_s),
                 u"dialog favorite rows display their keyword tag"_s);
+        }
+        {
+            const QString devDir = QDir::toNativeSeparators(temporary.filePath(u"dev-dir"_s));
+            const QString otherDir = QDir::toNativeSeparators(temporary.filePath(u"other-dir"_s));
+            QDir().mkpath(devDir);
+            QDir().mkpath(otherDir);
+            QFile f1(QDir(devDir).filePath(u"alpha-inside.txt"_s));
+            QFile f2(QDir(otherDir).filePath(u"alpha-outside.txt"_s));
+            if (f1.open(QIODevice::WriteOnly)) f1.write("in");
+            if (f2.open(QIODevice::WriteOnly)) f2.write("out");
+            Favorite folderFav = favoriteForPath(devDir, true);
+            folderFav.keyword = u"dv"_s;
+            favorites.add(folderFav);
+            bar.setQuery(u"dv alpha"_s);
+            timeout.restart();
+            while ((bar.results()->count() == 0 || !bar.results()->at(0)->name.contains(u"alpha-inside"_s))
+                && timeout.elapsed() < 2000) pump(10);
+            bool onlyInside = bar.results()->count() > 0;
+            for (int i = 0; i < bar.results()->count(); ++i) {
+                const SearchResult* r = bar.results()->at(i);
+                onlyInside = onlyInside && r && !r->name.contains(u"alpha-outside"_s);
+            }
+            check(onlyInside && bar.results()->at(0)->name == u"alpha-inside.txt",
+                u"#867: dialog folder keyword + space searches strictly inside the favorite folder"_s);
         }
     }
     {
@@ -1571,6 +1636,227 @@ void checkDialogSearchKeys(IndexService& index, QQmlEngine* engine, const QDir& 
             clickBar.setDialog(nullptr);
         }
     }
+    {
+        // GitHub #836: file quick preview in the Open/Save dialog search bar:
+        // Space on an empty box (even with Alt+P), previewHotkey (Alt+P or Space
+        // after moving selection), middle-click, menu Preview, arrow follow,
+        // Esc closing preview before clearing query, and header Open leaving the
+        // dialog mover untouched.
+        QTemporaryDir previewDir;
+        const QString folder = QDir::toNativeSeparators(previewDir.filePath(u"预览核对"_s));
+        const QString firstFile = folder + u"\\合同定稿.txt"_s;
+        const QString secondFile = folder + u"\\付款凭证.txt"_s;
+        QDir().mkpath(folder);
+        if (QFile f(firstFile); f.open(QIODevice::WriteOnly))
+            f.write("2026 年度合同正文内容\n第一条：交付清单核对\n");
+        if (QFile f(secondFile); f.open(QIODevice::WriteOnly))
+            f.write("付款凭证编号 2026-12-23\n金额核对无误\n");
+        History prevHistory(previewDir.filePath(u"history.tsv"_s));
+        Favorites prevFavorites(previewDir.filePath(u"favorites.json"_s));
+        prevFavorites.add(favoriteForPath(firstFile, false));
+        prevFavorites.add(favoriteForPath(secondFile, false));
+        int movedCount = 0;
+        DialogBar prevBar(&search, &prevHistory, &prevFavorites,
+            [&](HWND, std::wstring, filedialog::Destination) { ++movedCount; });
+        FilePreview dialogPreview(u"dialogpreview"_s, false);
+        dialogPreview.setBuiltInOnly(true);
+        dialogPreview.addImageProviders(engine);
+        WindowFrame previewFrame(false);
+        std::unique_ptr<QObject> previewObject;
+        dialogPreview.setWindowFactory([&]() -> QQuickWindow* {
+            QQmlComponent previewComp(engine, u"WinShun"_s, u"PreviewWindow"_s);
+            previewObject.reset(previewComp.createWithInitialProperties({
+                {u"preview"_s, QVariant::fromValue(&dialogPreview)},
+                {u"frame"_s, QVariant::fromValue(&previewFrame)}}));
+            auto* win = qobject_cast<QQuickWindow*>(previewObject.get());
+            if (win) {
+                win->create();
+                previewFrame.setWindow(win);
+                previewFrame.setResizable(true);
+            }
+            return win;
+        });
+        QStringList externalOpened;
+        QObject::connect(&dialogPreview, &FilePreview::openRequested, &dialogPreview, [&](const QString& path) {
+            dialogPreview.close();
+            externalOpened.append(path);
+        });
+        prevBar.setPreview(&dialogPreview);
+        prevBar.setSuggestionSources({false, false, true, false});
+        QQmlComponent prevComp(engine, u"WinShun"_s, u"DialogBarWindow"_s);
+        std::unique_ptr<QObject> prevObj(
+            prevComp.createWithInitialProperties({{u"bar"_s, QVariant::fromValue(&prevBar)}}));
+        auto* prevWin = qobject_cast<QQuickWindow*>(prevObj.get());
+        const OpenDialogStandIn dialog;
+        check(prevWin && dialog.window(), u"dialog preview: production DialogBarWindow builds"_s);
+        if (prevWin && dialog.window()) {
+            prevBar.setWindow(prevWin);
+            dialogPreview.setLauncherWindow(prevWin);
+            prevWin->resize(760, prevBar.barHeight() + 9 + 5 * prevBar.rowHeight());
+            prevBar.setDialog(dialog.window());
+            showOffScreen(prevWin);
+            prevBar.refreshSuggestions();
+            timeout.restart();
+            while (!prevBar.hasFavorites() && timeout.elapsed() < 2000)
+                pump(10);
+            prevBar.toggleQuickView(DialogBar::FavoritesView);
+            timeout.restart();
+            while (prevBar.results()->count() < 2 && timeout.elapsed() < 2000)
+                pump(10);
+            check(prevBar.results()->count() >= 2, u"dialog preview: empty-box suggestions list both favorite files"_s);
+            auto* prevField = visualNamed(prevWin->contentItem(), u"dialogSearchField"_s);
+            auto* prevList = visualNamed(prevWin->contentItem(), u"dialogResults"_s);
+            if (prevList) {
+                prevList->setVisible(true);
+                prevList->setHeight(5 * prevBar.rowHeight());
+                prevList->setProperty("currentIndex", 0);
+            }
+            if (prevField)
+                prevField->forceActiveFocus();
+            settle(prevWin);
+            const auto sendBarKey = [&](int code, Qt::KeyboardModifiers mods = {}, const QString& text = {}) {
+                QKeyEvent ev(QEvent::KeyPress, code, mods, text);
+                QCoreApplication::sendEvent(prevWin, &ev);
+                pump(20);
+            };
+            // 1. Empty box + default Alt+P: plain Space previews row 0, Space again closes, Shift+Space types.
+            sendBarKey(Qt::Key_Space, Qt::NoModifier, u" "_s);
+            check(dialogPreview.isOpen() && dialogPreview.isShowing(firstFile),
+                u"dialog preview: Space on empty box opens preview even with Alt+P configured"_s);
+            timeout.restart();
+            while (dialogPreview.reading() && timeout.elapsed() < 2000)
+                pump(10);
+            if (QQuickWindow* pw = dialogPreview.window()) {
+                settle(pw);
+                check(saveGrab(pw, output.filePath(u"dialog-preview-window.png"_s)),
+                    u"dialog preview: render preview window"_s);
+            }
+            sendBarKey(Qt::Key_Space, Qt::NoModifier, u" "_s);
+            check(!dialogPreview.isOpen(), u"dialog preview: pressing Space again closes preview"_s);
+            sendBarKey(Qt::Key_Space, Qt::ShiftModifier, u" "_s);
+            check(!dialogPreview.isOpen() && prevBar.query() == u" "_s,
+                u"dialog preview: Shift+Space on empty box still types a space"_s);
+            // 2. Typed query + default Alt+P: Space types a space, Alt+P opens preview, Down follows, Esc closes preview first.
+            prevBar.setQuery(folder + u'\\');
+            timeout.restart();
+            while (prevBar.results()->count() < 2 && timeout.elapsed() < 3000)
+                pump(10);
+            settle(prevWin);
+            int firstRow = -1;
+            int secondRow = -1;
+            for (int r = 0; r < prevBar.results()->count(); ++r) {
+                const QString p = QDir::toNativeSeparators(prevBar.results()->pathAt(r));
+                if (p.compare(firstFile, Qt::CaseInsensitive) == 0) firstRow = r;
+                if (p.compare(secondFile, Qt::CaseInsensitive) == 0) secondRow = r;
+            }
+            check(firstRow >= 0 && secondRow >= 0, u"dialog preview: browsed folder lists both test files"_s);
+            if (prevList && firstRow >= 0)
+                prevList->setProperty("currentIndex", firstRow);
+            const QString typedBefore = prevBar.query();
+            sendBarKey(Qt::Key_Space, Qt::NoModifier, u" "_s);
+            check(!dialogPreview.isOpen() && prevBar.query() == typedBefore + u' ',
+                u"dialog preview: Space while typing with Alt+P types a space instead of previewing"_s);
+            prevBar.setQuery(folder + u'\\');
+            timeout.restart();
+            while (prevBar.results()->count() < 2 && timeout.elapsed() < 3000)
+                pump(10);
+            settle(prevWin);
+            if (prevList && firstRow >= 0)
+                prevList->setProperty("currentIndex", firstRow);
+            sendBarKey(Qt::Key_P, Qt::AltModifier);
+            check(dialogPreview.isOpen() && dialogPreview.isShowing(firstFile),
+                u"dialog preview: Alt+P opens preview on typed results"_s);
+            if (secondRow == firstRow + 1) {
+                sendBarKey(Qt::Key_Down);
+                check(dialogPreview.isOpen() && dialogPreview.isShowing(secondFile),
+                    u"dialog preview: Down moves preview to the next row"_s);
+            }
+            sendBarKey(Qt::Key_Escape);
+            check(!dialogPreview.isOpen() && prevBar.query() == folder + u'\\',
+                u"dialog preview: first Esc closes preview without clearing query"_s);
+            sendBarKey(Qt::Key_Escape);
+            check(prevBar.query().isEmpty(), u"dialog preview: second Esc clears query"_s);
+            // 3. Typed query + previewHotkey = Space: Space right after typing types a space; after Down, Space toggles preview.
+            prevBar.setPreviewHotkey(u"Space"_s);
+            prevBar.setQuery(folder + u'\\');
+            timeout.restart();
+            while (prevBar.results()->count() < 2 && timeout.elapsed() < 3000)
+                pump(10);
+            settle(prevWin);
+            if (prevList && firstRow >= 0)
+                prevList->setProperty("currentIndex", firstRow);
+            sendBarKey(Qt::Key_Space, Qt::NoModifier, u" "_s);
+            check(!dialogPreview.isOpen(),
+                u"dialog preview: with Space hotkey, Space right after typing still types a space"_s);
+            prevBar.setQuery(folder + u'\\');
+            timeout.restart();
+            while (prevBar.results()->count() < 2 && timeout.elapsed() < 3000)
+                pump(10);
+            settle(prevWin);
+            if (prevList && firstRow >= 0)
+                prevList->setProperty("currentIndex", firstRow);
+            sendBarKey(Qt::Key_Down);
+            sendBarKey(Qt::Key_Space, Qt::NoModifier, u" "_s);
+            check(dialogPreview.isOpen(),
+                u"dialog preview: with Space hotkey, Space previews after moving selection"_s);
+            sendBarKey(Qt::Key_Space, Qt::NoModifier, u" "_s);
+            check(!dialogPreview.isOpen(), u"dialog preview: second Space closes preview"_s);
+            prevBar.setPreviewHotkey(u"Alt+P"_s);
+            // 4. Context menu includes Preview with shortcut and opens preview; header Open does not invoke mover.
+            const QVariantList rowMenu = prevBar.menuItems(firstRow >= 0 ? firstRow : 0);
+            bool hasPreviewEntry = false;
+            for (const QVariant& entry : rowMenu) {
+                const QVariantMap m = entry.toMap();
+                if (m.value(u"action"_s).toInt() == DialogBar::Preview && m.value(u"shortcut"_s).toString() == u"Alt+P"_s)
+                    hasPreviewEntry = true;
+            }
+            check(hasPreviewEntry, u"dialog preview: row context menu includes Preview with configured shortcut"_s);
+            QMetaObject::invokeMethod(prevWin, "openMenu", Q_ARG(QVariant, firstRow >= 0 ? firstRow : 0), Q_ARG(QVariant, QVariant()));
+            pump(40);
+            if (auto* menuWin = qobject_cast<QQuickWindow*>(prevWin->property("contextMenu").value<QObject*>())) {
+                settle(menuWin);
+                check(saveGrab(menuWin, output.filePath(u"dialog-preview-menu.png"_s)),
+                    u"dialog preview: render row context menu with Preview entry"_s);
+            }
+            QMetaObject::invokeMethod(prevWin, "closeMenu");
+            pump(20);
+            prevBar.trigger(firstRow >= 0 ? firstRow : 0, DialogBar::Preview);
+            pump(20);
+            check(dialogPreview.isOpen() && dialogPreview.isShowing(firstFile),
+                u"dialog preview: menu Preview action opens preview"_s);
+            movedCount = 0;
+            dialogPreview.openFile();
+            pump(20);
+            check(!dialogPreview.isOpen() && externalOpened.size() == 1
+                    && externalOpened.constFirst().compare(firstFile, Qt::CaseInsensitive) == 0 && movedCount == 0,
+                u"dialog preview: header Open opens in default app without submitting to dialog"_s);
+            // 5. Middle-click toggles preview; choose() closes open preview.
+            QQuickItem* rowItem = nullptr;
+            if (prevList && firstRow >= 0) {
+                settle(prevWin);
+                QMetaObject::invokeMethod(prevList, "itemAtIndex", Q_RETURN_ARG(QQuickItem*, rowItem), Q_ARG(int, firstRow));
+            }
+            if (rowItem && rowItem->isVisible()) {
+                const QPointF at = rowItem->mapToScene({rowItem->width() / 2, rowItem->height() / 2});
+                const QPointF global = prevWin->mapToGlobal(at);
+                QMouseEvent press(QEvent::MouseButtonPress, at, global, Qt::MiddleButton, Qt::MiddleButton, Qt::NoModifier);
+                QMouseEvent release(QEvent::MouseButtonRelease, at, global, Qt::MiddleButton, Qt::NoButton, Qt::NoModifier);
+                QCoreApplication::sendEvent(prevWin, &press);
+                QCoreApplication::sendEvent(prevWin, &release);
+                pump(20);
+                check(dialogPreview.isOpen() && dialogPreview.isShowing(firstFile),
+                    u"dialog preview: middle-clicking a row opens preview"_s);
+                prevBar.choose(firstRow, true);
+                pump(20);
+                check(!dialogPreview.isOpen() && movedCount == 1,
+                    u"dialog preview: choosing a row closes the open preview"_s);
+            } else {
+                check(false, u"dialog preview: row item visible for middle-click check"_s);
+            }
+            dialogPreview.close();
+            prevBar.setDialog(nullptr);
+        }
+    }
     QFile report(output.filePath(u"dialog-navigation.json"_s));
     check(report.open(QIODevice::WriteOnly), u"write the dialog regression report"_s);
     if (report.isOpen()) {
@@ -1581,6 +1867,193 @@ void checkDialogSearchKeys(IndexService& index, QQmlEngine* engine, const QDir& 
         .arg(checks.size()).arg(passed ? u"passed" : u"FAILED"));
     if (!passed)
         throw std::runtime_error("Production dialog search navigation regression failed; see dialog-navigation.json");
+}
+
+// GitHub #844: reopening a hidden PreviewWindow for another file (e.g. desktop
+// space preview -> Arke previewFile) must stay cloaked until a fresh frame is
+// rendered so DWM never flashes the previous file's swapchain frame at the new
+// window's geometry.
+bool checkPreviewReveal(QQmlEngine* engine, const QDir& output)
+{
+    bool passed = true;
+    QJsonArray checks;
+    const auto check = [&](bool ok, const QString& name) {
+        checks.append(QJsonObject {{u"name"_s, name}, {u"passed"_s, ok}});
+        if (!ok) {
+            passed = false;
+            qWarning().noquote() << u"preview reveal regression: "_s + name;
+        }
+    };
+    const auto isCloaked = [](QWindow* w) {
+        DWORD value = 0;
+        if (!w || !w->handle())
+            return false;
+        return SUCCEEDED(::DwmGetWindowAttribute(
+                   reinterpret_cast<HWND>(w->winId()), DWMWA_CLOAKED, &value, sizeof value))
+            && value != 0;
+    };
+    QTemporaryDir temp;
+    const QString folder = QDir::toNativeSeparators(temp.filePath(u"文档目录"_s));
+    QDir().mkpath(folder);
+    const QString fileA = folder + u"\\合同定稿.txt"_s;
+    const QString fileB = folder + u"\\付款凭证.txt"_s;
+    if (QFile f(fileA); f.open(QIODevice::WriteOnly))
+        f.write("2026 年度合同正文内容\n第一条：交付清单核对\n");
+    if (QFile f(fileB); f.open(QIODevice::WriteOnly))
+        f.write("付款凭证编号 2026-12-23\n金额核对无误\n审批人：张明\n");
+
+    QuickLook quickLook(temp.filePath(u"quicklook-state.ini"_s));
+    FilePreview* look = quickLook.preview();
+    look->setBuiltInOnly(true);
+    look->addImageProviders(engine);
+    WindowFrame lookFrame(false);
+    std::unique_ptr<QObject> lookObj;
+    look->setWindowFactory([&]() -> QQuickWindow* {
+        QQmlComponent comp(engine, u"WinShun"_s, u"PreviewWindow"_s);
+        lookObj.reset(comp.createWithInitialProperties({
+            {u"preview"_s, QVariant::fromValue(look)},
+            {u"frame"_s, QVariant::fromValue(&lookFrame)},
+            {u"quickLook"_s, QVariant::fromValue(&quickLook)}}));
+        auto* win = qobject_cast<QQuickWindow*>(lookObj.get());
+        if (win) {
+            win->create();
+            lookFrame.setWindow(win);
+            lookFrame.setNoActivate(true);
+            lookFrame.setResizable(true);
+        }
+        return win;
+    });
+
+    QElapsedTimer timeout;
+    // 1. Preview file A (folder), wait until drawn & revealed, then close.
+    look->show({.path = folder, .name = u"文档目录"_s, .isDir = true});
+    timeout.restart();
+    while ((look->reading() || !look->window() || !look->window()->isVisible() || isCloaked(look->window()))
+        && timeout.elapsed() < 2000)
+        pump(10);
+    QQuickWindow* lookWin = look->window();
+    check(lookWin && lookWin->isVisible() && !isCloaked(lookWin), u"#844: initial preview opens and uncloaks"_s);
+    qint64 arkeRevealMs = -1;
+    qint64 sameFileRevealMs = -1;
+    if (lookWin) {
+        settle(lookWin);
+        quickLook.close();
+        pump(20);
+        check(!lookWin->isVisible() && !isCloaked(lookWin), u"#844: closed preview is hidden and not left cloaked"_s);
+
+        // 2. Reopen via Arke previewFile on file B (different size & kind): must start cloaked and reveal on frameSwapped.
+        WNDCLASSW arkeClass {};
+        arkeClass.hInstance = ::GetModuleHandleW(nullptr);
+        arkeClass.lpfnWndProc = ::DefWindowProcW;
+        arkeClass.lpszClassName = L"ArkeWindow";
+        const ATOM arkeAtom = ::RegisterClassW(&arkeClass);
+        // Visible on this test's isolated desktop so QuickLook::watch() does not dismiss it as gone().
+        HWND arkeOwner = ::CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, L"ArkeWindow", L"", WS_POPUP,
+            0, 0, 16, 16, nullptr, nullptr, arkeClass.hInstance, nullptr);
+        if (arkeOwner)
+            ::ShowWindow(arkeOwner, SW_SHOWNOACTIVATE);
+        bool sawShow = false;
+        bool cloakedOnShow = false;
+        QElapsedTimer revealClock;
+        const auto watchShow = QObject::connect(lookWin, &QWindow::visibleChanged, lookWin, [&](bool visible) {
+            if (visible && !sawShow) {
+                sawShow = true;
+                revealClock.start();
+                cloakedOnShow = isCloaked(lookWin);
+            }
+        });
+        quickLook.previewFile(arkeOwner, fileB);
+        timeout.restart();
+        while ((!sawShow || look->reading() || !lookWin->isVisible() || isCloaked(lookWin))
+            && timeout.elapsed() < 2000)
+            pump(5);
+        QObject::disconnect(watchShow);
+        if (sawShow && !isCloaked(lookWin))
+            arkeRevealMs = revealClock.elapsed();
+        check(sawShow && cloakedOnShow, u"#844: reopening preview for Arke stays cloaked until fresh frame renders"_s);
+        check(lookWin->isVisible() && !isCloaked(lookWin), u"#844: reopened preview reveals once fresh frame swaps"_s);
+        check(arkeRevealMs >= 0 && arkeRevealMs < 250, u"#844: Arke reopen uncloaks via frameSwapped before 300 ms fallback"_s);
+        check(saveGrab(lookWin, output.filePath(u"arke-reopened.png"_s)), u"#844: reopened preview renders cleanly"_s);
+
+        // 3. Reopening the exact same file (same geometry) still uncloaks via frameSwapped, not fallback timeout.
+        quickLook.close();
+        pump(20);
+        sawShow = false;
+        cloakedOnShow = false;
+        const auto watchSame = QObject::connect(lookWin, &QWindow::visibleChanged, lookWin, [&](bool visible) {
+            if (visible && !sawShow) {
+                sawShow = true;
+                revealClock.start();
+                cloakedOnShow = isCloaked(lookWin);
+            }
+        });
+        quickLook.previewFile(arkeOwner, fileB);
+        timeout.restart();
+        while ((!sawShow || look->reading() || !lookWin->isVisible() || isCloaked(lookWin))
+            && timeout.elapsed() < 2000)
+            pump(5);
+        QObject::disconnect(watchSame);
+        if (sawShow && !isCloaked(lookWin))
+            sameFileRevealMs = revealClock.elapsed();
+        check(sawShow && cloakedOnShow && lookWin->isVisible() && !isCloaked(lookWin),
+            u"#844: reopening same file stays cloaked and reveals on fresh frame"_s);
+        check(sameFileRevealMs >= 0 && sameFileRevealMs < 250,
+            u"#844: same-file reopen uncloaks via frameSwapped before 300 ms fallback"_s);
+
+        // 4. Closing immediately on show (before frame swaps) leaves window hidden and uncloaked.
+        quickLook.close();
+        pump(20);
+        bool closedOnShow = false;
+        const auto watchClose = QObject::connect(lookWin, &QWindow::visibleChanged, lookWin, [&](bool visible) {
+            if (visible && !closedOnShow) {
+                closedOnShow = true;
+                quickLook.close();
+            }
+        });
+        look->show({.path = fileA, .name = u"合同定稿.txt"_s});
+        timeout.restart();
+        while (!closedOnShow && timeout.elapsed() < 2000)
+            pump(10);
+        QObject::disconnect(watchClose);
+        pump(20);
+        check(closedOnShow && !lookWin->isVisible() && !isCloaked(lookWin),
+            u"#844: closing before first frame hides cleanly without leaving cloak"_s);
+
+        // 5. Without frameSwapped, window starts cloaked and fallback timeout still uncloaks it.
+        {
+            const QSignalBlocker noFrame(lookWin);
+            look->show({.path = fileA, .name = u"合同定稿.txt"_s});
+            timeout.restart();
+            while ((look->reading() || !lookWin->isVisible()) && timeout.elapsed() < 2000)
+                pump(10);
+            check(lookWin->isVisible() && isCloaked(lookWin),
+                u"#844: without frameSwapped, window starts cloaked"_s);
+            timeout.restart();
+            while (isCloaked(lookWin) && timeout.elapsed() < 1500)
+                pump(20);
+            check(lookWin->isVisible() && !isCloaked(lookWin),
+                u"#844: fallback timeout uncloaks window even without frameSwapped"_s);
+        }
+        quickLook.close();
+        if (arkeOwner)
+            ::DestroyWindow(arkeOwner);
+        if (arkeAtom)
+            ::UnregisterClassW(L"ArkeWindow", arkeClass.hInstance);
+    }
+
+    QFile report(output.filePath(u"preview-reveal.json"_s));
+    if (report.open(QIODevice::WriteOnly)) {
+        report.write(QJsonDocument(QJsonObject {
+            {u"passed"_s, passed},
+            {u"arke_reveal_ms"_s, arkeRevealMs},
+            {u"same_file_reveal_ms"_s, sameFileRevealMs},
+            {u"checks"_s, checks},
+        }).toJson());
+        report.close();
+    }
+    say(u"preview reveal (#844): %1 checks, arke=%2 ms, same=%3 ms, %4"_s
+        .arg(checks.size()).arg(arkeRevealMs).arg(sameFileRevealMs).arg(passed ? u"passed" : u"FAILED"));
+    return passed;
 }
 
 bool checkShortcutPanels(QQmlEngine* engine, const QDir& output)
@@ -2687,6 +3160,48 @@ bool checkKeywordScope(QQmlEngine* engine, const QDir& output)
         say(u"keyword scope, %1: \"sum\" a name, \"sum 3*7\" in 全部 › 求和, back when erased"_s.arg(start.name));
     }
     check(pictured, u"the command's picture"_s);
+    // Favorite folder keyword followed by space ("dv " / "dv alpha") searches directly
+    // inside that folder without needing Tab first (#867).
+    {
+        const QString devDir = QDir::toNativeSeparators(temporary.filePath(u"launcher-dev"_s));
+        const QString siblingDir = QDir::toNativeSeparators(temporary.filePath(u"launcher-other"_s));
+        QDir().mkpath(devDir);
+        QDir().mkpath(siblingDir);
+        if (QFile f(QDir(devDir).filePath(u"alpha-inside.txt"_s)); f.open(QIODevice::WriteOnly)) f.write("in");
+        if (QFile f(QDir(siblingDir).filePath(u"alpha-outside.txt"_s)); f.open(QIODevice::WriteOnly)) f.write("out");
+        Favorites favs(temporary.filePath(u"folder-kw-favorites.json"_s));
+        Favorite folderFav = favoriteForPath(devDir, true);
+        folderFav.keyword = u"dv"_s;
+        favs.add(folderFav);
+        launcher.setFavorites(&favs);
+        launcher.setScope(Launcher::All);
+
+        launcher.setQuery(u"dv"_s);
+        settled();
+        check(launcher.results()->count() > 0 && pathtext::samePath(launcher.results()->at(0)->path, devDir),
+            u"#867: folder keyword alone puts the favorite folder at row 1"_s);
+
+        launcher.setQuery(u"dv "_s);
+        settled();
+        bool sawInsideOnBlank = false;
+        for (int i = 0; i < launcher.results()->count(); ++i) {
+            if (launcher.results()->at(i)->name == u"alpha-inside.txt")
+                sawInsideOnBlank = true;
+        }
+        check(sawInsideOnBlank, u"#867: folder keyword + space lists files inside the favorite folder"_s);
+
+        launcher.setQuery(u"dv alpha"_s);
+        settled();
+        bool foundInside = false;
+        bool leakedOutside = false;
+        for (int i = 0; i < launcher.results()->count(); ++i) {
+            const SearchResult* r = launcher.results()->at(i);
+            if (r->name == u"alpha-inside.txt") foundInside = true;
+            if (r->name == u"alpha-outside.txt") leakedOutside = true;
+        }
+        check(foundInside && !leakedOutside, u"#867: folder keyword + space + query searches strictly inside the favorite folder"_s);
+        launcher.setFavorites(nullptr);
+    }
     launcher.setQuery({});
     settled();
     window->hide();

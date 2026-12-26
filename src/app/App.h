@@ -59,6 +59,7 @@ namespace ws {
 namespace preview { struct DoubleTapActionsProbe; struct IdleOpenProbe; struct ForegroundUseProbe; struct ClipboardAnimationProbe; struct SearchShadowProbe; struct LauncherSettingsProbe; struct EntryHotkeyProbe; struct CommandHotkeyProbe; }
 
 namespace admintap { enum class Listener : std::uint8_t; }
+namespace filemanager { enum class Kind; }
 
 namespace piedrop {
 class FileOperations;
@@ -297,8 +298,8 @@ private:
     bool settingsShown() const; // the settings window on show (it is kept, hidden, once made)
     void settingsFirstFrame(int opening); // after the first frame of an opening: what waited for it
     // The settings window put pages away: once their objects are gone, what
-    // they held goes back (and, closed, what the window draws with).
-    void settingsPagesWentAway(bool open);
+    // they held goes back.
+    void settingsPagesWentAway();
     bool showOnboarding(const StartOptions& options);
     void revealOnboarding(); // the guide's window up and in front
     void finishOnboarding(const StartOptions& options);
@@ -306,10 +307,12 @@ private:
     bool createClipWindow();
     QQuickWindow* createPreviewWindow(); // FilePreview's, the first time it is wanted
     QQuickWindow* createQuickLookWindow(); // 空格预览's, likewise
+    QQuickWindow* createDialogPreviewWindow(); // DialogBar's preview, likewise (GitHub #836)
     void exportDiagnostics(std::function<void(const QString& error)> done = {});
     QQuickWindow* makePreviewWindow(
         FilePreview& preview, QuickLook* quickLook, std::unique_ptr<WindowFrame>& frame, const QString& sizeGroup);
     bool openWebSearch(const QString& query); // false when the optional provider is unavailable
+    void openBrowserUrl(const QString& url);
     const WebShortcuts& activeWebShortcuts() const;
     void applyWebSearch();
     // The screenshot and recording are a plugin of the plugin library
@@ -319,6 +322,7 @@ private:
     // 贴到屏幕 and 编辑 on pictures (`pictures`), a 设置 button on its card
     // (settingsWindow), Win顺's look (appearance).
     void updateScreenshotPlugin();
+    void updateCloudBackupPlugin();
     bool screenshotPluginOn() const; // installed, on and allowed: the screenshot history works
     // The plugin on and running that does `verb` ("pin", "edit") with
     // pictures; empty: none, and the entries are not offered.
@@ -536,9 +540,18 @@ private:
     // The taskbar button was clicked (`clicked`), or Win+S pressed: the
     // launcher over the taskbar, or away again.
     void toggleAtTaskbar(bool clicked);
+    void openWindowsSearch(); // Win+S while it is ours only because Win+Shift+S is (Settings::winShiftS)
+    // GitHub #820, for the screenshot plugin's settings (its tool win_shift_s): who has Win+Shift+S now,
+    // "windows", "busy" (Explorer restarting), "waiting" (for it to), "taken" (with Win+S, which opens
+    // Win顺), "lent" (for the plugin alone); taken for it, "failed" when the registry refuses; and back.
+    QString winShiftSState() const;
+    QString takeWinShiftS();
+    void giveBackWinShiftS();
     void startScreenClip(); // Win+Shift+S, which Explorer gives up with Win+S
     void applyTypeToSearch(); // typing in the Start menu, in Explorer, Ctrl+V there (TypeToSearch), as the settings say
     void applyQuickLook(); // 空格预览, as the settings say (applyTypeToSearch)
+    void dropQuickLook();
+    void renewFolderWatch(); // Explorer started again: what waits beside its windows, made anew
     void tellTypingPreview(); // the hook: whether 空格预览 is up
     void turnOffSpacePreview(); // asked under a preview
     // Another program's preview (WinShunSearch.exe --preview, GitHub #669):
@@ -649,6 +662,7 @@ private:
     void recheckHotkeys(const QString& when, bool recordAlways); // registered again after a sleep (GitHub #736)
     void dropPieForSelection(); // the drop pie's own shortcut
     void applyDialogs(); // Ctrl+G, the bar and going by themselves in file dialogs
+    void dropDialogBar();
     void applyFolderMenu(); // the menu on a double click in File Explorer (GitHub #22)
     void applyFolderMenuHotkey(); // ... and on its hotkey, anywhere (GitHub #25)
     void applyPastePlainHotkey(); // 粘贴为纯文本 anywhere (GitHub #408)
@@ -699,6 +713,7 @@ private:
     // (Settings::chooseDefaultIndexFolders), and saved.
     void takeDefaultIndexFolders();
     void refreshFolderStatuses(); // the chosen folders' cards in the settings window
+    void refreshIdleFolders(); // which of the folders chosen in 结果列表 the index does not hold
     // The launcher's notes about what lies outside the chosen folders (GitHub
     // #52): whether only they are indexed, which, and whether the note was closed.
     void tellLauncherFolders();
@@ -712,6 +727,8 @@ private:
     void applyAppearance(); // the chosen theme and language
     void applySearchShadow(); // 搜索框阴影 on the launcher (GitHub #412)
     QString trayTooltip() const;
+    bool trayBadge() const; // a newer Win顺, or plugin versions waiting for the user
+    void refreshTrayBadge(); // the tray icon's dot and its tooltip
     QString doubleCtrlName() const;
     void updateDoubleTapActions();
     bool invokePluginAction(QStringView encoded);
@@ -1000,17 +1017,23 @@ private:
     std::unique_ptr<ComWorker> m_typingWorker; // queries a file display's folder (folderTyped); before m_typing
     std::unique_ptr<TypeToSearch> m_typing; // while StartMenuTyping, ExplorerTyping, OpusTyping, DesktopTyping or PasteFile is on
     std::unique_ptr<EverythingServer> m_everything; // while EverythingCompat is on; after m_index, which it asks
-    // The launcher is up from typing in this Explorer or Opus window and tab:
-    // Esc goes back to the window, a folder opened goes to the tab (openInTypingTab).
-    // Cleared by any other opening (showLauncher), by hiding the launcher,
-    // and when a pinned one loses the focus: never another opening's.
+    // The launcher is up from typing in a file manager window, or from an
+    // explicit shortcut / double-tap with Settings::openInOriginTab enabled:
+    // Esc goes back to the window, a folder opened or single item revealed goes
+    // to that window's tab (openInTypingTab). Cleared by any other opening
+    // (showLauncher), by hiding the launcher, and when a pinned one loses focus.
     struct TypingOrigin {
         HWND root = nullptr;
         HWND tab = nullptr;
         TypingIn in = TypingIn::Explorer;
         QString folder;
+        // Set when captured from an explicit shortcut / double-tap invocation
+        // rather than folder type-to-search.
+        std::optional<filemanager::Kind> shortcutManager;
+        DWORD pid = 0;
     };
     TypingOrigin m_typingOrigin;
+    QSet<QString> m_arkeTypingSkipped; // privacy-safe diagnostic reasons recorded once per run (#856)
     QTimer m_typingSelectionTimer;
     std::stop_source m_typingSelection;
     std::unique_ptr<win::SelectionMark> m_selectionMark;
@@ -1141,6 +1164,8 @@ private:
     QStringList m_doubleCtrlIgnoredLogged; // "program reason", logged once each: a game gets many
     std::unique_ptr<DialogJump> m_dialogJump; // file dialogs: Ctrl+G, the bar; after m_messages, which has the hotkey
     std::unique_ptr<DialogBar> m_dialogBar; // the search bar under file dialogs
+    std::unique_ptr<FilePreview> m_dialogPreview; // preview from DialogBar (GitHub #836)
+    std::unique_ptr<WindowFrame> m_dialogPreviewFrame;
     // The user's rules for file windows programs draw themselves: made with
     // the dialogs' following, or when the settings page asks for it.
     std::unique_ptr<DialogRuleStore> m_dialogRules;
@@ -1312,6 +1337,7 @@ private:
     QString m_pluginRecoveryMessage;
     bool m_pluginRecoveryBusy = false;
     int m_pluginsUpdatedAtStart = 0; // what PluginUpdates::prepare put in place, for the "updated" notice
+    bool m_trayBadge = false; // the dot as last logged (refreshTrayBadge)
     QString m_renderer; // the one in use; changing it takes a restart
     QString m_language; // resolved: zh or en
     QTranslator m_translator; // English; the source strings are Chinese
@@ -1331,6 +1357,7 @@ private:
     bool m_darkFrame = false;
     bool m_diagnosticsExporting = false;
     std::jthread m_diagnosticsExport; // joined before the app's objects are destroyed
+    std::jthread m_fontListing; // uifont::listEveryFont, a minute after the start
 };
 
 } // namespace ws

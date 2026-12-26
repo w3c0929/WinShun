@@ -191,7 +191,7 @@ QString folderOf(const QString& file)
 
 QString uiLocale()
 {
-    return uiLanguage::code(QLocale().language());
+    return uiLanguage::code(QLocale());
 }
 
 bool isShotHistory(const QString& pluginId, const QString& commandId)
@@ -300,6 +300,7 @@ Launcher::Launcher(IndexService* index, AppCatalog* apps, SystemCatalog* places,
     , m_sink(std::make_unique<ModelSink>(*this))
 {
     m_columns.load(Settings::filePath());
+    loadPanelSort(Settings::filePath());
     m_queryHistory.load();
     m_panelSidebarVisible = QSettings(Settings::filePath(), QSettings::IniFormat).value(u"Panel/SidebarVisible"_s, true).toBool();
     m_panelFiltersOnTop = QSettings(Settings::filePath(), QSettings::IniFormat).value(u"Panel/FiltersOnTop"_s, false).toBool();
@@ -418,6 +419,13 @@ Launcher::Launcher(IndexService* index, AppCatalog* apps, SystemCatalog* places,
     });
 
     connect(&m_results, &ResultModel::selectionChanged, this, &Launcher::refreshStatus);
+    connect(&m_results, &ResultModel::dataChanged, this, &Launcher::followRows);
+    connect(&m_results, &ResultModel::rowsInserted, this, &Launcher::followRows);
+    connect(&m_results, &ResultModel::rowsRemoved, this, &Launcher::followRows);
+    connect(this, &Launcher::scopeChanged, this, [this] {
+        if (m_scope != Apps && m_results.count() == 0)
+            setRowsAreApps(false); // no tile to keep in sight: not "没有找到应用" over the next scope's search
+    });
     connect(&m_suggester, &WebSuggester::answered, this, &Launcher::onSuggestions);
     connect(m_engine, &SearchEngine::resultsReady, this, &Launcher::onResults);
     connect(m_engine, &SearchEngine::nameLeftOut, this, &Launcher::onNameLeftOut);
@@ -475,8 +483,10 @@ Launcher::Launcher(IndexService* index, AppCatalog* apps, SystemCatalog* places,
     });
     connect(m_apps, &AppCatalog::changed, this, [this] {
         // Apps installed or removed (or the first list arrived): 全部 shows them.
-        if (m_window && m_window->isVisible() && (m_scope == All || m_scope == Apps))
+        if (m_window && m_window->isVisible() && (m_scope == All || m_scope == Apps)) {
+            refreshTrayApps();
             searchFor("the apps changed");
+        }
         refreshFrequentApps(); // one whose program was deleted goes from the row too (#207)
         refreshStatus();
     });
@@ -606,10 +616,15 @@ void Launcher::setSearchWindows(bool on)
     if (on == m_searchWindows)
         return;
     m_searchWindows = on;
-    if (m_window && m_window->isVisible())
+    if (m_window && m_window->isVisible()) {
+        if (on)
+            refreshTrayApps();
+        else
+            applyTrayMarks();
         search();
-    else
+    } else {
         m_shownStale = true;
+    }
 }
 
 void Launcher::setSearchKinds(bool apps, bool places)
@@ -1028,6 +1043,15 @@ void Launcher::setPreferredTypes(const QStringList& types)
         search();
 }
 
+void Launcher::setPreferredFolders(const QStringList& folders)
+{
+    if (folders == m_preferredFolders)
+        return;
+    m_preferredFolders = folders;
+    if (m_window && m_window->isVisible() && m_scope != Content && rankBy() == RankBy::Match)
+        search();
+}
+
 void Launcher::setExcludedFiles(const QStringList& types, const QStringList& names)
 {
     if (types == m_excludedTypes && names == m_excludedFileNames)
@@ -1107,6 +1131,7 @@ void Launcher::setMaxRows(int rows)
         return;
     m_maxRows = rows;
     emit resultOptionsChanged();
+    emit statusChanged();
 }
 
 void Launcher::setScopeButton(bool on)
@@ -1200,6 +1225,9 @@ void Launcher::setSort(Sort sort)
         emit sortChanged();
     if (sort == before)
         return;
+    // User chose a new sort: start at the top of that order, not a stale row (GitHub #841).
+    m_chosenPath.clear();
+    m_results.setStartPath({});
     // Not the start list, in its own order: a quick filter named alone (":nobin")
     // and a kind of file chosen list theirs in this one.
     if (!m_window || !m_window->isVisible() || showsStartList() || (m_scope == Content && searchText().isEmpty()) || m_keyword)
@@ -1230,6 +1258,16 @@ void Launcher::setStartList(StartList list)
     m_startList = list;
     emit startListChanged();
     if (m_window && m_window->isVisible() && showsStartList())
+        search();
+}
+
+void Launcher::setNewestFolders(const QStringList& folders)
+{
+    if (folders == m_newestFolders)
+        return;
+    m_newestFolders = folders;
+    emit newestFoldersChanged();
+    if (m_window && m_window->isVisible() && showsStartList() && m_startList == RecentlyModified)
         search();
 }
 
@@ -1396,6 +1434,8 @@ void Launcher::handleShown(bool deferBackgroundWork)
     m_deferredSearchRefresh = deferSearch;
     if (!deferSearch)
         search(); // new query, changed settings, or updated recent history
+    if (!deferBackgroundWork)
+        refreshTrayApps();
     emit historyChanged(); // things were opened since
     refreshFrequentApps(!deferBackgroundWork);
     if (!deferSearch)
@@ -1409,6 +1449,7 @@ void Launcher::handleBroughtForward()
         handleShown();
         return;
     }
+    refreshTrayApps();
     m_queryHistory.resetNavigation();
     emit broughtForward();
 }
@@ -1420,6 +1461,7 @@ void Launcher::finishShownRefresh()
         m_deferredSearchRefresh = false;
         return;
     }
+    refreshTrayApps();
     if (std::exchange(m_deferredCatalogRefresh, false)) {
         m_apps->refresh();
         m_places->refresh();
@@ -1438,6 +1480,7 @@ void Launcher::retranslate()
 {
     m_columns.retranslate();
     m_results.retranslate();
+    m_appTiles.retranslate();
     if (m_merge) {
         m_merge->setLocale(uiLocale());
         m_merge->setMoreText(tr("（%1 查看全部）"));
@@ -1524,6 +1567,26 @@ void Launcher::setThumbnailSize(int size)
         return;
     m_thumbnailSize = size;
     emit galleryChanged();
+}
+
+void Launcher::setSeasonalPromptPending(bool on)
+{
+    if (m_seasonalPromptPending == on)
+        return;
+    m_seasonalPromptPending = on;
+    emit seasonalPromptChanged();
+}
+
+void Launcher::acceptSeasonalFullTheme()
+{
+    setSeasonalPromptPending(false);
+    emit seasonalFullThemeAccepted();
+}
+
+void Launcher::dismissSeasonalPrompt()
+{
+    setSeasonalPromptPending(false);
+    emit seasonalPromptDismissed();
 }
 
 void Launcher::dismiss()

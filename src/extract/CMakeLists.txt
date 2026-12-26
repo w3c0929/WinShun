@@ -40,12 +40,15 @@ add_library(wsextract STATIC
     Extract.cpp Extract.h
     Formats.h
     Markup.cpp
+    Mhtml.cpp
     Ooxml.cpp
-    Pdf.cpp
+    Pdf.cpp PdfFile.h
+    PdfPages.cpp PdfPages.h
     Ppt.cpp
     Protocol.h
     Psd.cpp
     Render.h
+    Rtf.cpp
     Source.h
     TableProtocol.h
     Writer.cpp Writer.h

@@ -153,7 +153,7 @@ QJsonObject rememberedAppearance(const QString& dataDir)
         if (!look.isEmpty())
             return look;
     }
-    return {{u"locale"_s, ws::uiLanguage::code(QLocale::system().language())}};
+    return {{u"locale"_s, ws::uiLanguage::code(QLocale::system())}};
 }
 
 // A viewer started on its own runs on Win顺's Qt libraries, and an update
@@ -357,7 +357,7 @@ extern "C" __declspec(dllexport) int winshunModelsMain(const wchar_t* host, int 
         }
         if (!window->isVisible())
             place();
-        window->show(); // Qt's word that it is open: what hangs on closing it works only then
+        ws::win::showInItsState(window); // Qt's word that it is open: what hangs on closing it works only then
         if (!preview)
             ws::win::bringToFront(window);
         return true;

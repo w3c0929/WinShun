@@ -92,6 +92,9 @@ struct PluginConfig {
 // (%APPDATA%\WinShun\WinShun.ini). Missing keys are written back with
 // their defaults so every option is discoverable in the file.
 struct Settings {
+    // load() found the file held by another program (HeldFile.h): these are
+    // the defaults, and save() leaves the file alone until it was read.
+    bool unread = false;
     // Existing profiles and deliberately prepared profiles skip the welcome
     // screen. load() marks an empty profile incomplete before writing defaults.
     bool onboardingComplete = true;
@@ -205,7 +208,7 @@ struct Settings {
     // The user was asked under the dialog bar whether to go by itself (or set it in Settings): asked once.
     bool dialogAutoJumpAsked = false;
     QStringList dialogBarExcludedApps; // program files ("notepad.exe") whose file dialogs are left alone: no bar, no going by themselves
-    // explorer | totalcmd | dopus | xyplorer | pulse | onecommander | custom: where folders
+    // filemanager::kSettingNames: where folders
     // open and items are shown (shell::setFileManager); Explorer while the one
     // chosen is not installed. custom: by the command lines below (GitHub #23).
     // pulse: GitHub #41. onecommander: its public UI Automation interface.
@@ -215,6 +218,10 @@ struct Settings {
     // standing for it (pathtext::customCommand).
     QString fileManagerOpenCommand;
     QString fileManagerRevealCommand;
+    // Invoked by shortcut / double-tap from a file manager window: opening a
+    // folder or revealing a single item navigates that window's current tab
+    // in place instead of opening in the default file manager.
+    bool openInOriginTab = false;
     bool explorerMenu = true; // "用 Win顺 搜索此处" in Explorer's right-click menu (shellmenu::)
     bool explorerPinPicture = true; // "贴到屏幕（Win顺）" on pictures in Explorer's right-click menu (shellmenu::applyPinPicture)
     bool explorerHangPicture = true; // "挂到晾衣绳（Win顺）" under it (shellmenu::applyHangPicture)
@@ -330,6 +337,14 @@ struct Settings {
     // curl.exe before the folder curl and curl.h (PreferredTypes). Empty: none.
     QStringList preferredTypes;
     static QStringList defaultPreferredTypes(); // exe, bat, cmd, ps1, msi
+    // 优先显示的文件夹 (GitHub #784): ranked by match, what lies in these
+    // folders goes before what is found elsewhere, in the launcher and beside 打开/另存为 (SearchEngine::Request::preferredFolders). As
+    // chosen or written, %VARS% kept.
+    QStringList preferredFolders;
+    // 最近修改 lists the files in these folders alone, all that are new in
+    // them (官网 a9c98ca9; SearchEngine::Request::newestFolders). As chosen or
+    // written, %VARS% kept. Empty: from anywhere.
+    QStringList newestFolders;
     bool showModified = true; // each file and folder found says when it was last written
     bool showModifiedTime = false; // include the time on older dates too
     bool showFileSize = false; // compact results too; size sorting always shows it (GitHub #80)
@@ -442,6 +457,9 @@ struct Settings {
     // Win顺 starts: it stays as results are opened one after another, and goes
     // on Esc (feedback 2026-11-26). Ctrl+T still unpins it until the next start.
     bool keepPinned = false;
+    // With keepPinned: a window clicked leaves it, but it goes once something
+    // is opened from it (官网 9259c3d1).
+    bool pinnedCloses = false;
     // Each time the launcher opens, its input method goes into English mode:
     // letters and pinyin initials find most names (GitHub #201). Switched
     // back in the box, it stays so for that opening; put back on closing.
@@ -625,7 +643,7 @@ struct Settings {
 
     // [Appearance]
     QString theme = QStringLiteral("system"); // system | light | dark
-    QString language = QStringLiteral("system"); // system | zh | en | ru
+    QString language = QStringLiteral("system"); // system | zh | zh_TW | en | ru
     QString transparency; // off | on: Mica behind the windows, where Windows 11 has it; defaults() picks by memory
     int glassTransparency = 50; // 0..100, liquid background; 50 preserves the theme's default
     int glassClarity = 50; // 0..100, liquid reading surfaces; higher is more opaque
@@ -635,6 +653,9 @@ struct Settings {
     QString uiFont; // empty: bundled default; otherwise an installed font family
     QString corners; // round | square: defaults() picks by Windows version
     QString uiStyle = QStringLiteral("fluent"); // fluent | brand | tactile | liquid: 界面风格 (Theme.style, themes/)
+    QString seasonalTheme = QStringLiteral("auto"); // auto | off | christmas | spring: 节日装饰 (SeasonalTheme.h)
+    bool seasonalFullTheme = false; // during active holiday, switch full UI palette to warm christmas/spring theme
+    QString seasonalPrompted; // e.g. "christmas-2026" | "spring-2027": last holiday season prompt answered/dismissed
 
     // [Update]
     bool autoUpdate = true; // look for new versions of Win顺 now and then, and remind (see Updater)
@@ -775,12 +796,16 @@ struct Settings {
     // left as they are, hidden from the list, or cleaned out (MissingFiles, GitHub #54)
     QString clipboardMissingFiles = QStringLiteral("keep");
     bool clipboardImages = true;
+    // What is copied in a browser's private window is kept too (GitHub #789).
+    // Off, as with Win+V: the browser asks for that by marking those copies.
+    bool clipboardPrivateWindows = false;
     bool clipboardCopySound = false; // a soft pop as something is copied (CopySound), while the history is on
     // Win顺 screenshots handed over via clipboard_add_image (winshun.capture):
     // "all" (copy, pin and save), "copied" (only screenshots explicitly copied),
     // or "off" (never recorded into clipboard history; copying still writes the system clipboard).
     QString clipboardScreenshots = QStringLiteral("all");
     QStringList clipboardExcludedApps; // program files whose copies are not kept, "KeePass.exe"
+    QStringList clipboardShiftInsertApps; // extra program files pasted with Shift+Insert instead of Ctrl+V (GitHub #771)
     QString clipboardNumberKeys = QStringLiteral("alt"); // alt | ctrl | off: Alt+1…9 pastes the nth row
     QString clipboardQuickPaste = QStringLiteral("off"); // off | ctrl | alt: the first nine of All, without opening the window
     // What a click on a row does: none (only selects it, a double click pastes;
@@ -855,6 +880,9 @@ struct Settings {
 
     // [Taskbar]: Win顺 in the place of Windows' search (see taskbar::)
     bool taskbarWinS = false; // Win+S opens it over the taskbar, instead of Windows' search (see winv::)
+    // Win+Shift+S taken from Windows for the screenshot plugin (GitHub #820). Explorer
+    // gives up every Win+S key at once: Win+S itself then goes on to Windows' search.
+    bool winShiftS = false;
     bool taskbarStartTyping = false; // typing in the Start menu searches with Win顺 (TypeToSearch)
     bool taskbarSearchBox = false; // Win顺's own search box on the taskbar (taskbar::SearchBox)
     QString taskbarSearchBoxStyle = QStringLiteral("box"); // box | label | icon: the widest form it takes, as Windows' own
@@ -1049,11 +1077,14 @@ struct Settings {
     // ... the same known folders by name (桌面, 文档 …), on a network too,
     // for the settings to offer: {name, path, network}.
     struct KnownFolder {
+        enum Id { Other, Desktop, Downloads };
         QString name; // translated
         QString path; // native separators
         bool network = false; // a share or a mapped drive: 网络共享's
+        Id id = Other;
     };
     static std::vector<KnownFolder> knownFolders();
+    static QString localDocuments(); // 文档; empty when it is on a server
     // A share's place, not one of this PC's disks: "\\host\..." or on a mapped drive.
     static bool isNetworkPath(const QString& path);
 

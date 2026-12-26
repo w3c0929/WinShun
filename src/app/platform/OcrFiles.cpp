@@ -1,5 +1,6 @@
 #include "OcrFiles.h"
 
+#include <QDateTime>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -79,6 +80,54 @@ OwnModel ownModel()
     const QFileInfo dictionary(folder + u"/dictionary.txt"_s);
     return {model.absoluteFilePath(), dictionary.isFile() ? dictionary.absoluteFilePath() : QString(), name,
         u"own-%1-%2"_s.arg(name).arg(model.size())};
+}
+
+QString activeLanguageId()
+{
+    const QString name = ownModel().name;
+    if (name.isEmpty())
+        return {};
+    static constexpr std::pair<QStringView, QStringView> kBuiltIn[] = {
+        {u"korean", u"korean_PP-OCRv5_rec_mobile.onnx"},
+        {u"eslav", u"eslav_PP-OCRv5_rec_mobile.onnx"},
+        {u"latin", u"latin_PP-OCRv5_rec_mobile.onnx"},
+        {u"th", u"th_PP-OCRv5_rec_mobile.onnx"},
+        {u"el", u"el_PP-OCRv5_rec_mobile.onnx"},
+        {u"devanagari", u"devanagari_PP-OCRv5_rec_mobile.onnx"},
+        {u"arabic", u"arabic_PP-OCRv5_rec_mobile.onnx"},
+    };
+    for (const auto& [id, file] : kBuiltIn) {
+        if (name == file)
+            return id.toString();
+    }
+    return {};
+}
+
+bool clearOwnModel()
+{
+    const QString folder = ownFolder();
+    if (!QFileInfo::exists(folder))
+        return true;
+    QFile::remove(folder + u"/.ready"_s);
+    if (!ownModel().file.isEmpty())
+        return false;
+    QFile::remove(folder + u"/model.onnx"_s);
+    QFile::remove(folder + u"/dictionary.txt"_s);
+    QDir().rmdir(folder);
+    return true;
+}
+
+QString activeModelKey()
+{
+    if (const OwnModel own = ownModel(); !own.file.isEmpty()) {
+        const QFileInfo model(own.file);
+        const QFileInfo dict(own.dictionary);
+        return u"%1-%2-%3-%4"_s.arg(own.id)
+            .arg(model.lastModified().toMSecsSinceEpoch())
+            .arg(dict.isFile() ? dict.size() : -1)
+            .arg(dict.isFile() ? dict.lastModified().toMSecsSinceEpoch() : -1);
+    }
+    return preciseModel().isEmpty() ? u"ppocr-v6-tiny"_s : u"ppocr-v6-small"_s;
 }
 
 QString formulaFolder()

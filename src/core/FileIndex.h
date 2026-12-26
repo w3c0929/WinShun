@@ -110,6 +110,14 @@ using FileTime = std::uint32_t;
 inline constexpr FileTime kFirstKnownTime = 315'619'200; // 1980-01-02 00:00 UTC
 constexpr FileTime knownTime(FileTime time) noexcept { return time < kFirstKnownTime ? 0 : time; }
 
+// Current wall-clock UTC time as a FileTime, taken once per search.
+inline FileTime currentFileTime() noexcept
+{
+    const auto now = std::chrono::duration_cast<std::chrono::seconds>(
+        std::chrono::system_clock::now().time_since_epoch()).count();
+    return static_cast<FileTime>(std::clamp<std::int64_t>(now, 0, 0xFFFF'FFFF));
+}
+
 // Later than this is a clock gone wrong (a camera's, another computer's, an
 // installer's 2076), not new work: a day from now, taken once per search.
 inline FileTime trustedUntil() noexcept
@@ -342,6 +350,19 @@ public:
     const DisplayName* findDisplayName(EntryId id) const noexcept;
     std::string_view displayName(EntryId id) const noexcept;
     std::string_view displayNameOrName(EntryId id) const noexcept;
+
+    // Sparse Windows Shell custom folder icons (desktop.ini IconResource /
+    // IconFile+IconIndex, GitHub #780): only for local folders with a valid
+    // custom icon spec ("<resolvedPath>,<index>"). Sorted by EntryId.
+    struct FolderIcon {
+        EntryId id = kNoEntry;
+        std::string spec; // WTF-8, canonical "<modulePath>,<index>"
+        friend bool operator==(const FolderIcon&, const FolderIcon&) = default;
+    };
+    bool hasFolderIcons() const noexcept { return !m_folderIcons.empty(); }
+    std::span<const FolderIcon> folderIcons() const noexcept { return m_folderIcons; }
+    const FolderIcon* findFolderIcon(EntryId id) const noexcept;
+    std::string_view folderIcon(EntryId id) const noexcept;
     // Bytes after the last '.' of a file's name; 0 for folders and names without one.
     std::size_t extLength(const EntryScan& e) const noexcept { return e.isDir() ? 0 : nameExtLength(e.nameOffset); }
     // A file's name and its extLength, from one read of the record (for passes over every file).
@@ -678,10 +699,12 @@ public:
     void forgetFolderRecord(EntryId root, std::uint32_t record) noexcept;
     const RecordTable* folderRecords(EntryId root) const noexcept;
 
-    // Replaces or updates the sparse folder display-name table (caller holds
-    // writeLock()). Returns true when the table changed.
+    // Replaces or updates the sparse folder display-name and icon tables
+    // (caller holds writeLock()). Returns true when the table changed.
     bool setDisplayNames(std::vector<DisplayName> entries);
     void setDisplayName(EntryId id, std::string_view name);
+    bool setFolderIcons(std::vector<FolderIcon> entries);
+    void setFolderIcon(EntryId id, std::string_view spec);
 
 private:
     unsigned char nameTraits(std::uint32_t offset) const noexcept
@@ -741,10 +764,14 @@ private:
         m_changesLost = true;
         std::vector<EntryId>().swap(m_changes);
     }
+    // The versions and m_live change under the write lock only (or in an index
+    // no one else has yet): one writer, so a plain read and write will do. A
+    // locked add would be paid once per entry, a million times in a load.
     static void bumpVersion(std::atomic<std::uint64_t>& v) noexcept
     {
         v.store(v.load(std::memory_order_relaxed) + 1, std::memory_order_release);
     }
+    void setLive(std::size_t live) noexcept { m_live.store(live, std::memory_order_relaxed); }
     void noteAccelMoved(EntryId id);
 
     mutable std::shared_mutex m_mutex;
@@ -772,6 +799,7 @@ private:
     std::size_t m_internCount = 0;
     std::vector<std::pair<EntryId, RecordTable>> m_folderRecords; // by volume root
     std::vector<DisplayName> m_displayNames; // sorted by EntryId (GitHub #743)
+    std::vector<FolderIcon> m_folderIcons; // sorted by EntryId (GitHub #780)
     std::unordered_map<EntryId, ChildTable> m_childTables; // by folder; compact() drops them all
     // takeChanges(): written under the write lock, taken under a read lock.
     std::vector<EntryId> m_changes;

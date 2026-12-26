@@ -150,6 +150,7 @@ Flickable {
         spacing: 14
 
         IconTile {
+            color: WarmPalette.dark && work.modelData.darkLogo ? WarmPalette.logoPlate : WarmPalette.iconFill
             Image {
                 anchors.fill: parent
                 anchors.margins: page.iconPadding
@@ -345,7 +346,7 @@ Flickable {
         }
         Text {
             topPadding: 2
-            text: qsTr("每一个作品，都是认真生活留下的痕迹")
+            text: qsTr("怀一腔热忱赴生活，留几分温情暖人间")
             color: WarmPalette.inkSoft
             font.pixelSize: Theme.fontBody
         }
@@ -679,7 +680,7 @@ Flickable {
                             width: 150
                             height: 46
                             radius: 10
-                            color: thanksArea.containsMouse ? "white" : Qt.rgba(1, 0.98, 0.95, 0.92)
+                            color: thanksArea.containsMouse ? "white" : WarmPalette.logoPlate
                             border.width: 1
                             border.color: WarmPalette.iconStroke
 

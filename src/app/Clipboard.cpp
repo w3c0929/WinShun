@@ -7,6 +7,7 @@
 #include "QrCode.h"
 #include "ColorText.h"
 #include "Diagnostics.h"
+#include "CompareTool.h"
 #include "FileIconProvider.h"
 #include "FileText.h"
 #include "HotkeySteps.h"
@@ -90,6 +91,12 @@ bool isLocal(const QString& path)
     return path.size() >= 3 && path[1] == u':' && path[0].isLetter();
 }
 
+// Where compare() writes the two texts.
+QString compareFolder(const ClipStore& store)
+{
+    return store.folder() + u"/compared"_s;
+}
+
 } // namespace
 
 Clipboard::Clipboard(ClipStore* store, ClipboardWatcher* watcher, QObject* parent)
@@ -101,6 +108,7 @@ Clipboard::Clipboard(ClipStore* store, ClipboardWatcher* watcher, QObject* paren
     , m_dragFolder(store->folder() + u"/dragged"_s)
 {
     QDir(m_dragFolder).removeRecursively();
+    QDir(compareFolder(*store)).removeRecursively(); // the last run's comparisons
     loadHistoryState();
     m_store->setListener({
         .lost = [this] { historyChanged(); },
@@ -198,7 +206,8 @@ Clipboard::Clipboard(ClipStore* store, ClipboardWatcher* watcher, QObject* paren
             return;
         m_keysTimer.stop();
         // On the clipboard first (the watcher's thread), then into the window.
-        emit clipboardWriteStarted();
+        if (!std::exchange(m_writeAnnounced, true))
+            emit clipboardWriteStarted();
         m_watcher->write(m_write, [this](std::optional<DWORD> sequence) {
             QMetaObject::invokeMethod(this, [this, sequence] { onWritten(sequence); }, Qt::QueuedConnection);
         });
@@ -253,6 +262,7 @@ Clipboard::Clipboard(ClipStore* store, ClipboardWatcher* watcher, QObject* paren
                         diagnostics::record(u"clipboard-type"_s,
                             {{u"chars_typed"_s, qint64(result.charsTyped)},
                              {u"chars_total"_s, qint64(result.charsTotal)},
+                             {u"mode"_s, result.usedVirtualKeys ? u"virtual-keys"_s : u"unicode"_s},
                              {u"error"_s, qint64(result.error)},
                              {u"outcome"_s, result.outcome == paste::TypeResult::Outcome::Done ? u"done"_s
                                  : result.outcome == paste::TypeResult::Outcome::Cancelled     ? u"cancelled"_s
@@ -325,7 +335,8 @@ Clipboard::Clipboard(ClipStore* store, ClipboardWatcher* watcher, QObject* paren
         }
         m_pasting = false;
         if (front) {
-            const auto result = paste::sendPasteKeys(m_pasteWindow, guard.get(), &::SendInput, m_pasteSequence);
+            const auto result = paste::sendPasteKeys(
+                m_pasteWindow, guard.get(), &::SendInput, m_pasteSequence, m_shiftInsertApps);
             if (result.error == ERROR_REVISION_MISMATCH) {
                 cancelOverwrittenPaste(::GetClipboardSequenceNumber());
                 return;
@@ -361,6 +372,7 @@ Clipboard::Clipboard(ClipStore* store, ClipboardWatcher* watcher, QObject* paren
         fillField();
     });
     refresh();
+    syncEntryHotkeys();
 }
 
 void Clipboard::setActive(bool active)
@@ -415,16 +427,18 @@ void Clipboard::setMaskSecrets(bool on)
 
 void Clipboard::setLinkTitles(bool on)
 {
-    if (m_linkTitles == on)
+    if (m_store->linkTitles() == on)
         return;
-    m_linkTitles = on;
+    m_store->setLinkTitles(on);
     if (on)
         m_pagesAsked.removeIf([this](const auto& asked) { return !m_pagesReading.contains(asked.key()); }); // asked again
+    if (m_store->isOpen())
+        refresh(); // the rows go by the other now, and a search finds others
 }
 
 bool Clipboard::pageReading(const Clip& link) const
 {
-    if (!m_linkTitles || link.kind != ClipKind::Link || link.masked || !link.title.isEmpty())
+    if (!m_store->linkTitles() || link.kind != ClipKind::Link || link.masked || !link.title.isEmpty())
         return false;
     if (const auto asked = m_pagesAsked.constFind(link.id); asked != m_pagesAsked.constEnd() && *asked == link.hash)
         return m_pagesReading.contains(link.id);
@@ -501,9 +515,9 @@ void Clipboard::setPinnedFirst(bool on)
     m_pinnedFirst = on;
     m_store->setValue(u"order"_s, on ? u"pinnedFirst"_s : u"newest"_s);
     emit pinnedFirstChanged();
-    refresh();
+    refresh(true);
     emit listChanged();
-    flash(on ? tr("固定的内容排在最前") : tr("全部按时间排列，最新的在前"));
+    flash(on ? tr("固定的内容始终排在最前") : tr("平时按时间排列，搜索时固定优先"));
 }
 
 void Clipboard::setField(QQuickItem* field, const QString& name)
@@ -798,15 +812,16 @@ void Clipboard::setQuery(const QString& query)
         return;
     m_query = query;
     emit queryChanged();
-    refresh();
+    refresh(true);
     emit listChanged();
 }
 
 std::vector<Clipboard::Category> Clipboard::categoryList() const
 {
-    // 全部 first (the resting choice the style draws as 全部), then the tabs
-    // in their own order (m_tabOrder), the built-in ones not put away, then
-    // what came since (a group) or was never put in an order.
+    // 全部 first (the resting choice the style draws as 全部), then 固定 and
+    // custom groups in their own order (m_tabOrder), then any groups added
+    // since. Content-type filtering (文本/链接/图片/文件) lives orthogonally in
+    // typeFilter so groups never compete with built-in type chips for width.
     std::vector<Category> list;
     const auto add = [&list](const Category& category) {
         for (const Category& had : list) {
@@ -818,12 +833,6 @@ std::vector<Clipboard::Category> Clipboard::categoryList() const
     add({ClipFilter::Category::All});
     for (const QString& key : m_tabOrder) {
         if (key == u"all"_s || m_tabHidden.contains(key))
-            continue;
-        if (const auto category = categoryForKey(key))
-            add(*category);
-    }
-    for (const QString& key : {u"text"_s, u"links"_s, u"images"_s, u"files"_s}) {
-        if (m_tabHidden.contains(key))
             continue;
         if (const auto category = categoryForKey(key))
             add(*category);
@@ -842,14 +851,6 @@ std::optional<Clipboard::Category> Clipboard::categoryForKey(const QString& key)
     using Kind = ClipFilter::Category;
     if (key == u"all"_s)
         return Category {Kind::All};
-    if (key == u"text"_s)
-        return Category {Kind::Text};
-    if (key == u"links"_s)
-        return Category {Kind::Links};
-    if (key == u"images"_s)
-        return Category {Kind::Images};
-    if (key == u"files"_s)
-        return Category {Kind::Files};
     if (key == u"pinned"_s)
         return Category {Kind::Group, ClipStore::kPinned};
     if (key.startsWith(u"group:"_s)) {
@@ -859,6 +860,55 @@ std::optional<Clipboard::Category> Clipboard::categoryForKey(const QString& key)
             return Category {Kind::Group, id};
     }
     return std::nullopt;
+}
+
+QString Clipboard::typeKey(ClipFilter::Category kind)
+{
+    switch (kind) {
+    case ClipFilter::Category::Text:
+        return u"text"_s;
+    case ClipFilter::Category::Links:
+        return u"links"_s;
+    case ClipFilter::Category::Images:
+        return u"images"_s;
+    case ClipFilter::Category::Files:
+        return u"files"_s;
+    case ClipFilter::Category::All:
+    case ClipFilter::Category::Group:
+        break;
+    }
+    return u"all"_s;
+}
+
+std::optional<ClipFilter::Category> Clipboard::typeForKey(QStringView key)
+{
+    if (key == u"all")
+        return ClipFilter::Category::All;
+    if (key == u"text")
+        return ClipFilter::Category::Text;
+    if (key == u"links")
+        return ClipFilter::Category::Links;
+    if (key == u"images")
+        return ClipFilter::Category::Images;
+    if (key == u"files")
+        return ClipFilter::Category::Files;
+    return std::nullopt;
+}
+
+QString Clipboard::typeFilter() const
+{
+    return typeKey(m_typeFilter);
+}
+
+void Clipboard::setTypeFilter(const QString& type)
+{
+    const ClipFilter::Category next = typeForKey(type).value_or(ClipFilter::Category::All);
+    if (next == m_typeFilter)
+        return;
+    m_typeFilter = next;
+    emit typeFilterChanged();
+    refresh(true);
+    emit listChanged();
 }
 
 QString Clipboard::categoryTitle(const Category& c) const
@@ -1011,7 +1061,7 @@ void Clipboard::setCategory(int category)
     m_category = category;
     m_categoryKey = tabKey(list[static_cast<std::size_t>(category)]);
     emit categoryChanged();
-    refresh();
+    refresh(true);
     emit listChanged();
 }
 
@@ -1035,12 +1085,12 @@ bool Clipboard::enterGroup(qint64 group)
     m_model.clearSelection();
     emit queryChanged();
     emit categoryChanged();
-    refresh();
+    refresh(true);
     emit listChanged();
     return true;
 }
 
-void Clipboard::refresh()
+void Clipboard::refresh(bool reset)
 {
     // The tab shown stays the one it is when tabs come and go (a group made
     // or removed, another hidden, the row reordered): 全部 when it is gone.
@@ -1055,6 +1105,7 @@ void Clipboard::refresh()
     if (index < 0) {
         m_categoryKey = u"all"_s;
         index = 0;
+        reset = true;
     }
     if (index != m_category) {
         m_category = index;
@@ -1062,17 +1113,25 @@ void Clipboard::refresh()
     }
     const Category& category = list[static_cast<std::size_t>(std::clamp(m_category, 0, static_cast<int>(list.size()) - 1))];
     const QString query = m_query.trimmed();
-    // A group's own order is set by moving its rows, but not in a search:
-    // where a row would go among the others is not to be seen there.
+    // A group's own order is set by moving its rows, but not in a search or
+    // type-filtered view: hidden rows sit in between.
     const bool group = category.kind == ClipFilter::Category::Group;
-    m_model.setOrdering(m_pinnedFirst && !group,
-        !query.isEmpty() ? ClipModel::Movable::None
-            : group      ? ClipModel::Movable::All
-            : m_pinnedFirst ? ClipModel::Movable::Pinned
-                            : ClipModel::Movable::None);
-    m_model.setRows(m_store->find({category.kind, category.group, query, m_pinnedFirst}), query);
+    const bool typeFiltered = m_typeFilter != ClipFilter::Category::All;
+    int pinnedLeading = 0;
+    const std::vector<int> found = m_store->find(
+        {category.kind, category.group, query, m_pinnedFirst, false, m_typeFilter}, &pinnedLeading);
+    m_model.setOrdering(pinnedLeading,
+        !query.isEmpty() || typeFiltered ? ClipModel::Movable::None
+            : group                      ? ClipModel::Movable::All
+            : m_pinnedFirst              ? ClipModel::Movable::Pinned
+                                         : ClipModel::Movable::None);
+    m_model.setRows(found, query, reset);
     refreshSourceChoices(query);
     refreshStatus();
+}
+
+void Clipboard::syncEntryHotkeys()
+{
     // The entries' own shortcuts, for App to register: given, taken away,
     // or gone with their entry (deleted, expired, put back by undo).
     std::vector<std::pair<qint64, QString>> hotkeys;
@@ -1157,6 +1216,7 @@ void Clipboard::refreshRecognition()
 void Clipboard::historyChanged()
 {
     refresh();
+    syncEntryHotkeys();
     emit categoriesChanged(); // the sizes of the groups
 }
 
@@ -1235,8 +1295,9 @@ void Clipboard::suspendHistory()
     m_recognizer.cancel();
     m_rereading.clear();
     dropUndo();
-    m_model.setRows({}, {});
+    m_model.setRows({}, {}, true);
     m_model.clearSelection();
+    syncEntryHotkeys();
     emit listChanged();
 }
 
@@ -1248,7 +1309,8 @@ void Clipboard::refreshStatus()
     else if (!m_recording)
         status = tr("没有在记录剪贴板");
     else {
-        status = !m_query.trimmed().isEmpty() || m_category != 0 ? tr("%Ln 条", nullptr, m_model.count()) : tr("共 %Ln 条", nullptr, total());
+        status = !m_query.trimmed().isEmpty() || m_category != 0 || m_typeFilter != ClipFilter::Category::All
+            ? tr("%Ln 条", nullptr, m_model.count()) : tr("共 %Ln 条", nullptr, total());
         // Pinned and the keys not coming here: the mouse is how an entry gets used.
         if (m_pinned && !m_keysRouted) {
             const QString how = m_clickAction == u"copy" ? tr("%1 · 单击复制")
@@ -1281,8 +1343,10 @@ void Clipboard::pasteThroughService(HWND target)
         m_elevatedPasteWorker = std::make_unique<ComWorker>(ComWorker::Apartment::MultiThreaded);
     // Still pasting until it answers: the helper is started and waited for.
     const DWORD expected = m_pasteSequence;
-    m_elevatedPasteWorker->post([this, target, expected] {
-        const servicepaste::Result result = servicepaste::paste(target, expected);
+    const bool shiftInsert = !m_shiftInsertApps.empty()
+        && pastekeys::forTarget({}, paste::programNameOf(target), m_shiftInsertApps) == pastekeys::Keys::ShiftInsert;
+    m_elevatedPasteWorker->post([this, target, expected, shiftInsert] {
+        const servicepaste::Result result = servicepaste::paste(target, expected, shiftInsert);
         QMetaObject::invokeMethod(
             this,
             [this, result] {
@@ -1327,6 +1391,17 @@ void Clipboard::setPasteElevated(bool on)
     m_pasteElevated = on;
 }
 
+void Clipboard::setShiftInsertApps(const QStringList& apps)
+{
+    m_shiftInsertApps.clear();
+    m_shiftInsertApps.reserve(static_cast<std::size_t>(apps.size()));
+    for (const QString& app : apps) {
+        const QString trimmed = app.trimmed();
+        if (!trimmed.isEmpty())
+            m_shiftInsertApps.push_back(trimmed.toStdWString());
+    }
+}
+
 void Clipboard::failPaste(const QString& message)
 {
     qInfo().noquote() << "Clipboard: paste not done:" << message; // what the user is told, nothing of what was copied
@@ -1336,6 +1411,8 @@ void Clipboard::failPaste(const QString& message)
     m_typeText.clear();
     m_pasteGuard.reset();
     m_pasting = false;
+    if (std::exchange(m_writeAnnounced, false))
+        emit clipboardWritten(0);
     flash(message);
     if (m_into == Into::CurrentProgram || !m_active)
         emit quickPasteFailed(message);
@@ -1353,15 +1430,24 @@ void Clipboard::handleShown()
         emit queryChanged();
     }
     // The tab it opens on (GitHub #404): 全部, the one it was left on, or the
-    // one chosen; 全部 when that group is gone.
-    const int open = std::max(0, tabIndex(m_openTab == u"last" ? m_lastTab : m_openTab));
+    // one chosen; 全部 when that group is gone. A legacy type openTab ("images"
+    // etc.) opens 全部 with that type filter active; otherwise the type filter
+    // starts fresh on each opening.
+    const QString wanted = m_openTab == u"last" ? m_lastTab : m_openTab;
+    const ClipFilter::Category wantedType = wanted != u"all"
+        ? typeForKey(wanted).value_or(ClipFilter::Category::All) : ClipFilter::Category::All;
+    if (wantedType != m_typeFilter) {
+        m_typeFilter = wantedType;
+        emit typeFilterChanged();
+    }
+    const int open = std::max(0, tabIndex(wanted));
     if (open != m_category) {
         m_category = open;
         emit categoryChanged();
     }
     m_categoryKey = tabKey(categoryList()[static_cast<std::size_t>(m_category)]);
     m_model.refreshTimes();
-    refresh();
+    refresh(true);
     // Its hotkey held (beginSteps, before this): on the first entry from
     // now on, not the first row, which a copy just coming in would take.
     if (m_holding && !m_heldId && m_model.count() > 0)
@@ -1649,7 +1735,8 @@ void Clipboard::startPaste(ClipWrite write, Into into, std::vector<qint64> touch
 
 void Clipboard::onWritten(std::optional<DWORD> sequence)
 {
-    emit clipboardWritten(sequence ? qint64(*sequence) : 0);
+    if (std::exchange(m_writeAnnounced, false))
+        emit clipboardWritten(sequence ? qint64(*sequence) : 0);
     // A field of Win顺's own gets its text from here, not through the
     // clipboard (which is written only to hold it after, as any paste
     // leaves it): no reason to stop.
@@ -1889,6 +1976,8 @@ void Clipboard::pasteClips(const std::vector<const Clip*>& clips, bool other)
         if (allWords && !keepRich) {
             ClipWrite plainWrite = writeFor(clips, true, &problem, m_target);
             if (!plainWrite.text.isEmpty() && static_cast<std::size_t>(plainWrite.text.size()) <= paste::kMaxTypedChars) {
+                if (touched.empty() && clips.size() == 1)
+                    touched.push_back(clips.front()->id);
                 startTypeText(std::move(plainWrite.text), std::move(touched));
                 return;
             }
@@ -1986,6 +2075,10 @@ void Clipboard::pasteText(const QString& text)
         if (m_fieldText.isEmpty())
             return;
         startPaste(std::move(write), Into::Field, {}, {});
+        return;
+    }
+    if (m_typeTextPaste && static_cast<std::size_t>(text.size()) <= paste::kMaxTypedChars) {
+        startTypeText(text, {});
         return;
     }
     startPaste(std::move(write), Into::Program, {}, {});
@@ -2160,6 +2253,37 @@ void Clipboard::saveAsFiles(int row, bool merged)
     });
 }
 
+bool Clipboard::comparable(const std::vector<const Clip*>& clips)
+{
+    return clips.size() == 2 && std::ranges::all_of(clips, [](const Clip* c) {
+        return !c->masked && (c->kind == ClipKind::Text || c->kind == ClipKind::Link || c->kind == ClipKind::Path);
+    });
+}
+
+void Clipboard::compare(int row)
+{
+    std::vector<const Clip*> clips = targets(row);
+    const std::optional<comparetool::Tool> tool = comparetool::installed();
+    if (!comparable(clips) || !tool)
+        return;
+    std::ranges::stable_sort(clips, {}, &Clip::created); // the earlier on the left, whichever was picked first
+    const auto words = [this](const Clip* c) { return c->truncated() ? m_store->payload(c->id).text : c->text; };
+    const QStringList files = comparetool::writePair(compareFolder(*m_store), tr("1 先复制的") + u".txt"_s, words(clips[0]),
+        tr("2 后复制的") + u".txt"_s, words(clips[1]));
+    if (files.isEmpty()) {
+        flash(tr("没能写入临时文件，无法比较，请检查磁盘空间"));
+        return;
+    }
+    emit focusNeeded(); // as for what opens (trigger): it may then come to the front
+    shell::StartFailure failure;
+    const win32::UniqueHandle started = shell::startUnelevated(tool->program.toStdWString(),
+        comparetool::arguments(*tool, files[0], files[1]).toStdWString(), {}, &failure);
+    qInfo().noquote() << u"Clipboard: compare with %1: %2"_s.arg(tool->name,
+        started.valid() ? u"started"_s : u"%1 failed, error %2"_s.arg(QString::fromLatin1(failure.step)).arg(failure.error));
+    if (!started.valid())
+        flash(tr("%1 没能启动（错误 %2），请确认它能正常打开").arg(tool->name).arg(failure.error));
+}
+
 void Clipboard::sendLan(int row)
 {
     if (!m_lanSendAvailable) {
@@ -2234,7 +2358,7 @@ void Clipboard::copyFormula(const QString& text, ClipFormula formula, const QByt
             capture.formula = formula;
         }
         capture.source = tr("Win顺");
-        capture.sourcePath = QCoreApplication::applicationFilePath();
+        capture.sourcePath = QDir::toNativeSeparators(QCoreApplication::applicationFilePath());
         write.id = m_store->add(capture, now());
         historyChanged();
     }
@@ -2255,31 +2379,34 @@ void Clipboard::copyImage(const QImage& image, bool remember, bool screenshot, Q
         return;
     // Its encoding comes before the write, a whole screen taking a moment:
     // announced from here, that wait is part of the write for a pin meanwhile.
-    emit clipboardWriteStarted();
-    encodeImage(image, remember, screenshot, std::move(project), true, std::move(imageOrigin), std::move(words), quiet);
+    const std::uint64_t generation = ++m_imageCopyGen;
+    if (!std::exchange(m_writeAnnounced, true))
+        emit clipboardWriteStarted();
+    encodeImage(image, remember, screenshot, std::move(project), true, generation, std::move(imageOrigin), std::move(words), quiet);
 }
 
 void Clipboard::recordImage(const QImage& image, QByteArray project, bool screenshot, std::optional<QString> words)
 {
     if (!m_recording || m_paused)
         return; // nothing to keep: no need to encode it either
-    encodeImage(image, true, screenshot, std::move(project), false, {}, std::move(words));
+    encodeImage(image, true, screenshot, std::move(project), false, 0, {}, std::move(words));
 }
 
-void Clipboard::encodeImage(const QImage& image, bool remember, bool screenshot, QByteArray project, bool toClipboard, QString imageOrigin,
-    std::optional<QString> words, bool quiet)
+void Clipboard::encodeImage(const QImage& image, bool remember, bool screenshot, QByteArray project, bool toClipboard,
+    std::uint64_t generation, QString imageOrigin, std::optional<QString> words, bool quiet)
 {
     if (image.isNull())
         return;
-    if (m_imageEncoder.joinable())
-        m_imageEncoder.join(); // the one before, done by now
-    // A whole screen takes a moment to encode: not on the GUI thread.
+    // A whole screen takes a moment to encode: queued on a background worker so
+    // back-to-back copies never block the GUI thread on join().
     // Words read elsewhere are PP-OCRv6's: taken where that is the reader
     // here too, so that every picture's words are one reader's.
     if (m_recognizer.engine() == u"windows")
         words.reset();
-    m_imageEncoder = std::jthread([this, image, remember, screenshot, project = std::move(project), toClipboard,
-                                      imageOrigin = std::move(imageOrigin), words = std::move(words), quiet]() mutable {
+    if (!m_imageWorker)
+        m_imageWorker = std::make_unique<ComWorker>(ComWorker::Apartment::MultiThreaded);
+    m_imageWorker->post([this, image, remember, screenshot, project = std::move(project), toClipboard, generation,
+                            imageOrigin = std::move(imageOrigin), words = std::move(words), quiet]() mutable {
         // A code's content with the words, as a reading here adds it (GitHub #305).
         if (words)
             words = capture::withQrCodes(*words, image);
@@ -2292,24 +2419,34 @@ void Clipboard::encodeImage(const QImage& image, bool remember, bool screenshot,
         // made, to write them, cost a second copy of a full screen and its time.
         QMetaObject::invokeMethod(this,
             [this, png, pixels = toClipboard ? image : QImage(), hash, size = image.size(), remember, screenshot, project, toClipboard,
-                imageOrigin, words, quiet] {
-                storeImage(png, pixels, hash, size, remember, screenshot, project, toClipboard, imageOrigin, words, quiet);
+                generation, imageOrigin, words, quiet] {
+                storeImage(png, pixels, hash, size, remember, screenshot, project, toClipboard, generation, imageOrigin, words, quiet);
             },
             Qt::QueuedConnection);
     });
 }
 
 void Clipboard::storeImage(const QByteArray& png, const QImage& image, const QByteArray& hash, QSize size, bool remember,
-    bool screenshot, const QByteArray& project, bool toClipboard, const QString& imageOrigin, const std::optional<QString>& words,
-    bool quiet)
+    bool screenshot, const QByteArray& project, bool toClipboard, std::uint64_t generation, const QString& imageOrigin,
+    const std::optional<QString>& words, bool quiet, int retries)
 {
-    if (png.isEmpty())
+    const bool currentCopy = toClipboard && generation == m_imageCopyGen;
+    if (png.isEmpty()) {
+        if (currentCopy && std::exchange(m_writeAnnounced, false))
+            emit clipboardWritten(0);
         return;
-    if (toClipboard && m_pasting) { // a paste from the window still under way: right after it
-        QTimer::singleShot(50ms, this, [this, png, image, hash, size, remember, screenshot, project, imageOrigin, words, quiet] {
-            storeImage(png, image, hash, size, remember, screenshot, project, true, imageOrigin, words, quiet);
-        });
-        return;
+    }
+    if (currentCopy && m_pasting) { // a paste from the window still under way: wait briefly, bounded
+        if (retries < 40) {
+            QTimer::singleShot(50ms, this,
+                [this, png, image, hash, size, remember, screenshot, project, generation, imageOrigin, words, quiet, retries] {
+                    storeImage(png, image, hash, size, remember, screenshot, project, true, generation, imageOrigin, words, quiet, retries + 1);
+                });
+            return;
+        }
+        if (std::exchange(m_writeAnnounced, false))
+            emit clipboardWritten(0);
+        toClipboard = false;
     }
     ClipWrite write;
     write.imageData = png;
@@ -2324,7 +2461,7 @@ void Clipboard::storeImage(const QByteArray& png, const QImage& image, const QBy
         capture.width = size.width();
         capture.height = size.height();
         capture.source = screenshot ? tr("Win顺 截图") : tr("Win顺");
-        capture.sourcePath = QCoreApplication::applicationFilePath();
+        capture.sourcePath = QDir::toNativeSeparators(QCoreApplication::applicationFilePath());
         capture.screenshot = screenshot;
         capture.project = project;
         write.id = m_store->add(capture, now());
@@ -2335,8 +2472,8 @@ void Clipboard::storeImage(const QByteArray& png, const QImage& image, const QBy
         }
         historyChanged();
     }
-    if (!toClipboard)
-        return; // history only: the clipboard and the status line stay as they are
+    if (!toClipboard || !currentCopy)
+        return; // history only or superseded by a newer copyImage: leave clipboard & signal to the newer one
     startPaste(std::move(write), Into::Clipboard, {}, screenshot ? tr("已复制截图") : tr("已复制图片"));
 }
 
@@ -2373,21 +2510,44 @@ void Clipboard::pasteByHotkey(qint64 id, HWND target)
 
 void Clipboard::pastePlainNow(HWND target)
 {
-    if (m_pasting)
+    if (m_pasting || m_readingPlain)
         return;
     const HWND window = paste::usableTarget(target);
     if (!window || !paste::isForeground(window))
         return;
-    // The plain text a copy always carries beside its HTML or RTF (CF_UNICODETEXT).
-    const QString text = QGuiApplication::clipboard()->text();
-    if (text.isEmpty()) {
-        emit quickPasteFailed(tr("剪贴板里没有文字，无法粘贴为纯文本"));
+    const auto finish = [this, window](std::optional<QString> text) {
+        m_readingPlain = false;
+        if (m_pasting)
+            return;
+        if (!paste::isForeground(window)) {
+            emit quickPasteFailed(tr("已取消快捷粘贴：当前窗口已切换"));
+            return;
+        }
+        if (!text.has_value()) {
+            emit quickPasteFailed(tr("剪贴板正被别的程序占用，请再试一次"));
+            return;
+        }
+        if (text->isEmpty()) {
+            emit quickPasteFailed(tr("剪贴板里没有文字，无法粘贴为纯文本"));
+            return;
+        }
+        ClipWrite write;
+        write.text = std::move(*text);
+        m_target = window;
+        startPaste(std::move(write), Into::CurrentProgram, {}, {});
+    };
+    if (!m_watcher) {
+        finish(QGuiApplication::clipboard()->text());
         return;
     }
-    ClipWrite write;
-    write.text = text;
-    m_target = window;
-    startPaste(std::move(write), Into::CurrentProgram, {}, {});
+    m_readingPlain = true;
+    // Read raw CF_UNICODETEXT on the watcher's thread (with OpenClipboard retry,
+    // preserving \r\n and never blocking the GUI thread on delayed rendering).
+    m_watcher->readPlainText([this, finish](std::optional<QString> text) mutable {
+        QMetaObject::invokeMethod(this, [finish = std::move(finish), text = std::move(text)]() mutable {
+            finish(std::move(text));
+        }, Qt::QueuedConnection);
+    });
 }
 
 bool Clipboard::pasteEntry(qint64 id, HWND target)
@@ -2411,6 +2571,17 @@ bool Clipboard::pasteEntry(qint64 id, HWND target)
         return true;
     }
     m_target = target;
+    if (m_typeTextPaste && clip->kind != ClipKind::Image && clip->kind != ClipKind::Files) {
+        const bool plainText = pastesPlain({clip}, m_pastePlain, false);
+        const bool keepRich = !plainText && (clip->html || clip->rtf || clip->formats);
+        if (!keepRich) {
+            ClipWrite plainWrite = writeFor({clip}, true, &problem, window);
+            if (!plainWrite.text.isEmpty() && static_cast<std::size_t>(plainWrite.text.size()) <= paste::kMaxTypedChars) {
+                startTypeText(std::move(plainWrite.text), {clip->id});
+                return true;
+            }
+        }
+    }
     startPaste(std::move(write), Into::Program, {}, {});
     return true;
 }
@@ -2601,7 +2772,11 @@ void Clipboard::keepSpot()
 
 int Clipboard::selectAll()
 {
-    return m_model.selectListed(categoryIsGroup());
+    const bool inGroup = categoryIsGroup();
+    const int picked = m_model.selectListed(inGroup);
+    if (picked == 0 && !inGroup && m_model.count() > 0)
+        flash(tr("固定和分组里的内容不会被全选，可切到对应分组操作"));
+    return picked;
 }
 
 void Clipboard::removeListed()
@@ -2659,28 +2834,27 @@ void Clipboard::turnOn()
     emit turnOnRequested();
 }
 
-const Clipboard::FileHead* Clipboard::fileHead(qint64 clip, const QFileInfo& file) const
+const Clipboard::FileHead* Clipboard::fileHead(qint64 clip, const QString& path, qint64 size, qint64 modifiedMs) const
 {
-    const QString path = file.absoluteFilePath();
-    const qint64 size = file.size();
-    const QDateTime modified = file.lastModified();
-    const auto same = [&](const FileHead& head) { return head.path == path && head.size == size && head.modified == modified; };
+    const auto same = [&](const FileHead& head) {
+        return head.path == path && head.size == size && head.modifiedMs == modifiedMs;
+    };
     if (const auto known = std::ranges::find_if(m_fileHeads, same); known != m_fileHeads.end())
         return known->ready ? &*known : nullptr;
     if (m_fileHeads.size() >= kFileHeads)
         m_fileHeads.erase(m_fileHeads.begin());
-    m_fileHeads.push_back({path, size, modified});
+    m_fileHeads.push_back({path, size, modifiedMs});
     // readHead never opens a cloud file that is not on this computer, and says NotText of a binary one.
-    QThreadPool::globalInstance()->start([self = QPointer<Clipboard>(const_cast<Clipboard*>(this)), clip, path, size, modified] {
+    QThreadPool::globalInstance()->start([self = QPointer<Clipboard>(const_cast<Clipboard*>(this)), clip, path, size, modifiedMs] {
         const filetext::Head head = filetext::readHead(QDir::toNativeSeparators(path).toStdWString(), kFileHeadBytes);
         const bool text = head.status == filetext::Status::Ok;
         const QString shown = text ? head.text.left(kPreviewChars) : QString();
         const bool cut = text && (head.cut || shown.size() < head.text.size());
-        QMetaObject::invokeMethod(qApp, [self, clip, path, size, modified, shown, cut] {
+        QMetaObject::invokeMethod(qApp, [self, clip, path, size, modifiedMs, shown, cut] {
             if (!self)
                 return;
             const auto mine = std::ranges::find_if(self->m_fileHeads, [&](const FileHead& head) {
-                return head.path == path && head.size == size && head.modified == modified;
+                return head.path == path && head.size == size && head.modifiedMs == modifiedMs;
             });
             if (mine == self->m_fileHeads.end())
                 return; // others were asked for since: read again if this one is
@@ -2744,14 +2918,36 @@ QVariantMap Clipboard::preview(int row) const
     case ClipKind::Path: {
         const QStringList paths = c->files();
         QVariantList files;
-        for (const QString& path : paths.mid(0, kPreviewFiles)) {
-            const QFileInfo info(path);
+        // Reuse ClipModel's async local-file probe cache so hovering/arrowing
+        // onto files on a sleeping HDD never stalls the GUI thread (#846).
+        const auto splitPath = [](const QString& raw) -> std::pair<QString, QString> {
+            const QString native = QDir::toNativeSeparators(raw);
+            qsizetype end = native.size();
+            while (end > 3 && native[end - 1] == u'\\')
+                --end;
+            const QStringView trimmed = QStringView(native).left(end);
+            const qsizetype slash = trimmed.lastIndexOf(u'\\');
+            if (slash < 0)
+                return {native, QString()};
+            const QString name = trimmed.mid(slash + 1).toString();
+            const QString folder = slash == 2 && trimmed[1] == u':' ? trimmed.left(3).toString()
+                                                                    : trimmed.left(slash).toString();
+            return {name.isEmpty() ? native : name, folder};
+        };
+        ClipModel::FileProbe firstProbe;
+        for (qsizetype i = 0; i < std::min<qsizetype>(paths.size(), kPreviewFiles); ++i) {
+            const QString& path = paths.at(i);
+            const auto [name, folder] = splitPath(path);
             const bool local = isLocal(path);
-            const bool exists = !local || info.exists();
+            const ClipModel::FileProbe probe = local ? m_model.fileProbe(path, c->id) : ClipModel::FileProbe {};
+            if (i == 0)
+                firstProbe = probe;
+            const bool exists = !local || !probe.ready || probe.exists;
+            const bool isDir = local && probe.ready && probe.exists && probe.isDir;
             files.append(QVariantMap {
-                {u"name"_s, info.fileName().isEmpty() ? path : info.fileName()},
-                {u"folder"_s, QDir::toNativeSeparators(info.path())},
-                {u"icon"_s, FileIconProvider::iconUrl(path, local && exists && info.isDir())},
+                {u"name"_s, name},
+                {u"folder"_s, folder},
+                {u"icon"_s, FileIconProvider::iconUrl(path, isDir)},
                 {u"missing"_s, !exists},
             });
         }
@@ -2759,21 +2955,19 @@ QVariantMap Clipboard::preview(int row) const
         map.insert(u"more"_s, std::max<qsizetype>(0, paths.size() - kPreviewFiles));
         // One local file or folder that is there: the preview beside the list
         // shows it as the search's does (GitHub #324, showFile).
-        if (paths.size() == 1 && isLocal(paths.constFirst()) && !files.constFirst().toMap().value(u"missing"_s).toBool()) {
+        if (paths.size() == 1 && isLocal(paths.constFirst()) && firstProbe.ready && firstProbe.exists) {
             map.insert(u"filePath"_s, QDir::toNativeSeparators(paths.constFirst()));
-            map.insert(u"fileIsDir"_s, QFileInfo(paths.constFirst()).isDir());
+            map.insert(u"fileIsDir"_s, firstProbe.isDir);
         }
         // The first file's thumbnail, if Explorer has one (a picture, a video,
         // a PDF...); local files only: a network one could keep it waiting.
-        if (!paths.isEmpty() && isLocal(paths.constFirst())) {
-            const QFileInfo first(paths.constFirst());
-            if (first.isFile()) {
-                map.insert(u"thumbnail"_s, FileIconProvider::thumbnailUrl(paths.constFirst()));
-                // One file copied: what it says, as the search's preview shows a text file (GitHub #324).
-                if (const FileHead* head = paths.size() == 1 ? fileHead(c->id, first) : nullptr; head && !head->text.isEmpty()) {
-                    map.insert(u"fileText"_s, head->text);
-                    map.insert(u"fileCut"_s, head->cut);
-                }
+        if (!paths.isEmpty() && isLocal(paths.constFirst()) && firstProbe.ready && firstProbe.exists && !firstProbe.isDir) {
+            map.insert(u"thumbnail"_s, FileIconProvider::thumbnailUrl(paths.constFirst()));
+            // One file copied: what it says, as the search's preview shows a text file (GitHub #324).
+            if (const FileHead* head = paths.size() == 1 ? fileHead(c->id, paths.constFirst(), firstProbe.size, firstProbe.modifiedMs) : nullptr;
+                head && !head->text.isEmpty()) {
+                map.insert(u"fileText"_s, head->text);
+                map.insert(u"fileCut"_s, head->cut);
             }
         }
         if (c->kind == ClipKind::Files)
@@ -2799,8 +2993,8 @@ QVariantMap Clipboard::preview(int row) const
         // now if it is not known (pageRead asks for this again).
         if (c->kind == ClipKind::Link) {
             map.insert(u"pageReading"_s, pageReading(*c));
-            map.insert(u"pageTitle"_s, c->title);
-            map.insert(u"pageSummary"_s, c->summary);
+            map.insert(u"pageTitle"_s, m_store->pageTitle(*c));
+            map.insert(u"pageSummary"_s, m_store->pageSummary(*c));
         }
         const auto lines = static_cast<int>(c->text.count(u'\n') + 1);
         size = tr("%Ln 字", nullptr, static_cast<int>(std::min<qint64>(c->textLength, INT_MAX)));
@@ -2921,6 +3115,10 @@ QVariantList Clipboard::menuItemsFor(int row, bool flipped) const
     if (!many && clips.front()->kind != ClipKind::Files && clips.front()->kind != ClipKind::Image
         && !clips.front()->truncated() && !clips.front()->masked)
         items.append(entry(EditText, tr("修改文字…"), m_keys.text(ClipKeyAction::Edit), u"\uE70F"_s)); // Edit
+    if (comparable(clips)) {
+        if (const std::optional<comparetool::Tool> tool = comparetool::installed())
+            items.append(entry(Compare, tr("用 %1 比较").arg(tool->name), QString(), u"ph:git-diff"_s));
+    }
     items.append(entry(SaveFiles, many ? tr("保存 %Ln 条为文件…", nullptr, n) : tr("保存为文件…"),
         m_keys.text(ClipKeyAction::SaveFiles), u"\uE74E"_s));
     items.append(entry(SendLan, m_lanSendAvailable ? tr("用局域网发送…")
@@ -2957,11 +3155,12 @@ QVariantList Clipboard::menuItemsFor(int row, bool flipped) const
     items.append(entry(Remove, many ? tr("删除 %Ln 条", nullptr, n) : tr("删除"), u"Delete"_s, u""_s, true));
     // The whole list: in a group's tab that group, else what is in no group.
     const bool inGroup = categoryIsGroup();
+    const bool filtered = !m_query.trimmed().isEmpty() || m_typeFilter != ClipFilter::Category::All;
     const auto all = static_cast<int>(m_model.listedIds(inGroup).size());
     if (all > 1) {
-        QString text = inGroup ? tr("删除本组全部 %Ln 条", nullptr, all)
-            : !m_query.trimmed().isEmpty() ? tr("删除搜到的 %Ln 条", nullptr, all)
-                                           : tr("删除全部 %Ln 条", nullptr, all);
+        QString text = filtered ? tr("删除筛选出的 %Ln 条", nullptr, all)
+            : inGroup           ? tr("删除本组全部 %Ln 条", nullptr, all)
+                                : tr("删除全部 %Ln 条", nullptr, all);
         if (all < m_model.count())
             text += tr("（固定和分组的保留）");
         items.append(entry(RemoveAll, text, QString(), u""_s, true));
@@ -3004,6 +3203,41 @@ QVariantList Clipboard::categoryMenuItems(int category) const
         items.append(row);
     }
     return items;
+}
+
+QVariantList Clipboard::typeFilterMenuItems() const
+{
+    const auto entry = [this](int action, ClipFilter::Category kind, const QString& text, const QString& glyph) {
+        return QVariantMap {
+            {u"action"_s, action},
+            {u"text"_s, text},
+            {u"glyph"_s, glyph},
+            {u"checked"_s, m_typeFilter == kind},
+        };
+    };
+    return {
+        entry(0, ClipFilter::Category::All, tr("全部类型"), u"ph:funnel"_s),
+        QVariantMap {{u"separator"_s, true}},
+        entry(1, ClipFilter::Category::Text, tr("文本"), u"ph:text-aa"_s),
+        entry(2, ClipFilter::Category::Links, tr("链接"), u"ph:link"_s),
+        entry(3, ClipFilter::Category::Images, tr("图片"), u"ph:image"_s),
+        entry(4, ClipFilter::Category::Files, tr("文件"), u"ph:folder"_s),
+    };
+}
+
+void Clipboard::triggerTypeFilter(int action)
+{
+    constexpr ClipFilter::Category kinds[] {
+        ClipFilter::Category::All,
+        ClipFilter::Category::Text,
+        ClipFilter::Category::Links,
+        ClipFilter::Category::Images,
+        ClipFilter::Category::Files,
+    };
+    if (action < 0 || action >= static_cast<int>(std::size(kinds)))
+        return;
+    const ClipFilter::Category chosen = kinds[action];
+    setTypeFilter(typeKey(chosen == m_typeFilter ? ClipFilter::Category::All : chosen));
 }
 
 void Clipboard::trigger(int row, int action)
@@ -3063,6 +3297,7 @@ void Clipboard::trigger(int row, int action)
             const QString keys = c->hotkey;
             m_store->setHotkey(c->id, {});
             refresh();
+            syncEntryHotkeys();
             flash(tr("已去掉快捷键 %1").arg(keys));
         }
         break;
@@ -3091,6 +3326,9 @@ void Clipboard::trigger(int row, int action)
         break;
     case SendLan:
         sendLan(row);
+        break;
+    case Compare:
+        compare(row);
         break;
     case PinImage: {
         const std::vector<const Clip*> clips = targets(row);

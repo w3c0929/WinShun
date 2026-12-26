@@ -33,10 +33,12 @@
 #include <ole2.h> // before exdisp.h: WIN32_LEAN_AND_MEAN keeps it out of windows.h
 
 #include <exdisp.h>
+#include <shellapi.h>
 #include <shlobj.h>
 #include <shobjidl.h>
 #include <tlhelp32.h>
 #include <uiautomation.h>
+#include <winver.h>
 #include <wrl/client.h>
 
 #include <algorithm>
@@ -471,22 +473,175 @@ std::optional<QByteArray> askArke(HWND window, const QByteArray& request)
     if (!warned.exchange(true)) {
         qWarning().noquote() << (error == ERROR_ACCESS_DENIED
                 ? u"Arke did not take a request: it runs as administrator while Win顺 does not"_s
-                : sent ? u"Arke did not answer a request: older than its interface for other programs (0.11)?"_s
+                : sent ? u"Arke did not answer a request (taken=%1, reply=%2 B): busy or older than 0.11?"_s
+                             .arg(static_cast<qulonglong>(taken))
+                             .arg(answer.size())
                        : u"Arke did not take a request (error %1)"_s.arg(error));
     }
     return std::nullopt;
 }
 
 // What Arke's windows show, front to back (pathtext::arkeWindows): asked of
-// any one of them, the answer has them all.
+// any one of them, the answer has them all. Retries once on a transient empty
+// reply (a busy Arke occasionally drops a single WM_COPYDATA reply).
 QList<pathtext::ArkeWindow> arkeWindows(HWND window)
 {
-    const std::optional<QByteArray> answer = askArke(window, pathtext::arkeStateRequest());
+    std::optional<QByteArray> answer = askArke(window, pathtext::arkeStateRequest());
+    if (!answer && ::IsWindow(window)) {
+        ::Sleep(20);
+        answer = askArke(window, pathtext::arkeStateRequest());
+    }
     return answer ? pathtext::arkeWindows(*answer) : QList<pathtext::ArkeWindow>();
+}
+
+HWND firstWindow(Kind kind, bool visibleOnly = true)
+{
+    struct Search {
+        Kind kind;
+        bool visibleOnly;
+        HWND found = nullptr;
+    } search {kind, visibleOnly};
+    ::EnumWindows(
+        [](HWND hwnd, LPARAM param) -> BOOL {
+            auto& search = *reinterpret_cast<Search*>(param);
+            if ((!search.visibleOnly || ::IsWindowVisible(hwnd)) && kindOf(hwnd) == search.kind) {
+                search.found = hwnd;
+                return FALSE;
+            }
+            return TRUE;
+        },
+        reinterpret_cast<LPARAM>(&search));
+    return search.found;
+}
+
+// Older Tessoa builds accept unknown switches and still open a window. Ask
+// the executable's version resource before ever passing --open-window or
+// --reveal-window. API 2 and 3 keep this same marker for application-level use.
+bool tessoaCanOpen(const std::wstring& exe)
+{
+    if (!win32::equalsIgnoreCase(baseName(exe), L"tessoa.exe") || !isFile(exe))
+        return false;
+    DWORD ignored = 0;
+    const DWORD size = ::GetFileVersionInfoSizeExW(FILE_VER_GET_NEUTRAL, exe.c_str(), &ignored);
+    if (!size || size > 1024 * 1024)
+        return false;
+    QByteArray info(static_cast<qsizetype>(size), '\0');
+    if (!::GetFileVersionInfoExW(FILE_VER_GET_NEUTRAL, exe.c_str(), 0, size, info.data()))
+        return false;
+    struct Translation {
+        WORD language;
+        WORD codePage;
+    };
+    Translation* translations = nullptr;
+    UINT length = 0;
+    if (!::VerQueryValueW(info.data(), L"\\VarFileInfo\\Translation", reinterpret_cast<void**>(&translations), &length))
+        return false;
+    for (UINT i = 0; i < length / sizeof(Translation); ++i) {
+        wchar_t key[64];
+        ::swprintf_s(key, L"\\StringFileInfo\\%04x%04x\\Comments", translations[i].language, translations[i].codePage);
+        wchar_t* value = nullptr;
+        UINT chars = 0;
+        if (::VerQueryValueW(info.data(), key, reinterpret_cast<void**>(&value), &chars) && value && chars > 1
+            && std::wstring_view(value, chars - 1) == L"tessoa-file-app-api=1")
+            return true;
+    }
+    return false;
+}
+
+std::wstring tessoaProgram()
+{
+    // Never ask a second copy to open something while an old version runs:
+    // its single-instance hand-over could send the request right back there.
+    if (std::wstring running = programOf(firstWindow(Kind::Tessoa, false)); !running.empty())
+        return tessoaCanOpen(running) ? remembering("Tessoa", std::move(running)) : std::wstring();
+    constexpr const wchar_t* kUninstall = L"Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\tessoa";
+    for (const HKEY root : {HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE}) {
+        for (const DWORD view : {RRF_SUBKEY_WOW6464KEY, RRF_SUBKEY_WOW6432KEY}) {
+            std::wstring exe = registryText(root, L"Software\\Microsoft\\Windows\\CurrentVersion\\App Paths\\tessoa.exe", nullptr, view);
+            if (exe.size() >= 2 && exe.front() == L'"' && exe.back() == L'"')
+                exe = exe.substr(1, exe.size() - 2);
+            if (!exe.empty() && tessoaCanOpen(exe))
+                return exe;
+            std::wstring folder = registryText(root, kUninstall, L"InstallLocation", view);
+            while (folder.ends_with(L'\\'))
+                folder.pop_back();
+            if (!folder.empty() && tessoaCanOpen(folder + L"\\tessoa.exe"))
+                return folder + L"\\tessoa.exe";
+        }
+    }
+    for (const KNOWNFOLDERID& id : {FOLDERID_LocalAppData, FOLDERID_ProgramFiles}) {
+        PWSTR folder = nullptr;
+        const HRESULT result = ::SHGetKnownFolderPath(id, 0, nullptr, &folder);
+        const std::wstring base = SUCCEEDED(result) ? folder : L"";
+        ::CoTaskMemFree(folder);
+        if (base.empty())
+            continue;
+        for (const wchar_t* suffix :
+            {L"\\Programs\\Tessoa\\tessoa.exe", L"\\Programs\\tessoa\\tessoa.exe", L"\\tessoa\\tessoa.exe", L"\\Tessoa\\tessoa.exe"}) {
+            if (tessoaCanOpen(base + suffix))
+                return base + suffix;
+        }
+    }
+    const std::wstring portable = remembered("Tessoa");
+    return tessoaCanOpen(portable) ? portable : std::wstring();
+}
+
+void letTessoaToFront()
+{
+    DWORD pid = 0;
+    if (const HWND window = firstWindow(Kind::Tessoa, false); window && ::GetWindowThreadProcessId(window, &pid) && pid)
+        ::AllowSetForegroundWindow(pid);
 }
 
 std::mutex g_rustyfilesMutex;
 std::function<void()> g_rustyfilesOff; // setRustyfilesOff
+
+std::wstring rustyfilesProgram()
+{
+    if (std::wstring running = programOf(firstWindow(Kind::Rustyfiles, false)); !running.empty())
+        return remembering("Rustyfiles", std::move(running));
+    // Velopack user install and App Paths registry entries.
+    constexpr const wchar_t* kUninstall = L"Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\rustyfiles";
+    for (const HKEY root : {HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE}) {
+        for (const DWORD view : {RRF_SUBKEY_WOW6464KEY, RRF_SUBKEY_WOW6432KEY}) {
+            std::wstring dir = registryText(root, kUninstall, L"InstallLocation", view);
+            while (dir.ends_with(L'\\'))
+                dir.pop_back();
+            if (!dir.empty()) {
+                for (const wchar_t* suffix : {L"\\current\\rustyfiles.exe", L"\\rustyfiles.exe"}) {
+                    if (isFile(dir + suffix))
+                        return dir + suffix;
+                }
+            }
+            std::wstring exe = registryText(root, L"Software\\Microsoft\\Windows\\CurrentVersion\\App Paths\\rustyfiles.exe", nullptr, view);
+            if (exe.size() >= 2 && exe.front() == L'"' && exe.back() == L'"')
+                exe = exe.substr(1, exe.size() - 2);
+            if (!exe.empty() && isFile(exe))
+                return exe;
+        }
+    }
+    for (const KNOWNFOLDERID& id : {FOLDERID_LocalAppData, FOLDERID_ProgramFiles}) {
+        PWSTR folder = nullptr;
+        const HRESULT result = ::SHGetKnownFolderPath(id, 0, nullptr, &folder);
+        const std::wstring base = SUCCEEDED(result) ? folder : L"";
+        ::CoTaskMemFree(folder);
+        if (base.empty())
+            continue;
+        for (const wchar_t* suffix :
+            {L"\\rustyfiles\\current\\rustyfiles.exe", L"\\Programs\\Rustyfiles\\rustyfiles.exe", L"\\Rustyfiles\\rustyfiles.exe"}) {
+            if (isFile(base + suffix))
+                return base + suffix;
+        }
+    }
+    return remembered("Rustyfiles");
+}
+
+void letRustyfilesToFront()
+{
+    DWORD pid = 0;
+    if (const HWND window = firstWindow(Kind::Rustyfiles, false); window && ::GetWindowThreadProcessId(window, &pid) && pid)
+        ::AllowSetForegroundWindow(pid);
+}
 
 // What Rustyfiles' windows show (pathtext::rustyfilesWindows), asked of the
 // program of `window`, one of them; its switch found off is told.
@@ -936,50 +1091,146 @@ HWND oneCommanderWindow(bool visibleOnly = true)
 
 } // namespace
 
-// Arke (#666) exposes the pane via WM_COPYDATA even during a rename.
-// Its GPUI accessibility tree (0.12.3) puts the List directly under the
-// window, with optional ListItem focus. Never walk up past an Edit, accept
-// bare window focus, or infer focus from the selected file.
-std::optional<PaneTyping> arkeTyping(HWND window)
+// Arke (#666, #856) exposes the pane via WM_COPYDATA even during a rename.
+// Its GPUI accessibility tree puts the List directly under the window, with
+// optional ListItem focus. Never walk up past an Edit, accept bare window
+// focus, or infer focus from the selected file.
+//
+// Two Arke/AccessKit behaviors require care:
+// 1. Fresh Arke windows activate AccessKit lazily on the first WM_GETOBJECT
+//    and schedule a redraw; the first query returns bare Window focus (or an
+//    empty lazy label) until the next frame paints (same as FolderViewHit's
+//    arkeBlank). Poll briefly instead of immediately failing into cooldown.
+// 2. Since Arke 0.14 (`path_label`), the List's accessible name uses localized
+//    known-folder / desktop.ini names ("桌面", "下载", "用户") or custom
+//    place names rather than always matching QFileInfo::fileName().
+std::optional<PaneTyping> arkeTyping(HWND window, ArkeTypingOutcome* outcome)
 {
-    if (kindOf(window) != Kind::Arke || ::GetForegroundWindow() != window)
+    const auto fail = [&](const char* why, bool elsewhere, long controlType = 0, int attempts = 0,
+                          bool folderKnown = false, bool labelEmpty = false) -> std::optional<PaneTyping> {
+        if (outcome) {
+            outcome->elsewhere = elsewhere;
+            outcome->why = why;
+            outcome->controlType = controlType;
+            outcome->attempts = attempts;
+            outcome->folderKnown = folderKnown;
+            outcome->labelEmpty = labelEmpty;
+        }
         return std::nullopt;
+    };
+    if (kindOf(window) != Kind::Arke || ::GetForegroundWindow() != window)
+        return fail("not-front", false);
     const auto uia = paneAutomation();
     ComPtr<IUIAutomationElement> root;
-    ComPtr<IUIAutomationElement> list;
     ComPtr<IUIAutomationTreeWalker> walker;
-    CONTROLTYPEID type = 0;
     if (!uia || FAILED(uia->ElementFromHandle(window, &root)) || !root
-        || FAILED(uia->get_ControlViewWalker(&walker)) || !walker
-        || FAILED(uia->GetFocusedElement(&list)) || !list || FAILED(list->get_CurrentControlType(&type)))
-        return std::nullopt;
-    if (type == UIA_ListItemControlTypeId) {
-        ComPtr<IUIAutomationElement> row = std::move(list);
-        if (FAILED(walker->GetParentElement(row.Get(), &list)) || !list || FAILED(list->get_CurrentControlType(&type)))
-            return std::nullopt;
-    }
-    ComPtr<IUIAutomationElement> parent;
-    BOOL same = FALSE;
-    RECT bounds {};
-    if (type != UIA_ListControlTypeId || FAILED(walker->GetParentElement(list.Get(), &parent)) || !parent
-        || FAILED(uia->CompareElements(parent.Get(), root.Get(), &same)) || !same
-        || FAILED(list->get_CurrentBoundingRectangle(&bounds)) || ::IsRectEmpty(&bounds))
-        return std::nullopt;
+        || FAILED(uia->get_ControlViewWalker(&walker)) || !walker)
+        return fail("no-uia", false);
 
-    // Other lists (including search results) have different accessible
-    // names. Require the live pane and its label to agree before taking keys.
-    BSTR name = nullptr;
-    const HRESULT result = list->get_CurrentName(&name);
-    const QString label = QString::fromWCharArray(name, ::SysStringLen(name));
-    ::SysFreeString(name);
-    if (FAILED(result) || label.isEmpty())
-        return std::nullopt;
-    const auto folder = frontFolder(window);
-    const QString path = QString::fromStdWString(folder);
-    const QString leaf = QFileInfo(path).fileName();
-    if (folder.empty() || label.compare(leaf.isEmpty() ? path : leaf, Qt::CaseInsensitive) != 0)
-        return std::nullopt;
-    return PaneTyping {folder, bounds};
+    constexpr int kMaxAttempts = 7; // up to ~150 ms for cold AccessKit tree / frame settle
+    constexpr DWORD kRetryMs = 25;
+    std::wstring folder;
+    bool queriedFolder = false;
+    QString shellDisplay;
+    bool queriedShell = false;
+    QString customPlace;
+    bool queriedCustom = false;
+    int labelMismatches = 0;
+
+    for (int attempt = 1; attempt <= kMaxAttempts; ++attempt) {
+        if (::GetForegroundWindow() != window)
+            return fail("not-front", false, 0, attempt);
+        ComPtr<IUIAutomationElement> list;
+        CONTROLTYPEID type = 0;
+        if (FAILED(uia->GetFocusedElement(&list)) || !list || FAILED(list->get_CurrentControlType(&type))) {
+            if (attempt < kMaxAttempts) {
+                ::Sleep(kRetryMs);
+                continue;
+            }
+            return fail("no-focus", false, 0, attempt);
+        }
+        if (type == UIA_WindowControlTypeId) {
+            // Cold AccessKit activation: initial tree has only the bare root window
+            // until GPUI paints its next frame.
+            if (attempt < kMaxAttempts) {
+                ::Sleep(kRetryMs);
+                continue;
+            }
+            return fail("focus-window", false, type, attempt);
+        }
+        if (type == UIA_ListItemControlTypeId) {
+            ComPtr<IUIAutomationElement> row = std::move(list);
+            if (FAILED(walker->GetParentElement(row.Get(), &list)) || !list || FAILED(list->get_CurrentControlType(&type)))
+                return fail("item-no-parent", false, UIA_ListItemControlTypeId, attempt);
+        }
+        if (type != UIA_ListControlTypeId)
+            return fail("focus-other", true, type, attempt);
+        ComPtr<IUIAutomationElement> parent;
+        BOOL same = FALSE;
+        if (FAILED(walker->GetParentElement(list.Get(), &parent)) || !parent
+            || FAILED(uia->CompareElements(parent.Get(), root.Get(), &same)) || !same)
+            return fail("parent-not-root", true, type, attempt);
+        RECT bounds {};
+        if (FAILED(list->get_CurrentBoundingRectangle(&bounds)) || ::IsRectEmpty(&bounds)) {
+            if (attempt < kMaxAttempts) {
+                ::Sleep(kRetryMs);
+                continue;
+            }
+            return fail("empty-bounds", false, type, attempt);
+        }
+
+        // Other lists (including search results) have different accessible
+        // names. Require the live pane and its label to agree before taking keys.
+        BSTR name = nullptr;
+        const HRESULT result = list->get_CurrentName(&name);
+        const QString label = QString::fromWCharArray(name, ::SysStringLen(name));
+        ::SysFreeString(name);
+        if (FAILED(result) || label.isEmpty()) {
+            // Lazy a11y labels are populated only on the first frame rendered after activation.
+            if (attempt < kMaxAttempts) {
+                ::Sleep(kRetryMs);
+                continue;
+            }
+            return fail("empty-label", false, type, attempt, false, true);
+        }
+
+        if (!queriedFolder) {
+            queriedFolder = true;
+            folder = frontFolder(window);
+        }
+        if (folder.empty())
+            return fail("no-folder", false, type, attempt, false, false);
+
+        const QString path = QString::fromStdWString(folder);
+        if (pathtext::arkeListLabelMatches(label, path))
+            return PaneTyping {folder, bounds};
+
+        if (!queriedShell) {
+            queriedShell = true;
+            SHFILEINFOW sfi {};
+            if (::SHGetFileInfoW(folder.c_str(), 0, &sfi, sizeof(sfi), SHGFI_DISPLAYNAME) && sfi.szDisplayName[0])
+                shellDisplay = QString::fromWCharArray(sfi.szDisplayName);
+        }
+        if (!shellDisplay.isEmpty() && pathtext::arkeListLabelMatches(label, path, shellDisplay))
+            return PaneTyping {folder, bounds};
+
+        if (!queriedCustom) {
+            queriedCustom = true;
+            customPlace = pathtext::arkeCustomPlaceName(arkeSettings(), path);
+        }
+        if (!customPlace.isEmpty() && pathtext::arkeListLabelMatches(label, path, shellDisplay, customPlace))
+            return PaneTyping {folder, bounds};
+
+        // Right after switching folders, Arke's state API already reports the
+        // pending destination while the AccessKit list still holds the previous
+        // folder's label for one frame; retry briefly before giving up.
+        if (++labelMismatches <= 2 && attempt < kMaxAttempts) {
+            ::Sleep(kRetryMs);
+            continue;
+        }
+        return fail("label-mismatch", false, type, attempt, true, false);
+    }
+    return fail("exhausted", false, 0, kMaxAttempts);
 }
 
 bool goToInArkeWindow(HWND window, const std::wstring& folder, const std::wstring& select)
@@ -1368,7 +1619,7 @@ std::optional<QByteArray> opusPathsAnswer()
 // The tabs of Directory Opus's windows; none while it has no window open.
 QList<pathtext::OpusTab> opusTabs(bool existingOnly = true)
 {
-    QList<pathtext::OpusTab> tabs = pathtext::opusTabs(opusPathsAnswer().value_or({}));
+    QList<pathtext::OpusTab> tabs = pathtext::opusTabs(opusPathsAnswer().value_or(QByteArray()));
     if (existingOnly)
         tabs.removeIf([](const pathtext::OpusTab& tab) { return !isFolder(tab.path.toStdWString()); }); // archives
     return tabs;
@@ -1564,16 +1815,28 @@ std::optional<Kind> kindOf(HWND window)
         return Kind::OneCommander;
     if (::wcscmp(name, kArkeClass) == 0) // its menus and other popups are ArkeWindow.Popup
         return Kind::Arke;
-    if (::GetAncestor(window, GA_ROOT) == window && !::GetWindow(window, GW_OWNER)
-        && win32::equalsIgnoreCase(baseName(programOf(window)), L"tessoa.exe"))
-        return Kind::Tessoa;
-    // GPUI's windows: a main one is a normal window of its own (its menus and
-    // popups are tool windows; its Open and Save window belongs to the program
-    // that asked).
-    if (::wcscmp(name, L"Zed::Window") == 0 && !::GetWindow(window, GW_OWNER)
+    // GPUI's windows (Zed::Window up to Rustyfiles 1.3.1, GPUI::Window from
+    // 1.3.2): a main one is a normal window of its own (its menus and popups
+    // are tool windows; its Open and Save window belongs to the program that
+    // asked). Checked before Tessoa so Rustyfiles avoids a duplicate programOf.
+    if ((::wcscmp(name, L"GPUI::Window") == 0 || ::wcscmp(name, L"Zed::Window") == 0)
+        && !::GetWindow(window, GW_OWNER)
         && (::GetWindowLongPtrW(window, GWL_EXSTYLE) & (WS_EX_APPWINDOW | WS_EX_TOOLWINDOW)) == WS_EX_APPWINDOW
         && win32::equalsIgnoreCase(baseName(programOf(window)), L"rustyfiles.exe"))
         return Kind::Rustyfiles;
+    // Tessoa creates a visible WS_EX_TOOLWINDOW "Winit Thread Event Target"
+    // window alongside its main window, plus hidden WorkerW/IME helper windows.
+    // Skip pickers, helper classes and tool windows so firstWindow()/openFolders()
+    // only target real Tessoa main windows.
+    if (::wcscmp(name, L"tessoa.picker") != 0
+        && ::wcscmp(name, L"Winit Thread Event Target") != 0
+        && ::wcscmp(name, L"WorkerW") != 0
+        && ::wcscmp(name, L"IME") != 0
+        && ::wcscmp(name, L"MSCTFIME UI") != 0
+        && !(::GetWindowLongPtrW(window, GWL_EXSTYLE) & WS_EX_TOOLWINDOW)
+        && ::GetAncestor(window, GA_ROOT) == window && !::GetWindow(window, GW_OWNER)
+        && win32::equalsIgnoreCase(baseName(programOf(window)), L"tessoa.exe"))
+        return Kind::Tessoa;
     return std::nullopt;
 }
 
@@ -1696,7 +1959,8 @@ std::vector<Folder> openFolders()
         std::vector<Folder> behind; // the others
         std::vector<std::pair<std::size_t, HWND>> oneCommander;
         std::optional<QList<pathtext::ArkeWindow>> arke; // asked at its first window
-        bool rustyfiles = false; // asked, at its first window
+        std::optional<QList<pathtext::RustyfilesWindow>> rustyfiles; // asked at its first window
+        bool rustyfilesAll = false; // older Rustyfiles without hwnd in its answer
         int byAddress = 0; // Explorer windows the shell's list did not tell of
     } search {frames.hung ? std::vector<ExplorerTab>() : explorerTabs(&listing), opusTabs(), pulseShown(), {}, {}, {}, {}};
     // Top-level windows come front to back, and so do a window's children.
@@ -1771,8 +2035,19 @@ std::vector<Folder> openFolders()
                 search.oneCommander.emplace_back(search.onTop.size(), hwnd);
                 search.onTop.push_back({{}, *kind}); // reserve its place in Z order
             } else if (kind == Kind::Tessoa && ::IsWindowVisible(hwnd)) {
-                const auto path = tessoa::currentFolder(hwnd).toStdWString();
-                if (!path.empty()) search.onTop.push_back({path, *kind});
+                const auto listing = tessoa::tabs(hwnd);
+                if (listing.api == 1) {
+                    if (const QString path = tessoa::currentFolder(hwnd); !path.isEmpty())
+                        search.onTop.push_back({path.toStdWString(), *kind});
+                }
+                // All windows' current folders come before other panes and
+                // background tabs. A virtual current page has no 'c' row.
+                for (const auto state : {u'c', u'v', u'b'}) {
+                    for (const auto& tab : listing.tabs) {
+                        if (tab.state == state)
+                            (state == u'c' ? search.onTop : search.behind).push_back({tab.path.toStdWString(), *kind, state != u'c'});
+                    }
+                }
             } else if (kind == Kind::Arke && ::IsWindowVisible(hwnd)) {
                 if (!search.arke)
                     search.arke = arkeWindows(hwnd);
@@ -1782,12 +2057,25 @@ std::vector<Folder> openFolders()
                     for (const pathtext::XYplorerTab& folder : window.folders)
                         (folder.state == 1 ? search.onTop : search.behind).push_back({folder.path.toStdWString(), *kind});
                 }
-            } else if (kind == Kind::Rustyfiles && ::IsWindowVisible(hwnd) && !std::exchange(search.rustyfiles, true)) {
-                // Its answer has all its windows (the active one first) and
-                // no handles: all of them where the first one is.
-                for (const pathtext::RustyfilesWindow& window : rustyfilesWindows(hwnd)) {
-                    for (const pathtext::XYplorerTab& folder : window.folders)
-                        (folder.state == 1 ? search.onTop : search.behind).push_back({folder.path.toStdWString(), *kind});
+            } else if (kind == Kind::Rustyfiles && ::IsWindowVisible(hwnd)) {
+                if (!search.rustyfiles)
+                    search.rustyfiles = rustyfilesWindows(hwnd);
+                const bool byHandle = std::ranges::any_of(
+                    *search.rustyfiles, [](const pathtext::RustyfilesWindow& w) { return w.window != 0; });
+                if (byHandle) {
+                    for (const pathtext::RustyfilesWindow& window : std::as_const(*search.rustyfiles)) {
+                        if (window.window != reinterpret_cast<quintptr>(hwnd))
+                            continue;
+                        for (const pathtext::XYplorerTab& folder : window.folders)
+                            (folder.state == 1 ? search.onTop : search.behind).push_back({folder.path.toStdWString(), *kind});
+                    }
+                } else if (!std::exchange(search.rustyfilesAll, true)) {
+                    // Older Rustyfiles (before hwnd in the state answer): all
+                    // windows where the first one is, active first.
+                    for (const pathtext::RustyfilesWindow& window : std::as_const(*search.rustyfiles)) {
+                        for (const pathtext::XYplorerTab& folder : window.folders)
+                            (folder.state == 1 ? search.onTop : search.behind).push_back({folder.path.toStdWString(), *kind});
+                    }
                 }
             }
             return TRUE;
@@ -2076,13 +2364,15 @@ std::wstring program(Kind kind)
         return oneCommanderProgram();
     case Kind::Arke:
         return arkeProgram();
+    case Kind::Rustyfiles:
+        return rustyfilesProgram();
+    case Kind::Tessoa:
+        return tessoaProgram();
     case Kind::Custom: {
         const std::lock_guard lock(g_customMutex);
         return QDir::toNativeSeparators(customProgram(g_customOpen)).toStdWString();
     }
     case Kind::Explorer:
-    case Kind::Tessoa: // read-only current-folder integration
-    case Kind::Rustyfiles: // likewise
         break;
     }
     return {};
@@ -2143,10 +2433,13 @@ bool openFolder(Kind kind, const std::wstring& folder)
         if (const HWND window = arkeWindow(); window && openInArke(window, folder, true))
             return true;
         return run(exe, pathtext::commandArgument(QString::fromStdWString(folder)).toStdWString(), false);
+    case Kind::Rustyfiles:
+        letRustyfilesToFront();
+        return run(exe, pathtext::commandArgument(QString::fromStdWString(folder)).toStdWString(), false);
+    case Kind::Tessoa:
+        return tessoa::launch(exe, folder, false);
     case Kind::Custom:
     case Kind::Explorer:
-    case Kind::Tessoa:
-    case Kind::Rustyfiles:
         break;
     }
     return false;
@@ -2184,7 +2477,7 @@ std::optional<std::wstring> opusPlace(HWND view)
 
 std::wstring opusFolder(HWND view)
 {
-    return opusPlace(view).value_or({});
+    return opusPlace(view).value_or(std::wstring());
 }
 
 std::optional<QList<pathtext::OpusItem>> opusSelection(HWND view)
@@ -2281,15 +2574,28 @@ std::wstring frontFolder(HWND window)
         }
         return {};
     case Kind::Rustyfiles: {
-        // Which window is which it does not say: the one with the keyboard
-        // (in front when its user asks), or its only one.
         const QList<pathtext::RustyfilesWindow> windows = rustyfilesWindows(window);
-        if (windows.isEmpty() || !(windows.front().active || windows.size() == 1))
+        if (windows.isEmpty())
             return {};
-        for (const pathtext::XYplorerTab& folder : windows.front().folders) {
-            if (folder.state == 1)
-                return folder.path.toStdWString();
+        const auto activeFolder = [](const pathtext::RustyfilesWindow& shown) -> std::wstring {
+            for (const pathtext::XYplorerTab& folder : shown.folders) {
+                if (folder.state == 1)
+                    return folder.path.toStdWString();
+            }
+            return {};
+        };
+        const bool byHandle = std::ranges::any_of(
+            windows, [](const pathtext::RustyfilesWindow& w) { return w.window != 0; });
+        if (byHandle) {
+            for (const pathtext::RustyfilesWindow& shown : windows) {
+                if (shown.window == reinterpret_cast<quintptr>(window))
+                    return activeFolder(shown);
+            }
+            return {};
         }
+        // Older Rustyfiles without hwnd: the one with the keyboard, or its only one.
+        if (windows.front().active || windows.size() == 1)
+            return activeFolder(windows.front());
         return {};
     }
     case Kind::Custom:
@@ -2311,6 +2617,7 @@ bool goToInFront(Kind kind, const std::wstring& folder)
     }
     case Kind::XYplorer:
     case Kind::Pulse:
+    case Kind::Rustyfiles:
         return openFolder(kind, folder);
     case Kind::OneCommander:
         if (const HWND window = oneCommanderWindow(); window && OneCommanderAutomation(window).goTo(folder)) {
@@ -2322,10 +2629,98 @@ bool goToInFront(Kind kind, const std::wstring& folder)
         const HWND window = arkeWindow();
         return (window && openInArke(window, folder, false)) || openFolder(kind, folder);
     }
+    case Kind::Tessoa: {
+        const HWND window = firstWindow(kind);
+        return (window && tessoa::navigate(window, folder, false)) || openFolder(kind, folder);
+    }
     case Kind::Explorer:
     case Kind::Custom:
+        break;
+    }
+    return false;
+}
+
+bool goToInWindow(Kind kind, HWND root, HWND tab, const std::wstring& folder, const std::wstring& select)
+{
+    if (!root || !::IsWindow(root) || folder.empty())
+        return false;
+    switch (kind) {
+    case Kind::Explorer:
+        return goToKeepingFocus(tab ? tab : root, folder, select);
+    case Kind::DirectoryOpus: {
+        const std::wstring exe = opusProgram();
+        if (exe.empty())
+            return false;
+        bringToFront(root);
+        const auto inFront = [root] {
+            return ::GetForegroundWindow() == root && kindOf(root) == Kind::DirectoryOpus;
+        };
+        if (!waitFor(inFront, std::chrono::milliseconds(500)))
+            return false;
+        if (!run(exe,
+                L"/acmd Go " + quoted(select.empty() ? folder : select) + (select.empty() ? L"" : L" OPENCONTAINER"),
+                !select.empty()))
+            return false;
+        if (!select.empty())
+            selectAloneInOpus(exe, folder, QFileInfo(QString::fromStdWString(select)).fileName(), true);
+        return true;
+    }
+    case Kind::TotalCommander: {
+        const std::wstring exe = totalCommanderProgram();
+        if (exe.empty())
+            return false;
+        DWORD pid = 0;
+        if (::GetWindowThreadProcessId(root, &pid) && pid)
+            ::AllowSetForegroundWindow(pid);
+        if (select.empty())
+            return run(exe, L"/O /S /L=" + quoted(folder), false);
+        const QFileInfo info(QString::fromStdWString(select));
+        const std::wstring args = std::wstring(L"/O /S ") + (info.isDir() && !info.isRoot() ? L"/P " : L"")
+            + L"/L=" + quoted(select);
+        return run(exe, args, false);
+    }
+    case Kind::XYplorer: {
+        const QStringList names = select.empty() ? QStringList() : QStringList {QFileInfo(QString::fromStdWString(select)).fileName()};
+        const std::wstring script = pathtext::xyplorerCurrentTabScript(QString::fromStdWString(folder), names).toStdWString();
+        if (!askXYplorer(root, [&](const std::wstring&) { return script; }).delivered)
+            return false;
+        bringToFront(root);
+        return true;
+    }
+    case Kind::OneCommander: {
+        const std::wstring target = select.empty() || isFolder(select) ? folder : select;
+        if (!goToInOneCommanderWindow(root, target))
+            return false;
+        bringToFront(root);
+        return true;
+    }
+    case Kind::Arke:
+        return goToInArkeWindow(root, folder, select);
     case Kind::Tessoa:
-    case Kind::Rustyfiles:
+        return tessoa::navigate(root, select.empty() ? folder : select, !select.empty(), tessoa::Target::Manager);
+    case Kind::Pulse: {
+        const std::wstring exe = pulseProgram();
+        if (exe.empty())
+            return false;
+        if (select.empty())
+            return openFolder(Kind::Pulse, folder);
+        letPulseToFront();
+        const QFileInfo info(QString::fromStdWString(select));
+        const QString handed = info.isFile() ? QDir::toNativeSeparators(info.filePath()) : QString::fromStdWString(folder);
+        return run(exe, pathtext::commandArgument(handed).toStdWString(), false);
+    }
+    case Kind::Rustyfiles: {
+        const std::wstring exe = rustyfilesProgram();
+        if (exe.empty())
+            return false;
+        if (select.empty())
+            return openFolder(Kind::Rustyfiles, folder);
+        letRustyfilesToFront();
+        const QFileInfo info(QString::fromStdWString(select));
+        const std::wstring arg = pathtext::commandArgument(QDir::toNativeSeparators(info.filePath())).toStdWString();
+        return run(exe, info.isRoot() ? arg : L"--select " + arg, false);
+    }
+    case Kind::Custom:
         break;
     }
     return false;
@@ -2592,6 +2987,23 @@ bool openFoldersOf(const QString& openCommand, const std::vector<std::wstring>& 
     return shown;
 }
 
+// Rustyfiles supports `--select <path>` to open the parent folder and select
+// the item; a drive root has no parent and is opened directly.
+bool revealInRustyfiles(const std::wstring& exe, const std::vector<std::wstring>& paths)
+{
+    bool shown = false;
+    for (const std::wstring& path : paths) {
+        const QFileInfo info(QString::fromStdWString(path));
+        const std::wstring arg = pathtext::commandArgument(QDir::toNativeSeparators(info.filePath())).toStdWString();
+        const std::wstring args = info.isRoot() ? arg : L"--select " + arg;
+        letRustyfilesToFront();
+        if (!run(exe, args, paths.size() > 1))
+            return shown;
+        shown = true;
+    }
+    return shown;
+}
+
 } // namespace
 
 bool reveal(Kind kind, const std::vector<std::wstring>& paths)
@@ -2627,6 +3039,8 @@ bool reveal(Kind kind, const std::vector<std::wstring>& paths)
         return revealInXYplorer(exe, paths);
     if (kind == Kind::Pulse)
         return revealInPulse(exe, paths);
+    if (kind == Kind::Rustyfiles)
+        return revealInRustyfiles(exe, paths);
     std::vector<std::wstring> folders; // shown already
     const bool more = paths.size() > 1;
     bool shown = false;
@@ -2638,7 +3052,14 @@ bool reveal(Kind kind, const std::vector<std::wstring>& paths)
             folders, [&](const std::wstring& f) { return ::_wcsicmp(f.c_str(), folder.c_str()) == 0; });
         if (first)
             folders.push_back(folder);
-        if (kind == Kind::TotalCommander) {
+        if (kind == Kind::Tessoa) {
+            // One selection per folder: opening it a second time would
+            // overwrite the first selection. A drive has no parent.
+            if (!first)
+                continue;
+            if (!tessoa::launch(exe, path, !root, more))
+                return shown;
+        } else if (kind == Kind::TotalCommander) {
             if (!first)
                 continue; // one cursor a folder
             // A file: its folder with the cursor on it. A folder: /P, the one
@@ -2712,3 +3133,63 @@ QString customProgram(const QString& commandLine)
 }
 
 } // namespace ws::filemanager
+
+namespace ws::tessoa {
+
+static bool start(const std::wstring& exe, const std::wstring& path, bool reveal, HWND window, bool wait)
+{
+    if (exe.empty() || path.empty()) return false;
+    const QString action = reveal ? u"--reveal-window="_s : u"--open-window="_s;
+    QString args = pathtext::commandArgument(action + QString::fromStdWString(path));
+    if (window)
+        args += u" --in-tab=%1"_s.arg(reinterpret_cast<quintptr>(window));
+    shell::StartFailure failure;
+    auto process = shell::startUnelevated(exe, args.toStdWString(), filemanager::folderOf(exe), &failure);
+    if (!process.valid()) {
+        qWarning() << "Tessoa launch failed at" << failure.step << failure.error;
+        return false;
+    }
+    if (!window && !wait)
+        return true;
+    const DWORD waited = ::WaitForSingleObject(process.get(), 3500);
+    DWORD code = 0;
+    if (waited == WAIT_OBJECT_0)
+        return ::GetExitCodeProcess(process.get(), &code) && code == 0;
+    // Unscoped launches may become the running Tessoa instance itself and
+    // stay alive. Scoped (--in-tab) calls target an already-running peer,
+    // so a 3.5 s timeout means the hand-over stalled rather than succeeded.
+    return !window && waited == WAIT_TIMEOUT;
+}
+
+bool launch(const std::wstring& exe, const std::wstring& path, bool reveal, bool wait)
+{
+    filemanager::letTessoaToFront();
+    return start(exe, path, reveal, nullptr, wait);
+}
+
+bool navigate(HWND window, const std::wstring& path, bool reveal, Target target)
+{
+    DWORD pid = 0;
+    if (!window || !::GetWindowThreadProcessId(window, &pid) || integrity::higherThanOurs(window))
+        return false;
+    const auto exe = filemanager::programOf(window);
+    if (!win32::equalsIgnoreCase(filemanager::baseName(exe), L"tessoa.exe"))
+        return false;
+    // Before API 3 targeting a picker silently opened a main-window tab.
+    // Verify both roles after the pipe exchange; never retry a picker as a
+    // plain open. The foreground check belongs only to dialogs: for ordinary
+    // windows it may be WinShun's own UI that has the foreground.
+    const bool picker = target == Target::Picker;
+    if (tabs(window).api < (picker ? 3 : 2)) return false;
+    wchar_t name[64] {};
+    DWORD current = 0;
+    if (!::GetWindowThreadProcessId(window, &current) || current != pid || !::GetClassNameW(window, name, 64))
+        return false;
+    if ((::wcscmp(name, L"tessoa.picker") == 0) != picker) return false;
+    if (picker ? ::GetForegroundWindow() != window : ::GetWindow(window, GW_OWNER) != nullptr) return false;
+    if (!picker)
+        ::AllowSetForegroundWindow(pid);
+    return start(exe, path, reveal, window, true);
+}
+
+} // namespace ws::tessoa

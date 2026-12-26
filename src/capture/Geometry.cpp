@@ -1,4 +1,5 @@
 #include "Geometry.h"
+#include "FileNameTemplate.h"
 
 #include <algorithm>
 #include <cmath>
@@ -456,6 +457,26 @@ ToolbarPlace placeToolbar(const QRect& selection, QSize bar, const QRect& screen
     return place;
 }
 
+QRect subtractTaskbar(const QRect& screen, const QRect& bar)
+{
+    const QRect hit = screen.intersected(bar);
+    if (screen.isEmpty() || hit.isEmpty() || hit == screen)
+        return screen;
+    QRect free = screen;
+    if (hit.width() >= hit.height()) {
+        if (hit.bottom() == screen.bottom() && hit.top() > screen.top())
+            free = QRect(screen.left(), screen.top(), screen.width(), hit.top() - screen.top());
+        else if (hit.top() == screen.top() && hit.bottom() < screen.bottom())
+            free = QRect(screen.left(), hit.bottom() + 1, screen.width(), screen.bottom() - hit.bottom());
+    } else {
+        if (hit.left() == screen.left() && hit.right() < screen.right())
+            free = QRect(hit.right() + 1, screen.top(), screen.right() - hit.right(), screen.height());
+        else if (hit.right() == screen.right() && hit.left() > screen.left())
+            free = QRect(screen.left(), screen.top(), hit.left() - screen.left(), screen.height());
+    }
+    return free.width() >= 100 && free.height() >= 100 ? free : screen;
+}
+
 QPoint placeLongCapturePanel(const QRect& selection, QSize panel, const QRect& screen, int gap)
 {
     ToolbarPlace place = placeToolbar(selection, panel, screen, gap);
@@ -547,13 +568,10 @@ std::vector<QRect> hitChain(const std::vector<QRect>& windows, const std::functi
     return chain;
 }
 
-QString screenshotFileName(const QDateTime& when, const std::function<bool(const QString&)>& taken)
+QString screenshotFileName(const QDateTime& when, const std::function<bool(const QString&)>& taken,
+    const QString& nameFormat, QSize imageSize, const QString& sourceApp)
 {
-    const QString stem = u"WinShun_"_s + when.toString(u"yyyyMMdd_HHmmss"_s);
-    QString name = stem + u".png"_s;
-    for (int n = 1; taken && taken(name) && n < 10000; ++n)
-        name = stem + u'_' + QString::number(n) + u".png"_s;
-    return name;
+    return uniqueScreenshotFileName(nameFormat, {when, imageSize, sourceApp}, taken);
 }
 
 QString colorHex(QRgb color)
@@ -631,6 +649,37 @@ double fitZoom(QSize image, QSize room)
     return std::clamp((std::min)({1.0, roomWidth / image.width(), roomHeight / image.height()}), 0.01, 1.0);
 }
 
+QSize pinRoomSize(QSize room)
+{
+    if (room.isEmpty())
+        return {};
+    return QSize(std::max(1, static_cast<int>(std::lround(room.width() * 0.9))),
+        std::max(1, static_cast<int>(std::lround(room.height() * 0.9))));
+}
+
+bool isLongPicture(QSize image, QSize room)
+{
+    if (image.isEmpty() || room.isEmpty())
+        return false;
+    const double across = (std::min)(1.0, room.width() * 0.9 / image.width());
+    const double down = (std::min)(1.0, room.height() * 0.9 / image.height());
+    const double whole = (std::min)(across, down);
+    const double shortSide = (std::max)(across, down);
+    return whole < 0.5 && shortSide >= whole * 2.0;
+}
+
+double pinInitialZoom(QSize image, QSize room)
+{
+    if (image.isEmpty() || room.isEmpty())
+        return 1.0;
+    if (isLongPicture(image, room)) {
+        const double across = (std::min)(1.0, room.width() * 0.9 / image.width());
+        const double down = (std::min)(1.0, room.height() * 0.9 / image.height());
+        return std::clamp((std::max)(across, down), 0.01, 1.0);
+    }
+    return fitZoom(image, room);
+}
+
 QPoint zoomAbout(QPoint origin, QPoint cursor, double oldZoom, double newZoom)
 {
     if (oldZoom <= 0 || newZoom <= 0)
@@ -670,27 +719,45 @@ void PinFrame::paintShadow(QImage& canvas) const
     if (shadow < 1 || width <= 2 * shadow || height <= 2 * shadow)
         return;
 
-    // Coverage of a blurred straight edge. Multiplying the horizontal and
-    // vertical coverage makes each corner fade on both axes.
-    const auto coverage = [this](int pos, int extent) {
-        const auto edge = [this](int coordinate) {
-            const double t = std::clamp((coordinate + 0.5) / (2 * shadow), 0.0, 1.0);
+    // Coverage of a straight edge blurred over `reach` pixels either way.
+    // Multiplying the horizontal and vertical coverage makes each corner fade
+    // on both axes.
+    const auto coverage = [this](int extent, double reach) {
+        const auto edge = [this, reach](int coordinate) {
+            const double t = std::clamp((coordinate + 0.5 - shadow + reach) / (2 * reach), 0.0, 1.0);
             return t * t * (3.0 - 2.0 * t);
         };
-        return edge(pos) - edge(pos - (extent - 2 * shadow));
+        std::vector<double> along(extent);
+        for (int pos = 0; pos < extent; ++pos)
+            along[pos] = edge(pos) - edge(pos - (extent - 2 * shadow));
+        return along;
     };
-    std::vector<double> horizontal(width);
-    for (int x = 0; x < width; ++x)
-        horizontal[x] = coverage(x, width);
+    // Black is nothing on a dark page (GitHub #821): a narrower glow lies over
+    // it. What is behind is not asked: over white the shadow shows, over black
+    // the glow, over a middle grey a light rim and the shadow outside it.
+    constexpr double kShade = 150 / 255.0;
+    constexpr double kGlow = 190 / 255.0;
+    const double glowReach = shadow * 5 / 8.0;
+    const std::vector<double> shadeX = coverage(width, shadow);
+    const std::vector<double> shadeY = coverage(height, shadow);
+    const std::vector<double> glowX = coverage(width, glowReach);
+    const std::vector<double> glowY = coverage(height, glowReach);
     for (int y = 0; y < height; ++y) {
         auto* row = reinterpret_cast<QRgb*>(canvas.scanLine(y));
-        const double alpha = 116 * coverage(y, height);
-        const int strip = y < shadow || y >= height - shadow ? width : shadow;
-        for (int x = 0; x < strip; ++x)
-            row[x] = qRgba(0, 0, 0, qRound(alpha * horizontal[x]));
-        if (strip < width)
-            for (int x = width - shadow; x < width; ++x)
-                row[x] = qRgba(0, 0, 0, qRound(alpha * horizontal[x]));
+        const auto paint = [&](int from, int to) {
+            for (int x = from; x < to; ++x) {
+                const double shade = kShade * shadeX[x] * shadeY[y];
+                const double glow = kGlow * glowX[x] * glowY[y];
+                const int light = qRound(255 * glow);
+                row[x] = qRgba(light, light, light, qRound(255 * (glow + shade * (1 - glow))));
+            }
+        };
+        if (y < shadow || y >= height - shadow) {
+            paint(0, width);
+        } else {
+            paint(0, shadow);
+            paint(width - shadow, width);
+        }
     }
 }
 
@@ -854,6 +921,12 @@ QPoint placeBeside(const QRect& anchor, QSize box, const QRect& area, int gap)
         return QPoint(x, anchor.top() - gap - box.height());
     return QPoint(clampStart(area.left() + (area.width() - box.width()) / 2, box.width(), area.left(), areaRight),
         clampStart(area.top() + (area.height() - box.height()) / 2, box.height(), area.top(), areaBottom));
+}
+
+QPoint placeOver(const QRect& anchor, QSize box, QPoint corner, const QRect& area)
+{
+    return QPoint(clampStart(anchor.left() - corner.x(), box.width(), area.left(), area.left() + area.width()),
+        clampStart(anchor.top() - corner.y(), box.height(), area.top(), area.top() + area.height()));
 }
 
 // ---- the Start menu ---------------------------------------------------------------

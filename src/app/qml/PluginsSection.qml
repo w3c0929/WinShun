@@ -65,15 +65,6 @@ SettingsSection {
             expandedIds = kept
     }
 
-    // The display name of an installed plugin without instantiating its card.
-    function pluginName(pluginId) {
-        for (let i = 0; i < cardsRepeater.count; ++i) {
-            const slot = cardsRepeater.itemAt(i)
-            if (slot && slot.pluginId === pluginId)
-                return slot.name
-        }
-        return ""
-    }
     // The card of a plugin, or null (SettingsWindow.showPluginPage).
     // Forces that single slot's Loader active on demand so hidden cards stay unloaded.
     function cardOf(pluginId) {
@@ -211,7 +202,7 @@ SettingsSection {
 
     SettingRow {
         objectName: "pluginRecoveryRow"
-        title: qsTr("恢复升级前的功能")
+        title: qsTr("从插件库恢复插件")
         keywords: qsTr("升级;迁移;恢复;重试;离线;upgrade;restore;retry;offline").split(";")
         description: pluginsSection.plugins.recoveryMessage
         shown: pluginsSection.plugins.recoveryMessage.length > 0 && !pluginsSection.detailOpen
@@ -507,7 +498,7 @@ SettingsSection {
         objectName: "installedPluginsRow"
 
         title: qsTr("已安装的插件")
-        tip: qsTr("插件给搜索框加关键字命令，结果混进列表。它们用你的普通权限（要跟随 Win顺 管理员权限的，权限里会写明）；启用前会先列出权限，由你决定是否开启。") + "\n\n" + qsTr("把插件文件夹或 .zip / .wsplugin 拖到这一页也能安装。")
+        tip: qsTr("插件给搜索框加关键字命令，结果混进列表。它们用你的普通权限（要跟随 Win顺 管理员权限的，权限里会写明）；启用前会先列出权限，由你决定是否开启。") + "\n\n" + qsTr("标有“随包”的插件随 Win顺 一起提供，关闭后停止对应功能，暂不支持单独卸载。") + "\n\n" + qsTr("把插件文件夹或 .zip / .wsplugin 拖到这一页也能安装。")
         keywords: qsTr("插件;扩展;关键字;命令;安装;位置;路径;文件夹;plugin;extension;folder;path").split(";")
         // What the cards hold, to be found by: the titles there (the names, the
         // commands, the plugins' settings, 给 AI 用) nearly as this row's own,
@@ -576,6 +567,11 @@ SettingsSection {
 
                 width: parent.width
                 height: pluginTiles.height + cards.implicitHeight + (dropHint.visible ? dropHint.height + 8 : 0)
+                function layoutNow() {
+                    if (pluginTiles.visible)
+                        pluginTiles.forceLayout()
+                    cards.forceLayout()
+                }
 
                 TileFlow { // the plugins at a glance: a click opens one
                     id: pluginTiles
@@ -776,8 +772,8 @@ SettingsSection {
         title: qsTr("同时常驻的插件")
         keywords: qsTr("常驻;退出;上限;个数;内存;LRU;resident;limit").split(";")
         description: pluginsSection.plugins.residentLimit > 0
-                     ? qsTr("常驻插件超过 %1 个时，最久没用的先退出，再用到时自动重新启动").arg(pluginsSection.plugins.residentLimit)
-                     : qsTr("常驻插件都留着不退出；每个都占内存，开得多就多")
+                     ? qsTr("超出上限时最久未用的先退出，再用时自动重启")
+                     : qsTr("全部保持常驻，开启越多占内存越多")
 
         ScopeTabs {
             objectName: "residentLimitChoice"
@@ -792,7 +788,7 @@ SettingsSection {
         shown: !pluginsSection.detailOpen
         title: qsTr("开发者模式")
         keywords: qsTr("开发;调试;日志;协议;模板;developer;debug;log").split(";")
-        description: qsTr("记下每一条发给插件和插件回来的消息，改了脚本自动重新加载；打开后多一个“开发者”标签")
+        description: qsTr("记录插件通信消息并自动重载脚本，显示“开发者”标签")
         unlocks: [...pluginsSection.lockedElsewhere]
 
         ToggleSwitch {

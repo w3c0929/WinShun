@@ -5,6 +5,8 @@
 #include "platform/OcrFiles.h"
 #include "platform/PaddleOcr.h"
 
+#include "CaptureCollage.h"
+#include "CapturePinHistory.h"
 #include "FeatureWords.h"
 #include "FileClip.h"
 #include "LineHost.h"
@@ -40,6 +42,7 @@
 #include "RawKeys.h"
 #include "RecordingPointer.h"
 #include "platform/RegistryWatch.h"
+#include "platform/ShortcutCapture.h"
 #include "SavedFile.h"
 #include "SavedWindowSize.h"
 #include "SystemTheme.h"
@@ -100,7 +103,8 @@ enum Hotkey : int {
     PinCaptureKey,
     PinGroupKey,
     CopyCaptureKey,
-    LastRegisteredKey = CopyCaptureKey,
+    PinHistoryKey,
+    LastRegisteredKey = PinHistoryKey,
     ProbeKey = 0x0BFF,
 };
 
@@ -125,6 +129,7 @@ constexpr bool letGoInGame(int id, UINT modifiers, bool presenterOpen) noexcept
     case PinsRestoreKey:
     case LastPinKey:
     case PinGroupKey:
+    case PinHistoryKey:
         return keyLetGoInGame(GameKey::Pins, alone, presenterOpen);
     case PresentKey:
         return keyLetGoInGame(GameKey::Presenter, alone, presenterOpen);
@@ -150,7 +155,7 @@ bool isDarkMode()
 }
 
 // Before create(): see-through where the window's background is, for the
-// Mica behind it (App's prepareBackdrop: the alpha stays in the format).
+// Mica behind it (win::keepAlpha: the alpha stays in the format).
 void prepareBackdrop(QQuickWindow* window)
 {
     if (!SystemTheme::backdropAvailable())
@@ -302,6 +307,11 @@ CaptureApp::CaptureApp(Protocol& protocol, QString appDir, QString dataDir, QObj
         global->setExpiryTimeout(15'000);
     }
     QDir(m_dataDir).mkpath(u"out"_s);
+    if (QThreadPool* global = QThreadPool::globalInstance()) {
+        const QString outDir = QDir(m_dataDir).filePath(u"out"_s);
+        const quint64 pid = static_cast<quint64>(::GetCurrentProcessId());
+        global->start([outDir, pid] { sweepHandoffFiles(outDir, pid); });
+    }
 
     WNDCLASSW type {};
     type.lpfnWndProc = &CaptureApp::windowProc;
@@ -320,9 +330,11 @@ CaptureApp::CaptureApp(Protocol& protocol, QString appDir, QString dataDir, QObj
         // the next one starts (callbacks.starting). Windows short of memory,
         // keep a compact cap (24 MiB) of hot UI/code pages so overlays stay
         // snappy without pinning 64+ MiB of standby RAM on busy machines.
-        return keep == IdleTrim::Keep::ShortOfMemory
-            ? HotPages::kept({m_hotPages.get()}, std::size_t {24} << 20)
-            : PageSet();
+        if (keep != IdleTrim::Keep::ShortOfMemory)
+            return PageSet();
+        if (m_capture) // asked here as Windows gets short, whatever there is to give back
+            m_capture->releaseStandby();
+        return HotPages::kept({m_hotPages.get()}, std::size_t {24} << 20);
     });
     // Trim even modest idle working sets (e.g. 28 MB on 1080p monitors) instead
     // of inheriting the main launcher's 32 MiB threshold.
@@ -332,8 +344,27 @@ CaptureApp::CaptureApp(Protocol& protocol, QString appDir, QString dataDir, QObj
     m_applyLater.setInterval(0);
     connect(&m_applyLater, &QTimer::timeout, this, &CaptureApp::apply);
     connect(&m_settings, &CaptureSettings::changed, &m_applyLater, qOverload<>(&QTimer::start));
-    connect(&m_settings, &CaptureSettings::recordingHotkeyChanged, this, &CaptureApp::applyHotkeys);
+    connect(&m_settings, &CaptureSettings::recordingHotkeyChanged, this, [this] {
+        // The keys straight from the keyboard, as in Win顺's own settings: one Windows
+        // or another program has (Win+Shift+S, GitHub #820) did that program's thing
+        // and was never recorded. After applyHotkeys(): a process that reads the
+        // keyboard's Raw Input (RawKeys) gets no such hook.
+        m_keyCapture.reset();
+        applyHotkeys();
+        if (m_settings.recordingHotkey())
+            m_keyCapture = captureForWindow(m_settingsWindow, [this] { return m_settings.recordingHotkey(); }, {});
+    });
+    m_winShiftSPoll.setSingleShot(true);
+    m_winShiftSPoll.setInterval(500);
+    connect(&m_winShiftSPoll, &QTimer::timeout, this, [this] { askWinShiftS(u"status"_s); });
+    connect(&m_settings, &CaptureSettings::winShiftSAsked, this, [this](const QString& action) {
+        if (action == u"give_back")
+            apply(); // the key let go of first: Explorer takes it as it starts
+        askWinShiftS(action);
+    });
     connect(&m_settings, &CaptureSettings::shutterSoundTurnedOn, this, [] { playShutter(); });
+    connect(&m_settings, &CaptureSettings::openSaveFolderRequested, this, &CaptureApp::openSaveFolder);
+    connect(&m_settings, &CaptureSettings::openRecordingFolderRequested, this, &CaptureApp::openRecordingFolder);
     m_guardWatch.setInterval(250);
     m_guardWatch.setTimerType(Qt::CoarseTimer);
     connect(&m_guardWatch, &QTimer::timeout, this, [this] {
@@ -367,8 +398,8 @@ CaptureApp::CaptureApp(Protocol& protocol, QString appDir, QString dataDir, QObj
     connect(QGuiApplication::styleHints(), &QStyleHints::colorSchemeChanged, this, [this] {
         const bool dark = isDarkMode();
         win::setMenuTheme(dark);
-        for (QQuickWindow* window : {m_editWindow.data(), m_ocrWindow.data(), m_formulaWindow.data(), m_bubbleWindow.data(),
-                 m_settingsWindow.data()}) {
+        for (QQuickWindow* window : {m_editWindow.data(), m_pinBarWindow.data(), m_ocrWindow.data(), m_formulaWindow.data(), m_bubbleWindow.data(),
+                 m_settingsWindow.data(), m_collageWindow.data(), m_pinHistoryWindow.data()}) {
             if (window)
                 win::setDarkFrame(window, dark);
         }
@@ -382,6 +413,12 @@ CaptureApp::~CaptureApp()
     m_clicks.reset();
     m_capture.reset(); // its overlays, before the QML engine they were made with
     m_pins.reset();
+    if (m_pinBarWindow) {
+        if (m_editor)
+            QObject::disconnect(m_pinBarWindow.data(), nullptr, m_editor.get(), nullptr);
+        delete m_pinBarWindow.data();
+    }
+    m_pinBarFrame.reset();
     if (m_editWindow) {
         if (m_editor) // its destruction hides it: the controller must not answer that
             QObject::disconnect(m_editWindow.data(), nullptr, m_editor.get(), nullptr);
@@ -391,6 +428,8 @@ CaptureApp::~CaptureApp()
     m_editFrame.reset();
     closeCaptureOcr(true);
     closeFormula(true);
+    closeCollage(true);
+    closePinHistory(true);
     m_bubbleWatch.reset();
     delete m_bubbleWindow.data();
     m_bubbleFrame.reset();
@@ -413,12 +452,18 @@ void CaptureApp::start(const QJsonObject& appearance, bool hostHotkeys)
 // the HWND and detach their WindowFrame.
 bool CaptureApp::eventFilter(QObject* watched, QEvent* event)
 {
-    if (event->type() == QEvent::Close && (watched == m_ocrWindow || watched == m_formulaWindow || watched == m_settingsWindow)) {
+    if (event->type() == QEvent::Close
+        && (watched == m_ocrWindow || watched == m_formulaWindow || watched == m_settingsWindow || watched == m_collageWindow
+            || watched == m_pinHistoryWindow)) {
         event->ignore();
         if (watched == m_ocrWindow)
             closeCaptureOcr();
         else if (watched == m_formulaWindow)
             closeFormula();
+        else if (watched == m_collageWindow)
+            closeCollage();
+        else if (watched == m_pinHistoryWindow)
+            closePinHistory();
         else
             m_settingsWindow->hide();
         return true;
@@ -436,7 +481,7 @@ void CaptureApp::requested(const QJsonValue& id, const QString& method, const QJ
         QJsonArray items;
         if (text == u"__selftest") { // whether each window's QML loads on this Win顺's Qt (made hidden, then let go of)
             ensureUiFonts();
-            for (const QString& type : {u"CaptureOverlay"_s, u"EditWindow"_s, u"OcrPanel"_s, u"FormulaPanel"_s, u"OcrBubble"_s, u"CaptureSettingsWindow"_s, u"LongCapturePanel"_s, u"RecordingPanel"_s,
+            for (const QString& type : {u"CaptureOverlay"_s, u"EditWindow"_s, u"EditPinBar"_s, u"OcrPanel"_s, u"FormulaPanel"_s, u"OcrBubble"_s, u"CaptureSettingsWindow"_s, u"LongCapturePanel"_s, u"RecordingPanel"_s,
                      u"PresenterOverlay"_s, u"PresenterToolbar"_s, u"PinGroupPrompt"_s}) {
                 QQmlComponent component(&m_qml, u"WinShun"_s, type);
                 const QString problem = component.isError() ? component.errorString().trimmed() : QString();
@@ -505,7 +550,22 @@ void CaptureApp::requested(const QJsonValue& id, const QString& method, const QJ
                                                            : tr("快捷键 %1").arg(m_settings.options().translateHotkey),
             u"E8C1"_s, u"翻译 截图翻译 屏幕翻译 译文 translate screen ocr"_s);
         add(u"delay"_s, tr("%1 秒后截图").arg(m_settings.options().delay), tr("先打开要截的菜单或提示"), u"E916"_s, u"延时 延迟 定时 delay timer later"_s);
-        add(u"last"_s, tr("贴图"), tr("优先贴剪贴板图片、复制的图片文件或文字，否则贴回最近截图"), u"E718"_s, u"贴 钉 贴图 pin paste sticker"_s);
+        const QString pinDesc = m_settings.options().pinSource == u"pins"_s
+            ? tr("按历史顺序找回之前贴过并被关闭的贴图，不读取剪贴板")
+            : m_settings.options().pinSource == u"no_text"_s
+            ? tr("优先贴剪贴板图片或复制的图片文件（不贴文字），否则贴回历史截图")
+            : tr("优先贴剪贴板图片、复制的图片文件或文字，否则贴回最近截图");
+        add(u"last"_s, tr("贴图"), pinDesc, u"E718"_s, u"贴 钉 贴图 pin paste sticker"_s);
+        add(u"pinHistory"_s, tr("历史贴图"),
+            m_settings.options().pinHistoryHotkey.isEmpty() ? tr("直观查看、恢复或删除历史贴图")
+                                                            : tr("快捷键 %1").arg(m_settings.options().pinHistoryHotkey),
+            u"E81C"_s, u"历史贴图 贴图历史 恢复贴图 找回贴图 贴图总览 pin history recall"_s);
+        add(u"screenshotHistory"_s, tr("截图历史"), tr("在搜索框列出截过的图，支持按图中文字查找与删除"), u"E8B9"_s,
+            u"截图历史 历史截图 jt screenshot history"_s);
+        add(u"openRecordingFolder"_s, tr("打开录屏文件夹"), tr("查看或管理录屏保存的 MP4 / GIF 文件"), u"E714"_s,
+            u"录屏历史 录屏文件夹 录像文件夹 视频文件夹 recording folder video history"_s);
+        add(u"openSaveFolder"_s, tr("打开截图文件夹"), tr("查看或管理自动保存和手动保存的截图"), u"E8B7"_s,
+            u"截图文件夹 保存文件夹 屏幕截图 screenshots folder"_s);
         add(u"present"_s, presenterOpen() ? tr("结束演示") : tr("演示 / 白板"),
             m_settings.options().presentHotkey.isEmpty() ? tr("在屏幕上画、激光笔、白板黑板") : tr("快捷键 %1").arg(m_settings.options().presentHotkey),
             u"E70F"_s, u"演示 白板 黑板 激光笔 画笔 present presenter whiteboard blackboard draw pen laser"_s);
@@ -549,6 +609,12 @@ void CaptureApp::requested(const QJsonValue& id, const QString& method, const QJ
         m_protocol.respond(id, QJsonObject {{u"items"_s, items}});
     } else if (method == u"action") {
         const QString item = params.value(u"item"_s).toObject().value(u"id"_s).toString();
+        if (item == u"screenshotHistory") {
+            // Keep the launcher visible and switch straight into the screenshot history keyword.
+            m_protocol.respond(id, QJsonObject {{u"effects"_s, QJsonArray {}}});
+            openScreenshotHistory();
+            return;
+        }
         m_protocol.respond(id, QJsonObject {{u"effects"_s, QJsonArray {QJsonObject {{u"type"_s, u"hide"_s}}}}});
         const auto run = [this, item] {
             if (item == u"settings")
@@ -574,6 +640,12 @@ void CaptureApp::requested(const QJsonValue& id, const QString& method, const QJ
                 m_capture->startDelayed(m_settings.options().delay);
             else if (item == u"last")
                 pinCurrentImage();
+            else if (item == u"pinHistory")
+                showPinHistory();
+            else if (item == u"openRecordingFolder")
+                openRecordingFolder();
+            else if (item == u"openSaveFolder")
+                openSaveFolder();
             else if (item == u"present")
                 togglePresenter();
             else if (item == u"ocr")
@@ -654,7 +726,7 @@ void CaptureApp::notified(const QString& method, const QJsonObject& params)
             {PinsRestoreKey, o.pinsRestoreHotkey}, {LastPinKey, o.lastPinHotkey}, {PresentKey, o.presentHotkey},
             {PrintScreenKey, o.printScreen ? u"PrintScreen"_s : QString()}, {OcrKey, o.ocrHotkey},
             {OcrTableKey, o.ocrTableHotkey}, {TranslateKey, o.translateHotkey}, {PinCaptureKey, o.pinCaptureHotkey},
-            {PinGroupKey, o.pinGroupHotkey}, {CopyCaptureKey, o.copyCaptureHotkey}};
+            {PinGroupKey, o.pinGroupHotkey}, {CopyCaptureKey, o.copyCaptureHotkey}, {PinHistoryKey, o.pinHistoryHotkey}};
         for (const auto& [id, shortcut] : shortcuts) {
             if (!key.isEmpty() && key == hotkeys::normalized(shortcut)) {
                 hotkey(id);
@@ -667,6 +739,17 @@ void CaptureApp::notified(const QString& method, const QJsonObject& params)
         applyAppearance(params);
     else if (method == u"clipboard-write")
         hostClipboardWrite(params);
+    else if (method == u"trimMemory")
+        giveMemoryBack();
+}
+
+void CaptureApp::giveMemoryBack()
+{
+    if (m_capture && !m_capture->busy())
+        m_capture->releaseStandby();
+    QPixmapCache::clear();
+    if (m_idleTrim)
+        m_idleTrim->giveBackNow();
 }
 
 // Win顺's copy on its way to the clipboard (App's clipboard-write notices).
@@ -737,6 +820,7 @@ void CaptureApp::apply()
             copyImage(image, project, false, true, {}, read);
             hangByUser(image, project);
         };
+        callbacks.collage = [this](const QImage& image, const QRect& where) { addToCollage(image, where); };
         callbacks.captured = [this](capture::Capture::CapturedShot shot) {
             m_lastPinnedClipboardSeq = 0; // a new capture supersedes any cached clipboard-unchanged shortcut
             capture::PinHistoryEntry entry;
@@ -757,14 +841,28 @@ void CaptureApp::apply()
             if (json != m_settings.options().annotateStyles)
                 m_settings.update([&](CaptureOptions& next) { next.annotateStyles = json; });
         };
-        callbacks.lastTool = [this] { return m_settings.options().lastTool; };
-        callbacks.lastToolChanged = [this](const QString& name) {
-            m_settings.update([&](CaptureOptions& next) { next.lastTool = name; });
+        callbacks.lastTools = [this] { return m_settings.options().lastTools; };
+        callbacks.lastToolsChanged = [this](const QStringList& names) {
+            m_settings.update([&](CaptureOptions& next) { next.lastTools = names; });
         };
         callbacks.copyColor = [this](const QString& hex) { copyText(hex); };
-        callbacks.saveFolder = [this] { return m_settings.options().saveFolder; };
+        callbacks.savePrefs = [this] { return m_settings.options().savePrefs(); };
         callbacks.saved = [this](const QString& path, const QString& error) {
             notifySaved(path, error, false, error.isEmpty() && shutter());
+        };
+        callbacks.autoSaved = [this](const QString& path, const QString& error, const QString& stage) {
+            Q_UNUSED(path);
+            if (error.isEmpty()) {
+                if (m_idleTrim)
+                    m_idleTrim->poke();
+                return;
+            }
+            const QString format = m_settings.options().saveFormat;
+            qWarning().noquote() << u"Screen capture: auto-save failed (stage=%1, format=%2)"_s.arg(stage, format);
+            diagnostics::record(u"capture-auto-save-failed"_s, {{u"stage"_s, stage}, {u"format"_s, format}});
+            notify(tr("截图没能自动保存"),
+                tr("%1。请检查截图设置里的保存文件夹权限或磁盘空间；如仍异常，请在“设置 › 常规 › 诊断日志”导出 WinShun-diagnostics.zip 发给开发者。")
+                    .arg(error));
         };
         callbacks.ended = [this] {
             m_stallWatch.reset();
@@ -795,10 +893,11 @@ void CaptureApp::apply()
         callbacks.closeCaptureSurface = [this] { m_protocol.tool(u"capture_surface_close"_s, {}); };
         callbacks.ocr = [this](const QImage& image, double dpr, const QRect& where) { ocrPressed(image, dpr, where); };
         callbacks.formula = [this](const QImage& image, const QRect& where) { showFormula(image, where); };
-        callbacks.ocrThen = [this](const QImage& image, double dpr, const QRect& where, capture::CaptureSession::Action then) {
+        callbacks.ocrThen = [this](const QImage& image, double dpr, const QRect& where, capture::CaptureSession::Action then,
+                                const capture::Capture::Callbacks::Read& read) {
             using Action = capture::CaptureSession::Action;
             if (then == Action::OcrTranslate) {
-                translateInPlace(image, dpr, where);
+                translateInPlace(image, dpr, where, read);
                 return;
             }
             if (then == Action::OcrTable) {
@@ -825,6 +924,8 @@ void CaptureApp::apply()
             // costs next to nothing.
             if (m_hotPages->bytes() > 0)
                 std::thread([pages = m_hotPages->pages()] { pages.prefetch(); }).detach();
+            if (m_idleTrim)
+                m_idleTrim->used();
             m_recordPages = m_idleTrim->takeTrimmed();
             const bool bubble = closeOcrBubble();
             const bool line = m_line && m_line->hideNow();
@@ -856,7 +957,6 @@ void CaptureApp::apply()
             if (!editor || !editor->openImage(picture))
                 notify(tr("长截图"), tr("没能打开编辑窗口。"));
         };
-        callbacks.copyText = [this](const QString& text) { copyText(text); };
         callbacks.qr = [this](const QStringList& codes, const QRect& where) { showCaptureOcr(QImage(), 1.0, where, &codes); };
         callbacks.colorFormatChanged = [this](const QString& name) {
             if (name != m_settings.options().colorFormat)
@@ -931,6 +1031,7 @@ void CaptureApp::apply()
                 m_idleTrim->poke();
         };
         callbacks.graphicsReleased = [this] { reclaimMemory(); };
+        callbacks.memoryShort = [this] { return m_idleTrim && m_idleTrim->shortOfMemory(); };
         callbacks.prewarming = [this] { ensureUiFonts(); };
         m_capture = std::make_unique<capture::Capture>(&m_qml, std::move(callbacks));
         // A moment after the start, out of sight: the first hotkey of the run
@@ -940,6 +1041,7 @@ void CaptureApp::apply()
     m_capture->setCopyOnSelect(o.copyOnSelect);
     m_capture->setKeepTool(o.keepTool);
     m_capture->setGridLines(o.gridLines);
+    m_capture->setLineWeight(capture::lineWeightFromName(o.lineWeight));
     m_capture->setMagnifier(o.magnifier);
     m_capture->setKeyHints(o.keyHints);
     m_capture->setPinOnCopy(o.pinOnCopy);
@@ -947,7 +1049,10 @@ void CaptureApp::apply()
     m_capture->setHiddenButtons(o.toolbarHidden.split(u',', Qt::SkipEmptyParts));
     m_capture->setLineAvailable(o.line);
     m_capture->setToolbarOrder(o.toolbarOrder);
+    m_capture->setButtonFamilies(o.toolbarFamilies);
+    m_capture->setToolbarFoldSecondRow(o.toolbarFoldSecondRow);
     m_capture->setIncludeCursor(o.cursor);
+    m_capture->setDefaultCornerRadius(o.cornerRadius);
     m_capture->setHdrFile(o.hdrFile);
     m_capture->setElementDetection(o.controlsUia);
     m_capture->setWindowsOnly(o.windowsOnly);
@@ -960,11 +1065,17 @@ void CaptureApp::apply()
     m_capture->setKeys(o.keys);
     // A save folder chosen: Save goes straight into it, as in 0.16 (#194).
     m_capture->setSaveDirect(!o.saveFolder.isEmpty());
+    m_capture->setAutoSave(o.autoSave);
+    const bool pinsOnly = o.pinSource == u"pins"_s;
     m_pinHistory.setLimit(o.pinHistoryCount);
     m_pinHistory.setOrder(capture::pinHistoryOrderFromName(o.pinHistoryOrder));
+    m_pinHistory.setPinsOnly(pinsOnly);
     m_capture->setKeepLast(!m_pinHistory.enabled());
-    if (!m_pinHistory.enabled())
+    if (!m_pinHistory.enabled() || pinsOnly)
         m_lastPinnedClipboardSeq = 0;
+    if (!m_pinHistory.enabled())
+        m_diskHistoryTried.clear();
+    refreshPinHistoryWindow();
     if (m_pins) {
         m_pins->setDoubleClick(capture::pinDoubleClickFromName(o.pinDoubleClick));
         m_pins->setKeys(o.keys);
@@ -979,10 +1090,13 @@ void CaptureApp::apply()
     if (m_captureOcr)
         m_captureOcr->setMergeLinesByDefault(o.ocrMergeLines);
     if (m_editor) {
+        m_editor->setKeepTool(o.keepTool);
         m_editor->setKeys(o.keys);
         m_editor->setLineAvailable(o.line);
         m_editor->setSaveDirect(!o.saveFolder.isEmpty());
     }
+    if (m_collage)
+        m_collage->setKeys(o.keys.text(capture::KeyAction::Collage), !o.saveFolder.isEmpty());
     if (m_bubbleWindow)
         m_bubbleWindow->setProperty("hideSeconds", o.ocrBubbleSeconds);
     applyLine();
@@ -1159,30 +1273,21 @@ void CaptureApp::applyHotkeys()
         if (o.printScreen)
             take(PrintScreenKey, u"PrintScreen"_s);
         problems.note = m_settings.captureNote();
-        problems.hotkey = take(CaptureKey, o.hotkey);
-        problems.pinsHotkey = take(PinsKey, o.pinsHotkey);
-        problems.pinsRestoreHotkey = take(PinsRestoreKey, o.pinsRestoreHotkey);
-        problems.lastPinHotkey = take(LastPinKey, o.lastPinHotkey);
-        problems.presentHotkey = take(PresentKey, o.presentHotkey);
-        // The same key as one of the others: that one keeps it, this says so.
-        problems.ocrHotkey = m_settings.ocrHotkeyClash();
-        if (problems.ocrHotkey.isEmpty())
-            problems.ocrHotkey = take(OcrKey, o.ocrHotkey);
-        problems.ocrTableHotkey = m_settings.ocrTableHotkeyClash();
-        if (problems.ocrTableHotkey.isEmpty())
-            problems.ocrTableHotkey = take(OcrTableKey, o.ocrTableHotkey);
-        problems.translateHotkey = m_settings.translateHotkeyClash();
-        if (problems.translateHotkey.isEmpty())
-            problems.translateHotkey = take(TranslateKey, o.translateHotkey);
-        problems.pinCaptureHotkey = m_settings.pinCaptureHotkeyClash();
-        if (problems.pinCaptureHotkey.isEmpty())
-            problems.pinCaptureHotkey = take(PinCaptureKey, o.pinCaptureHotkey);
-        problems.pinGroupHotkey = m_settings.pinGroupHotkeyClash();
-        if (problems.pinGroupHotkey.isEmpty())
-            problems.pinGroupHotkey = take(PinGroupKey, o.pinGroupHotkey);
-        problems.copyCaptureHotkey = m_settings.copyCaptureHotkeyClash();
-        if (problems.copyCaptureHotkey.isEmpty())
-            problems.copyCaptureHotkey = take(CopyCaptureKey, o.copyCaptureHotkey);
+        const auto registerOrClash = [&](int id, const QString& key, const QString& clash) {
+            return !clash.isEmpty() ? clash : take(id, key);
+        };
+        problems.hotkey = registerOrClash(CaptureKey, o.hotkey, m_settings.captureHotkeyClash());
+        problems.pinsHotkey = registerOrClash(PinsKey, o.pinsHotkey, m_settings.pinsHotkeyClash());
+        problems.pinsRestoreHotkey = registerOrClash(PinsRestoreKey, o.pinsRestoreHotkey, m_settings.pinsRestoreHotkeyClash());
+        problems.lastPinHotkey = registerOrClash(LastPinKey, o.lastPinHotkey, m_settings.lastPinHotkeyClash());
+        problems.presentHotkey = registerOrClash(PresentKey, o.presentHotkey, m_settings.presentHotkeyClash());
+        problems.ocrHotkey = registerOrClash(OcrKey, o.ocrHotkey, m_settings.ocrHotkeyClash());
+        problems.ocrTableHotkey = registerOrClash(OcrTableKey, o.ocrTableHotkey, m_settings.ocrTableHotkeyClash());
+        problems.translateHotkey = registerOrClash(TranslateKey, o.translateHotkey, m_settings.translateHotkeyClash());
+        problems.pinCaptureHotkey = registerOrClash(PinCaptureKey, o.pinCaptureHotkey, m_settings.pinCaptureHotkeyClash());
+        problems.pinGroupHotkey = registerOrClash(PinGroupKey, o.pinGroupHotkey, m_settings.pinGroupHotkeyClash());
+        problems.copyCaptureHotkey = registerOrClash(CopyCaptureKey, o.copyCaptureHotkey, m_settings.copyCaptureHotkeyClash());
+        problems.pinHistoryHotkey = registerOrClash(PinHistoryKey, o.pinHistoryHotkey, m_settings.pinHistoryHotkeyClash());
         if (m_presenter)
             m_presenter->setHotkeyText(o.presentHotkey);
         m_settings.setProblems(problems); // shown next to each shortcut
@@ -1245,43 +1350,50 @@ void CaptureApp::applyHotkeys()
                     const QString reason = reasons.value(key).toString();
                     return reason.isEmpty() ? hotkeyProblem(key) : reason;
                 };
-                problems.hotkey = problem(o.hotkey);
-                problems.pinsHotkey = problem(o.pinsHotkey);
-                problems.pinsRestoreHotkey = problem(o.pinsRestoreHotkey);
-                problems.lastPinHotkey = problem(o.lastPinHotkey);
-                problems.presentHotkey = problem(o.presentHotkey);
-                if (const QString clash = m_settings.ocrHotkeyClash(); !clash.isEmpty())
-                    problems.ocrHotkey = clash;
-                else
-                    problems.ocrHotkey = problem(o.ocrHotkey);
-                if (const QString clash = m_settings.ocrTableHotkeyClash(); !clash.isEmpty())
-                    problems.ocrTableHotkey = clash;
-                else
-                    problems.ocrTableHotkey = problem(o.ocrTableHotkey);
-                if (const QString clash = m_settings.translateHotkeyClash(); !clash.isEmpty())
-                    problems.translateHotkey = clash;
-                else
-                    problems.translateHotkey = problem(o.translateHotkey);
-                if (const QString clash = m_settings.pinCaptureHotkeyClash(); !clash.isEmpty())
-                    problems.pinCaptureHotkey = clash;
-                else
-                    problems.pinCaptureHotkey = problem(o.pinCaptureHotkey);
-                if (const QString clash = m_settings.pinGroupHotkeyClash(); !clash.isEmpty())
-                    problems.pinGroupHotkey = clash;
-                else
-                    problems.pinGroupHotkey = problem(o.pinGroupHotkey);
-                if (const QString clash = m_settings.copyCaptureHotkeyClash(); !clash.isEmpty())
-                    problems.copyCaptureHotkey = clash;
-                else
-                    problems.copyCaptureHotkey = problem(o.copyCaptureHotkey);
+                const auto hostOrClash = [&](const QString& key, const QString& clash) {
+                    return !clash.isEmpty() ? clash : problem(key);
+                };
+                problems.hotkey = hostOrClash(o.hotkey, m_settings.captureHotkeyClash());
+                problems.pinsHotkey = hostOrClash(o.pinsHotkey, m_settings.pinsHotkeyClash());
+                problems.pinsRestoreHotkey = hostOrClash(o.pinsRestoreHotkey, m_settings.pinsRestoreHotkeyClash());
+                problems.lastPinHotkey = hostOrClash(o.lastPinHotkey, m_settings.lastPinHotkeyClash());
+                problems.presentHotkey = hostOrClash(o.presentHotkey, m_settings.presentHotkeyClash());
+                problems.ocrHotkey = hostOrClash(o.ocrHotkey, m_settings.ocrHotkeyClash());
+                problems.ocrTableHotkey = hostOrClash(o.ocrTableHotkey, m_settings.ocrTableHotkeyClash());
+                problems.translateHotkey = hostOrClash(o.translateHotkey, m_settings.translateHotkeyClash());
+                problems.pinCaptureHotkey = hostOrClash(o.pinCaptureHotkey, m_settings.pinCaptureHotkeyClash());
+                problems.pinGroupHotkey = hostOrClash(o.pinGroupHotkey, m_settings.pinGroupHotkeyClash());
+                problems.copyCaptureHotkey = hostOrClash(o.copyCaptureHotkey, m_settings.copyCaptureHotkeyClash());
+                problems.pinHistoryHotkey = hostOrClash(o.pinHistoryHotkey, m_settings.pinHistoryHotkeyClash());
                 if (o.printScreen && (!error.isEmpty() || errors.contains(u"PrintScreen"_s)))
                     problems.note = hotkeyProblem(u"PrintScreen"_s);
                 m_settings.setProblems(problems);
                 reportHotkeyProblems(problems);
+                lookAtWinShiftS();
             });
         return;
     }
     reportHotkeyProblems(problems);
+    lookAtWinShiftS();
+}
+
+void CaptureApp::lookAtWinShiftS()
+{
+    if (m_settings.winShiftSUsed() || (m_settingsWindow && m_settingsWindow->isVisible()))
+        askWinShiftS(u"status"_s);
+}
+
+void CaptureApp::askWinShiftS(const QString& action)
+{
+    m_protocol.tool(u"win_shift_s"_s, {{u"action"_s, action}}, [this](const QJsonValue& result, const QString& error) {
+        const QString state = error.isEmpty() ? result.toObject().value(u"state"_s).toString() : QString(); // an older Win顺
+        const QString before = m_settings.winShiftS();
+        m_settings.setWinShiftS(state);
+        if (state == u"busy")
+            m_winShiftSPoll.start();
+        else if (!before.isEmpty() && before != state)
+            applyHotkeys(); // the key may be free now, or Windows' again
+    });
 }
 
 void CaptureApp::reportHotkeyProblems(const CaptureSettings::Problems& problems)
@@ -1291,7 +1403,7 @@ void CaptureApp::reportHotkeyProblems(const CaptureSettings::Problems& problems)
     if (!(m_settingsWindow && m_settingsWindow->isVisible())) {
         for (const QString& error : {problems.hotkey, problems.pinsHotkey, problems.pinsRestoreHotkey, problems.lastPinHotkey,
                  problems.presentHotkey, problems.ocrHotkey, problems.ocrTableHotkey, problems.translateHotkey,
-                 problems.pinCaptureHotkey, problems.pinGroupHotkey, problems.copyCaptureHotkey}) {
+                 problems.pinCaptureHotkey, problems.pinGroupHotkey, problems.copyCaptureHotkey, problems.pinHistoryHotkey}) {
             if (!error.isEmpty()) {
                 notify(tr("快捷键不可用"), error);
                 break;
@@ -1352,10 +1464,13 @@ void CaptureApp::applyAppearance(const QJsonObject& a)
     if (locale != language) {
         language = locale;
         ws::uiLanguage::apply(translator, u"capture"_s, locale);
-        QGuiApplication::setApplicationDisplayName(locale == u"zh" ? u"Win顺"_s : u"WinShun"_s);
+        QGuiApplication::setApplicationDisplayName(
+            locale == u"zh_TW" ? u"Win順"_s : locale == u"zh" ? u"Win顺"_s : u"WinShun"_s);
         m_qml.retranslate();
     }
-    for (QQuickWindow* window : {m_ocrWindow.data(), m_formulaWindow.data(), m_bubbleWindow.data(), m_settingsWindow.data()}) {
+    for (QQuickWindow* window :
+        {m_ocrWindow.data(), m_formulaWindow.data(), m_bubbleWindow.data(), m_settingsWindow.data(), m_collageWindow.data(),
+            m_pinHistoryWindow.data()}) {
         if (window)
             win::styleFramelessWindow(window, SystemTheme::backdropAvailable());
     }
@@ -1569,7 +1684,7 @@ void CaptureApp::showCaptureOcr(const QImage& image, double dpr, const QRect& wh
             m_ocrPlacePending = false;
             QTimer::singleShot(0, window, [this, window] { // after the window took its words' height
                 if (window->isVisible() && window->position() == m_ocrPlaced) {
-                    placeNear(window, m_ocrWhere);
+                    placeNear(window, m_ocrWhere, m_captureOcr->pictureSize());
                     m_ocrPlaced = window->position();
                 }
             });
@@ -1583,7 +1698,7 @@ void CaptureApp::showCaptureOcr(const QImage& image, double dpr, const QRect& wh
         captureOcr().showTexts(*texts, tr("二维码"), tr("选区里没有找到二维码。"));
     else
         captureOcr().read(image, dpr, translate, translation);
-    placeNear(m_ocrWindow, where);
+    placeNear(m_ocrWindow, where, m_captureOcr->pictureSize());
     m_ocrPlaced = m_ocrWindow->position();
     m_ocrWindow->show();
     m_ocrWindow->raise();
@@ -1592,7 +1707,10 @@ void CaptureApp::showCaptureOcr(const QImage& image, double dpr, const QRect& wh
 }
 
 // Beside the picture, on its monitor (physical pixels there, logical for Qt).
-void CaptureApp::placeNear(QQuickWindow* window, const QRect& where)
+// An OCR window with the picture over its words, as large as it is on the
+// screen: where the picture is, so that it stays there and its words come
+// under it (GitHub #779).
+void CaptureApp::placeNear(QQuickWindow* window, const QRect& where, QSize picture)
 {
     const RECT anchor {where.left(), where.top(), where.left() + where.width(), where.top() + where.height()};
     const HMONITOR monitor = ::MonitorFromRect(&anchor, MONITOR_DEFAULTTONEAREST);
@@ -1606,10 +1724,12 @@ void CaptureApp::placeNear(QQuickWindow* window, const QRect& where)
     if (screen && ::GetMonitorInfoW(monitor, &info)) {
         const qreal ratio = screen->devicePixelRatio();
         const QRect work(info.rcWork.left, info.rcWork.top, info.rcWork.right - info.rcWork.left, info.rcWork.bottom - info.rcWork.top);
+        window->setScreen(screen); // first: what it measures depends on it
         const QSize box(qRound(window->width() * ratio), qRound(window->height() * ratio));
-        const QPoint at = capture::placeBeside(where, box, work, qRound(8 * ratio));
+        const QPointF corner = picture == where.size() ? window->property("pictureCorner").toPointF() : QPointF(-1, -1);
+        const QPoint at = corner.x() >= 0 ? capture::placeOver(where, box, (corner * ratio).toPoint(), work)
+                                          : capture::placeBeside(where, box, work, qRound(8 * ratio));
         const QPoint monitorOrigin(info.rcMonitor.left, info.rcMonitor.top);
-        window->setScreen(screen);
         window->setPosition(screen->geometry().topLeft() + (at - monitorOrigin) / ratio);
     }
 }
@@ -1629,10 +1749,12 @@ void CaptureApp::closeCaptureOcr(bool destroy)
         m_captureOcr->releasePicture(); // shown beside its words: its pixels go with the window
     if (destroy) {
         ++m_quickOcrTicket;
-        if (m_translateCancel) {
-            m_translateCancel->store(true, std::memory_order_release);
-            m_translateCancel.reset();
+        for (auto& [pin, cancel] : m_pinTranslateCancels) {
+            if (cancel)
+                cancel->store(true, std::memory_order_release);
         }
+        m_pinTranslateCancels.clear();
+        m_pinTranslateTickets.clear();
         m_ocrFrame.reset();
         m_captureOcr.reset(); // its thread, and the reader if still loaded
     }
@@ -1728,26 +1850,254 @@ void CaptureApp::closeFormula(bool destroy)
     }
 }
 
-void CaptureApp::translateInPlace(const QImage& image, double dpr, const QRect& where)
+CaptureCollage& CaptureApp::collage()
+{
+    if (m_collage)
+        return *m_collage;
+    m_collage = std::make_unique<CaptureCollage>();
+    CaptureCollage* collage = m_collage.get();
+    const CaptureOptions& o = m_settings.options();
+    collage->setLayout(o.collage);
+    collage->setKeys(o.keys.text(capture::KeyAction::Collage), !o.saveFolder.isEmpty());
+    // Kept for next time once the user has stopped changing it (a slider gives a value a frame).
+    m_collageKeep.setSingleShot(true);
+    m_collageKeep.setInterval(1000);
+    connect(&m_collageKeep, &QTimer::timeout, this, [this] {
+        if (m_collage && !(m_settings.options().collage == m_collage->layout()))
+            m_settings.update([layout = m_collage->layout()](CaptureOptions& next) { next.collage = layout; });
+    });
+    connect(collage, &CaptureCollage::optionsEdited, this, [this] { m_collageKeep.start(); });
+    // Into the history as a screenshot, as what a capture copies.
+    connect(collage, &CaptureCollage::copyRequested, this, [this](const QImage& whole) { copyImage(whole, {}, true, true); });
+    connect(collage, &CaptureCollage::saveRequested, this, &CaptureApp::saveCollage);
+    connect(collage, &CaptureCollage::pinRequested, this, &CaptureApp::pinCollage);
+    connect(collage, &CaptureCollage::editRequested, this, [this](const QImage& whole) {
+        capture::CaptureEditor* editor = this->editor();
+        if (!editor || !editor->openImage(whole))
+            m_collage->say(tr("没能打开编辑窗口"), true);
+    });
+    connect(collage, &CaptureCollage::pasteRequested, this, &CaptureApp::pasteIntoCollage);
+    connect(collage, &CaptureCollage::filesDropped, this, &CaptureApp::addFilesToCollage);
+    connect(collage, &CaptureCollage::closeRequested, this, [this] { closeCollage(); });
+    return *collage;
+}
+
+// 加入拼图: the window comes up with it, every time (that is how the user
+// sees it went in); the first time on the monitor the picture was on, in its
+// bottom right corner, out of the way of what is captured next.
+void CaptureApp::addToCollage(const QImage& image, const QRect& where)
+{
+    if (image.isNull())
+        return;
+    ensureUiFonts();
+    if (!m_collageWindow) {
+        collage();
+        m_collageFrame = std::make_unique<WindowFrame>(true);
+        QQmlComponent component(&m_qml, u"WinShun"_s, u"CollagePanel"_s);
+        QObject* object = component.createWithInitialProperties({
+            {u"collage"_s, QVariant::fromValue(m_collage.get())},
+            {u"frame"_s, QVariant::fromValue(m_collageFrame.get())},
+        });
+        auto* window = qobject_cast<QQuickWindow*>(object);
+        if (!window) {
+            qWarning().noquote() << "Screen capture: no collage window:" << component.errorString();
+            delete object;
+            notify(tr("拼图"), tr("没能打开拼图窗口。"));
+            return;
+        }
+        prepareWindow(window, true);
+        m_collageFrame->setWindow(window);
+        window->installEventFilter(this);
+        m_collageWindow = window;
+    }
+    m_collage->add(image);
+    qInfo().noquote() << u"Screen capture: collage, %1 pictures"_s.arg(m_collage->count());
+    if (!m_collageWindow->isVisible()) {
+        const RECT anchor {where.left(), where.top(), where.left() + where.width(), where.top() + where.height()};
+        const HMONITOR monitor = ::MonitorFromRect(&anchor, MONITOR_DEFAULTTONEAREST);
+        MONITORINFO info {sizeof info};
+        QScreen* screen = nullptr;
+        for (QScreen* s : QGuiApplication::screens()) {
+            const auto* native = s->nativeInterface<QNativeInterface::QWindowsScreen>();
+            if (native && native->handle() == monitor)
+                screen = s;
+        }
+        if (screen && ::GetMonitorInfoW(monitor, &info)) {
+            // Logical px on that screen: as large as it is, or as the work area, a margin left round it.
+            const qreal ratio = screen->devicePixelRatio();
+            const QRect work(screen->geometry().topLeft() + (QPoint(info.rcWork.left, info.rcWork.top)
+                                                                 - QPoint(info.rcMonitor.left, info.rcMonitor.top)) / ratio,
+                QSize(qRound((info.rcWork.right - info.rcWork.left) / ratio), qRound((info.rcWork.bottom - info.rcWork.top) / ratio)));
+            const int margin = 16;
+            m_collageWindow->setScreen(screen);
+            m_collageWindow->resize(std::min(m_collageWindow->width(), work.width() - 2 * margin),
+                std::min(m_collageWindow->height(), work.height() - 2 * margin));
+            m_collageWindow->setPosition(work.right() + 1 - margin - m_collageWindow->width(),
+                work.bottom() + 1 - margin - m_collageWindow->height());
+        }
+    }
+    if (m_collageWindow->windowStates() & Qt::WindowMinimized)
+        m_collageWindow->showNormal();
+    else
+        m_collageWindow->show();
+    m_collageWindow->raise();
+    win::bringToFront(m_collageWindow);
+    m_collageWindow->requestActivate();
+}
+
+void CaptureApp::addFilesToCollage(const QStringList& files)
+{
+    QPointer<CaptureApp> self(this);
+    std::thread([self, files] {
+        std::vector<QImage> images;
+        int unread = 0;
+        for (const QString& file : files) {
+            QImage image;
+            try {
+                image = pinimage::readFile(file);
+            } catch (...) {
+            }
+            if (image.isNull())
+                ++unread;
+            else
+                images.push_back(std::move(image));
+        }
+        QMetaObject::invokeMethod(qApp, [self, images = std::move(images), unread] {
+            if (!self || !self->m_collage)
+                return;
+            for (const QImage& image : images)
+                self->m_collage->add(image);
+            if (unread > 0)
+                self->m_collage->say(tr("有 %n 个文件不是能读出来的图片，没有加进来", "", unread), true);
+        }, Qt::QueuedConnection);
+    }).detach();
+}
+
+void CaptureApp::pasteIntoCollage()
+{
+    QPointer<CaptureApp> self(this);
+    const auto hostWrite = m_hostClipboardWrite;
+    std::thread([self, hostWrite] {
+        pinimage::ClipboardPicture picture;
+        try {
+            // A copy Win顺 is making is read once it is there (pinCurrentImage).
+            pinimage::awaitClipboardWrite([&hostWrite] { return hostWrite->writing.load(); });
+            picture = pinimage::readClipboard({});
+        } catch (...) {
+            picture.status = pinimage::ClipboardStatus::Unreadable;
+        }
+        QMetaObject::invokeMethod(qApp, [self, status = picture.status, image = std::move(picture.image)] {
+            if (!self || !self->m_collage)
+                return;
+            using Status = pinimage::ClipboardStatus;
+            if (status == Status::Image && !image.isNull())
+                self->m_collage->add(image);
+            else if (status == Status::Text)
+                self->m_collage->say(tr("剪贴板里是文字，不是图片"), true);
+            else if (status == Status::Busy)
+                self->m_collage->say(tr("剪贴板正被别的程序占用，请稍后再试"), true);
+            else if (status == Status::Unreadable || status == Status::Image)
+                self->m_collage->say(tr("剪贴板里的图片读不出来，请重新复制"), true);
+            else
+                self->m_collage->say(tr("剪贴板里没有图片"), true);
+        }, Qt::QueuedConnection);
+    }).detach();
+}
+
+// 保存 straight into the screenshot folder, 另存为… asking where; written, it
+// goes into the history as a screenshot saved does. The pictures stay in the
+// window either way: a save that fails loses nothing.
+void CaptureApp::saveCollage(const QImage& whole, bool ask)
+{
+    const CaptureOptions& o = m_settings.options();
+    QString path;
+    if (ask) {
+        path = capture::chooseScreenshotSavePath(m_collageWindow, o.savePrefs().format, {}, o.saveNameFormat, whole.size());
+        if (path.isEmpty())
+            return;
+    }
+    capture::saveImage(m_pinSaver, this, whole, path,
+        [this, whole](const QString& saved, const QString& error) {
+            notifySaved(saved, error);
+            if (error.isEmpty())
+                copyImage(whole, {}, false, true);
+            if (m_idleTrim)
+                m_idleTrim->poke();
+        },
+        o.savePrefs());
+}
+
+// 贴图: by the pointer (over the window's button), larger than the screen fitted.
+void CaptureApp::pinCollage(const QImage& whole)
+{
+    const auto placement = pinimage::cursorPlacement();
+    if (!placement)
+        return;
+    const pinimage::Prepared prepared = pinimage::prepare(whole, *placement);
+    if (pins().pinFitted(prepared.image, prepared.origin, prepared.anchor, true))
+        copyImage(whole, {}, false, true);
+}
+
+void CaptureApp::closeCollage(bool destroy)
+{
+    if (m_collageKeep.isActive()) {
+        m_collageKeep.stop();
+        if (m_collage && !(m_settings.options().collage == m_collage->layout()))
+            m_settings.update([layout = m_collage->layout()](CaptureOptions& next) { next.collage = layout; });
+    }
+    if (m_collageWindow) {
+        if (destroy)
+            delete m_collageWindow.data(); // before its view-model
+        else
+            m_collageWindow->hide();
+    }
+    if (m_collage)
+        m_collage->clear(); // its pictures go with the window
+    if (destroy) {
+        m_collageFrame.reset();
+        m_collage.reset();
+    }
+}
+
+void CaptureApp::translateInPlace(const QImage& image, double dpr, const QRect& where,
+    const std::optional<QList<capture::RedactLine>>& prescanned)
 {
     if (capture::PinWindow* pin = capture::CaptureOcr::available() ? pins().pin(image, where.topLeft()) : nullptr)
-        translatePin(pin, true);
+        translatePin(pin, true, {}, prescanned);
     else
         showCaptureOcr(image, dpr, where, nullptr, true);
 }
 
 namespace {
 
-// At most this many blocks are asked for one by one when the answer for all
-// of them at once came back with other lines than blocks (a chat model that
-// joined or split some): a request each, one after the other.
-constexpr qsizetype kOneByOne = 24;
+// Per-batch character budget when splitting large screenshots so they never hit
+// the 3000-character single-request limit.
+constexpr qsizetype kBatchCharBudget = 2400;
+// Bounded concurrency for multi-batch and per-block fallback requests.
+constexpr int kMaxTranslateConcurrent = 3;
+// Maximum number of blocks in a batch that may fall back to per-block calls
+// when a chat model joins or splits lines.
+constexpr qsizetype kOneByOne = 36;
+
+QStringList splitTranslationLines(const QString& text, qsizetype expected)
+{
+    QString normalized = text;
+    normalized.replace(u"\r\n"_s, u"\n"_s);
+    QStringList lines = normalized.split(u'\n');
+    while (lines.size() > expected && lines.last().trimmed().isEmpty())
+        lines.removeLast();
+    while (lines.size() > expected && lines.first().trimmed().isEmpty())
+        lines.removeFirst();
+    return lines;
+}
 
 } // namespace
 
-void CaptureApp::translatePin(capture::PinWindow* pin, bool own)
+void CaptureApp::translatePin(capture::PinWindow* pin, bool own, const QString& target,
+    const std::optional<QList<capture::RedactLine>>& prescanned)
 {
-    const QImage image = pin->readableImage(); // a see-through picture on its page: the translation is drawn on that
+    Q_UNUSED(own);
+    const QImage image = pin->readableOriginal(); // original on a page, even when re-translating into another language
     const double dpr = pin->dpr();
     const QRect where = pin->pictureRect();
     if (image.isNull())
@@ -1756,99 +2106,264 @@ void CaptureApp::translatePin(capture::PinWindow* pin, bool own)
         showCaptureOcr(image, dpr, where, nullptr, true); // says how to get the reader
         return;
     }
-    pin->note(tr("正在翻译…"), true);
+
     const int ticket = ++m_translateTicket;
     const int revision = pin->revision();
-    // The pin as it is when an answer comes: gone, or another picture by then, is no pin.
-    const auto still = [this, pin, revision]() -> capture::PinWindow* {
-        return m_pins && m_pins->contains(pin) && pin->revision() == revision ? pin : nullptr;
-    };
-    // The OCR window instead, with the words and what is in the way.
-    const auto instead = [this, still, own, image, dpr, where] {
-        if (capture::PinWindow* p = still()) {
-            if (own)
-                p->close(); // it was only the picture
-            else
-                p->note({});
-        }
-        showCaptureOcr(image, dpr, where, nullptr, true);
-    };
-    if (m_translateCancel)
-        m_translateCancel->store(true, std::memory_order_release);
-    m_translateCancel = std::make_shared<std::atomic<bool>>(false);
-    captureOcr().scan(image, dpr, [this, ticket, still, instead, image](QList<capture::RedactLine> lines) {
-        if (ticket != m_translateTicket)
-            return; // another translation was asked for: this pin stays as the picture
-        const QList<capture::TextBlock> blocks = capture::ocrBlocks(lines);
-        QStringList words;
-        for (const capture::TextBlock& block : blocks)
-            words.append(block.text);
-        const QString text = words.join(u'\n'); // a block a line: the translation comes back a line a block
+    m_pinTranslateTickets[pin] = ticket;
+    if (auto it = m_pinTranslateCancels.find(pin); it != m_pinTranslateCancels.end() && it->second)
+        it->second->store(true, std::memory_order_release);
+    auto cancel = std::make_shared<std::atomic<bool>>(false);
+    m_pinTranslateCancels[pin] = cancel;
+
+    const QString normTarget = target.trimmed().toLower() == u"auto"_s ? QString() : target.trimmed().toLower();
+    const QString modelKey = ocr::activeModelKey();
+
+    // 1) Already scanned on this pin with the current OCR model: reuse cached OCR blocks directly (0 ms OCR).
+    if (!pin->translateBlocks().isEmpty() && pin->translateModelKey() == modelKey) {
+        const QList<capture::TextBlock> cached = pin->translateBlocks();
+        pin->setTranslating(tr("正在翻译…"), normTarget);
+        translatePinBlocks(pin, ticket, revision, image, cached, normTarget);
+        return;
+    }
+
+    // 2) Prescanned lines from Capture's smartPrescan or PinWindow's background auto-OCR (0 ms OCR!),
+    //    provided they were read by the currently selected OCR model (#861).
+    const std::optional<QList<capture::RedactLine>> knownLines = prescanned
+        ? prescanned
+        : (pin->hasRecognizedLines() && !pin->translationShown() && pin->recognizedModelKey() == modelKey
+                  ? std::optional<QList<capture::RedactLine>>(pin->recognizedLines())
+                  : std::nullopt);
+    if (knownLines) {
+        const QList<capture::TextBlock> blocks = capture::ocrBlocks(*knownLines);
         if (blocks.isEmpty()) {
-            if (capture::PinWindow* p = still())
-                p->note(tr("没有找到文字"));
+            pin->setTranslationError(tr("图片里没有找到文字"), tr("重试"), false, revision);
             return;
         }
-        if (text.size() > capture::CaptureOcr::kMaxTranslate) {
-            instead();
+        pin->setTranslationPending(*knownLines, blocks, normTarget, tr("正在翻译…"), revision, modelKey);
+        translatePinBlocks(pin, ticket, revision, image, blocks, normTarget);
+        return;
+    }
+
+    pin->setTranslating(tr("正在识别文字…"), normTarget);
+    QPointer<CaptureApp> self(this);
+    captureOcr().scan(image, dpr, [self, pin, ticket, revision, image, normTarget, modelKey](QList<capture::RedactLine> lines) {
+        if (!self)
+            return;
+        auto it = self->m_pinTranslateTickets.find(pin);
+        if (it == self->m_pinTranslateTickets.end() || it->second != ticket)
+            return;
+        if (!self->m_pins || !self->m_pins->contains(pin) || pin->revision() != revision)
+            return;
+        const QList<capture::TextBlock> blocks = capture::ocrBlocks(lines);
+        if (blocks.isEmpty()) {
+            pin->setTranslationError(CaptureApp::tr("图片里没有找到文字"), CaptureApp::tr("重试"), false, revision);
             return;
         }
-        QPointer<CaptureApp> self(this);
-        const auto show = [self, still, image, blocks](const QStringList& translations) {
-            capture::PinWindow* p = still();
-            if (!self || !p)
-                return;
-            self->ensureUiFonts();
-            const QImage translated = capture::translatedPicture(image, blocks, translations, QGuiApplication::font());
-            if (p->setTranslation(translated, translations.join(u'\n'), p->revision())) {
-                // static: lupdate reads no tr() through self. The key for the words as text, when it has one.
-                const QString words = self->m_settings.options().keys.text(capture::KeyAction::PinOcr);
-                p->note(words.isEmpty() ? CaptureApp::tr("Tab 看原文") : CaptureApp::tr("Tab 看原文 · %1 原文和译文").arg(words));
-            }
+        pin->setTranslationPending(lines, blocks, normTarget, CaptureApp::tr("正在翻译…"), revision, modelKey);
+        self->translatePinBlocks(pin, ticket, revision, image, blocks, normTarget);
+    }, cancel);
+}
+
+void CaptureApp::translatePinBlocks(capture::PinWindow* pin, int ticket, int revision, const QImage& image,
+    const QList<capture::TextBlock>& blocks, const QString& target)
+{
+    // Split blocks into batches within kBatchCharBudget so huge screenshots translate in place too.
+    struct Batch {
+        QList<qsizetype> indices;
+        QString text;
+    };
+    QList<Batch> batches;
+    Batch cur;
+    for (qsizetype i = 0; i < blocks.size(); ++i) {
+        const QString& w = blocks[i].text;
+        const qsizetype add = cur.text.isEmpty() ? w.size() : w.size() + 1;
+        if (!cur.indices.isEmpty() && cur.text.size() + add > kBatchCharBudget) {
+            batches.append(std::move(cur));
+            cur = {};
+        }
+        if (!cur.text.isEmpty())
+            cur.text += u'\n';
+        cur.text += w;
+        cur.indices.append(i);
+    }
+    if (!cur.indices.isEmpty())
+        batches.append(std::move(cur));
+
+    struct Run {
+        QList<capture::TextBlock> blocks;
+        QStringList translations;
+        QList<bool> pending;
+        QList<Batch> batches;
+        QList<qsizetype> singleQueue;
+        qsizetype nextBatch = 0;
+        qsizetype nextSingle = 0;
+        int inFlight = 0;
+        int doneBlocks = 0;
+        bool aborted = false;
+        QString firstError;
+        QString firstAction;
+        bool firstIsSetup = false;
+    };
+    auto run = std::make_shared<Run>();
+    run->blocks = blocks;
+    run->translations = QStringList(blocks.size());
+    run->pending = QList<bool>(blocks.size(), true);
+    run->batches = std::move(batches);
+
+    QPointer<CaptureApp> self(this);
+    const auto stillValid = [self, pin, ticket, revision]() -> capture::PinWindow* {
+        if (!self || !self->m_pins || !self->m_pins->contains(pin) || pin->revision() != revision)
+            return nullptr;
+        auto it = self->m_pinTranslateTickets.find(pin);
+        if (it == self->m_pinTranslateTickets.end() || it->second != ticket)
+            return nullptr;
+        return pin;
+    };
+
+    const auto pushProgress = [self, stillValid, run, image, target, revision](bool finalUpdate) {
+        capture::PinWindow* p = stillValid();
+        if (!p)
+            return;
+        if (finalUpdate) {
+            for (qsizetype i = 0; i < run->pending.size(); ++i)
+                run->pending[i] = false;
+        }
+        const bool anyTranslated = std::ranges::any_of(run->translations, [](const QString& s) { return !s.isEmpty(); });
+        if (finalUpdate && !anyTranslated && !run->firstError.isEmpty()) {
+            p->setTranslationError(run->firstError, run->firstAction, run->firstIsSetup, revision);
             self->m_idleTrim->poke();
+            return;
+        }
+        self->ensureUiFonts();
+        const capture::TranslatedLayout layout = capture::buildTranslatedLayout(
+            image, run->blocks, run->translations, QGuiApplication::font(), run->pending);
+        const QString progress = (!finalUpdate && layout.hasPending())
+            ? CaptureApp::tr("正在翻译 %1/%2…").arg(run->doneBlocks).arg(run->blocks.size())
+            : QString();
+        p->setTranslationLayout(layout, target, progress, revision);
+        if (finalUpdate)
+            self->m_idleTrim->poke();
+    };
+
+    const auto recordFailure = [run](const QJsonObject& answer, const QString& error) {
+        if (!run->firstError.isEmpty())
+            return;
+        const QString state = answer.value(u"state"_s).toString();
+        const QString msg = error.isEmpty() ? answer.value(u"message"_s).toString().trimmed() : error.trimmed();
+        if (state == u"plugin"_s) {
+            const bool off = answer.value(u"off"_s).toBool();
+            run->firstError = off ? CaptureApp::tr("翻译插件已关闭") : CaptureApp::tr("未安装翻译插件");
+            run->firstAction = off ? CaptureApp::tr("打开翻译插件…") : CaptureApp::tr("安装翻译插件…");
+            run->firstIsSetup = true;
+        } else if (state == u"service"_s) {
+            run->firstError = msg.isEmpty() ? CaptureApp::tr("请先设置翻译服务") : msg;
+            run->firstAction = CaptureApp::tr("设置翻译服务…");
+            run->firstIsSetup = true;
+        } else {
+            run->firstError = msg.isEmpty() ? CaptureApp::tr("翻译失败") : msg;
+            run->firstAction = CaptureApp::tr("重试");
+            run->firstIsSetup = false;
+        }
+    };
+
+    auto pump = std::make_shared<std::function<void()>>();
+    *pump = [self, stillValid, run, target, pushProgress, recordFailure, pump] {
+        if (run->aborted || !stillValid()) {
+            *pump = nullptr;
+            return;
+        }
+        const auto makeArgs = [&](const QString& text) {
+            QJsonObject args {{u"text"_s, text}};
+            if (!target.isEmpty())
+                args.insert(u"target"_s, target);
+            return args;
         };
-        m_protocol.tool(u"translate_text"_s, {{u"text"_s, text}},
-            [self, ticket, instead, show, words](const QJsonValue& result, const QString&) {
-                if (!self || ticket != self->m_translateTicket)
-                    return;
-                const QJsonObject answer = result.toObject();
-                if (answer.value(u"state"_s).toString() != u"ok") {
-                    instead(); // no service, no plugin, failed, or an older Win顺
-                    return;
-                }
-                const QStringList translations = answer.value(u"text"_s).toString().split(u'\n', Qt::SkipEmptyParts);
-                if (translations.size() == words.size()) {
-                    show(translations);
-                    return;
-                }
-                if (words.size() > kOneByOne) {
-                    instead();
-                    return;
-                }
-                // Other lines than blocks: each block on its own, in turn; one that fails keeps its words.
-                auto got = std::make_shared<QStringList>();
-                auto next = std::make_shared<std::function<void()>>();
-                *next = [self, ticket, show, words, got, next] {
-                    if (!self || ticket != self->m_translateTicket) {
-                        *next = nullptr;
+        while (run->inFlight < kMaxTranslateConcurrent && run->nextBatch < run->batches.size()) {
+            const qsizetype bIdx = run->nextBatch++;
+            const Batch& batch = run->batches[bIdx];
+            ++run->inFlight;
+            self->m_protocol.tool(u"translate_text"_s, makeArgs(batch.text),
+                [stillValid, run, batch, pushProgress, recordFailure, pump](const QJsonValue& result, const QString& error) {
+                    --run->inFlight;
+                    if (run->aborted || !stillValid()) {
+                        if (run->inFlight == 0)
+                            *pump = nullptr;
                         return;
                     }
-                    if (got->size() == words.size()) {
-                        show(*got);
-                        *next = nullptr; // lets go of itself
+                    const QJsonObject answer = result.toObject();
+                    if (answer.value(u"state"_s).toString() != u"ok"_s) {
+                        recordFailure(answer, error);
+                        const bool fatalSetup = answer.value(u"state"_s).toString() == u"plugin"_s
+                            || answer.value(u"state"_s).toString() == u"service"_s;
+                        if (fatalSetup) {
+                            run->aborted = true;
+                            pushProgress(true);
+                            *pump = nullptr;
+                            return;
+                        }
+                        for (qsizetype idx : batch.indices) {
+                            run->pending[idx] = false;
+                            ++run->doneBlocks;
+                        }
+                    } else {
+                        const QStringList lines = splitTranslationLines(answer.value(u"text"_s).toString(), batch.indices.size());
+                        if (lines.size() == batch.indices.size()) {
+                            for (qsizetype k = 0; k < batch.indices.size(); ++k) {
+                                const qsizetype idx = batch.indices[k];
+                                run->translations[idx] = lines[k].simplified();
+                                run->pending[idx] = false;
+                                ++run->doneBlocks;
+                            }
+                        } else if (batch.indices.size() <= kOneByOne) {
+                            // Model joined/split lines in this batch: fall back to bounded-concurrent per-block calls.
+                            for (qsizetype idx : batch.indices)
+                                run->singleQueue.append(idx);
+                        } else {
+                            // Too many blocks for per-block fallback: keep original for this batch.
+                            for (qsizetype idx : batch.indices) {
+                                run->pending[idx] = false;
+                                ++run->doneBlocks;
+                            }
+                        }
+                    }
+                    const bool done = run->inFlight == 0 && run->nextBatch >= run->batches.size()
+                        && run->nextSingle >= run->singleQueue.size();
+                    pushProgress(done);
+                    if (done)
+                        *pump = nullptr;
+                    else if (*pump)
+                        (*pump)();
+                });
+        }
+        while (run->inFlight < kMaxTranslateConcurrent && run->nextSingle < run->singleQueue.size()) {
+            const qsizetype idx = run->singleQueue[run->nextSingle++];
+            ++run->inFlight;
+            self->m_protocol.tool(u"translate_text"_s, makeArgs(run->blocks[idx].text),
+                [stillValid, run, idx, pushProgress, recordFailure, pump](const QJsonValue& result, const QString& error) {
+                    --run->inFlight;
+                    if (run->aborted || !stillValid()) {
+                        if (run->inFlight == 0)
+                            *pump = nullptr;
                         return;
                     }
-                    self->m_protocol.tool(u"translate_text"_s, {{u"text"_s, words[got->size()]}},
-                        [got, next](const QJsonValue& one, const QString&) {
-                            const QJsonObject o = one.toObject();
-                            got->append(o.value(u"state"_s).toString() == u"ok" ? o.value(u"text"_s).toString().simplified() : QString());
-                            if (*next)
-                                (*next)();
-                        });
-                };
-                (*next)();
-            });
-    }, m_translateCancel);
+                    const QJsonObject o = result.toObject();
+                    if (o.value(u"state"_s).toString() == u"ok"_s)
+                        run->translations[idx] = o.value(u"text"_s).toString().simplified();
+                    else
+                        recordFailure(o, error);
+                    run->pending[idx] = false;
+                    ++run->doneBlocks;
+                    const bool done = run->inFlight == 0 && run->nextBatch >= run->batches.size()
+                        && run->nextSingle >= run->singleQueue.size();
+                    pushProgress(done);
+                    if (done)
+                        *pump = nullptr;
+                    else if (*pump)
+                        (*pump)();
+                });
+        }
+    };
+    (*pump)();
 }
 
 // 识别文字并复制 (readScreenText) and the mouse buttons' 搜索 / 网页搜索: reuse
@@ -2127,6 +2642,8 @@ void CaptureApp::showOcrBubble(const QString& phase, const QString& words, const
     }
     QQuickWindow* window = m_bubbleWindow;
     window->setProperty("hideSeconds", m_settings.options().ocrBubbleSeconds);
+    window->setProperty("unsure", phase != u"reading" && captureOcr().textUnsure());
+    window->setProperty("activeLanguageName", phase != u"reading" ? captureOcr().textActiveLanguageName() : QString());
     if (!window->isVisible() || phase == u"reading")
         m_bubbleMoved = false;
     QMetaObject::invokeMethod(window, "present", Q_ARG(QVariant, phase), Q_ARG(QVariant, words), Q_ARG(QVariant, detail));
@@ -2172,8 +2689,11 @@ bool CaptureApp::closeOcrBubble()
 
 void CaptureApp::editOcrText(const QString& text)
 {
-    if (!m_quickOcrImage.isNull() && capture::CaptureOcr::available()) {
-        showCaptureOcr(std::exchange(m_quickOcrImage, {}), m_quickOcrDpr, m_quickOcrWhere);
+    const QImage image = std::exchange(m_quickOcrImage, {});
+    if (m_bubbleWatch)
+        m_bubbleWatch->stop();
+    if (!image.isNull() && capture::CaptureOcr::available()) {
+        showCaptureOcr(image, m_quickOcrDpr, m_quickOcrWhere);
         return;
     }
     if (text.isEmpty())
@@ -2195,7 +2715,12 @@ void CaptureApp::notifySaved(const QString& path, const QString& error, bool toS
     const QString heading = toSource ? tr("已保存到原文件")
         : capture::isPdfExtension(path) ? tr("已保存为 PDF")
                                         : tr("截图已保存");
-    notify(heading, tr("点击打开所在文件夹"), QDir::toNativeSeparators(folder),
+    // A long screenshot runs past what the chosen kind of file holds: say why it is a PNG.
+    const capture::SaveFormat wanted = m_settings.options().savePrefs().format;
+    const bool tooLong = !toSource && wanted != capture::SaveFormat::Png && path.endsWith(u".png"_s, Qt::CaseInsensitive)
+        && capture::fittingFormat(wanted, QImageReader(path).size()) != wanted;
+    notify(heading, tooLong ? tr("图片太长，%1 存不下，存成了 PNG。点击打开所在文件夹").arg(wanted == capture::SaveFormat::Jpeg ? u"JPG"_s : u"WebP"_s)
+                            : tr("点击打开所在文件夹"), QDir::toNativeSeparators(folder),
         target.show == saved::Show::File ? QDir::toNativeSeparators(target.path) : QString(), silent);
 }
 
@@ -2216,8 +2741,7 @@ void CaptureApp::saveToSource(capture::PinWindow* pin, const QImage& image, cons
             }
             if (self->m_idleTrim)
                 self->m_idleTrim->poke();
-        },
-        m_settings.options().saveFolder);
+        });
 }
 
 capture::PinManager& CaptureApp::pins()
@@ -2239,8 +2763,9 @@ capture::PinManager& CaptureApp::pins()
                     if (m_idleTrim)
                         m_idleTrim->poke();
                 },
-                m_settings.options().saveFolder);
+                m_settings.options().savePrefs());
         };
+        callbacks.savePrefs = [this] { return m_settings.options().savePrefs(); };
         callbacks.saveSource = [this](capture::PinWindow* pin, const QImage& image, const QString& path) {
             saveToSource(pin, image, path);
         };
@@ -2253,10 +2778,16 @@ capture::PinManager& CaptureApp::pins()
         };
         callbacks.hang = [this](const QImage& image, const QByteArray& project) { hangByUser(image, project); };
         callbacks.lineAvailable = [this] { return lineOn(); };
+        callbacks.collage = [this](const QImage& image, const QRect& where) { addToCollage(image, where); };
         callbacks.edit = [this](capture::PinWindow* pin) { editPin(pin); };
         callbacks.translate = [this](capture::PinWindow* pin) { translatePin(pin, false); };
+        callbacks.retranslate = [this](capture::PinWindow* pin, const QString& target) { translatePin(pin, false, target); };
+        callbacks.openTranslateSetup = [this] { m_protocol.tool(u"translate_text"_s, {{u"setup"_s, true}}); };
         callbacks.closing = [this](capture::PinWindow* pin) { onPinClosing(pin); };
-        callbacks.closed = [this] { m_idleTrim->poke(); }; // its pixels can go back to Windows
+        callbacks.closed = [this] {
+            m_idleTrim->poke();
+            refreshPinHistoryWindow();
+        }; // its pixels can go back to Windows
         callbacks.dark = [] { return isDarkMode(); };
         // The 界面风格's (Theme's nativeLook), as the launcher's.
         callbacks.accent = [this] {
@@ -2281,6 +2812,7 @@ capture::PinManager& CaptureApp::pins()
                 copyText(text);
         };
         callbacks.ocrAvailable = capture::CaptureOcr::available;
+        callbacks.ocrModelKey = ocr::activeModelKey;
         callbacks.readLines = [this](const QImage& image, double dpr, std::function<void(QList<capture::RedactLine>)> done,
                                   std::shared_ptr<const std::atomic<bool>> cancelled) {
             captureOcr().scan(image, dpr, std::move(done), std::move(cancelled));
@@ -2291,6 +2823,7 @@ capture::PinManager& CaptureApp::pins()
             return pinKeyCardLook(m_qml.singletonInstance<QObject*>(u"WinShun"_s, u"Theme"_s), isDarkMode(), win::roundedCorners());
         };
         callbacks.groupsChanged = [this] { persistPinGroups(); };
+        callbacks.noneLeft = [this] { notify(tr("贴图已隐藏"), tr("要找回来：右键点托盘图标，在“截图 › 贴图”里选“显示全部贴图”")); };
         callbacks.groupNotice = [this](const QString& text) { notify(tr("贴图分组"), text); };
         callbacks.requestNewGroup = [this](capture::PinWindow* pin) { promptNewPinGroup(pin); };
         m_pins = std::make_unique<capture::PinManager>(std::move(callbacks));
@@ -2387,13 +2920,41 @@ void CaptureApp::applyLine()
             return;
         LineHost::Callbacks callbacks;
         callbacks.copy = [this](const QImage& image, const QByteArray& project) { copyImage(image, project, true, true); };
-        // In the editing window as a picture from the history is, under a
-        // number no history entry has: its annotations can be changed again.
-        callbacks.edit = [this](quint64 id, const QString& file, const QByteArray& project) {
-            const qint64 key = -qint64(id);
-            m_history[key] = HistoryPicture {file, project};
+        callbacks.copyFile = [this](const QString& sourceFile) {
+            const QString staged = stageFileCopy(sourceFile, QDir(m_dataDir).filePath(u"copied"_s));
+            if (staged.isEmpty())
+                return false;
+            if (!copyFileToClipboard(staged)) {
+                QFile::remove(staged);
+                return false;
+            }
+            return true;
+        };
+        // In the editing window for a clothesline card: F4 updates it in place
+        // (keeping order, kept state and annotations); Enter copies without mutating it.
+        callbacks.edit = [this](quint64 id, const QImage& image, const QByteArray& project) {
+            capture::CaptureEditor::LineTarget target;
+            target.image = image;
+            target.project = project;
+            target.alive = [this, id] { return m_line && m_line->contains(id); };
+            target.copyOriginal = [this, id] {
+                if (m_line)
+                    m_line->copy(id);
+            };
+            target.replace = [this, id](const QImage& edited, const QByteArray& editedProject, bool changed) {
+                if (!lineOn()) {
+                    notify(tr("没能挂到晾衣绳"), tr("截图晾衣绳已关闭，请在“截图设置 › 截图 › 截图晾衣绳”里打开。"));
+                    return;
+                }
+                if (!changed && m_line->contains(id)) {
+                    m_line->peekCard(id);
+                    return;
+                }
+                copyImage(edited, editedProject, false, true);
+                m_line->replace(id, edited, editedProject, true);
+            };
             capture::CaptureEditor* editor = this->editor();
-            if (!editor || !editor->openHistory(key))
+            if (!editor || !editor->openLine(std::move(target)))
                 notify(tr("没能编辑这张图片"), tr("读不出这张图片。"));
         };
         callbacks.pin = [this](const QImage& image, const QByteArray& project, QPoint at) {
@@ -2409,8 +2970,10 @@ void CaptureApp::applyLine()
             }
         };
         callbacks.ocr = [this](const QImage& image, double dpr, const QRect& where) { ocrPressed(image, dpr, where); };
+        callbacks.collage = [this](const QImage& image, const QRect& where) { addToCollage(image, where); };
         callbacks.saveAs = [this](const QImage& image) {
-            const QString path = capture::chooseScreenshotSavePath(nullptr);
+            const QString path = capture::chooseScreenshotSavePath(
+                nullptr, m_settings.options().savePrefs().format, {}, m_settings.options().saveNameFormat, image.size());
             if (path.isEmpty())
                 return;
             capture::saveImage(m_pinSaver, this, image, path,
@@ -2419,10 +2982,11 @@ void CaptureApp::applyLine()
                     if (m_idleTrim)
                         m_idleTrim->poke();
                 },
-                m_settings.options().saveFolder);
+                m_settings.options().savePrefs());
         };
         callbacks.savePdf = [this](const QImage& image) {
-            const QString path = capture::chooseScreenshotSavePath(nullptr, capture::SaveFormat::Pdf);
+            const QString path = capture::chooseScreenshotSavePath(
+                nullptr, capture::SaveFormat::Pdf, {}, m_settings.options().saveNameFormat, image.size());
             if (path.isEmpty())
                 return;
             capture::saveImage(m_pinSaver, this, image, path,
@@ -2431,16 +2995,33 @@ void CaptureApp::applyLine()
                     if (m_idleTrim)
                         m_idleTrim->poke();
                 },
-                m_settings.options().saveFolder);
+                m_settings.options().savePrefs());
         };
         callbacks.popupMenu = [this](HWND owner, const std::vector<shell::MenuItem>& items, POINT at) {
             ensureTheme();
             QObject* theme = m_qml.singletonInstance<QObject*>(u"WinShun"_s, u"Theme"_s);
             return traymenu::popup(owner, items, at, theme);
         };
-        // Not over a capture, the presenter's ink or a program in full screen.
-        callbacks.blocked = [this] {
-            return (m_capture && m_capture->busy()) || presenterOpen() || fullScreenShortcutBlocked(foreground::facts(), true);
+        // Not over a capture, the presenter's ink or a program in full screen
+        // on the pointer's monitor. Asked with the pointer at the edge: each
+        // new reason goes into the log, for "it does not come down".
+        callbacks.blocked = [this, told = QString()]() mutable {
+            QString why;
+            if (m_capture && m_capture->busy()) {
+                why = u"a capture is on"_s;
+            } else if (presenterOpen()) {
+                why = u"the presenter is open"_s;
+            } else if (const ForegroundFacts facts = foreground::facts(); fullScreenShortcutBlocked(facts, true)) {
+                POINT at {};
+                const HWND front = ::GetForegroundWindow();
+                if (!::GetCursorPos(&at) || ::MonitorFromPoint(at, MONITOR_DEFAULTTONEAREST) == ::MonitorFromWindow(front, MONITOR_DEFAULTTONEAREST))
+                    why = u"%1 is in full screen"_s.arg(facts.program);
+            }
+            if (!why.isEmpty() && why != told) {
+                told = why;
+                qInfo().noquote() << u"Screen capture: the line stays up, %1"_s.arg(why);
+            }
+            return !why.isEmpty();
         };
         callbacks.settled = [this] {
             if (m_idleTrim)
@@ -2485,8 +3066,10 @@ void CaptureApp::togglePresenter()
 capture::CaptureEditor* CaptureApp::editor()
 {
     ensureUiFonts();
-    if (m_editor)
+    if (m_editor) {
+        m_editor->setOcrAvailable(capture::CaptureOcr::available());
         return m_editor.get();
+    }
     auto editor = std::make_unique<capture::CaptureEditor>();
     capture::CaptureEditor::Hooks hooks;
     hooks.project = [this](qint64 id) {
@@ -2505,11 +3088,6 @@ capture::CaptureEditor* CaptureApp::editor()
     };
     // Not changed: the original again, which moves it to the top.
     hooks.copyOriginal = [this](qint64 id) {
-        if (id < 0) { // a picture from the line (applyLine): the line copies it
-            if (m_line)
-                m_line->copy(quint64(-id));
-            return;
-        }
         m_protocol.tool(u"clipboard_copy_entry"_s, {{u"id"_s, id}});
     };
     hooks.record = [this](const QImage& image, const QByteArray& project) {
@@ -2520,6 +3098,7 @@ capture::CaptureEditor* CaptureApp::editor()
         copyImage(image, project, false, true);
         hangByUser(image, project);
     };
+    hooks.collage = [this](const QImage& image, const QRect& where) { addToCollage(image, where); };
     hooks.save = [this](const QImage& image, const QString& path) {
         capture::saveImage(m_pinSaver, this, image, path,
             [this](const QString& saved, const QString& error) {
@@ -2527,12 +3106,15 @@ capture::CaptureEditor* CaptureApp::editor()
                 if (m_idleTrim)
                     m_idleTrim->poke();
             },
-            m_settings.options().saveFolder);
+            m_settings.options().savePrefs());
     };
     hooks.saveSource = [this](const QImage& image, const QString& path) { saveToSource(nullptr, image, path); };
-    hooks.chooseSavePath = [](QQuickWindow* owner) { return capture::chooseScreenshotSavePath(owner); };
-    hooks.chooseSavePdfPath = [](QQuickWindow* owner, const QString& base) {
-        return capture::chooseScreenshotSavePath(owner, capture::SaveFormat::Pdf, base);
+    hooks.chooseSavePath = [this](QQuickWindow* owner, QSize picture) {
+        const capture::SavePrefs prefs = m_settings.options().savePrefs();
+        return capture::chooseScreenshotSavePath(owner, prefs.format, {}, prefs.nameFormat, picture);
+    };
+    hooks.chooseSavePdfPath = [this](QQuickWindow* owner, const QString& base, QSize picture) {
+        return capture::chooseScreenshotSavePath(owner, capture::SaveFormat::Pdf, base, m_settings.options().saveNameFormat, picture);
     };
     hooks.pin = [this](const QImage& image, const QByteArray& project, QPoint origin) {
         capture::PinWindow* pin = pins().pin(image, origin, true, project);
@@ -2573,6 +3155,11 @@ capture::CaptureEditor* CaptureApp::editor()
         if (json != m_settings.options().annotateStyles)
             m_settings.update([&](CaptureOptions& o) { o.annotateStyles = json; });
     };
+    hooks.lastTools = [this] { return m_settings.options().lastTools; };
+    hooks.lastToolsChanged = [this](const QStringList& names) {
+        if (names != m_settings.options().lastTools)
+            m_settings.update([&](CaptureOptions& o) { o.lastTools = names; });
+    };
     // The picture, the document and the tiles are let go of: the pages go back to Windows.
     hooks.closed = [this] {
         m_history.clear();
@@ -2584,9 +3171,20 @@ capture::CaptureEditor* CaptureApp::editor()
         win::bringToFront(window);
         window->requestActivate();
     };
+    hooks.window.showNoActivate = [](QQuickWindow* bar) {
+        bar->setProperty("_q_showWithoutActivating", true);
+        bar->show();
+        const auto hwnd = reinterpret_cast<HWND>(bar->winId());
+        ::SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+    };
     hooks.window.cloak = [](QQuickWindow* window, bool cloaked) { win::setCloaked(window, cloaked); };
     hooks.window.nativeRect = [](QQuickWindow* window) { return clientRectOf(window); };
     hooks.window.moveTo = [](QQuickWindow* window, QPoint topLeft) { moveClientTo(window, topLeft); };
+    hooks.window.cursor = [] {
+        POINT at {};
+        ::GetCursorPos(&at);
+        return QPoint(at.x, at.y);
+    };
     // On a pin (#343): the pin grown a toolbar, so like the pin a tool window
     // on top of the others (not in Alt+Tab or the taskbar; changed while it
     // is hidden, so the taskbar follows) and of one size. The styles are set
@@ -2627,6 +3225,31 @@ capture::CaptureEditor* CaptureApp::editor()
     m_editFrame->setWindow(window);
     editor->attach(window);
     m_editWindow = window;
+
+    // Floating toolbar/style bar window for editing a pin in place: owned by
+    // the canvas window so it always stays above it without stealing focus.
+    QQmlComponent barComponent(&m_qml, u"WinShun"_s, u"EditPinBar"_s);
+    QObject* barObject = barComponent.createWithInitialProperties({
+        {u"editor"_s, QVariant::fromValue(editor.get())},
+    });
+    if (auto* barWindow = qobject_cast<QQuickWindow*>(barObject)) {
+        barWindow->setTransientParent(window);
+        prepareWindow(barWindow, false);
+        m_pinBarFrame = std::make_unique<WindowFrame>(false);
+        m_pinBarFrame->setWindow(barWindow);
+        m_pinBarFrame->setNoActivate(true);
+        const auto barHwnd = reinterpret_cast<HWND>(barWindow->winId());
+        const LONG_PTR exStyle = ::GetWindowLongPtrW(barHwnd, GWL_EXSTYLE);
+        ::SetWindowLongPtrW(barHwnd, GWL_EXSTYLE, exStyle | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE);
+        ::SetWindowPos(barHwnd, HWND_TOPMOST, 0, 0, 0, 0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+        editor->attachPinBar(barWindow);
+        m_pinBarWindow = barWindow;
+    } else {
+        qWarning().noquote() << "Screen capture: no pin editing toolbar:" << barComponent.errorString();
+        delete barObject;
+    }
+    editor->setKeepTool(m_settings.options().keepTool);
     editor->setKeys(m_settings.options().keys);
     editor->setSaveDirect(!m_settings.options().saveFolder.isEmpty());
     m_editor = std::move(editor);
@@ -2673,13 +3296,19 @@ void CaptureApp::editPin(capture::PinWindow* pin)
         if (alive())
             pin->setShown(shown);
     };
+    target.moveTo = [alive, pin](QPoint topLeft) {
+        if (alive())
+            pin->moveTo(topLeft);
+    };
     target.replace = [this, alive, pin](const QImage& image, const QByteArray& project) {
         if (!alive())
             return;
         pin->setPicture(image, project);
         if (const quint64 hid = pin->historyId(); hid != 0) {
-            if (const quint64 gen = m_pinHistory.updateImage(hid, image, project); gen != 0)
+            if (const quint64 gen = m_pinHistory.updateImage(hid, image, project); gen != 0) {
                 encodeHistoryAsync(hid, gen, image);
+                refreshPinHistoryWindow();
+            }
         }
     };
     target.saveSource = [this, alive, pin](const QImage& image, const QString& path) {
@@ -2845,8 +3474,15 @@ void CaptureApp::handBack(const QString& session, const QImage& image, const QBy
             ok = false;
         }
         QMetaObject::invokeMethod(qApp, [self, session, file, projectFile, ok] {
-            if (!self)
+            const auto discard = [&] {
+                QFile::remove(file);
+                if (!projectFile.isEmpty())
+                    QFile::remove(projectFile);
+            };
+            if (!self) {
+                discard();
                 return;
+            }
             QJsonObject arguments {{u"session"_s, session}};
             if (ok) {
                 arguments.insert(u"file"_s, QDir::toNativeSeparators(file));
@@ -2854,13 +3490,17 @@ void CaptureApp::handBack(const QString& session, const QImage& image, const QBy
                     arguments.insert(u"project"_s, QDir::toNativeSeparators(projectFile));
             } else {
                 qWarning() << "Screen capture: could not write the edited picture for Win顺" << file;
-                QFile::remove(file);
-                if (!projectFile.isEmpty())
-                    QFile::remove(projectFile);
+                discard();
             }
-            self->m_protocol.tool(u"picture_edit_done"_s, arguments);
-            if (self->m_idleTrim)
-                self->m_idleTrim->poke();
+            self->m_protocol.tool(u"picture_edit_done"_s, arguments, [self, file, projectFile](const QJsonValue&, const QString& error) {
+                if (!error.isEmpty()) {
+                    QFile::remove(file);
+                    if (!projectFile.isEmpty())
+                        QFile::remove(projectFile);
+                }
+                if (self && self->m_idleTrim)
+                    self->m_idleTrim->poke();
+            });
         }, Qt::QueuedConnection);
     }).detach();
 }
@@ -2916,6 +3556,7 @@ quint64 CaptureApp::recordPinHistory(capture::PinHistoryEntry entry, capture::Pi
 {
     if (!m_pinHistory.enabled())
         return 0;
+    entry.pinned = entry.pinned || pin != nullptr || entry.closedMs > 0;
     const QImage rawImage = entry.image;
     const bool needsEncode = entry.png.isEmpty() && !rawImage.isNull();
     const quint64 id = m_pinHistory.record(std::move(entry));
@@ -2925,6 +3566,7 @@ quint64 CaptureApp::recordPinHistory(capture::PinHistoryEntry entry, capture::Pi
         pin->setHistoryId(id);
     if (needsEncode)
         encodeHistoryAsync(id, m_pinHistory.generationOf(id), rawImage);
+    refreshPinHistoryWindow();
     return id;
 }
 
@@ -2955,7 +3597,15 @@ void CaptureApp::encodeHistoryAsync(quint64 id, quint64 generation, QImage image
 
 void CaptureApp::onPinClosing(capture::PinWindow* pin)
 {
-    if (!pin || !m_pinHistory.enabled())
+    if (pin) {
+        if (auto it = m_pinTranslateCancels.find(pin); it != m_pinTranslateCancels.end()) {
+            if (it->second)
+                it->second->store(true, std::memory_order_release);
+            m_pinTranslateCancels.erase(it);
+        }
+        m_pinTranslateTickets.erase(pin);
+    }
+    if (!pin || !m_pinHistory.enabled() || pin->skipHistoryOnClose())
         return;
     const qint64 now = QDateTime::currentMSecsSinceEpoch();
     const QByteArray packed = pin->packed();
@@ -2999,8 +3649,10 @@ void CaptureApp::restorePinHistoryEntry(const capture::PinHistoryEntry& entry)
     if (!pin)
         return;
     pin->setHistoryId(entry.id);
+    m_pinHistory.markPinned(entry.id);
     if (!entry.sourcePath.isEmpty())
         pin->setSourcePath(entry.sourcePath);
+    refreshPinHistoryWindow();
 }
 
 void CaptureApp::pinNextFromHistory(bool clipboardEmpty)
@@ -3019,6 +3671,15 @@ void CaptureApp::loadNextDiskHistory(bool clipboardEmpty)
         return;
     QString folder;
     QString nextId;
+    const QString pinSource = m_settings.options().pinSource;
+    if (pinSource == u"pins"_s) {
+        // On-disk CaptureHistory holds raw captures, not pins the user actually put on screen.
+        if (m_pinHistory.pinCount() > 0)
+            notify(tr("贴图"), tr("历史贴图已全部贴在屏幕上。"));
+        else
+            notify(tr("贴图"), tr("还没有可找回的历史贴图。请先贴一张图。"));
+        return;
+    }
     if (m_capture && m_pinHistory.count() < m_pinHistory.limit()) {
         folder = m_capture->historyFolder();
         for (const QString& id : m_capture->historyIds()) {
@@ -3029,12 +3690,15 @@ void CaptureApp::loadNextDiskHistory(bool clipboardEmpty)
         }
     }
     if (nextId.isEmpty()) {
-        if (m_pinHistory.count() > 0)
+        if (m_pinHistory.count() > 0) {
             notify(tr("贴图"), tr("历史截图已全部贴在屏幕上。"));
-        else if (clipboardEmpty || !m_capture || !m_capture->hasLast())
-            notify(tr("贴图"), tr("剪贴板里没有可用图片或文字，也没有最近截图。请先复制，或截一张。"));
-        else
+        } else if (clipboardEmpty || !m_capture || !m_capture->hasLast()) {
+            notify(tr("贴图"), pinSource == u"no_text"_s
+                    ? tr("剪贴板里没有可用图片，也没有最近截图。请先复制图片，或截一张。")
+                    : tr("剪贴板里没有可用图片或文字，也没有最近截图。请先复制，或截一张。"));
+        } else {
             m_capture->pinLast();
+        }
         return;
     }
     m_historyLoading = true;
@@ -3069,6 +3733,8 @@ void CaptureApp::loadNextDiskHistory(bool clipboardEmpty)
             const quint64 id = self->recordPinHistory(entry, nullptr);
             if (const auto* stored = self->m_pinHistory.find(id))
                 self->restorePinHistoryEntry(*stored);
+            else
+                self->m_diskHistoryTried.append(nextId);
         }, Qt::QueuedConnection);
     }).detach();
 }
@@ -3077,6 +3743,14 @@ void CaptureApp::pinCurrentImage()
 {
     if (m_pinPending || m_historyLoading)
         return;
+    if (m_settings.options().pinSource == u"pins"_s) {
+        if (!m_pinHistory.enabled()) {
+            notify(tr("贴图"), tr("历史记录已关闭，无法找回历史贴图。请先在设置里开启历史记录。"));
+            return;
+        }
+        pinNextFromHistory(false);
+        return;
+    }
     const DWORD currentSeq = ::GetClipboardSequenceNumber();
     if (m_pinHistory.enabled() && !m_hostClipboardWrite->writing.load() && currentSeq != 0
         && currentSeq == m_lastPinnedClipboardSeq) {
@@ -3116,11 +3790,18 @@ void CaptureApp::pinCurrentImage()
                 if (!self)
                     return;
                 self->m_pinPending = false;
+                const QString pinSource = self->m_settings.options().pinSource;
+                if (pinSource == u"pins"_s) {
+                    self->pinCurrentImage(); // switched to closed pins only while reading the clipboard
+                    return;
+                }
                 if (self->m_capture && self->m_capture->lastClipboardId() != last.id) {
                     self->pinCurrentImage(); // includes an own copy that arrived during this read
                     return;
                 }
                 using Status = pinimage::ClipboardStatus;
+                if (status == Status::Text && pinSource == u"no_text"_s)
+                    status = Status::Empty;
                 switch (status) {
                 case Status::Image:
                     if (prepared.image.isNull()) {
@@ -3182,7 +3863,9 @@ void CaptureApp::pinCurrentImage()
                         self->m_lastPinnedClipboardSeq = seq;
                         self->pinNextFromHistory(status == Status::Empty);
                     } else if (!self->m_capture || !self->m_capture->hasLast()) {
-                        self->notify(tr("贴图"), tr("剪贴板里没有可用图片或文字，也没有最近截图。请先复制，或截一张。"));
+                        self->notify(tr("贴图"), pinSource == u"no_text"_s
+                                ? tr("剪贴板里没有可用图片，也没有最近截图。请先复制图片，或截一张。")
+                                : tr("剪贴板里没有可用图片或文字，也没有最近截图。请先复制，或截一张。"));
                     } else {
                         self->m_capture->pinLast();
                     }
@@ -3230,6 +3913,10 @@ void CaptureApp::showSettings()
         m_settingsFrame->setWindow(window);
         m_settings.setWindow(window);
         window->installEventFilter(this);
+        connect(window, &QWindow::activeChanged, this, [this] { // Win顺's own settings may have given it back meanwhile
+            if (m_settingsWindow && m_settingsWindow->isActive())
+                lookAtWinShiftS();
+        });
         m_settingsSize = new SavedWindowSize(m_dataDir + u"/state.ini"_s, u"SettingsWindow"_s, window);
         m_settingsSize->setWindow(window);
         m_settingsWindow = window;
@@ -3239,9 +3926,8 @@ void CaptureApp::showSettings()
     // only brought back if minimized.
     if (!m_settingsWindow->isVisible())
         m_settingsSize->placeOn();
-    else if (m_settingsWindow->windowStates() & Qt::WindowMinimized)
-        m_settingsWindow->setWindowStates(m_settingsWindow->windowStates() & ~Qt::WindowMinimized);
-    m_settingsWindow->show();
+    win::showInItsState(m_settingsWindow);
+    applyHotkeys(); // what is said beside a shortcut is of now, Win+Shift+S's too (lookAtWinShiftS)
     m_settingsWindow->raise();
     win::bringToFront(m_settingsWindow);
     m_settingsWindow->requestActivate();
@@ -3406,12 +4092,15 @@ QJsonArray CaptureApp::trayMenu() const
     QJsonArray pinChildren;
     if (m_capture) {
         pinChildren.append(menuItem(u"pinLast"_s, withKey(tr("贴到屏幕"), o.lastPinHotkey)));
+        pinChildren.append(menuItem(u"pinHistory"_s, withKey(tr("历史贴图…"), o.pinHistoryHotkey)));
         if (o.line)
             pinChildren.append(menuItem(u"line"_s, tr("截图晾衣绳")));
         pinChildren.append(separator());
     }
     pinChildren.append(menuItem(u"hidePins"_s,
-        withKey(m_pins && m_pins->allHidden() ? tr("显示全部贴图") : tr("隐藏全部贴图"), o.pinsHotkey), false, pinCount > 0));
+        withKey(m_pins && m_pins->noneInSight() ? tr("显示全部贴图") : tr("隐藏全部贴图"), o.pinsHotkey), false, pinCount > 0));
+    if (const int away = m_pins && !m_pins->noneInSight() ? m_pins->putAwayCount() : 0; away > 0)
+        pinChildren.append(menuItem(u"showPins"_s, tr("显示隐藏的贴图（%1）").arg(away)));
     pinChildren.append(menuItem(u"pinsTopmost"_s, tr("全部置顶"), m_pins && m_pins->allTopmost(), pinCount > 0));
     pinChildren.append(menuItem(u"clickThrough"_s, withKey(tr("取消所有贴图的穿透（单个：按住 Ctrl 点它）"), o.pinsRestoreHotkey),
         false, m_pins && m_pins->anyClickThrough()));
@@ -3446,6 +4135,8 @@ QJsonArray CaptureApp::trayMenu() const
             items.append(menuItem(u"restoreDraft"_s, tr("找回刚放弃的标注")));
     }
     items.append(separator());
+    items.append(menuItem(u"screenshotHistory"_s, tr("截图历史")));
+    items.append(menuItem(u"openRecordingFolder"_s, tr("打开录屏文件夹")));
     items.append(menuItem(u"settings"_s, tr("截图设置…")));
     return items;
 }
@@ -3477,6 +4168,12 @@ void CaptureApp::menuChosen(const QString& id)
         QTimer::singleShot(200ms, this, [this] { startOcr(OcrMode::Translate); });
     } else if (id == u"pinLast") {
         pinCurrentImage();
+    } else if (id == u"pinHistory") {
+        showPinHistory();
+    } else if (id == u"screenshotHistory") {
+        openScreenshotHistory();
+    } else if (id == u"openRecordingFolder") {
+        openRecordingFolder();
     } else if (id == u"line") {
         QTimer::singleShot(200ms, this, [this] { // once the menu is gone
             if (m_line)
@@ -3508,12 +4205,14 @@ void CaptureApp::menuChosen(const QString& id)
     } else if (id == u"closePins" && m_pins) {
         m_pins->closeAll();
     } else if (id == u"hidePins" && m_pins) {
-        m_pins->setAllHidden(!m_pins->allHidden());
+        m_pins->toggleAll();
+    } else if (id == u"showPins" && m_pins) {
+        m_pins->showPutAway();
     } else if (id == u"pinsTopmost" && m_pins) {
         m_pins->setAllTopmost(!m_pins->allTopmost());
     } else if (id == u"delay3" || id == u"delay5" || id == u"delay10") {
         const int seconds = id == u"delay3" ? 3 : id == u"delay5" ? 5 : 10;
-        m_settings.setCaptureDelay(seconds); // remembered (D in the overlay uses it)
+        m_settings.setCaptureDelay(seconds); // remembered (Ctrl+Shift+D in the overlay uses it)
         // Once the menu is gone from the screen: the countdown is a window of ours.
         QTimer::singleShot(200ms, this, [this, seconds] {
             if (m_capture)
@@ -3558,8 +4257,12 @@ void CaptureApp::copyImage(const QImage& image, const QByteArray& project, bool 
             ok = false;
         }
         QMetaObject::invokeMethod(qApp, [self, image, copy, screenshot, file, projectFile, ok, imageOrigin, words, quiet] {
-            if (!self)
+            if (!self) {
+                QFile::remove(file);
+                if (!projectFile.isEmpty())
+                    QFile::remove(projectFile);
                 return;
+            }
             const auto fallback = [image, copy, file, projectFile, imageOrigin] {
                 QFile::remove(file);
                 if (!projectFile.isEmpty())
@@ -3719,7 +4422,7 @@ void CaptureApp::hotkey(int id, bool listened)
         break;
     case PinsKey:
         if (m_pins)
-            m_pins->setAllHidden(!m_pins->allHidden());
+            m_pins->toggleAll();
         break;
     case PinsRestoreKey:
         if (m_pins)
@@ -3727,6 +4430,9 @@ void CaptureApp::hotkey(int id, bool listened)
         break;
     case PinGroupKey:
         cyclePinGroup();
+        break;
+    case PinHistoryKey:
+        showPinHistory();
         break;
     default:
         break;

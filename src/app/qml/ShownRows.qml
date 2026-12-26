@@ -67,8 +67,13 @@ QtObject {
             last = nextLast
     }
 
+    function recomputeFull() {
+        recompute(true)
+    }
+
     function scheduleFull() {
-        Qt.callLater(() => rows.recompute(true))
+        // Named function so Qt.callLater deduplicates bursts of model/child signals in one tick.
+        Qt.callLater(recomputeFull)
     }
 
     Component.onCompleted: recompute(true)
@@ -78,16 +83,21 @@ QtObject {
     readonly property Connections viewWatch: Connections {
         target: rows.view
         function onContentYChanged() { rows.recompute(false) }
-        function onHeightChanged() { rows.recompute(true) }
-        function onContentHeightChanged() { rows.recompute(true) }
-        function onOriginYChanged() { rows.recompute(true) }
-        function onCountChanged() { rows.recompute(true) }
+        function onHeightChanged() { rows.scheduleFull() }
+        function onContentHeightChanged() { rows.scheduleFull() }
+        function onOriginYChanged() { rows.scheduleFull() }
+        function onCountChanged() {
+            if (!rows.view || rows.view.count === 0)
+                rows.recompute(true)
+            else
+                rows.scheduleFull()
+        }
         function onVerticalLayoutDirectionChanged() { rows.recompute(true) }
         function onModelChanged() { rows.recompute(true) }
     }
     readonly property Connections contentWatch: Connections {
         target: rows.view ? rows.view.contentItem : null
-        function onChildrenChanged() { rows.recompute(true) }
+        function onChildrenChanged() { rows.scheduleFull() }
     }
     readonly property Connections modelWatch: Connections {
         target: rows.view && typeof rows.view.model === "object" ? rows.view.model : null
@@ -120,21 +130,38 @@ QtObject {
         return bottom - top >= item.height / 2
     }
     function firstShown(): int {
-        if (view.count === 0 || view.height <= 0)
+        if (view.count === 0 || view.height <= 0 || view.width <= 0)
             return -1
         // The row at the edge the list begins at (its top; upside down, its
-        // bottom), or past the margin there.
+        // bottom), or past the margin there. Never fall back to scanning from
+        // row 0 across the entire model: on a tens-of-thousands history that
+        // stalls the GUI thread (GitHub #846).
         const flipped = view.verticalLayoutDirection === ListView.BottomToTop
         const edge = flipped ? view.contentY + view.height - 1 : view.contentY
         const inward = flipped ? -view.bottomMargin : view.topMargin
         let row = view.indexAt(1, edge)
         if (row < 0)
             row = view.indexAt(1, edge + inward)
+        if (row < 0) {
+            const dir = flipped ? -1 : 1
+            const step = Math.max(12, Math.min(24, view.height / 4))
+            for (let offset = Math.abs(inward) + step; row < 0 && offset < view.height; offset += step)
+                row = view.indexAt(1, edge + dir * offset)
+        }
         if (row < 0)
-            row = 0
-        while (row < view.count - 1 && !halfShown(row))
+            return -1
+        while (row > 0 && halfShown(row - 1))
+            --row
+        let checked = 0
+        while (row < view.count && checked < span + 4) {
+            if (halfShown(row))
+                return row
+            if (!view.itemAtIndex(row))
+                return -1
             ++row
-        return halfShown(row) ? row : -1
+            ++checked
+        }
+        return -1
     }
     function lastShown(from: int): int {
         let row = from

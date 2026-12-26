@@ -80,6 +80,8 @@ Rectangle {
             lines.push(description, "")
         if (author.length > 0)
             lines.push(qsTr("作者：%1").arg(author))
+        if (bundled)
+            lines.push(qsTr("来源：随 Win顺 提供（关闭即可停用，暂不支持单独卸载）"))
         if (status.length > 0 && !noteworthy)
             lines.push(qsTr("状态：%1").arg(status))
         if (permissions.length > 0) {
@@ -254,6 +256,13 @@ Rectangle {
                         id: bundledTag
                         visible: card.bundled
                         text: qsTr("随包")
+
+                        HoverHandler { id: bundledHover }
+                        HoverTip {
+                            target: bundledHover.hovered ? bundledTag : null
+                            dpr: card.dpr
+                            text: qsTr("随 Win顺 一起提供，关闭即可停用，暂不支持单独卸载")
+                        }
                     }
                     Tag { // its commands are tools of the AI's
                         id: aiTag
@@ -627,7 +636,8 @@ Rectangle {
                                 // Where the keyword's box ends: at the shortcut beside it, or the line's end.
                                 readonly property real boxRight: keywordGrid.wide ? hotkeyRecorder.x - 12 : width
                                 // The name's line: the box's height, or a wrapped name's; the box in its middle.
-                                readonly property real rowHeight: Math.max(32, Theme.snapUp(keywordLabel.implicitHeight, card.dpr))
+                                readonly property real rowHeight: Math.max(32, Theme.snapUp(Math.max(keywordLabel.implicitHeight,
+                                                                            keylessNote.visible ? keylessNote.implicitHeight : 0), card.dpr))
                                 readonly property real boxY: Theme.snap((rowHeight - 32) / 2, card.dpr)
 
                                 width: parent.width
@@ -647,6 +657,7 @@ Rectangle {
                                 InputBox {
                                     dpr: card.dpr
                                     id: keywordBox
+                                    visible: !keylessNote.visible
                                     objectName: "pluginKeyword-" + card.pluginId + "/" + keywordCell.modelData.command
                                     x: keywordLabel.width + 8
                                     y: keywordLine.boxY
@@ -660,6 +671,19 @@ Rectangle {
                                         if (text !== keywordCell.modelData.keyword)
                                             keywordCell.rejected = card.plugins.setKeyword(card.pluginId, keywordCell.modelData.command, text)
                                     }
+                                }
+                                Text { // no keyword, its shortcut alone: what it does
+                                    id: keylessNote
+                                    objectName: "pluginKeylessNote-" + card.pluginId + "/" + keywordCell.modelData.command
+                                    visible: text.length > 0
+                                    x: keywordBox.x
+                                    y: Theme.snap((keywordLine.rowHeight - height) / 2, card.dpr)
+                                    width: keywordLine.boxRight - x
+                                    text: keywordCell.modelData.keylessNote
+                                    textFormat: Text.PlainText
+                                    color: Theme.subtext
+                                    font.pixelSize: Theme.fontCaption
+                                    wrapMode: Text.Wrap
                                 }
                                 FlatButton { // the keyword was changed: back to the plugin's
                                     dpr: card.dpr
@@ -1133,7 +1157,8 @@ Rectangle {
             { text: qsTr("打开文件夹"), glyph: "", act: () => card.plugins.openFolder(card.pluginId), shown: true, danger: false }, // FolderOpen
             { text: qsTr("重新加载"), glyph: "", act: () => card.plugins.reload(card.pluginId), shown: true, danger: false }, // Refresh
             { text: qsTr("查看日志"), glyph: "", act: () => card.plugins.openLog(), shown: true, danger: false }, // Log
-            { text: qsTr("卸载"), glyph: "", act: () => card.plugins.uninstall(card.pluginId), shown: !card.bundled, danger: true } // Delete
+            { text: qsTr("卸载"), glyph: "", act: () => card.plugins.uninstall(card.pluginId), shown: !card.bundled, danger: true }, // Delete
+            { text: qsTr("随包提供，暂不支持单独卸载"), glyph: "", act: () => {}, shown: card.bundled, danger: false, enabled: false } // Delete
         ].filter(e => e.shown)
         onActivated: (index) => menu.entries[index].act()
     }

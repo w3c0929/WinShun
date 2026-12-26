@@ -13,6 +13,7 @@
 #include "Items.h"
 #include "JsonRpc.h"
 #include "McpTools.h"
+#include "RepeatFilter.h"
 #include "Runner.h"
 #include "SearchTypes.h"
 
@@ -26,6 +27,7 @@
 #include <QStringList>
 #include <QTimer>
 
+#include <chrono>
 #include <cstdint>
 #include <functional>
 #include <map>
@@ -265,6 +267,10 @@ public:
 
     // Tests: the backoff delays multiplied by this (1 = the real ones).
     void setBackoffScale(double scale) { m_backoffScale = scale; }
+    // Tests: how long a crash counts (five minutes).
+    void setCrashWindow(std::chrono::milliseconds window) { m_crashWindow = window; }
+    // Tests: whether Windows is ending the session (else SM_SHUTTINGDOWN says).
+    void setSessionEnding(std::function<bool()> ending) { m_sessionEnding = std::move(ending); }
     // Tests: requests still waiting for a reply in the resident session.
     int pendingRequestsForTests(const QString& id) const;
     static int backoffDelayMs(int step); // 1000, 5000, 30000, 30000 …
@@ -382,6 +388,7 @@ private:
     void onQueryTimeout(const QString& id);
     void stopResident(Plugin& p, bool restartAfter);
     static QString disabledReason(const Plugin& p);
+    bool sessionEnding() const; // Windows shuts down, restarts or signs out
     void crashed(Plugin& p, const QString& why);
     void evictIfCrowded(const QString& starting);
     void dropInflight(Plugin& p, bool tellPlugin);
@@ -413,6 +420,8 @@ private:
     std::optional<Items> cached(const QString& key);
     void remember(const QString& pluginId, const Pending& query, const QueryResult& result);
     void log(const QString& line);
+    void writeLogLine(const QString& line);
+    void flushLogRepeats(const std::vector<ws::diagnostics::RepeatFilter::Repeat>& repeats);
     void touch(Plugin& p);
     // Developer mode's trace of a line (see traced()); `line` is a JSON-RPC
     // message or anything else.
@@ -444,8 +453,11 @@ private:
     std::map<std::uint64_t, std::unique_ptr<CommandCall>> m_commandCalls;
     std::uint64_t m_nextCommandCall = std::uint64_t {1} << 40; // apart from the launcher's query ids
     double m_backoffScale = 1;
+    std::chrono::milliseconds m_crashWindow = std::chrono::minutes(5); // three crashes in it: off
+    std::function<bool()> m_sessionEnding; // tests' (setSessionEnding); empty: Windows'
     bool m_shuttingDown = false;
     bool m_developerMode = false;
+    ws::diagnostics::RepeatFilter m_logRepeats;
 };
 
 } // namespace ws::plugin

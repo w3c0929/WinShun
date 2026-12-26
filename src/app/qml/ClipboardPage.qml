@@ -169,7 +169,7 @@ Item {
         pointerKeys.keysMoved()
         selectionAnchor = -1
         list.currentIndex = row
-        list.positionViewAtIndex(row, ListView.Contain)
+        list.reveal(row)
     }
     function windowHidden() {
         findingGroup = false
@@ -188,13 +188,16 @@ Item {
     readonly property int keptLeft: clipboard.items.keptLeft // what a second Ctrl+A adds
     function moveSelection(delta) {
         pointerKeys.keysMoved() // the keys are for this row now, not one under a pointer left where it was
-        if (list.count > 0)
+        if (list.count > 0) {
             list.currentIndex = Math.max(0, Math.min(list.count - 1, list.currentIndex + delta))
+            list.reveal(list.currentIndex)
+        }
         selectionAnchor = -1
     }
     function toggleRow(index) {
         clipboard.toggleSelected(index)
         list.currentIndex = index
+        list.reveal(index)
         selectionAnchor = index
     }
     function selectTo(index, add) {
@@ -204,6 +207,7 @@ Item {
             selectionAnchor = Math.max(0, list.currentIndex)
         clipboard.selectRange(selectionAnchor, index, add)
         list.currentIndex = index
+        list.reveal(index)
     }
     function extendSelection(delta) {
         pointerKeys.keysMoved()
@@ -438,6 +442,7 @@ Item {
     function requestRowPreview(index) {
         previewClickTimer.close = previewOpen && index === list.currentIndex
         list.currentIndex = index
+        list.reveal(index)
         previewClickTimer.restart()
     }
     Timer {
@@ -569,6 +574,7 @@ Item {
     readonly property ContextMenu contextMenu: menuLoader.item
     readonly property bool menuOpen: contextMenu !== null && contextMenu.opened
     property int menuCategory: -1 // >= 0: the menu is a category tab's
+    property bool menuTypeFilter: false // true: the menu is the type filter's
 
     // `globalPos` is where the mouse was; without it (Menu key, Shift+F10)
     // the menu opens under the current row (flipped: over it, away from the
@@ -583,10 +589,11 @@ Item {
         list.currentIndex = index
         const fromKeyboard = globalPos === undefined
         if (fromKeyboard) {
-            list.positionViewAtIndex(index, ListView.Contain)
+            list.reveal(index)
             globalPos = list.currentItem.mapToGlobal(56, flipped ? 6 : list.currentItem.height - 6)
         }
         menuCategory = -1
+        menuTypeFilter = false
         menuLoader.active = true
         const menu = menuLoader.item
         menu.popup(index, clipboard.items.idAt(index), clipboard.menuItems(index), globalPos, fromKeyboard,
@@ -598,9 +605,22 @@ Item {
         if (entries.length === 0)
             return
         menuCategory = category
+        menuTypeFilter = false
         menuLoader.active = true
         const menu = menuLoader.item
         menu.popup(category, -1, entries, globalPos, false)
+    }
+    function openTypeFilterMenu(anchorItem) {
+        clearHover()
+        const entries = clipboard.typeFilterMenuItems()
+        if (entries.length === 0)
+            return
+        menuCategory = -1
+        menuTypeFilter = true
+        menuLoader.active = true
+        const menu = menuLoader.item
+        const pos = anchorItem.mapToGlobal(anchorItem.width, anchorItem.height + 4)
+        menu.popup(-1, -1, entries, pos, false, false, anchorItem)
     }
     function closeContextMenu() {
         if (contextMenu)
@@ -663,6 +683,7 @@ Item {
         for (let i = 0; i < list.count; ++i) { // the row it is, wherever the list has it now
             if (clipboard.items.idAt(i) === id) {
                 list.currentIndex = i
+                list.reveal(i)
                 break
             }
         }
@@ -730,6 +751,28 @@ Item {
             event.accepted = true
             return
         }
+        if (ctrl && !alt && pictureViewOpen && pictureViewLoader.item) {
+            if (event.key === Qt.Key_PageDown) {
+                pictureViewLoader.item.scrollByPage(1, shift)
+                event.accepted = true
+                return
+            }
+            if (event.key === Qt.Key_PageUp) {
+                pictureViewLoader.item.scrollByPage(-1, shift)
+                event.accepted = true
+                return
+            }
+            if (event.key === Qt.Key_Home) {
+                pictureViewLoader.item.scrollToEdge(false, shift)
+                event.accepted = true
+                return
+            }
+            if (event.key === Qt.Key_End) {
+                pictureViewLoader.item.scrollToEdge(true, shift)
+                event.accepted = true
+                return
+            }
+        }
         if (matchesActionKey("FindGroup", event)) {
             findingGroup ? cancelGroupSearch() : beginGroupSearch()
             event.accepted = true
@@ -789,7 +832,7 @@ Item {
             const to = list.currentIndex + (event.key === Qt.Key_Up ? rowUp : -rowUp)
             if (clipboard.canMove(list.currentIndex, to)) {
                 clipboard.moveRow(list.currentIndex, to)
-                list.positionViewAtIndex(list.currentIndex, ListView.Contain)
+                list.reveal(list.currentIndex)
             }
             event.accepted = true
             return
@@ -867,6 +910,10 @@ Item {
                     return
                 break
             }
+            // Holding Ctrl+A must not auto-repeat into the second step (adding
+            // pinned and grouped entries) or jump from field text into the list.
+            if (event.isAutoRepeat)
+                break
             if (clipboard.selectAll() === 0)
                 return
             selectionAnchor = -1
@@ -877,6 +924,10 @@ Item {
             // leaves its text selected).
             if (ctrl || shift || (selectedCount === 0 && (input.selectedText.length > 0 || input.cursorPosition < input.text.length)))
                 return
+            // Holding Delete must not cascade past a batch delete or the end of
+            // the search field into remaining entries and overwrite undo.
+            if (event.isAutoRepeat)
+                break
             clipboard.remove(takeTargetRow())
             break
         case Qt.Key_Z:
@@ -945,10 +996,13 @@ Item {
         function onModelReset() { // an entry moved up (copied again): stay on a row
             page.clearHover()
             const held = page.clipboard.heldRow()
-            if (held >= 0)
+            if (held >= 0) {
                 page.selectHeld(held)
-            else if (list.count > 0 && (list.currentIndex < 0 || list.currentIndex >= list.count))
+            } else if (list.count > 0 && (list.currentIndex < 0 || list.currentIndex >= list.count)) {
                 list.currentIndex = 0
+                list.positionViewAtBeginning()
+                list.contentY = list.restY()
+            }
             page.previewRevision++
         }
         function onCountChanged() {
@@ -1075,7 +1129,17 @@ Item {
             // The pointer over the header: Windows takes its drag area as a
             // title bar, so QML hears of the pointer there only from the frame.
             readonly property bool hovered: headerHover.hovered || contains(mapFromItem(null, page.frame.pointer))
+            property bool fieldEngaged: false
+            readonly property bool mascotDucked: fieldEngaged || input.text.length > 0 || input.preeditText.length > 0
             HoverHandler { id: headerHover }
+
+            Connections {
+                target: header.Window.window
+                function onVisibleChanged() {
+                    if (!header.Window.window?.visible)
+                        header.fieldEngaged = false
+                }
+            }
 
             Component.onCompleted: {
                 page.frame.addDragArea(header)
@@ -1104,6 +1168,20 @@ Item {
                 dpr: page.dpr
             }
 
+            SeasonalFieldMascot {
+                id: clipboardMascot
+                x: fieldPart.x
+                y: fieldPart.y
+                width: Math.max(0, fieldPart.width)
+                fieldHeight: Math.max(0, fieldPart.height)
+                z: 10
+                maxHeight: 38
+                allowed: !header.dragOnly && page.fieldShown && input.width >= 120
+                rightEdge: Math.max(0, input.x + input.width - x - 2)
+                ducked: header.mascotDucked
+                dpr: page.dpr
+            }
+
             Image {
                 id: icon
                 objectName: "clipboardSearchLogo"
@@ -1113,10 +1191,27 @@ Item {
                 anchors.verticalCenter: parent.verticalCenter
                 width: page.metrics.searchIconSize
                 height: width
+                opacity: Theme.seasonalActive ? 0 : 1
                 source: "qrc:/branding/logo.svg"
                 sourceSize.width: width
                 sourceSize.height: height
                 smooth: false
+                Accessible.ignored: true
+            }
+            Image {
+                visible: icon.visible && Theme.seasonalActive
+                readonly property real dressedSize: Math.round(page.metrics.searchIconSize * 1.48)
+                width: dressedSize
+                height: dressedSize
+                anchors.right: icon.right
+                anchors.bottom: icon.bottom
+                anchors.bottomMargin: -1
+                source: Theme.seasonalActive ? Theme.logoSource : ""
+                sourceSize.width: Math.max(1, Math.round(width * page.dpr))
+                sourceSize.height: Math.max(1, Math.round(height * page.dpr))
+                asynchronous: true
+                smooth: true
+                cache: true
                 Accessible.ignored: true
             }
 
@@ -1161,11 +1256,20 @@ Item {
                     if (event.key === Qt.Key_Alt)
                         event.accepted = true
                 }
-                onActiveFocusChanged: numberHints.reset()
+                TapHandler {
+                    acceptedButtons: Qt.LeftButton
+                    onPressedChanged: if (pressed) header.fieldEngaged = true
+                }
+                onActiveFocusChanged: {
+                    numberHints.reset()
+                    if (!activeFocus)
+                        header.fieldEngaged = false
+                }
 
                 Text {
                     objectName: "clipboardSearchPlaceholder"
                     anchors.fill: parent
+                    anchors.rightMargin: clipboardMascot.shown && !clipboardMascot.ducked ? clipboardMascot.mascotWidth + 6 : 0
                     verticalAlignment: Text.AlignVCenter
                     text: page.findingGroup ? qsTr("输入分组名，回车进入")
                         : (page.currentCategory.group ?? 0) > 0 ? qsTr("在“%1”中搜索").arg(page.currentCategory.title)
@@ -1296,6 +1400,7 @@ Item {
                 page.focusSearch()
             }
             onMenuRequested: (category, globalPos) => page.openCategoryMenu(category, globalPos)
+            onFilterMenuRequested: (anchorItem) => page.openTypeFilterMenu(anchorItem)
         }
 
         // A program named in the search ("@", "@wx"): the programs to choose
@@ -1441,10 +1546,21 @@ Item {
                         enabled: SystemTheme.animations && !list.rowDragging && (page.Window.window?.visible ?? false)
                         NumberAnimation { property: "y"; duration: 150; easing.type: Easing.OutCubic }
                     }
-                    onCurrentIndexChanged: {
-                        page.clearHover() // the keys and clicks pick the row
-                        positionViewAtIndex(currentIndex, ListView.Contain)
+                    // Never call positionViewAtIndex() inside onCurrentIndexChanged:
+                    // Qt flushes pending insertions before currentIndex mid-setCurrentIndex
+                    // and emits currentIndexChanged; re-entering positionViewAtIndex() there
+                    // makes ListView instantiate every row between the old and new positions (#846).
+                    function reveal(index: int) {
+                        if (index < 0 || index >= count)
+                            return
+                        if (index === 0) {
+                            positionViewAtBeginning()
+                            contentY = restY()
+                        } else {
+                            positionViewAtIndex(index, ListView.Contain)
+                        }
                     }
+                    onCurrentIndexChanged: page.clearHover() // the keys and clicks pick the row
                     onCountChanged: {
                         if (count > 0 && (currentIndex < 0 || currentIndex >= count))
                             currentIndex = Math.min(Math.max(0, currentIndex), count - 1)
@@ -1547,16 +1663,19 @@ Item {
                                 if (page.selectedCount > 0 && !page.clipboard.items.isSelected(index))
                                     page.clipboard.clearSelection()
                                 list.currentIndex = index
+                                list.reveal(index)
                             } else if (page.clipboard.clickAction === "none") {
                                 if (page.selectedCount > 0)
                                     page.clipboard.clearSelection()
                                 list.currentIndex = index
+                                list.reveal(index)
                                 page.selectionAnchor = index
                             } else if (page.clipboard.clickAction !== "select") {
                                 // As Enter: a picked row takes all the picked ones; another, just itself.
                                 if (page.selectedCount > 0 && !page.clipboard.items.isSelected(index))
                                     page.clipboard.clearSelection()
                                 list.currentIndex = index
+                                list.reveal(index)
                                 if (page.clipboard.clickAction === "copy")
                                     page.clipboard.copyAndGo(index)
                                 else
@@ -1603,6 +1722,11 @@ Item {
                     readonly property bool none: page.clipboard.total === 0
                     readonly property bool searched: page.clipboard.query.trim().length > 0
                     readonly property var category: page.clipboard.categories[page.clipboard.category] ?? ({})
+                    readonly property bool typeFiltered: (page.clipboard.typeFilter ?? "all") !== "all"
+                    readonly property string typeLabel: page.clipboard.typeFilter === "text" ? qsTr("文本")
+                        : page.clipboard.typeFilter === "links" ? qsTr("链接")
+                        : page.clipboard.typeFilter === "images" ? qsTr("图片")
+                        : page.clipboard.typeFilter === "files" ? qsTr("文件") : ""
 
                     Text {
                         width: parent.width
@@ -1611,6 +1735,9 @@ Item {
                             // On one line: with a line break, it would spread over the page.
                             : parent.searched ? qsTr("没有找到“%1”").arg(page.clipboard.query.trim().replace(/\s+/g, " "))
                             : parent.none ? qsTr("还没有记录")
+                            : parent.typeFiltered && (parent.category.group ?? 0) > 0
+                                ? qsTr("“%1”里没有%2").arg(parent.category.title).arg(parent.typeLabel)
+                            : parent.typeFiltered ? qsTr("没有%1记录").arg(parent.typeLabel)
                             : (parent.category.group ?? 0) > 0 ? qsTr("“%1”里还没有内容").arg(parent.category.title)
                             : qsTr("这一类还没有内容")
                         textFormat: Text.PlainText
@@ -1624,17 +1751,18 @@ Item {
                         wrapMode: Text.Wrap
                         text: parent.off ? qsTr("打开后，复制过的文字、图片和文件都会记在这里，按 %1 随时找回来。")
                                            .arg(page.clipboard.shortcut.length > 0 ? page.clipboard.shortcut : "Win+V")
-                            : parent.searched ? qsTr("按 Tab 换个分类试试")
+                            : parent.searched ? qsTr("按 Tab 换个分组试试")
                             : parent.none ? qsTr("复制一点什么，就会出现在这里")
+                            : parent.typeFiltered ? qsTr("点右上角筛选按钮切换类型，或清除筛选")
                             : (parent.category.group ?? 0) > 0 ? qsTr("在条目上点右键，选“移到…”放进来；放进分组的内容不会过期")
-                            : qsTr("按 Tab 看看别的分类")
+                            : qsTr("按 Tab 看看别的分组")
                         color: Theme.faint
                         font.pixelSize: page.metrics.uiBody
                     }
                     Item {
                         width: 1
                         height: 8
-                        visible: parent.off
+                        visible: parent.off || (!parent.none && !parent.searched && parent.typeFiltered)
                     }
                     FlatButton {
                         dpr: page.dpr
@@ -1643,6 +1771,13 @@ Item {
                         highlighted: true
                         text: qsTr("打开剪贴板历史")
                         onClicked: page.clipboard.turnOn()
+                    }
+                    FlatButton {
+                        dpr: page.dpr
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        visible: !parent.off && !parent.none && !parent.searched && parent.typeFiltered
+                        text: qsTr("清除类型筛选")
+                        onClicked: page.clipboard.setTypeFilter("all")
                     }
                 }
             }
@@ -1914,10 +2049,10 @@ Item {
 
                 Text { // the order they go in: on the rows
                     anchors.verticalCenter: parent.verticalCenter
-                    // Ctrl+A took the history's only: the kept ones, a second press (GitHub #682).
+                    // Ctrl+A in 全部 skips pinned and grouped entries so Delete never wipes them.
                     width: page.keptLeft > 0 ? Math.min(implicitWidth, infoButton.x - 18 - 8) : implicitWidth
                     elide: Text.ElideRight
-                    text: page.keptLeft > 0 ? qsTr("已选 %1 条，再按 Ctrl+A 加上固定和分组里的 %2 条").arg(page.selectedCount).arg(page.keptLeft)
+                    text: page.keptLeft > 0 ? qsTr("已选 %1 条（固定和分组 %2 条已保留）").arg(page.selectedCount).arg(page.keptLeft)
                         : page.selectedCount === 1 ? qsTr("已选 1 条，Esc 取消选择")
                                                    : qsTr("已选 %Ln 条，合在一起，用", "", page.selectedCount)
                     color: Theme.subtext
@@ -2006,7 +2141,7 @@ Item {
 
                 KeyHint { dpr: page.dpr; id: enterHint; metrics: page.metrics; keys: "Enter"; label: page.pasteLabel }
                 KeyHint { dpr: page.dpr; id: backHint; metrics: page.metrics; keys: "Esc"; label: qsTr("返回"); visible: page.intoField && hints.roomy }
-                KeyHint { dpr: page.dpr; id: tabHint; metrics: page.metrics; keys: "Tab"; label: page.choosingSource ? qsTr("来源") : qsTr("分类"); visible: hints.tabFits }
+                KeyHint { dpr: page.dpr; id: tabHint; metrics: page.metrics; keys: "Tab"; label: page.choosingSource ? qsTr("来源") : qsTr("分组"); visible: hints.tabFits }
                 KeyHint {
                     dpr: page.dpr
                     id: previewHint
@@ -2182,7 +2317,9 @@ Item {
         sourceComponent: ContextMenu {
             host: page.clipboard
             onTriggered: (row, action) => {
-                if (page.menuCategory >= 0)
+                if (page.menuTypeFilter)
+                    page.clipboard.triggerTypeFilter(action)
+                else if (page.menuCategory >= 0)
                     page.clipboard.triggerCategory(row, action)
                 else
                     page.clipboard.trigger(row, action)

@@ -13,6 +13,7 @@
 #include "PictureFile.h"
 #include "Query.h"
 #include "FileText.h"
+#include "ShellDisplayName.h"
 #include "platform/ComWorker.h"
 #include "platform/ExternalPreview.h"
 #include "platform/FileTypeName.h"
@@ -31,10 +32,12 @@
 #include <QClipboard>
 #include <QGuiApplication>
 #include <QLocale>
+#include <QQmlEngine>
 #include <QQuickItem>
 #include <QQuickTextDocument>
 #include <QQuickWindow>
 #include <QScreen>
+#include <QStyleHints>
 #include <QTransform>
 #include <QtMath>
 
@@ -63,6 +66,7 @@ namespace {
 constexpr std::size_t kTextBytes = 1u << 20; // the start of a text file shown: 1 MB
 constexpr qsizetype kPieceChars = 2000; // a longer line goes in pieces (one row of the list each)
 constexpr int kLargestPicture = 4096; // pixels on the longer side; larger ones are scaled down as decoded
+constexpr qint64 kArchivePicturePixels = 250'000'000; // a picture inside an archive larger than this is not decoded (a bomb)
 constexpr int kThumbnailPx = 512;
 constexpr int kFolderItemsCounted = 10000;
 // How long a followed row (the pointer on it, the arrow keys on it) stays
@@ -77,6 +81,7 @@ constexpr std::chrono::milliseconds kFollowedHandlerWait {200};
 constexpr std::chrono::milliseconds kSlow {250};
 constexpr std::chrono::milliseconds kStalled {5000};
 constexpr std::chrono::milliseconds kKept {2000};
+constexpr std::chrono::milliseconds kRevealWait {300}; // fallback if no frameSwapped arrives (GitHub #844)
 constexpr std::size_t kLanes = 4;
 
 qint64 steadyMs()
@@ -185,6 +190,19 @@ DocExtractor& previewReader()
 }
 
 constexpr std::int64_t kDocumentBytes = 64ll << 20; // a larger document is not read for its text
+// The words searched for are looked for this long before a PDF is shown, so
+// that it opens at them; found later, it goes there (PdfPageRenderer).
+constexpr std::chrono::milliseconds kFindFirst {120};
+constexpr int kPagesWidth = 900; // the window for a PDF's pages beside the launcher (logical)
+constexpr int kPagesWidthAlone = 1040; // ... 空格预览's
+constexpr int kPdfThumbsRailWidth = 120; // left thumbnail sidebar width in PdfPreview.qml (logical)
+constexpr int kPdfThumbsMinWidth = 560; // minimum view width to show the thumbnail sidebar (logical)
+
+// The line over a page's text (documentLines).
+QString pageHeading(int page)
+{
+    return u"—— "_s + QCoreApplication::translate("ws::FilePreview", "第 %1 页").arg(page) + u" ——"_s;
+}
 
 // A document's text as the preview shows it, when nothing on this PC shows
 // the document itself (no Office, only WPS): its lines, a heading where a
@@ -216,9 +234,10 @@ DocumentLines documentLines(const doctext::DocText& doc, qsizetype maxChars)
             const doctext::Place& p = doc.places[next];
             const bool same = at && at->kind == p.kind
                 && (p.kind == PlaceKind::Row ? at->sheet == p.sheet : at->number == p.number);
-            if (!same && p.kind == PlaceKind::Page)
-                heading(QCoreApplication::translate("ws::FilePreview", "第 %1 页").arg(p.number));
-            else if (!same && p.kind == PlaceKind::Slide)
+            if (!same && p.kind == PlaceKind::Page) {
+                out.text += pageHeading(static_cast<int>(p.number)) + u'\n';
+                out.numbers.append(0);
+            } else if (!same && p.kind == PlaceKind::Slide)
                 heading(QCoreApplication::translate("ws::FilePreview", "第 %1 张幻灯片").arg(p.number));
             else if (!same && p.kind == PlaceKind::Row)
                 heading(p.sheet < doc.sheets.size() ? QString::fromStdString(doc.sheets[p.sheet])
@@ -240,7 +259,7 @@ DocumentLines documentLines(const doctext::DocText& doc, qsizetype maxChars)
 bool isVideo(const QString& suffix)
 {
     static const QStringList kTypes {u"mp4"_s, u"m4v"_s, u"mov"_s, u"mkv"_s, u"webm"_s, u"avi"_s, u"wmv"_s, u"asf"_s,
-        u"3gp"_s, u"3g2"_s, u"ts"_s, u"mts"_s, u"m2ts"_s};
+        u"3gp"_s, u"3g2"_s, u"ts"_s, u"mts"_s, u"m2ts"_s, u"mxf"_s, u"flv"_s};
     return kTypes.contains(suffix);
 }
 
@@ -260,6 +279,55 @@ VideoProps videoProps(const std::wstring& path)
     ULONG height = 0;
     if (SUCCEEDED(item->GetUInt32(PKEY_Video_FrameWidth, &width)) && SUCCEEDED(item->GetUInt32(PKEY_Video_FrameHeight, &height)))
         props.size = QSize(static_cast<int>(width), static_cast<int>(height));
+    ULONGLONG duration = 0;
+    if (SUCCEEDED(item->GetUInt64(PKEY_Media_Duration, &duration)))
+        props.duration = static_cast<qint64>(duration);
+    return props;
+}
+
+// Sounds the same media engine plays with what Windows has (MP3, AAC, WAV,
+// WMA, FLAC, ALAC; Ogg and Opus with the Web Media Extensions): played in the
+// preview as a video is. One this PC cannot play says so there.
+bool isAudio(const QString& suffix)
+{
+    static const QStringList kTypes {u"mp3"_s, u"wav"_s, u"flac"_s, u"m4a"_s, u"aac"_s, u"wma"_s, u"ogg"_s, u"oga"_s,
+        u"opus"_s, u"amr"_s, u"3ga"_s, u"adts"_s};
+    return kTypes.contains(suffix);
+}
+
+// A sound's title, artist, album and length (100 ns units) as the shell's
+// property system reads them from its tags.
+struct AudioProps {
+    QString title;
+    QString artist;
+    QString album;
+    qint64 duration = 0;
+};
+AudioProps audioProps(const std::wstring& path)
+{
+    AudioProps props;
+    Microsoft::WRL::ComPtr<IShellItem2> item;
+    if (FAILED(::SHCreateItemFromParsingName(path.c_str(), nullptr, IID_PPV_ARGS(&item))))
+        return props;
+    // Artists are a list ("A; B" as Explorer shows them).
+    const auto text = [&](REFPROPERTYKEY key) {
+        QString read;
+        PROPVARIANT value;
+        ::PropVariantInit(&value);
+        if (SUCCEEDED(item->GetProperty(key, &value)) && value.vt != VT_EMPTY) {
+            PWSTR words = nullptr;
+            if (SUCCEEDED(::PropVariantToStringAlloc(value, &words)) && words)
+                read = QString::fromWCharArray(words).simplified();
+            ::CoTaskMemFree(words);
+        }
+        ::PropVariantClear(&value);
+        return read;
+    };
+    props.title = text(PKEY_Title);
+    props.artist = text(PKEY_Music_Artist);
+    if (props.artist.isEmpty())
+        props.artist = text(PKEY_Music_AlbumArtist);
+    props.album = text(PKEY_Music_AlbumTitle);
     ULONGLONG duration = 0;
     if (SUCCEEDED(item->GetUInt64(PKEY_Media_Duration, &duration)))
         props.duration = static_cast<qint64>(duration);
@@ -377,11 +445,97 @@ struct FilePreview::Loaded {
     int archiveOpen = 0; // ... its folders open above this depth
     QString archiveSummary;
     QString archiveNote;
+    QList<ArchivePicture> archivePictures; // ... the pictures in it a click shows
+    std::wstring archivePath; // ... as it was read
+    PdfPageRenderer::Document pdf; // Pages: opened, its first page (the one it opens at) in `image`
+    int page = 0; // ... that page
+    double down = 0; // ... how far down it the words searched for are
+    bool pagesAsText = false; // a PDF's text (togglePages)
+    int startRow = -1;
     Plain plain = Formatted;
     QString plainNote;
     QString source; // what was read (FilePreview::source)
+    QString folderIcon; // desktop.ini folder icon spec (GitHub #780)
     bool isDir = false;
 };
+
+// Plain-language, actionable reason when WinShunExtract.exe failed to start
+// (GitHub #866): distinguishes missing/quarantined exe, AV/policy block,
+// missing runtime DLL (STATUS_DLL_NOT_FOUND), and generic startup errors.
+QString extractorStartMessage(const DocExtractor::StartFailure& failure)
+{
+    const auto tr = [](const char* text) { return QCoreApplication::translate("ws::FilePreview", text); };
+    if (failure.missing)
+        return tr("找不到后台读取程序 WinShunExtract.exe（可能被安全软件误删或隔离，或安装包文件不完整）。请先在安全软件隔离区恢复并加入白名单，或重新安装 / 覆盖解压 Win顺");
+    if (failure.error == ERROR_ACCESS_DENIED || failure.error == ERROR_VIRUS_INFECTED
+        || failure.error == ERROR_VIRUS_DELETED || failure.error == ERROR_ACCESS_DISABLED_BY_POLICY)
+        return tr("后台读取程序 WinShunExtract.exe 被系统或安全软件拦截（错误 %1）。请将其加入安全软件白名单后重试").arg(failure.error);
+    if (failure.step && std::string_view(failure.step) == "Ready" && failure.error == 0xC0000135u)
+        return tr("后台读取程序 WinShunExtract.exe 缺少运行组件未能启动（错误 0xC0000135）。请重新安装或覆盖解压 Win顺");
+    if (failure.step && failure.error)
+        return tr("后台读取程序 WinShunExtract.exe 未能启动（%1，错误 %2）。请稍后再试；若仍失败，请到「设置 › 常规 › 诊断日志」导出 WinShun-diagnostics.zip 发给开发者")
+            .arg(QString::fromLatin1(failure.step))
+            .arg(failure.error);
+    return tr("后台读取程序 WinShunExtract.exe 未能启动。请稍后再试；若仍失败，请到「设置 › 常规 › 诊断日志」导出 WinShun-diagnostics.zip 发给开发者");
+}
+
+// Opens a PDF for its pages and draws the one it opens at: `at`, or the first
+// with a word searched for. Returns why it cannot be shown; empty: it can.
+QString FilePreview::openPages(Loaded& loaded, const std::wstring& path, const QStringList& words, int at, qreal width, qreal dpr,
+    bool widthIsWindow, bool showThumbs, const std::function<bool()>& stale)
+{
+    std::vector<std::u16string> marked;
+    for (const QString& word : words)
+        marked.push_back(word.toStdU16String());
+    DocExtractor::Opened opened = previewReader().openPages(path, marked, stale);
+    if (!opened.reader) {
+        using extractproto::Status;
+        if (stale())
+            return u"-"_s; // nobody sees it
+        const DocExtractor::StartFailure startFailure = opened.retry ? previewReader().lastStartFailure() : DocExtractor::StartFailure {};
+        if (opened.status != Status::Encrypted && opened.status != Status::Broken) { // those two are the file's own doing
+            qWarning("WinShun: a PDF could not be opened for its pages (status %d%s)", static_cast<int>(opened.status),
+                opened.retry ? ", the document reader did not start" : "");
+            QJsonObject details {{u"status"_s, static_cast<int>(opened.status)}, {u"retry"_s, opened.retry}};
+            if (startFailure.step) {
+                details[u"start_step"_s] = QString::fromLatin1(startFailure.step);
+                details[u"start_error"_s] = static_cast<qint64>(startFailure.error);
+                details[u"program_missing"_s] = startFailure.missing;
+            }
+            diagnostics::record(u"pdf-pages-failed"_s, std::move(details));
+        }
+        return opened.retry ? extractorStartMessage(startFailure)
+            : opened.status == Status::Encrypted
+            ? QCoreApplication::translate("ws::FilePreview", "加了密码，要用 PDF 阅读器打开并输入密码才能看")
+            : opened.status == Status::Failed
+            ? QCoreApplication::translate("ws::FilePreview", "没能读出来：文件可能正被别的程序占用，或者内容太复杂")
+            : QCoreApplication::translate("ws::FilePreview", "读不出来：文件已损坏，或者不是真正的 PDF");
+    }
+    const std::vector<extractproto::PageSize>& sizes = opened.reader->sizes();
+    loaded.page = std::clamp(at, 0, static_cast<int>(sizes.size()) - 1);
+    if (!marked.empty() && at == 0) {
+        if (const auto match = opened.reader->find(0, kFindFirst, stale)) {
+            if (match->found && match->page < sizes.size()) {
+                loaded.page = static_cast<int>(match->page);
+                loaded.down = match->y;
+            } else if (match->page < sizes.size()) {
+                loaded.pdf.findFrom = match->page;
+            }
+        }
+    }
+    const qreal pageViewWidth = widthIsWindow && showThumbs && sizes.size() > 1 && width >= kPdfThumbsMinWidth
+        ? width - kPdfThumbsRailWidth
+        : width;
+    const QSize size = PdfPageModel::pictureSize(PdfPageModel::pageSize(sizes[static_cast<std::size_t>(loaded.page)], pageViewWidth, dpr));
+    PdfPageRenderer::Part first;
+    first.page = static_cast<std::uint32_t>(loaded.page);
+    first.width = first.partWidth = static_cast<std::uint32_t>(size.width());
+    first.height = first.partHeight = static_cast<std::uint32_t>(size.height());
+    loaded.image = PdfPageRenderer::picture(opened.reader->draw(first, stale), first);
+    loaded.pdf.reader = std::move(opened.reader);
+    loaded.pdf.reopen = [path, marked](const std::function<bool()>& cancelled) { return previewReader().openPages(path, marked, cancelled); };
+    return {};
+}
 
 // A file is read on its thread, one after another. `since` and `step` say
 // what the thread is at, for the GUI thread to see without waiting for it.
@@ -410,7 +564,7 @@ public:
     QImage requestImage(const QString& id, QSize* size, const QSize&) override
     {
         QMutexLocker lock(&m_mutex);
-        const QImage image = id == m_id ? m_image : id == m_beforeId ? m_before : QImage();
+        const QImage image = id == m_id ? m_image : id == m_beforeId ? m_before : id == m_memberId ? m_member : QImage();
         if (size)
             *size = image.size();
         return image;
@@ -420,6 +574,13 @@ public:
         QMutexLocker lock(&m_mutex);
         m_beforeId = std::exchange(m_id, id);
         m_before = std::exchange(m_image, std::move(image));
+    }
+    // A picture in the archive shown (openArchivePicture): its own, beside the archive's.
+    void setMember(const QString& id, QImage image)
+    {
+        QMutexLocker lock(&m_mutex);
+        m_memberId = id;
+        m_member = std::move(image);
     }
     void dropBefore()
     {
@@ -434,6 +595,8 @@ private:
     QImage m_image;
     QString m_beforeId;
     QImage m_before;
+    QString m_memberId;
+    QImage m_member;
 };
 
 namespace {
@@ -468,7 +631,16 @@ FilePreview::FilePreview(QString imageScheme, bool embedded, QObject* parent)
     , m_builtInOnly(embedded)
     , m_host(std::make_unique<PreviewHost>(&startPreviewHelper))
     , m_images(std::make_shared<Images>())
+    , m_pageRenderer(std::make_shared<PdfPageRenderer>([self = QPointer(this)](quint64 serial, int page, double down) {
+        // By way of the GUI thread, where this may be gone by then.
+        QMetaObject::invokeMethod(qApp, [self, serial, page, down] {
+            if (self)
+                self->m_pages.found(serial, page, down);
+        }, Qt::QueuedConnection);
+    }))
+    , m_pages(m_pageRenderer)
 {
+    s_instances.push_back(this);
     connect(m_host.get(), &PreviewHost::failed, this, &FilePreview::handlerFailed);
     connect(m_host.get(), &PreviewHost::fallbackUsed, this, [](const QString& path, const QUuid& primary, const QUuid& alternate) {
         recordPreviewFallback(path, primary, alternate, integrity::processElevated());
@@ -510,6 +682,8 @@ FilePreview::FilePreview(QString imageScheme, bool embedded, QObject* parent)
 
 FilePreview::~FilePreview()
 {
+    std::erase(s_instances, this);
+    uncloakWindow();
     // m_lanes are left running: a thumbnail or a picture codec may still be
     // busy in one at exit, and nothing should wait for that.
 }
@@ -541,7 +715,7 @@ FilePreview::Lane* FilePreview::laneForNext()
     return m_lane;
 }
 
-QQuickImageProvider* FilePreview::imageProvider()
+void FilePreview::addImageProviders(QQmlEngine* engine)
 {
     // The engine takes ownership of what it is given: a forwarder, so that
     // the pictures stay ours.
@@ -560,7 +734,11 @@ QQuickImageProvider* FilePreview::imageProvider()
     private:
         std::shared_ptr<Images> m_images;
     };
-    return new Forward(m_images);
+    const QString pages = m_imageScheme + u"-pages"_s;
+    engine->removeImageProvider(m_imageScheme); // another preview's, before this one was made
+    engine->removeImageProvider(pages);
+    engine->addImageProvider(m_imageScheme, new Forward(m_images));
+    engine->addImageProvider(pages, PdfPageRenderer::imageProvider(m_pageRenderer));
 }
 
 void FilePreview::setLauncherWindow(QWindow* launcher)
@@ -592,7 +770,10 @@ void FilePreview::setTextExtensions(QStringList extensions)
 
 QString FilePreview::iconUrl() const
 {
-    return m_shown.path.isEmpty() || m_shown.inPlace() ? QString() : FileIconProvider::iconUrl(m_source, m_shown.isDir);
+    if (m_shown.path.isEmpty() || m_shown.inPlace())
+        return {};
+    return m_shown.isDir && !m_folderIcon.isEmpty() ? FileIconProvider::folderIconUrl(m_folderIcon)
+                                                    : FileIconProvider::iconUrl(m_source, m_shown.isDir);
 }
 
 QString FilePreview::unreadable(unsigned long error, unsigned driveType, bool elevated, const QString& path)
@@ -713,6 +894,122 @@ bool FilePreview::selectAll()
     return hasSelection();
 }
 
+bool FilePreview::scroll(ScrollAction action)
+{
+    if (!canScroll())
+        return false;
+    if (m_kind == Archive && m_archivePicture >= 0) { // a picture of the archive shown: the one before or after
+        const bool back = action == LineLeft || action == LineUp || action == PageUp;
+        if (back || action == LineRight || action == LineDown || action == PageDown)
+            stepArchivePicture(back ? -1 : 1);
+        return true;
+    }
+    if (m_kind == Handler)
+        return m_host && m_host->scroll(static_cast<PreviewHost::Scroll>(action));
+    emit scrollRequested(static_cast<int>(action));
+    return true;
+}
+
+QString FilePreview::archivePictureName() const
+{
+    return m_archivePicture >= 0 && m_archivePicture < m_archivePictures.size() ? m_archivePictures[m_archivePicture].name : QString();
+}
+
+void FilePreview::openArchivePicture(int picture)
+{
+    if (m_kind != Archive || picture < 0 || picture >= m_archivePictures.size())
+        return;
+    const quint64 generation = ++m_pictureGeneration;
+    m_archivePicture = picture;
+    m_archivePictureUrl.clear();
+    m_archivePictureNote.clear();
+    m_images->setMember({}, {});
+    emit archivePictureChanged();
+
+    // Taken out where the archive was listed (the archive is anyone's); the
+    // picture decoded here as a picture file is.
+    const ArchivePicture wanted = m_archivePictures[picture];
+    const std::wstring archive = m_archivePath;
+    QPointer<FilePreview> self(this);
+    const auto stale = [self, generation] { return !self || self->m_pictureGeneration.load() != generation; };
+    Lane* const lane = laneForNext();
+    lane->worker.post([self, lane, generation, wanted, archive, stale] {
+        if (stale())
+            return;
+        lane->since = steadyMs(); // busy: the next file is read on another if this takes long
+        lane->step = "a picture inside an archive (the document reader)";
+        const auto tr = [](const char* text) { return QCoreApplication::translate("ws::FilePreview", text); };
+        const DocExtractor::Member read = previewReader().readArchiveMember(archive, wanted.member, wanted.index, stale);
+        QImage image;
+        QString note;
+        switch (read.status) {
+        case extractproto::Status::Ok:
+            lane->step = "decoding a picture inside an archive";
+            image = decodePictureData(QByteArray::fromRawData(read.bytes.data(), static_cast<qsizetype>(read.bytes.size())),
+                kLargestPicture, nullptr, 0, nullptr, kArchivePicturePixels);
+            if (image.isNull())
+                note = tr("这张图片显示不了：这台电脑读不了它的格式，或者它已经损坏");
+            break;
+        case extractproto::Status::Encrypted:
+            note = tr("这张图片加了密码，解压时输入密码才能看");
+            break;
+        case extractproto::Status::Unsupported:
+            note = tr("这张图片太大（超过 64 MB），解压出来再看");
+            break;
+        default:
+            note = read.retry ? extractorStartMessage(previewReader().lastStartFailure())
+                              : tr("没能从压缩包里取出这张图片：压缩包可能改动过或已损坏");
+            break;
+        }
+        lane->since = 0;
+        lane->step = "";
+        if (stale())
+            return;
+        if (read.retry)
+            qWarning("WinShun: the document reader did not start for a picture inside an archive");
+        QMetaObject::invokeMethod(self, [self, generation, image = std::move(image), note]() mutable {
+            if (!self || self->m_pictureGeneration.load() != generation)
+                return;
+            if (!image.isNull()) {
+                const QString id = u"member-%1"_s.arg(generation);
+                self->m_images->setMember(id, std::move(image));
+                self->m_archivePictureUrl = u"image://%1/%2"_s.arg(self->m_imageScheme, id);
+            }
+            self->m_archivePictureNote = note;
+            emit self->archivePictureChanged();
+        }, Qt::QueuedConnection);
+    });
+}
+
+void FilePreview::closeArchivePicture()
+{
+    if (m_archivePicture < 0)
+        return;
+    ++m_pictureGeneration;
+    m_archivePicture = -1;
+    m_archivePictureUrl.clear();
+    m_archivePictureNote.clear();
+    m_images->setMember({}, {});
+    emit archivePictureChanged();
+}
+
+void FilePreview::stepArchivePicture(int delta)
+{
+    if (m_archivePicture < 0)
+        return;
+    const int next = std::clamp(m_archivePicture + delta, 0, static_cast<int>(m_archivePictures.size()) - 1);
+    if (next != m_archivePicture)
+        openArchivePicture(next);
+}
+
+bool FilePreview::zoom(ZoomAction action)
+{
+    if (!canZoom())
+        return false;
+    emit zoomRequested(static_cast<int>(action));
+    return true;
+}
+
 void FilePreview::setPickedText(const QString& text)
 {
     const bool had = hasSelection();
@@ -779,6 +1076,13 @@ QString FilePreview::markdownBlockText(int index) const
         : QString();
 }
 
+QList<int> FilePreview::markdownBlockSpans(int index) const
+{
+    return index >= 0 && index < static_cast<int>(m_markdownDoc.blocks.size())
+        ? m_markdownDoc.blocks[static_cast<std::size_t>(index)].codeSpans
+        : QList<int>();
+}
+
 QUrl FilePreview::markdownBlockImageUrl(int index) const
 {
     return index >= 0 && index < static_cast<int>(m_markdownDoc.blocks.size())
@@ -812,14 +1116,101 @@ void FilePreview::toggleMarkdownSource()
     s_markdownSource = !s_markdownSource;
     if (s_keepMarkdownSource)
         s_keepMarkdownSource(s_markdownSource);
-    setSelection(0, 0, 0, 0);
-    emit contentChanged();
+    const QList<QPointer<FilePreview>> live(s_instances.cbegin(), s_instances.cend());
+    for (const QPointer<FilePreview>& inst : live) {
+        if (inst && (inst == this || inst->markdown())) {
+            inst->setSelection(0, 0, 0, 0);
+            emit inst->contentChanged();
+        }
+    }
 }
 
 void FilePreview::setMarkdownSource(bool source, std::function<void(bool)> keep)
 {
+    const bool changed = s_markdownSource != source;
     s_markdownSource = source;
     s_keepMarkdownSource = std::move(keep);
+    if (changed) {
+        const QList<QPointer<FilePreview>> live(s_instances.cbegin(), s_instances.cend());
+        for (const QPointer<FilePreview>& inst : live) {
+            if (inst && inst->markdown()) {
+                inst->setSelection(0, 0, 0, 0);
+                emit inst->contentChanged();
+            }
+        }
+    }
+}
+
+QVariantList FilePreview::markdownHeadings() const
+{
+    if (!markdownRendered() || m_markdownDoc.headings.empty())
+        return {};
+    int minLevel = 6;
+    for (const markdownpreview::Heading& h : m_markdownDoc.headings)
+        minLevel = std::min(minLevel, h.level);
+    QVariantList list;
+    list.reserve(static_cast<qsizetype>(m_markdownDoc.headings.size()));
+    for (const markdownpreview::Heading& h : m_markdownDoc.headings) {
+        list.append(QVariantMap {
+            {u"level"_s, h.level},
+            {u"indent"_s, std::clamp(h.level - minLevel, 0, 4)},
+            {u"title"_s, h.title},
+            {u"block"_s, h.blockIndex},
+        });
+    }
+    return list;
+}
+
+void FilePreview::toggleMarkdownOutline()
+{
+    s_markdownOutline = !s_markdownOutline;
+    if (s_keepMarkdownOutline)
+        s_keepMarkdownOutline(s_markdownOutline);
+    const QList<QPointer<FilePreview>> live(s_instances.cbegin(), s_instances.cend());
+    for (const QPointer<FilePreview>& inst : live) {
+        if (inst)
+            emit inst->markdownOutlineChanged();
+    }
+}
+
+void FilePreview::setMarkdownOutline(bool on, std::function<void(bool)> keep)
+{
+    const bool changed = s_markdownOutline != on;
+    s_markdownOutline = on;
+    s_keepMarkdownOutline = std::move(keep);
+    if (changed) {
+        const QList<QPointer<FilePreview>> live(s_instances.cbegin(), s_instances.cend());
+        for (const QPointer<FilePreview>& inst : live) {
+            if (inst)
+                emit inst->markdownOutlineChanged();
+        }
+    }
+}
+
+void FilePreview::togglePdfThumbnails()
+{
+    s_pdfThumbnails = !s_pdfThumbnails;
+    if (s_keepPdfThumbnails)
+        s_keepPdfThumbnails(s_pdfThumbnails);
+    const QList<QPointer<FilePreview>> live(s_instances.cbegin(), s_instances.cend());
+    for (const QPointer<FilePreview>& inst : live) {
+        if (inst)
+            emit inst->pdfThumbnailsChanged();
+    }
+}
+
+void FilePreview::setPdfThumbnails(bool on, std::function<void(bool)> keep)
+{
+    const bool changed = s_pdfThumbnails != on;
+    s_pdfThumbnails = on;
+    s_keepPdfThumbnails = std::move(keep);
+    if (changed) {
+        const QList<QPointer<FilePreview>> live(s_instances.cbegin(), s_instances.cend());
+        for (const QPointer<FilePreview>& inst : live) {
+            if (inst)
+                emit inst->pdfThumbnailsChanged();
+        }
+    }
 }
 
 bool FilePreview::styleMarkdownBlock(QQuickTextDocument* document, qreal width, const QColor& link, const QColor& code,
@@ -910,11 +1301,13 @@ void FilePreview::follow(const std::optional<Item>& item)
         m_item = {};
         m_shown = {};
         m_source.clear();
+        m_folderIcon.clear();
         m_noHandlerFor.clear();
         m_failedHandler.reset();
         clearDiagnosticsNotice();
         m_reading = false;
         m_kind = Message;
+        closePages();
         m_plain = Formatted;
         m_plainNote.clear();
         m_message = tr("这一行没有可预览的文件");
@@ -955,16 +1348,25 @@ void FilePreview::close()
     }
     if (m_host)
         m_host->hide();
-    if (m_window)
+    if (m_window) {
+        if (!m_cloaked && m_window->isVisible()) {
+            win::setCloaked(m_window, true);
+            m_cloaked = true;
+        }
         m_window->hide();
+        uncloakWindow();
+    }
     m_item = {};
     m_shown = {};
     m_source.clear();
+    m_folderIcon.clear();
     m_noHandlerFor.clear();
     m_failedHandler.reset();
     clearDiagnosticsNotice();
     m_reading = false;
     m_kind = Loading;
+    closePages();
+    m_pagesTextFor.clear();
     m_plain = Formatted;
     m_plainNote.clear();
     m_summary.clear();
@@ -974,6 +1376,9 @@ void FilePreview::close()
     m_archive.clear();
     m_archiveSummary.clear();
     m_archiveNote.clear();
+    closeArchivePicture();
+    m_archivePictures.clear();
+    m_archivePath.clear();
     m_lineNumbers.clear();
     m_spans.clear();
     m_marks.clear();
@@ -987,6 +1392,28 @@ void FilePreview::close()
     setWaiting(false);
     emit contentChanged();
     m_images->dropBefore();
+}
+
+void FilePreview::closePages()
+{
+    m_pagesAsText = false;
+    m_startRow = -1;
+    m_pages.close();
+    m_pageRenderer->close(); // and lets go of the file
+}
+
+void FilePreview::togglePages()
+{
+    if (!m_open || m_external || m_reading || !paged())
+        return;
+    if (m_kind == Pages) {
+        m_pagesTextFor = m_item.path;
+        m_pagesAt = m_pages.currentPage() - 1;
+    } else {
+        m_pagesTextFor.clear(); // m_pagesAt: where they were left
+    }
+    load(m_item);
+    m_keepPlace = true;
 }
 
 void FilePreview::closeByUser()
@@ -1078,6 +1505,7 @@ void FilePreview::load(const Item& item, bool followed)
     m_handlerNotBefore = followed ? QDeadlineTimer(kFollowedHandlerWait) : QDeadlineTimer();
     m_item = item;
     m_reading = true;
+    m_keepPlace = false;
     setWaiting(false);
     m_slowTimer.start(kSlow);
     if (m_host)
@@ -1087,7 +1515,7 @@ void FilePreview::load(const Item& item, bool followed)
     // and an empty window between two files is what made going through
     // the rows look slow (GitHub #186). A document's own window is gone
     // already and a video must stop: those give way at once.
-    if (m_kind != Text && m_kind != Picture && m_kind != Facts && m_kind != Message && m_kind != Archive)
+    if (m_kind != Text && m_kind != Picture && m_kind != Facts && m_kind != Message && m_kind != Archive && m_kind != Pages)
         showReading();
 
     const QStringList textTypes = m_textExtensions;
@@ -1099,6 +1527,28 @@ void FilePreview::load(const Item& item, bool followed)
         m_failedHandler.reset();
     }
     clearDiagnosticsNotice();
+    if (!m_shown.same(item)) { // another file: its pages, from the start
+        m_pagesTextFor.clear();
+        m_pagesAt = 0;
+    }
+    // A PDF: its text instead of its pages, or the page to open at, and how
+    // wide the view will be, so that this page is drawn once.
+    struct {
+        bool asText;
+        int at;
+        qreal width;
+        qreal dpr;
+        bool widthIsWindow;
+        bool showThumbs;
+    } pdf {!m_pagesTextFor.isEmpty(), m_pagesAt, m_pages.viewWidth(), m_pages.viewScale(), false, s_pdfThumbnails};
+    if (pdf.width <= 0) { // the first
+        const QScreen* screen = m_standalone && m_screen ? m_screen.data() : m_launcher ? m_launcher->screen() : nullptr;
+        if (!screen)
+            screen = QGuiApplication::primaryScreen();
+        pdf.width = !m_userSize.isEmpty() ? m_userSize.width() : m_standalone ? kPagesWidthAlone : kPagesWidth;
+        pdf.dpr = screen ? screen->devicePixelRatio() : 1;
+        pdf.widthIsWindow = true;
+    }
     const bool noHandler = !m_noHandlerFor.isEmpty();
     const std::optional<PendingFailure> failed = m_failedHandler;
     if (m_failedHandler)
@@ -1145,7 +1595,7 @@ void FilePreview::load(const Item& item, bool followed)
         return count;
     };
     Lane* const lane = laneForNext();
-    lane->worker.post([self, lane, item, textTypes, noHandler, failed, generation, stale, split, language, drives = m_drives] {
+    lane->worker.post([self, lane, item, textTypes, noHandler, failed, generation, stale, split, language, pdf, drives = m_drives] {
         if (stale())
             return;
         // What the thread is at, until this file is done with (however it ends).
@@ -1224,8 +1674,12 @@ void FilePreview::load(const Item& item, bool followed)
             };
             constexpr DWORD kNotHere = FILE_ATTRIBUTE_OFFLINE | FILE_ATTRIBUTE_RECALL_ON_OPEN | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS;
             const bool cloudOnly = (data.dwFileAttributes & kNotHere) != 0;
+            if (isDir && !cloudOnly && (data.dwFileAttributes & (FILE_ATTRIBUTE_READONLY | FILE_ATTRIBUTE_SYSTEM)))
+                loaded->folderIcon = shellname::folderIcon(path);
             bool done = false;
             QString archiveWhy; // an archive that could not be listed: why, among its facts
+            const bool isPdf = suffix == u"pdf";
+            QString pdfWhy; // a PDF whose pages could not be shown: why, among its facts
             if (isDir) {
                 step("counting what the folder holds");
                 bool more = false;
@@ -1237,6 +1691,65 @@ void FilePreview::load(const Item& item, bool followed)
                                  : QCoreApplication::translate("ws::FilePreview", "%1 个文件夹，%2 个文件").arg(folders).arg(files);
                 summary.insert(1, holds);
                 fact(QCoreApplication::translate("ws::FilePreview", "包含"), holds);
+                // Directory tree preview for non-empty, locally accessible folders (#843).
+                if (!cloudOnly && folders + files > 0 && !stale()) {
+                    step("listing the folder tree");
+                    const bool remote = native.starts_with(L"\\\\")
+                        || (native.size() >= 3 && native[1] == L':' && ::GetDriveTypeW(native.substr(0, 3).c_str()) == DRIVE_REMOTE);
+                    archivetree::FolderScanOptions scanOptions;
+                    if (remote) {
+                        scanOptions.maxEntries = 500;
+                        scanOptions.maxDepth = 2;
+                        scanOptions.timeLimit = std::chrono::milliseconds(500);
+                    }
+                    const archivetree::FolderScan scanned = archivetree::listFolder(native, scanOptions, stale);
+                    if (!scanned.members.empty() && !stale()) {
+                        const auto tr = [](const char* text, int n = -1) {
+                            return QCoreApplication::translate("ws::FilePreview", text, nullptr, n);
+                        };
+                        const archivetree::Tree tree = archivetree::build(scanned.members, kArchiveRows);
+                        loaded->kind = Archive;
+                        loaded->archive.reserve(static_cast<qsizetype>(tree.rows.size()));
+                        for (const archivetree::Row& row : tree.rows) {
+                            ArchiveRows::Row made;
+                            made.name = QString::fromUtf8(row.name.data(), static_cast<qsizetype>(row.name.size()));
+                            made.depth = static_cast<int>(row.depth);
+                            made.folder = row.folder;
+                            made.end = static_cast<int>(row.end);
+                            if (row.more > 0) {
+                                made.more = true;
+                                made.name = tr("还有 %n 项没有显示", static_cast<int>(row.more));
+                                loaded->archive.append(std::move(made));
+                                continue;
+                            }
+                            if (!row.folder || row.size > 0)
+                                made.size = sizeText(row.size);
+                            if (row.folder)
+                                made.items = tr("%n 项", static_cast<int>(row.items));
+                            loaded->archive.append(std::move(made));
+                        }
+                        loaded->archiveOpen = static_cast<int>(archivetree::openDepth(tree, kArchiveOpenRows));
+                        const int treeFiles = static_cast<int>(tree.files);
+                        const int treeFolders = static_cast<int>(tree.folders);
+                        QString treeHolds = treeFolders == 0 ? tr("%n 个文件", treeFiles)
+                            : treeFiles == 0 ? tr("%n 个文件夹", treeFolders)
+                                             : tr("%1，%2").arg(tr("%n 个文件夹", treeFolders)).arg(tr("%n 个文件", treeFiles));
+                        if (tree.bytes > 0)
+                            treeHolds += u"  ·  "_s + sizeText(tree.bytes);
+                        loaded->archiveSummary = treeHolds;
+                        QStringList notes;
+                        if (scanned.cutByTime)
+                            notes << tr("文件夹较大，一时读不完，下面只是已经读到的部分");
+                        else if (scanned.cutByCount)
+                            notes << tr("里面的文件太多，下面只是读到的部分");
+                        if (scanned.cutByDepth)
+                            notes << tr("子目录层级较深，下面只展开到前 %1 层").arg(scanOptions.maxDepth);
+                        if (tree.hidden > 0)
+                            notes << tr("还有 %n 项没有显示", static_cast<int>(tree.hidden));
+                        loaded->archiveNote = notes.join(u"  ·  "_s);
+                        done = true;
+                    }
+                }
             } else if (!cloudOnly && isVideo(suffix) && VideoView::available()) {
                 // Played in the window (VideoView, from the path); here its
                 // size for the window's, its length, and a first picture
@@ -1252,6 +1765,22 @@ void FilePreview::load(const Item& item, bool followed)
                 if (!stale()) {
                     step("its thumbnail (the shell)");
                     loaded->image = FileIconProvider::largeImage(path, kThumbnailPx);
+                }
+                done = true;
+            } else if (!cloudOnly && isAudio(suffix) && VideoView::available()) {
+                // Played as a video is; its cover (only a real one: none, and
+                // the window draws a note) and its tags where the picture is.
+                step("its tags and length (the shell)");
+                const AudioProps props = audioProps(native);
+                loaded->kind = Audio;
+                if (props.duration > 0)
+                    summary.insert(1, durationText(props.duration));
+                fact(QCoreApplication::translate("ws::FilePreview", "标题"), props.title);
+                fact(QCoreApplication::translate("ws::FilePreview", "艺术家"), props.artist);
+                fact(QCoreApplication::translate("ws::FilePreview", "专辑"), props.album);
+                if (!stale()) {
+                    step("its cover (the shell)");
+                    loaded->image = FileIconProvider::thumbnail(path, kThumbnailPx, false);
                 }
                 done = true;
             } else if (!cloudOnly && isPicture(suffix)) {
@@ -1321,8 +1850,15 @@ void FilePreview::load(const Item& item, bool followed)
                             made.size = sizeText(row.size);
                         if (row.folder)
                             made.items = tr("%n 项", static_cast<int>(row.items));
+                        // A picture (not behind a password): a click shows it (官网 66d5f578).
+                        if (!row.folder && !row.locked && row.member < listed.list.members.size()
+                            && isPicture(QFileInfo(made.name).suffix().toLower())) {
+                            made.picture = static_cast<int>(loaded->archivePictures.size());
+                            loaded->archivePictures.append({listed.list.members[row.member].path, row.member, made.name});
+                        }
                         loaded->archive.append(std::move(made));
                     }
+                    loaded->archivePath = native;
                     loaded->archiveOpen = static_cast<int>(archivetree::openDepth(tree, kArchiveOpenRows));
                     const int files = static_cast<int>(tree.files);
                     const int folders = static_cast<int>(tree.folders);
@@ -1356,11 +1892,12 @@ void FilePreview::load(const Item& item, bool followed)
                         archiveWhy = tr("读不出来：文件已损坏，或是不支持的格式");
                     break;
                 default:
-                    if (!listed.retry)
-                        archiveWhy = tr("没能读出来");
+                    archiveWhy = listed.retry ? extractorStartMessage(previewReader().lastStartFailure())
+                                              : tr("没能读出来");
                     break;
                 }
-            } else if (!cloudOnly && (isText(suffix, textTypes) || suffix.isEmpty() || noHandler || !PreviewHost::handlerFor(path))) {
+            } else if (!cloudOnly && !isPdf
+                && (isText(suffix, textTypes) || suffix.isEmpty() || noHandler || !PreviewHost::handlerFor(path))) {
                 // A text kind; or no extension, or nothing else would show
                 // it: text if it reads as text.
                 step("reading its text");
@@ -1399,7 +1936,8 @@ void FilePreview::load(const Item& item, bool followed)
             // user's sign-in, KB5070960); nor does Win顺.
             step("where it came from, and its preview handler");
             const bool fromInternet = !done && !isDir && !cloudOnly && fromTheInternet(native);
-            if (!done && !isDir && !cloudOnly && !noHandler && !fromInternet) {
+            const bool pdfAsText = isPdf && pdf.asText;
+            if (!done && !isDir && !cloudOnly && !isPdf && !noHandler && !fromInternet) {
                 if (const std::optional<QUuid> handler = PreviewHost::handlerFor(path)) {
                     loaded->kind = Handler;
                     loaded->handler = *handler;
@@ -1411,9 +1949,23 @@ void FilePreview::load(const Item& item, bool followed)
                     done = true;
                 }
             }
+            // PDFs are always drawn page by page in Win顺's own restricted,
+            // offline document reader (GitHub #813) so every PDF gets instant
+            // opening, sidebar thumbnails, a scrollbar, keyword highlights and
+            // text-mode switching regardless of installed COM handlers.
+            if (!done && isPdf && !cloudOnly && !pdfAsText) {
+                step("its pages (the document reader)");
+                pdfWhy = openPages(*loaded, native, item.words, pdf.at, pdf.width, pdf.dpr, pdf.widthIsWindow, pdf.showThumbs, stale);
+                done = pdfWhy.isEmpty();
+                if (done) {
+                    loaded->kind = Pages;
+                    summary.insert(1, QCoreApplication::translate("ws::FilePreview", "%n 页", nullptr,
+                        static_cast<int>(loaded->pdf.reader->sizes().size())));
+                }
+            }
             // Not drawn by a handler, though it has one or is a document that
             // should: why, said under it.
-            if (!done && !isDir && !cloudOnly) {
+            if (!done && !isDir && !cloudOnly && !isPdf) {
                 if (noHandler || PreviewHost::gaveUpOn(path)) {
                     loaded->plain = HandlerFailed;
                     const bool skippedEarlier = !noHandler;
@@ -1434,8 +1986,9 @@ void FilePreview::load(const Item& item, bool followed)
                         recordPreviewFailure(why, info, integrity::processElevated());
                 } else if (const bool has = PreviewHost::handlerFor(path).has_value(); has && fromInternet) {
                     loaded->plain = FromInternet;
-                } else if (!has && isDocumentPath(native) && !path.endsWith(u".epub", Qt::CaseInsensitive)) {
-                    loaded->plain = NoHandler; // (an e-book has no handler to wish for: its text is what there is to show)
+                } else if (!has && isDocumentPath(native) && !path.endsWith(u".epub", Qt::CaseInsensitive)
+                    && !path.endsWith(u".rtf", Qt::CaseInsensitive)) {
+                    loaded->plain = NoHandler; // (an e-book or RTF has no Office handler to wish for: its text is shown)
                 }
             }
             // A document nothing here shows (no Office, only WPS; its handler
@@ -1455,14 +2008,34 @@ void FilePreview::load(const Item& item, bool followed)
                                 number = lines.numbers.value(number - 1);
                         }
                         summary.insert(1, QCoreApplication::translate("ws::FilePreview", "只显示文字"));
+                        // Where its pages were being looked at; one with no text has no heading.
+                        for (int page = pdfAsText ? pdf.at + 1 : 0; page > 1 && loaded->startRow < 0; --page)
+                            loaded->startRow = static_cast<int>(loaded->lines.indexOf(pageHeading(page)));
                         done = true;
                     }
+                }
+                loaded->pagesAsText = pdfAsText;
+                if (done && !pdfWhy.isEmpty()) { // its text only, for its pages could not be drawn: said under it
+                    loaded->plain = HandlerFailed;
+                    loaded->plainNote = pdfWhy;
+                }
+                if (!done && pdfAsText) {
+                    loaded->kind = Message;
+                    loaded->message = read.large
+                        ? QCoreApplication::translate("ws::FilePreview", "这份 PDF 太大（超过 64 MB），没有读取里面的文字")
+                        : read.retry
+                        ? extractorStartMessage(previewReader().lastStartFailure())
+                        : read.status == extractproto::Status::NoText || read.status == extractproto::Status::Ok
+                        ? QCoreApplication::translate("ws::FilePreview", "这份 PDF 里没有可以复制的文字，多半是扫描的图片")
+                        : QCoreApplication::translate("ws::FilePreview", "没能读出这份 PDF 里的文字");
+                    done = true;
                 }
             }
             if (!done) {
                 loaded->kind = Facts;
                 fact(QCoreApplication::translate("ws::FilePreview", "类型"), type);
                 fact(QCoreApplication::translate("ws::FilePreview", "里面的文件"), archiveWhy);
+                fact(QCoreApplication::translate("ws::FilePreview", "预览"), pdfWhy);
                 if (!isDir)
                     fact(QCoreApplication::translate("ws::FilePreview", "大小"), sizeText(static_cast<std::uint64_t>(bytes)) + (bytes >= 1024 ? u" (%1 B)"_s.arg(QLocale().toString(bytes)) : QString()));
                 fact(QCoreApplication::translate("ws::FilePreview", "修改时间"), modified);
@@ -1487,14 +2060,18 @@ void FilePreview::load(const Item& item, bool followed)
 
 void FilePreview::apply(quint64 generation, std::shared_ptr<Loaded> loaded)
 {
-    if (generation != m_generation.load() || !m_open)
+    if (generation != m_generation.load() || !m_open) {
+        if (loaded->pdf.reader) // its process ends on that thread: this one is not to wait for it
+            m_lane->worker.post([gone = std::shared_ptr(std::move(loaded->pdf.reader))]() mutable { gone.reset(); });
         return;
+    }
     m_slowTimer.stop();
     setWaiting(false);
     m_reading = false;
     m_shown = m_item;
     m_shown.isDir = loaded->isDir;
     m_source = loaded->source;
+    m_folderIcon = loaded->folderIcon;
     m_kind = loaded->kind;
     m_plain = loaded->plain;
     m_plainNote = loaded->plainNote;
@@ -1520,9 +2097,27 @@ void FilePreview::apply(quint64 generation, std::shared_ptr<Loaded> loaded)
         m_archive.reset(std::move(loaded->archive), loaded->archiveOpen);
     else
         m_archive.clear();
+    closeArchivePicture();
+    m_archivePictures = std::move(loaded->archivePictures);
+    m_archivePath = std::move(loaded->archivePath);
     const QString id = QString::number(generation);
     m_imageUrl = loaded->image.isNull() ? QString() : u"image://%1/%2"_s.arg(m_imageScheme, id);
+    const QSize firstPage = loaded->image.size();
     m_images->set(id, std::move(loaded->image));
+    closePages();
+    m_pagesAsText = loaded->pagesAsText;
+    m_startRow = loaded->startRow;
+    if (m_kind == Pages) {
+        PdfPageModel::Document pages;
+        pages.sizes = loaded->pdf.reader->sizes();
+        pages.serial = m_pageRenderer->open(std::move(loaded->pdf));
+        pages.scheme = m_imageScheme + u"-pages"_s;
+        pages.page = loaded->page;
+        pages.down = loaded->down;
+        pages.firstSource = m_imageUrl;
+        pages.firstSize = firstPage;
+        m_pages.open(std::move(pages));
+    }
     // Told first: sizing the window draws it at once, and that frame is to
     // be this file's at this file's size (the picture before it, which may
     // have stayed until now, is no longer the provider's to give).
@@ -1531,7 +2126,8 @@ void FilePreview::apply(quint64 generation, std::shared_ptr<Loaded> loaded)
     QSize wanted;
     if (m_kind == Picture || m_kind == Video)
         wanted = m_imageSize;
-    showWindow(wanted);
+    if (!std::exchange(m_keepPlace, false) || m_embedded || !m_window || !m_window->isVisible())
+        showWindow(wanted);
     if (m_kind == Handler)
         startHandlerOnceStayed(generation, loaded->handler);
 }
@@ -1540,7 +2136,9 @@ void FilePreview::showReading()
 {
     m_shown = m_item;
     m_source = m_item.path;
+    m_folderIcon.clear();
     m_kind = Loading;
+    closePages();
     m_markdownDoc = {};
     m_plain = Formatted;
     m_plainNote.clear();
@@ -1562,6 +2160,12 @@ void FilePreview::showWindow(QSize wanted)
         m_window = m_makeWindow();
         if (!m_window)
             return;
+        m_cloaked = false;
+        m_reveal.setWindow(m_window, kRevealWait, [this] { revealWindow(); });
+        connect(m_window, &QWindow::visibleChanged, this, [this](bool visible) {
+            if (!visible)
+                uncloakWindow();
+        });
         // Moved without changing size: the handler's popup goes along too
         // (a new size reaches it from PreviewWindow.qml).
         connect(m_window, &QWindow::xChanged, this, &FilePreview::placeHandler);
@@ -1573,12 +2177,44 @@ void FilePreview::showWindow(QSize wanted)
     if (m_standalone)
         m_placed = m_window->geometry();
     if (!m_window->isVisible()) {
+        // Shown cloaked until a frame of this opening is drawn: DWM keeps the
+        // previous preview's swapchain frame until then, and would flash it at
+        // the new window's size before the new file renders (GitHub #844).
+        if (!m_window->handle())
+            m_window->create();
+        if (!m_cloaked) {
+            win::setCloaked(m_window, true);
+            m_cloaked = true;
+        }
+        m_reveal.begin();
+        m_reveal.arm();
         // Not activated: the launcher keeps the focus (and so stays open).
         m_window->setProperty("_q_showWithoutActivating", true);
         m_window->show();
         m_window->setProperty("_q_showWithoutActivating", QVariant());
+        if (m_cloaked)
+            m_window->update(); // a fresh frame even if geometry and contents did not change
+    } else if (m_cloaked) {
+        // Content or size arrived while still waiting for the opening frame
+        // (e.g. Loading was shown cloaked and the file finished before it swapped).
+        m_reveal.begin();
+        m_reveal.arm();
     }
     restack();
+}
+
+void FilePreview::revealWindow()
+{
+    uncloakWindow();
+}
+
+void FilePreview::uncloakWindow()
+{
+    m_reveal.cancel();
+    if (!std::exchange(m_cloaked, false))
+        return;
+    if (m_window)
+        win::setCloaked(m_window, false);
 }
 
 // Beside the launcher: just under it. Over its far side (no room beside it):
@@ -1632,7 +2268,7 @@ QRect FilePreview::placeBeside(QSize wanted)
     }
     // What it would like to be.
     QSize want;
-    switch (m_kind) {
+    switch (m_pagesAsText ? Handler : m_kind) { // a PDF's text: as large as its pages
     case Picture:
         want = QSize(std::max(360, wanted.width() > 0 ? qCeil(wanted.width() / screen->devicePixelRatio()) + kPad : 720),
             std::max(280, wanted.height() > 0 ? qCeil(wanted.height() / screen->devicePixelRatio()) + kPad + kHeader : 540));
@@ -1648,7 +2284,9 @@ QRect FilePreview::placeBeside(QSize wanted)
         // As tall as its rows at first (the ones the folders left open), and what is said above them.
         const int step = uisize::fontStep(uisize::parse(SystemTheme::uiSize()));
         const int row = step == 0 ? 26 : step == 2 ? 30 : 28;
-        want = QSize(760, std::clamp(kHeader + kPad + kArchiveHead + m_archive.rowCount() * row, 320, tallest * 85 / 100));
+        // With pictures a click shows in its place: room for one from the start (no window that jumps on a click).
+        const int least = m_archivePictures.isEmpty() ? 320 : std::min(560, tallest * 85 / 100);
+        want = QSize(760, std::clamp(kHeader + kPad + kArchiveHead + m_archive.rowCount() * row, least, tallest * 85 / 100));
         break;
     }
     case Video:
@@ -1661,6 +2299,14 @@ QRect FilePreview::placeBeside(QSize wanted)
             std::max(280, qCeil(wanted.height() / screen->devicePixelRatio()) + kPad + kHeader));
         break;
     case Handler: want = QSize(900, tallest * 90 / 100); break;
+    case Pages: { // as tall as they are, up to that: a single slide leaves no bare half of a window under it
+        const int pageWidth = s_pdfThumbnails && m_pages.pageCount() > 1 && kPagesWidth >= kPdfThumbsMinWidth
+            ? kPagesWidth - kPdfThumbsRailWidth
+            : kPagesWidth;
+        want = QSize(kPagesWidth,
+            std::max(320, kHeader + qCeil(m_pages.heightFor(pageWidth, screen->devicePixelRatio(), tallest * 90 / 100 - kHeader))));
+        break;
+    }
     case Loading:
         if (m_window && m_window->isVisible())
             return m_window->geometry(); // stays as it is until it is known what comes
@@ -1759,7 +2405,7 @@ QRect FilePreview::placeCentred(QSize wanted)
         return centredPreview(area, chosenPreview(m_userSize, area.size()), at);
     const qreal dpr = screen->devicePixelRatio();
     QSize want(640, 480); // a folder, a file's facts, a reason there is nothing
-    switch (m_kind) {
+    switch (m_pagesAsText ? Handler : m_kind) { // a PDF's text: as large as its pages
     case Picture:
     case Video: {
         // Its own size, scaled down to fit; a small one is not blown up. A
@@ -1782,12 +2428,20 @@ QRect FilePreview::placeCentred(QSize wanted)
     case Archive: {
         const int step = uisize::fontStep(uisize::parse(SystemTheme::uiSize()));
         const int row = step == 0 ? 26 : step == 2 ? 30 : 28;
-        want = QSize(820, std::clamp(chrome + kPad + kArchiveHead + m_archive.rowCount() * row, 360, most.height()));
+        const int least = m_archivePictures.isEmpty() ? 360 : std::min(600, most.height()); // room for a picture (above)
+        want = QSize(820, std::clamp(chrome + kPad + kArchiveHead + m_archive.rowCount() * row, least, most.height()));
         break;
     }
     case Handler:
         want = QSize(1040, most.height());
         break;
+    case Pages: { // as tall as they are, up to the most
+        const int pageWidth = s_pdfThumbnails && m_pages.pageCount() > 1 && kPagesWidthAlone >= kPdfThumbsMinWidth
+            ? kPagesWidthAlone - kPdfThumbsRailWidth
+            : kPagesWidthAlone;
+        want = QSize(kPagesWidthAlone, std::max(360, chrome + qCeil(m_pages.heightFor(pageWidth, dpr, most.height() - chrome))));
+        break;
+    }
     case Loading:
         if (m_window && m_window->isVisible())
             return m_window->geometry(); // as it is until it is known what comes
@@ -1925,13 +2579,26 @@ QJsonObject FilePreview::diagnosticStatus()
         for (const QJsonObject& item : g_recentFallbacks)
             fallbacks.append(item);
     }
-    return {
+    const QString extractExe = QString::fromStdWString(DocExtractor::programPath());
+    const QFileInfo extractInfo(extractExe);
+    QJsonObject status {
         {u"handlers"_s, handlers},
+        {u"registered_previewers"_s, PreviewHost::registeredPreviewers()},
         {u"recent_failures"_s, recent},
         {u"failure_count"_s, count},
         {u"recent_fallbacks"_s, fallbacks},
         {u"fallback_count"_s, fallbackCount},
+        {u"extract_helper_present"_s, extractInfo.exists()},
+        {u"pdfium_present"_s, QFileInfo::exists(extractInfo.dir().filePath(u"pdfium.dll"_s))},
     };
+    if (const DocExtractor::StartFailure failure = previewReader().lastStartFailure(); failure.step) {
+        status[u"extractor_start_failure"_s] = QJsonObject {
+            {u"step"_s, QString::fromLatin1(failure.step)},
+            {u"error"_s, static_cast<qint64>(failure.error)},
+            {u"missing"_s, failure.missing},
+        };
+    }
+    return status;
 }
 
 void FilePreview::clearDiagnosticsNotice()
@@ -1994,6 +2661,27 @@ void FilePreview::showFormatted()
     }
     m_handlerNotBefore = {};
     load(m_item);
+}
+
+QRectF FilePreview::screenArea(QPointF globalPos) const
+{
+    QScreen* screen = QGuiApplication::screenAt(globalPos.toPoint());
+    if (!screen && m_window)
+        screen = m_window->screen();
+    return screen ? QRectF(screen->availableGeometry()) : QRectF();
+}
+
+void FilePreview::prepareMenuWindow(QWindow* menu) const
+{
+    if (!menu)
+        return;
+    menu->setProperty("_q_showWithoutActivating", true);
+    const bool dark = QGuiApplication::styleHints()->colorScheme() == Qt::ColorScheme::Dark;
+    win::styleFramelessWindow(menu);
+    win::setDarkFrame(menu, dark);
+    // Keep detached tooltips above a native PreviewHost popup over the preview body (#833).
+    if (const HWND hwnd = reinterpret_cast<HWND>(menu->winId()))
+        ::SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
 }
 
 } // namespace ws

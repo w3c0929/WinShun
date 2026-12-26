@@ -435,6 +435,40 @@ private slots:
         QCOMPARE(FolderMenu::listing(temporary.path(), false).files, QStringList());
     }
 
+    // GitHub #848: This PC in favorites expands into drives, each opening its folders.
+    void thisPcFavoriteExpandsIntoDrives()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        Favorites favorites(dir.filePath(u"favorites.json"_s));
+        const QString thisPcPath = placePath(u"winshun/this-pc"_s);
+        favorites.add({Favorite::Kind::Place, thisPcPath, u"此电脑"_s, {}});
+        favorites.add({Favorite::Kind::Place, placePath(u"winshun/recycle-bin"_s), u"回收站"_s, {}});
+
+        FolderMenu menu(nullptr, &favorites);
+        menu.setInlineCounts(FolderMenu::kInlineAll, 0, 0);
+        menu.previewMenu();
+
+        QVariantMap thisPcRow;
+        QVariantMap recycleRow;
+        for (const QVariant& item : menu.entries()) {
+            const QVariantMap row = item.toMap();
+            if (row.value(u"text"_s).toString() == u"此电脑"_s)
+                thisPcRow = row;
+            else if (row.value(u"text"_s).toString() == u"回收站"_s)
+                recycleRow = row;
+        }
+        QCOMPARE(thisPcRow.value(u"folder"_s).toString(), thisPcPath);
+        QVERIFY(!recycleRow.contains(u"folder"_s));
+
+        const QList<FolderMenu::Drive> listed = FolderMenu::drives();
+        QVERIFY(!listed.isEmpty());
+        for (const FolderMenu::Drive& d : listed) {
+            QVERIFY(d.root.endsWith(u":\\"_s));
+            QVERIFY(!d.label.isEmpty());
+        }
+    }
+
     void favoriteCustomGroups()
     {
         QTemporaryDir dir;
@@ -533,6 +567,33 @@ private slots:
         QVERIFY(docAction >= 0);
         menu.trigger(docAction);
         QCOMPARE(opened, workDoc);
+    }
+
+    // Ctrl+Shift on 在此打开命令提示符 or PowerShell: as administrator (GitHub #170).
+    void terminalAsAdministrator()
+    {
+        QTemporaryDir dir;
+        FolderMenu menu(nullptr, nullptr);
+        QStringList opened;
+        menu.setTerminalOpener([&opened](const QString& folder, bool powerShell, bool asAdministrator) {
+            opened.append((powerShell ? u"ps "_s : u"cmd "_s) + (asAdministrator ? u"admin "_s : u"user "_s) + folder);
+        });
+        // The fork's icon row (self-build): the commands live in toolEntries and
+        // Ctrl+Shift held is what runs them as administrator (administratorKeysHeld).
+        QVERIFY(!menu.administratorKeysHeld());
+        for (const char* row : {"在此打开命令提示符", "在此打开 PowerShell"}) {
+            menu.previewMenu(dir.path());
+            const QVariantList tools = menu.property("toolEntries").toList();
+            int index = -1;
+            for (qsizetype i = 0; i < tools.size(); ++i) {
+                if (tools.at(i).toMap().value(u"text"_s).toString() == FolderMenu::tr(row))
+                    index = static_cast<int>(i);
+            }
+            QVERIFY2(index >= 0, row);
+            menu.triggerTool(index);
+        }
+        const QString folder = dir.path();
+        QCOMPARE(opened, (QStringList {u"cmd user "_s + folder, u"ps user "_s + folder}));
     }
 
 };

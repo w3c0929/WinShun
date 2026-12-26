@@ -130,6 +130,7 @@ public:
     int count() const noexcept { return static_cast<int>(m_items.size()); }
     int elsewhereRow() const noexcept { return m_elsewhereRow; }
     const SearchResult* at(int row) const;
+    const SearchResults& items() const noexcept { return m_items; }
     Q_INVOKABLE int indexOf(const QString& path) const; // -1 if no row has that path
     Q_INVOKABLE QString pathAt(int row) const; // empty if out of range
     // The row the highlight starts on when rows are new: the first, but not
@@ -163,6 +164,7 @@ public:
     Q_INVOKABLE qreal widestText(const QString& column, const QFont& font, int maxRows = 5000) const;
 
     void assign(SearchResults items, QStringList highlights, QStringList fuzzyHighlights = {}); // changes only the rows that differ
+    bool setInTray(const QSet<QString>& paths); // updates inTray on program rows in place; true if any changed
     void update(int row, const SearchResult& item);
     void append(const SearchResults& items);
     void insert(int row, const SearchResult& item);

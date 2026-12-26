@@ -213,8 +213,7 @@ elide::Ranges compiledFolderMatches(
             from = to + 1;
         }
     }
-    if (ranges.size() > 1)
-        std::sort(ranges.begin(), ranges.end());
+    mergeRanges(ranges);
     return ranges;
 }
 
@@ -574,7 +573,8 @@ int ResultModel::indexOf(const QString& path) const
 QString ResultModel::iconFor(const SearchResult& r)
 {
     if (!r.isWeb() && !r.isApp())
-        return FileIconProvider::iconUrl(r.path, r.isDir);
+        return r.isDir && !r.icon.isEmpty() ? FileIconProvider::folderIconUrl(r.icon)
+                                            : FileIconProvider::iconUrl(r.path, r.isDir);
     const bool dark = QGuiApplication::styleHints()->colorScheme() == Qt::ColorScheme::Dark;
     if (r.isWindow())
         return r.target.isEmpty() ? FileIconProvider::pluginIconUrl(QString(), u"glyph:U+E8A7"_s, dark)
@@ -1106,6 +1106,23 @@ void ResultModel::assign(SearchResults items, QStringList highlights, QStringLis
         emit countChanged();
     keepSelectionInList();
     findElsewhere();
+}
+
+bool ResultModel::setInTray(const QSet<QString>& paths)
+{
+    bool changed = false;
+    for (int i = 0; i < count(); ++i) {
+        SearchResult& r = m_items[i];
+        if (!r.isProgram())
+            continue;
+        const bool want = !r.missing && !r.runAsAdmin && paths.contains(r.path);
+        if (r.inTray == want)
+            continue;
+        r.inTray = want;
+        emit dataChanged(index(i), index(i), {TrayResultRole});
+        changed = true;
+    }
+    return changed;
 }
 
 void ResultModel::update(int row, const SearchResult& item)

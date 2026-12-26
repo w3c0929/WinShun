@@ -10,6 +10,8 @@
 
 #include <cstdint>
 
+class QJsonObject;
+
 // Paths in text that other programs show or hand over, or that the user
 // types: what was copied, what a file dialog's controls say, a path being
 // typed into the search bar under file dialogs (and what it names on disk).
@@ -87,6 +89,10 @@ QStringList filterExtensions(const QString& fileType);
 // "C:\Windows". Empty for a place that is no folder on disk ("Address:
 // This PC").
 QString folderFromAddress(const QString& caption);
+
+// The localized label after the address bar's prefix ("地址: 桌面" -> "桌面",
+// "Address: Desktop" -> "Desktop"), trimmed; empty if blank.
+QString addressLabel(QStringView caption);
 
 // Whether two paths name the same folder: case and a trailing backslash aside.
 bool sameFolder(const QString& a, const QString& b);
@@ -182,6 +188,9 @@ QString xyplorerAskScript(const QString& ours);
 // list is loaded by the time it is selected in. The tab on top already is left
 // as it is: seltab loads it again, which drops its selection and moves its list.
 QString xyplorerGoScript(const QString& folder, const QStringList& names);
+// Navigates the active pane's current tab in place to `folder` (preserving
+// Back history), then selects `names` (none: nothing) and focuses XYplorer.
+QString xyplorerCurrentTabScript(const QString& folder, const QStringList& names);
 
 // A script that selects `names` (file names in XYplorer's list) with the
 // first one focused, and brings that one into sight. XYplorer's selectitems,
@@ -253,18 +262,30 @@ QByteArray arkeOpenRequest(const QString& folder, bool newTab, const QStringList
 bool arkeAccepted(const QByteArray& reply);
 // Arke's external_preview runs this copy of WinShunSearch.exe on the selected file.
 bool arkePreviewMatches(const QString& command, const QString& program);
+// Custom display name configured in Arke's settings.json ("place_names") for
+// `folder`, formatted as Arke shows it ("Backup (Z:)" for a drive root, plain
+// custom name otherwise); empty when none is configured.
+QString arkeCustomPlaceName(const QJsonObject& settings, QStringView folder);
+// Whether the accessible name `label` of Arke's focused file list matches
+// the active pane's real disk folder `folder` (GitHub #856): raw leaf/root,
+// Windows Shell localized display name (Desktop -> 桌面, Users -> 用户,
+// desktop.ini), custom place name, drive label ending in "(X:)", or UNC share
+// label ("share (server)").
+bool arkeListLabelMatches(QStringView label, QStringView folder, QStringView shellDisplayName = {},
+    QStringView customPlaceName = {});
 
-// Rustyfiles (GitHub #549) tells what its windows show through a named pipe,
-// once its user turns that on (Settings › Advanced › "Let scripts read the
-// open folders"), in JSON (version 1: its crates/rf-app/src/state_api.rs).
-// Its windows, the active one first (the one with the keyboard, if any: the
-// answer has no window handles), each with its folders: the active tab's
-// pane with the focus (state 1), its other pane in dual pane (2), the other
-// tabs' panes (0), as XYplorerTab. Only folders ("kind": "folder"): Home, the
-// Recycle Bin, a search, a tag and the like are left out. Nothing when the
-// answer has no windows (the switch turned off again:
+// Rustyfiles (GitHub #549, #827) tells what its windows show through a named
+// pipe, once its user turns that on (Settings › Advanced › "Let scripts read
+// the open folders"), in JSON (version 1: its crates/rf-app/src/state_api.rs).
+// Its windows, the active one first (the one with the keyboard, if any; newer
+// builds also include each window's decimal "hwnd"), each with its folders:
+// the active tab's pane with the focus (state 1), its other pane in dual pane
+// (2), the other tabs' panes (0), as XYplorerTab. Only folders ("kind":
+// "folder"): Home, the Recycle Bin, a search, a tag and the like are left out.
+// Nothing when the answer has no windows (the switch turned off again:
 // {"version":1,"enabled":false}) or is no JSON.
 struct RustyfilesWindow {
+    quintptr window = 0; // native HWND when reported in "hwnd" (0 on older versions)
     bool active = false;
     QList<XYplorerTab> folders;
 };

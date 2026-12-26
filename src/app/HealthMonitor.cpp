@@ -157,6 +157,11 @@ QJsonObject HealthMonitor::snapshot(Blocks fileIndex, std::uint64_t fileIndexTab
             counters[u"uptime_minutes"_s] = static_cast<qint64>((ticks(now) - ticks(created)) / 600'000'000ULL);
             counters[u"cpu_seconds"_s] = static_cast<qint64>((ticks(kernel) + ticks(user)) / 10'000'000ULL);
         }
+        IO_COUNTERS io {};
+        if (::GetProcessIoCounters(self, &io)) {
+            counters[u"read_mb"_s] = tenths(static_cast<double>(io.ReadTransferCount));
+            counters[u"write_mb"_s] = tenths(static_cast<double>(io.WriteTransferCount));
+        }
         out[u"main_counters"_s] = counters;
     }
     double main = static_cast<double>(m.total); // the map's own total, should the look fail
@@ -164,10 +169,14 @@ QJsonObject HealthMonitor::snapshot(Blocks fileIndex, std::uint64_t fileIndexTab
         const std::vector<const memory::Process*> mine = memory::family(look.processes, look.self);
         QJsonArray processes;
         std::uint64_t plugins = 0, documents = 0, service = 0;
-        const auto add = [&processes](const memory::Process& p, const char* kind) {
+        const auto add = [&processes, atFt = look.atFt](const memory::Process& p, const char* kind) {
+            const qint64 uptimeMin = p.created > 0 && atFt > p.created ? (atFt - p.created) / 600'000'000LL : 0;
             processes.append(QJsonObject {{u"exe"_s, QString::fromWCharArray(p.exe)}, {u"kind"_s, QLatin1StringView(kind)},
                 {u"private_mb"_s, tenths(p.privateBytes)}, {u"working_set_mb"_s, tenths(p.workingSetBytes)},
-                {u"private_commit_mb"_s, tenths(p.privateCommitBytes)}});
+                {u"private_commit_mb"_s, tenths(p.privateCommitBytes)},
+                {u"uptime_minutes"_s, uptimeMin},
+                {u"cpu_seconds"_s, static_cast<qint64>(p.cpu / 10'000'000ULL)},
+                {u"read_mb"_s, tenths(p.readBytes)}, {u"write_mb"_s, tenths(p.writeBytes)}});
         };
         for (const memory::Process* p : mine) {
             if (p->pid == look.self) {
@@ -510,9 +519,12 @@ QString HealthMonitor::trimText(const IdleTrim::Account& account, qint64 nowMs)
     // Why more stays now than at other times (IdleTrim::Keep::ShortOfMemory, GitHub #471, #500, #564).
     if (account.shortOfMemory) {
         const QString left = QString::number(static_cast<double>(account.memory.available) / (1024.0 * 1024.0 * 1024.0), 'f', 1);
-        text += u'\n' + (account.pinnedMb > 0
-            ? tr("系统可用内存只剩 %1 GB：下次呼出和搜索要用的 %2 MB 先留着，内存宽裕后归还").arg(left).arg(account.pinnedMb)
-            : tr("系统可用内存只剩 %1 GB：下次呼出和搜索要用的先留着，内存宽裕后归还").arg(left));
+        if (account.pinnedMb > 0)
+            text += u'\n' + tr("系统可用内存只剩 %1 GB：下次呼出和搜索要用的 %2 MB 先留着，内存宽裕后归还").arg(left).arg(account.pinnedMb);
+        else if (!account.pinPaused)
+            text += u'\n' + tr("系统可用内存只剩 %1 GB：下次呼出和搜索要用的先留着，内存宽裕后归还").arg(left);
+    } else if (account.pinnedMb > 0) {
+        text += u'\n' + tr("先前内存紧张时锁定的 %1 MB 将在闲置后归还").arg(account.pinnedMb);
     }
     return text;
 }

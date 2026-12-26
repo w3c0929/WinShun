@@ -1,5 +1,6 @@
 #pragma once
 
+#include "HotkeyPresses.h"
 #include "HotkeyRecheck.h"
 #include "NotificationTurns.h"
 
@@ -162,8 +163,10 @@ private:
     void showHeld(); // the plugin's held back, once Win顺's own is gone
     void dropHeld();
     bool m_trayVisible = false;
+    int m_trayRetryCount = 0;
     UINT m_taskbarCreated = 0;
     QHash<int, QString> m_hotkeys; // registered, by id, as hotkeys::normalized spells them
+    HotkeyPresses m_hotkeyPresses; // one held down is one press
 };
 
 } // namespace ws

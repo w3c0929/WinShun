@@ -47,6 +47,10 @@ namespace ws::capture {
 // (scan()): the lines of a picture with each character's place, for the
 // capture and the editing window. A scan waits for no window and a window
 // for no scan, except that the one running finishes first.
+//
+// A reading nobody waits for any more (the capture copied or given up, its
+// selection changed, the pin or the window closed, a newer picture) stops at
+// its next step, a strip looked at or a batch of lines read (GitHub #808).
 class CaptureOcr : public QObject {
     Q_OBJECT
     QML_ELEMENT
@@ -64,6 +68,13 @@ class CaptureOcr : public QObject {
     // as Excel and WPS paste them into cells; empty when they are not one.
     Q_PROPERTY(QString table READ table NOTIFY changed FINAL)
     Q_PROPERTY(bool needsPackage READ needsPackage NOTIFY changed FINAL)
+    // The words may well be wrong: another language's, most likely (PaddleOcr::unsure). 识别语言 is offered with them.
+    Q_PROPERTY(bool unsure READ unsure NOTIFY changed FINAL)
+    // Non-empty ("latin", "korean", …) when a built-in non-Chinese language model
+    // read the current picture, so OcrPanel can highlight the language state and
+    // offer one-click switch back to Chinese/English (#861).
+    Q_PROPERTY(QString activeLanguage READ activeLanguage NOTIFY changed FINAL)
+    Q_PROPERTY(QString activeLanguageName READ activeLanguageName NOTIFY changed FINAL)
     // [Capture] OcrMergeLines: the window shows the words read with each paragraph's lines joined (合并换行 lit).
     Q_PROPERTY(bool mergeLinesByDefault READ mergeLinesByDefault NOTIFY mergeLinesByDefaultChanged FINAL)
     // The picture the words are read from, for the window to show beside
@@ -113,14 +124,31 @@ public:
         int rows = 0;
         int cols = 0;
         QString error;
+        bool unsure = false;
     };
     void readTable(const QImage& image, double dpr, std::function<void(TableResult)> done);
     void retry(); // continue the original picture after an OCR package is installed
-    void discardPending() { m_pendingImage = {}; }
+    void discardPending()
+    {
+        if (!m_pendingImage.isNull()) {
+            m_pendingImage = {};
+            emit changed();
+        }
+    }
     bool needsPackage() const { return !m_pendingImage.isNull(); }
+    bool unsure() const { return m_unsure; }
+    bool textUnsure() const { return m_textUnsure; } // the same of readText()'s and readTable()'s words, as `done` is called
+    QString activeLanguage() const { return m_activeLanguage; }
+    QString activeLanguageName() const { return languageLabel(m_activeLanguage); }
+    QString textActiveLanguage() const { return m_textActiveLanguage; }
+    QString textActiveLanguageName() const { return languageLabel(m_textActiveLanguage); }
+    static QString languageLabel(const QString& id);
     Q_INVOKABLE void setupRecognition() { emit setupRequested(); }
     // 识别语言: where another language's reading model is picked, in Win顺's settings.
     Q_INVOKABLE void chooseLanguage() { emit languageRequested(); }
+    // Removes the active non-Chinese language model on the worker thread and
+    // immediately re-reads the current picture with the default Chinese/English model (#861).
+    Q_INVOKABLE void restoreDefaultLanguage();
 
     // The lines of `image` with their corners and characters' places, in its
     // own pixels (SmartRedact.h); queued independently of smart redaction so
@@ -139,11 +167,12 @@ public:
     // as 打开链接 and never opened by itself.
     void showTexts(const QStringList& texts, const QString& title, const QString& none);
     // The window shows words read before (识别屏幕文字's 编辑, #198): as a reading's, no link offered.
-    void showText(const QString& text);
+    void showText(const QString& text, const QString& table = {}, const QString& tableHtml = {});
 
     QImage picture() const { return m_picture; }
     QSize pictureSize() const { return m_picture.size(); }
-    // The window closed: the picture's memory goes, the words stay as they are.
+    // The window closed: the picture's memory goes, a reading still under way
+    // stops, the words stay as they are.
     void releasePicture();
     bool placed() const { return !m_map.isEmpty(); }
     // The words in the window as they are now, after each change to them.
@@ -206,6 +235,9 @@ public:
     // Joins soft-wrapped OCR lines into readable paragraphs while preserving
     // sentence-ending breaks, blank-line paragraph gaps, and list items.
     Q_INVOKABLE static QString mergeLines(const QString& text);
+    // Recognized web address (with scheme added when omitted, e.g. "BG4JTS.github.io/ohmy-tab"),
+    // or empty when `text` is not a direct web address.
+    Q_INVOKABLE static QString webAddress(const QString& text);
     Q_INVOKABLE void close() { emit closeRequested(); }
     Q_INVOKABLE void openLink(const QString& url) { emit openLinkRequested(url); }
 
@@ -231,16 +263,20 @@ signals:
 
 private:
     static inline QString s_programFolder;
+    // Set, by the GUI thread, once nobody waits for the reading any more.
+    using Unwanted = std::shared_ptr<std::atomic<bool>>;
     struct Job {
         int round = 0;
         QImage image;
         double scale = 1.0;
+        Unwanted unwanted;
     };
     struct TextJob {
         int ticket = 0;
         QImage image;
         double scale = 1.0;
         bool table = false;
+        Unwanted unwanted;
     };
     struct ScanJob {
         int ticket = 0;
@@ -248,6 +284,7 @@ private:
         QRect region;
         double dpr = 1.0;
         bool grayscale = true;
+        Unwanted unwanted;
     };
     struct LineJob {
         int ticket = 0;
@@ -261,15 +298,21 @@ private:
     };
     void enqueueScan(const QImage& image, const QRect& region, double dpr, bool grayscale, std::function<void(RedactScan)> done);
     void work(const std::stop_token& stop);
-    void done(int round, const QString& text, const OcrTable& table, const QString& error, const QList<OcrTextMap::Run>& runs);
+    void done(int round, const QString& text, const OcrTable& table, const QString& error, const QList<OcrTextMap::Run>& runs,
+        bool unsure, const QString& activeLanguage);
     void setPicture(const QImage& picture);
-    void textDone(int ticket, const QString& text, const QString& error);
-    void tableDone(int ticket, TableResult result);
+    void textDone(int ticket, const QString& text, const QString& error, bool unsure = false, const QString& activeLanguage = {});
+    void tableDone(int ticket, TableResult result, const QString& activeLanguage = {});
+    void defaultLanguageRestored(bool ok);
     void clearTranslation();
     void scanDone(int ticket, RedactScan scan);
     void lineScanDone(int ticket, QList<RedactLine> lines);
 
     bool m_busy = false;
+    bool m_unsure = false;
+    bool m_textUnsure = false;
+    QString m_activeLanguage;
+    QString m_textActiveLanguage;
     QString m_text;
     QString m_message;
     QString m_title;
@@ -281,6 +324,7 @@ private:
     QImage m_pendingImage;
     double m_pendingDpr = 1;
     QImage m_picture;
+    double m_pictureDpr = 1;
     OcrTextMap m_map;
     bool m_thenTranslate = false;
     QString m_knownTranslation; // read(): shown with the words once read
@@ -296,6 +340,11 @@ private:
     std::optional<TextJob> m_textJob;
     std::optional<ScanJob> m_scan;
     std::deque<LineJob> m_lineQueue;
+    bool m_restoreDefaultRequested = false;
+    // Those of the last reading of each kind asked for (the GUI thread's).
+    Unwanted m_jobUnwanted;
+    Unwanted m_textUnwanted;
+    Unwanted m_scanUnwanted;
     int m_textTicket = 0;
     std::function<void(QString, QString)> m_textDone;
     std::function<void(TableResult)> m_tableDone;

@@ -24,7 +24,7 @@ Item {
     property bool editor: false
     property bool movable: false
     property Item keyTarget: null
-    readonly property bool dragging: toolbarDrag.active
+    readonly property bool dragging: toolbarDrag.active || first.dragging || second.dragging
     property bool ocrAvailable: session ? session.ocrAvailable : false
     // The buttons the settings leave off (CaptureSession.hiddenButtons; the
     // editing window shows them all): their keys work all the same.
@@ -33,6 +33,7 @@ Item {
     // capture (CaptureSession.toolbarRows, GitHub #579), the editing window's
     // own one row. After the grip and 选择, which stay first.
     readonly property CaptureToolbarButtons buttons: CaptureToolbarButtons {}
+    // With 同类按钮合在一起 on, "rect+ellipse" is one place for both (GitHub #790).
     readonly property var rowIds: session ? session.toolbarRows.map(row => row.split(",")) : [buttons.editorRow]
     // A row as its Repeater takes it: the ids that show, and "|" where one
     // group ends and the next begins (the tools; undo and redo; reading;
@@ -43,9 +44,10 @@ Item {
         let last = after
         for (const id of ids) {
             if (id.length === 0 || !shows(id) || (id === "pin" && !pinnable) || (id === "hang" && !hangable)
-                    || (id === "round" && session === null)) // a capture's, not the editing window's
+                    || (id === "collage" && !collageable)
+                    || ((id === "round" || id === "cursor") && session === null)) // a capture's, not the editing window's
                 continue
-            const group = buttons.group(id)
+            const group = buttons.group(id.split("+")[0])
             if (last >= 0 && group !== last)
                 out.push("|")
             out.push(id)
@@ -62,6 +64,10 @@ Item {
     property bool pinnable: true
     // 挂到晾衣绳 has a button: the 晾衣绳 is on (and in the editing window the picture is not a lent one).
     property bool hangable: session ? session.lineAvailable : false
+    // Opened from 晾衣绳: clicking the hanger button (or F4) updates that card in place; right-click hangs a new copy.
+    property bool fromLine: false
+    // 加入拼图 has a button (#802): not in the editing window on a lent picture.
+    property bool collageable: true
     // The toolbar's rows on the screen now (this one, and the style panel
     // when it shows), logical px in the window, and whether the toolbar
     // lies below the selection: the key list opens on the side away from it.
@@ -87,6 +93,8 @@ Item {
         annot: bar.annot
         pin: bar.pin
         hangable: bar.hangable
+        fromLine: bar.fromLine
+        collageable: bar.collageable
         pinEditKey: bar.pinEditKey
         pinEditFinishes: bar.pinEditFinishes
         sourceFileName: bar.sourceFileName
@@ -124,6 +132,36 @@ Item {
         else
             action(which)
     }
+
+    // ---- one place for several buttons (CaptureFamilyButton, #790) ----
+    // Which of them it shows. Tools: the one in hand, else the one last in
+    // hand. Actions: always the first (the settings' order says which), so
+    // that a click there does today what it did yesterday.
+    function faceOf(members) {
+        const kinds = members.map(id => buttons.toolKinds[id] ?? -1)
+        if (annot !== null && annot.tool >= 0 && kinds.indexOf(annot.tool) >= 0)
+            return members[kinds.indexOf(annot.tool)]
+        return (session ? session.lastTools : []).find(id => members.indexOf(id) >= 0) ?? members[0]
+    }
+    // As a click on the button of its own. `pick`: out of the list, where the
+    // tool in hand stays in hand; its button puts it away.
+    function pressed(id, pick) {
+        const kind = buttons.toolKinds[id] ?? -1
+        if (kind >= 0)
+            annot.tool = annot.tool === kind && !pick ? -1 : kind
+        else
+            act({ ocr: CaptureSession.Ocr, table: CaptureSession.OcrTable, formula: CaptureSession.Formula, qr: CaptureSession.Qr }[id])
+    }
+    function toolKeys(kind) {
+        const t = annot ? annot.tools[kind] : null
+        if (!t)
+            return ""
+        // The digit alone: R and A pick the area in a capture, and a letter may be the user's own key's (#455).
+        if ((!editor && (t.digit === 1 || t.digit === 3)) || t.letter.length === 0)
+            return String(t.digit)
+        return t.digit > 0 ? t.letter + " / " + t.digit : t.letter
+    }
+    readonly property CaptureFamilyMenu familyMenu: familyMenuLoader.item as CaptureFamilyMenu
 
     // The tool or button the mouse is on, for the one HoverTip.
     property var tip: null // item and tool change together, including when a drag crosses buttons
@@ -167,8 +205,12 @@ Item {
     function shows(id) { return hidden.indexOf(id) < 0 }
     // Logical to whole device pixels.
     function snap(v) { return Math.round(v * dpr) / dpr }
-    // Esc while the key list is open closes it (CaptureOverlay asks first).
+    // Esc while the key list, or a button's list, is open closes it (CaptureOverlay asks first).
     function closeKeys() {
+        if (familyMenu !== null && familyMenu.owner !== null) {
+            familyMenu.dismiss()
+            return true
+        }
         if (!keysOpen)
             return false
         keysOpen = false
@@ -185,9 +227,26 @@ Item {
     // Two cards in the overlay, one in the editor. The first is the row next
     // to the selection (opensDown: the toolbar lies below it, so it is on top).
     readonly property bool twoRows: !editor
-    // The second card, while it has a button: all of them may be in the first row, or left off.
-    readonly property bool secondShown: twoRows && secondRow.length > 0
+    readonly property bool hasSecondRow: twoRows && secondRow.length > 0
+    readonly property bool foldSecondRow: session !== null && session.toolbarFoldSecondRow
+    readonly property bool secondExpanded: session !== null && session.toolbarSecondRowExpanded
+    readonly property bool canFoldSecondRow: hasSecondRow && foldSecondRow
+    // The second card, while it has a button and is not folded away (#796).
+    readonly property bool secondShown: hasSecondRow && (!foldSecondRow || secondExpanded)
+    readonly property int secondRowExtent: buttonHeight + 2 * pad + rowGap
     readonly property bool flipped: secondShown && !opensDown
+    function toggleSecondRow() {
+        if (session)
+            session.toolbarSecondRowExpanded = !session.toolbarSecondRowExpanded
+    }
+    onSecondShownChanged: {
+        if (!secondShown) {
+            if (familyMenu !== null && familyMenu.owner !== null)
+                familyMenu.dismiss()
+            if (secondRow.indexOf("help") >= 0)
+                keysOpen = false
+        }
+    }
     // The narrower card at the box's right end, not its left: the end the
     // pointer is at when the selection is made (CaptureOverlay; GitHub #586).
     property bool atEnd: false
@@ -209,7 +268,7 @@ Item {
         Item {
             id: grip
             objectName: "captureToolbarGrip"
-            property string tipText: qsTr("按住拖动工具条")
+            property string tipText: qsTr("按住拖动工具条；可在“截图设置 › 工具条”调整顺序或隐藏按钮")
             property string tipKeys: ""
             visible: bar.movable
             width: bar.helpWidth
@@ -293,7 +352,13 @@ Item {
 
         Repeater {
             model: bar.firstRow
-            delegate: Slot {}
+            delegate: Slot { nearSelection: true }
+        }
+
+        Separator { visible: bar.canFoldSecondRow }
+        SecondRowToggleButton {
+            objectName: "captureToolbarExpandRow2"
+            visible: bar.canFoldSecondRow
         }
     }
 
@@ -310,12 +375,29 @@ Item {
         }
     }
 
+    // The list of a button that stands for several, over everything on the window.
+    Loader {
+        id: familyMenuLoader
+        parent: bar.Window.contentItem
+        z: 890
+        active: bar.firstRow.concat(bar.secondRow).some(id => id.indexOf("+") > 0)
+        sourceComponent: CaptureFamilyMenu {
+            area: bar.Window.contentItem
+            buttons: bar.buttons
+            keyOf: (id) => bar.buttons.isTool(id) ? bar.toolKeys(bar.buttons.toolKinds[id]) : ({ formula: "Shift+F", qr: "Q" })[id] ?? ""
+            opensDown: bar.opensDown
+            allowed: bar.visible && bar.enabled && !bar.keysOpen && !bar.dragging
+            dpr: bar.dpr
+            onPicked: (id) => bar.pressed(id, true)
+        }
+    }
+
     // ---- the buttons, each made where the rows above name it ----
 
     readonly property var parts: ({
         eraser: eraserPart, undo: undoPart, redo: redoPart, ocr: ocrPart, table: tablePart, formula: formulaPart, translate: translatePart,
-        qr: qrPart, long: longPart, record: recordPart, delay: delayPart, round: roundPart, pin: pinPart, hang: hangPart,
-        save: savePart,
+        qr: qrPart, long: longPart, record: recordPart, delay: delayPart, cursor: cursorPart, round: roundPart, pin: pinPart, hang: hangPart,
+        collage: collagePart, save: savePart,
         help: helpPart, cancel: cancelPart, copy: copyPart
     })
 
@@ -359,8 +441,9 @@ Item {
             objectName: "captureToolbarOcr"
             glyph: bar.buttons.glyphs.ocr
             name: qsTr("识别文字")
-            tipText: bar.ocrAvailable ? qsTr("识别文字：打开识别结果窗口")
-                                      : qsTr("识别文字：安装增强文字识别后继续，安装后可离线使用")
+            tipText: !bar.ocrAvailable ? qsTr("识别文字：安装增强文字识别后继续，安装后可离线使用")
+                   : bar.editor ? qsTr("识别文字：打开识别结果窗口")
+                                : qsTr("识别文字：打开识别结果窗口（按 Shift+C 直接识别并复制）")
             acceptsRightClick: true // 识别表格, as it was before that had a button of its own
             onClicked: bar.act(CaptureSession.Ocr)
             onRightClicked: bar.act(CaptureSession.OcrTable)
@@ -393,12 +476,14 @@ Item {
             glyph: bar.buttons.glyphs.translate
             name: qsTr("翻译")
             tipText: qsTr("翻译：把图里的文字翻译好，贴在原来的位置；用“翻译”插件里设好的服务")
+            tipKeys: bar.editor ? "" : "Shift+T"
             onClicked: bar.act(CaptureSession.OcrTranslate)
         }
     }
     Component {
         id: qrPart
         ActionButton {
+            objectName: "captureToolbarQr"
             glyph: bar.buttons.glyphs.qr
             name: qsTr("二维码")
             tipText: qsTr("二维码：识别选区里的二维码，可复制文字或打开链接")
@@ -436,6 +521,23 @@ Item {
             onClicked: bar.act(CaptureSession.Delay)
         }
     }
+    Component { // GitHub #758: toggle the mouse pointer in this capture's frozen picture
+        id: cursorPart
+        ActionButton {
+            readonly property bool shown: bar.session !== null && bar.session.cursorShown
+            readonly property bool available: bar.session !== null && bar.session.cursorAvailable
+            objectName: "captureToolbarCursor"
+            glyph: bar.buttons.glyphs.cursor
+            name: qsTr("光标")
+            enabled: available
+            checked: available && shown
+            tipText: !available ? qsTr("光标：这次截图没有捕获到光标")
+                                : shown ? qsTr("光标：当前包含光标，再点一下隐藏（只管这次截图）")
+                                        : qsTr("光标：当前不含光标，点一下显示截屏时的光标（只管这次截图）")
+            tipKeys: bar.annot ? bar.annot.cursorKeyText : ""
+            onClicked: bar.session.toggleCursor()
+        }
+    }
     Component { // the corners of what this capture copies, saves or pins (CaptureSession.cornerRadius)
         id: roundPart
         ActionButton {
@@ -446,7 +548,7 @@ Item {
             checked: radius > 0
             acceptsRightClick: true
             tipText: radius > 0 ? qsTr("圆角 %1 像素：再点一下换下一档，右键改回直角").arg(radius)
-                                : qsTr("圆角：点一下，复制、保存、贴图的图片四角变圆（6、12、20 像素三档），这次截图有效")
+                                : qsTr("圆角：点一下，复制、保存、贴图的图片四角变圆（6、12、20 像素三档）；默认圆角可在截图设置里固定")
             onClicked: bar.session.stepCornerRadius()
             onRightClicked: bar.session.setCornerRadius(0)
         }
@@ -466,10 +568,25 @@ Item {
         ActionButton {
             objectName: "captureToolbarHang"
             glyph: bar.buttons.glyphs.hang
-            name: qsTr("挂到晾衣绳")
-            tipText: qsTr("挂到晾衣绳：挂在屏幕顶部，之后单击复制或拖进别的程序；不改剪贴板")
+            name: bar.fromLine ? qsTr("更新回晾衣绳") : qsTr("挂到晾衣绳")
+            acceptsRightClick: bar.fromLine
+            tipText: bar.fromLine
+                ? qsTr("更新回晾衣绳：替换绳上原图，保留位置、固定状态和标注；右键另挂一张，不改剪贴板")
+                : qsTr("挂到晾衣绳：挂在屏幕顶部，之后单击复制或拖进别的程序；不改剪贴板")
             tipKeys: bar.annot ? bar.annot.hangKeyText : ""
             onClicked: bar.act(CaptureSession.Hang)
+            onRightClicked: bar.act(CaptureSession.HangNew)
+        }
+    }
+    Component {
+        id: collagePart
+        ActionButton {
+            objectName: "captureToolbarCollage"
+            glyph: bar.buttons.glyphs.collage
+            name: qsTr("加入拼图")
+            tipText: qsTr("加入拼图：和别的截图、贴图排成一张，再复制或保存；不改剪贴板")
+            tipKeys: bar.annot ? bar.annot.collageKeyText : ""
+            onClicked: bar.act(CaptureSession.Collage)
         }
     }
     Component {
@@ -478,6 +595,7 @@ Item {
             keyText: bar.annot ? bar.annot.saveKeyText : ""
             direct: bar.annot ? bar.annot.saveDirect : false
             sourceFileName: bar.sourceFileName
+            detached: bar.keysDetached
             tipsEnabled: !bar.keysOpen && !bar.dragging
             onSaveRequested: bar.act(CaptureSession.Save)
             onSavePreviousRequested: bar.act(CaptureSession.SavePrevious)
@@ -517,14 +635,33 @@ Item {
         Separator {}
     }
 
-    // One place in a row: the line between two groups, a tool, or an action's button.
+    // One place in a row: the line between two groups, a tool, an action's button, or several's.
     component Slot: Loader {
         id: slot
 
         required property string modelData
+        property bool nearSelection: false
         readonly property int kind: bar.buttons.toolKinds[modelData] ?? -1
 
-        sourceComponent: modelData === "|" ? separatorPart : kind >= 0 ? toolPart : (bar.parts[modelData] ?? null)
+        sourceComponent: modelData === "|" ? separatorPart : modelData.indexOf("+") > 0 ? familyPart
+            : kind >= 0 ? toolPart : (bar.parts[modelData] ?? null)
+
+        Component {
+            id: familyPart
+            CaptureFamilyButton {
+                width: bar.toolWidth
+                height: bar.buttonHeight
+                members: slot.modelData.split("+")
+                face: bar.faceOf(members)
+                buttons: bar.buttons
+                menu: bar.familyMenu
+                checked: bar.annot !== null && bar.annot.tool >= 0 && bar.buttons.toolKinds[face] === bar.annot.tool
+                nearSelection: slot.nearSelection
+                iconSize: bar.iconSize
+                dpr: bar.dpr
+                onClicked: bar.pressed(face, false)
+            }
+        }
 
         Component {
             id: toolPart
@@ -545,16 +682,8 @@ Item {
             return t ? t.item.tipText : ""
         }
         shortcut: {
-            const a = bar.annot
             const tip = bar.tip
-            if (tip && tip.tool >= 0 && a) {
-                const t = a.tools[tip.tool]
-                // The digit alone: R and A pick the area in a capture, and a letter may be the user's own key's (#455).
-                if ((!bar.editor && (t.digit === 1 || t.digit === 3)) || t.letter.length === 0)
-                    return String(t.digit)
-                return t.digit > 0 ? t.letter + " / " + t.digit : t.letter
-            }
-            return tip ? tip.item.tipKeys : ""
+            return !tip ? "" : tip.tool >= 0 ? bar.toolKeys(tip.tool) : tip.item.tipKeys
         }
         host: bar.popupHost
     }
@@ -688,6 +817,7 @@ Item {
     // One card of the toolbar: its buttons go into the row inside.
     component Card: Item {
         default property alias content: cardRow.data
+        readonly property alias dragging: cardBg.moving
 
         implicitWidth: cardRow.width + 2 * bar.pad
         implicitHeight: bar.buttonHeight + 2 * bar.pad
@@ -700,11 +830,45 @@ Item {
             dpr: bar.dpr
         }
 
-        MouseArea { // presses between the buttons stay here, not on the picture beneath
+        MouseArea { // presses between the buttons stay here; dragging empty margins/gaps moves the toolbar when movable
+            id: cardBg
+            property bool arming: false
+            property bool moving: false
+            property point pressScene: Qt.point(0, 0)
             anchors.fill: parent
             hoverEnabled: true
             acceptedButtons: Qt.LeftButton | Qt.RightButton
-            cursorShape: Qt.ArrowCursor
+            cursorShape: moving ? Qt.ClosedHandCursor : Qt.ArrowCursor
+            onPressed: (mouse) => {
+                if (bar.movable && mouse.button === Qt.LeftButton) {
+                    arming = true
+                    moving = false
+                    pressScene = mapToItem(null, mouse.x, mouse.y)
+                }
+            }
+            onPositionChanged: (mouse) => {
+                if (!arming)
+                    return
+                const now = mapToItem(null, mouse.x, mouse.y)
+                const dx = now.x - pressScene.x
+                const dy = now.y - pressScene.y
+                if (!moving) {
+                    if (Math.hypot(dx, dy) < Qt.styleHints.startDragDistance)
+                        return
+                    moving = true
+                    bar.keysOpen = false
+                    bar.moveStarted()
+                }
+                bar.moveBy(dx, dy)
+            }
+            onReleased: {
+                arming = false
+                moving = false
+            }
+            onCanceled: {
+                arming = false
+                moving = false
+            }
             onWheel: (wheel) => { wheel.accepted = true }
         }
 
@@ -713,6 +877,43 @@ Item {
             x: bar.pad
             y: bar.pad
             spacing: bar.spacing
+        }
+    }
+
+    // Expand / collapse the second toolbar row when 默认收起第二行 is on (#796).
+    component SecondRowToggleButton: Item {
+        id: toggleRow2
+
+        property string tipText: bar.secondExpanded ? qsTr("收起第二行") : qsTr("展开第二行")
+        property string tipKeys: ""
+
+        onVisibleChanged: if (!visible) bar.hover(toggleRow2, false, -1)
+
+        width: bar.helpWidth
+        height: bar.buttonHeight
+        Accessible.role: Accessible.Button
+        Accessible.name: bar.secondExpanded ? qsTr("收起第二行工具条") : qsTr("展开第二行工具条")
+        Accessible.onPressAction: bar.toggleSecondRow()
+
+        KeyFace {
+            id: toggleRow2Face
+            hovered: toggleRow2Area.containsMouse
+            pressed: toggleRow2Area.pressed
+            current: bar.secondExpanded
+        }
+        Glyph {
+            anchors.centerIn: parent
+            anchors.verticalCenterOffset: toggleRow2Face.out("contentOffsetY", 0)
+            iconName: (bar.opensDown !== bar.secondExpanded) ? "caret-down" : "caret-up"
+            size: 16
+            color: toggleRow2Face.out("foreground", toggleRow2Area.containsMouse || bar.secondExpanded ? Theme.text : Theme.subtext)
+        }
+        MouseArea {
+            id: toggleRow2Area
+            anchors.fill: parent
+            hoverEnabled: true
+            onClicked: bar.toggleSecondRow()
+            onContainsMouseChanged: bar.hover(toggleRow2, containsMouse, -1)
         }
     }
 

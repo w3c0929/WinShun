@@ -68,7 +68,7 @@ QJsonObject sampleSettingsSpec()
   "subtitle": "插件设置",
   "icon": "ph:sliders-horizontal",
   "width": 720,
-  "height": 580,
+  "height": 700,
   "body": [
     {
       "type": "tabs",
@@ -266,7 +266,8 @@ int runPluginUi(const QStringList& args)
 {
     const QString folder = optionAfter(args, u"--preview-plugin-ui");
     if (folder.isEmpty()) {
-        std::fprintf(stderr, "usage: WinShun --preview-plugin-ui <folder> [--style fluent|brand|tactile|liquid] [--dark] [--scale 1.5] [--renderer d3d11] [--collapsed]\n");
+        std::fprintf(stderr, "usage: WinShun --preview-plugin-ui <folder> [--style fluent|brand|tactile|liquid] [--dark] [--scale 1.5] [--renderer d3d11] [--collapsed]\n"
+                             "       ... --spec <file>: the window a plugin asks for (winshun/tool ui_open's arguments, JSON), as window.png\n");
         return 2;
     }
     QDir().mkpath(folder);
@@ -278,15 +279,27 @@ int runPluginUi(const QStringList& args)
     QGuiApplication::styleHints()->setColorScheme(dark ? Qt::ColorScheme::Dark : Qt::ColorScheme::Light);
 
     QQmlApplicationEngine engine;
+    // --spec: a window of an official plugin that is called what the window is.
+    const QString given = optionAfter(args, u"--spec");
+    QFile file(given);
+    const QJsonObject spec = !given.isEmpty() && file.open(QIODevice::ReadOnly) ? QJsonDocument::fromJson(file.readAll()).object() : QJsonObject();
     PluginUiManager::Options opts;
     opts.engine = [&engine] { return static_cast<QQmlEngine*>(&engine); };
     opts.offscreen = true;
-    opts.pluginDisplayName = [](const QString&) { return u"正则实验室"_s; };
-    opts.pluginIsOfficial = [](const QString&) { return false; };
+    opts.pluginDisplayName = [&](const QString&) { return given.isEmpty() ? u"正则实验室"_s : spec.value(u"title"_s).toString(); };
+    opts.pluginIsOfficial = [&](const QString&) { return !given.isEmpty(); };
     opts.isDarkMode = [dark] { return dark; };
 
     PluginUiManager manager(std::move(opts));
     QString err;
+    if (!given.isEmpty()) {
+        const QString id = manager.openWindow(u"demo.spec"_s, {}, spec, &err).value(u"windowId"_s).toString();
+        const bool ok = !id.isEmpty() && grabRendered(manager.windowFor(u"demo.spec"_s, id), QDir(folder).filePath(u"window.png"_s));
+        if (!ok)
+            std::fprintf(stderr, "--spec: %s\n", qUtf8Printable(err));
+        manager.closeAll();
+        return ok ? 0 : 3;
+    }
     const QJsonObject r1 = manager.openWindow(u"demo.regex"_s, {}, sampleSettingsSpec(), &err);
     if (r1.isEmpty()) {
         std::fprintf(stderr, "openWindow settings failed: %s\n", qUtf8Printable(err));

@@ -2,6 +2,7 @@
 #include "App.h"
 #include "AppParts.h"
 #include "DoubleTapAction.h"
+#include "HeldFile.h"
 #include "UiSize.h"
 #include "AdminDialogHint.h"
 #include "AdminTapHint.h"
@@ -81,6 +82,7 @@
 #include "SwitchPlugin.h"
 #include "platform/SelectionMark.h"
 #include "platform/TextCaret.h"
+#include "platform/TypeToSearch.h"
 #include "platform/WinV.h"
 #include "platform/WindowEffects.h"
 #include "platform/WindowGraphics.h"
@@ -153,6 +155,10 @@ void App::reloadSettings()
     // it is written, and is read then. Not waited for here, on the GUI thread.
     if (ini::pending(file))
         return;
+    if (fileHeld(QDir::toNativeSeparators(file).toStdWString(), 0ms)) { // looked at again soon, not taken for an empty one
+        m_settingsReload.start();
+        return;
+    }
     Settings fresh;
     fresh.load();
     if (fresh == m_settings)
@@ -214,24 +220,15 @@ void releaseGraphics(QQuickWindow* window)
 // The pages are put away one per turn of the event loop, and destroy() is a
 // deleteLater: what they held is free a moment later, in the heap and still
 // in the working set. Then the JavaScript side goes (a collection before that
-// finds every object still there), and it is all given back: at once with the
-// window open (IdleTrim::freed), with the next giving back when it is closed.
-void App::settingsPagesWentAway(bool open)
+// finds every object still there), and it is all given back at once, the
+// window open as it is (IdleTrim::freed).
+void App::settingsPagesWentAway()
 {
-    QTimer::singleShot(1s, this, [this, open] {
-        if (m_settingsWindow && !open)
-            releaseGraphics(m_settingsWindow); // nothing if it was opened again meanwhile
-        if (m_settingsQml) {
+    QTimer::singleShot(1s, this, [this] {
+        if (m_settingsQml)
             m_settingsQml->collectGarbage();
-            if (!open)
-                m_settingsQml->trimComponentCache();
-        }
-        if (!m_idleTrim)
-            return;
-        if (open)
+        if (m_idleTrim)
             m_idleTrim->freed();
-        else
-            m_idleTrim->poke();
     });
 }
 
@@ -294,6 +291,7 @@ void App::showSettingsNow(const std::function<void(QQuickWindow*)>& at)
     const bool created = !m_settingsWindow;
     const bool opening = created || !m_settingsWindow->isVisible();
     if (opening) {
+        SystemTheme::refreshSeasonalDate();
         m_settingsOpenClock.start();
         ++m_settingsOpening.count;
         m_settingsOpening.reused = !created;
@@ -515,6 +513,7 @@ void App::showSettingsNow(const std::function<void(QQuickWindow*)>& at)
         // What the app tells the editor as it changes, from now on (hidden or not):
         // where it stands now.
         updateScreenshotPlugin();
+        updateCloudBackupPlugin();
         applyHotkey(); // shows whether the current hotkey works
         applyClipboardHotkeys(); // ... and where Win+V stands
         applyTaskbarHotkeys(); // ... and Win+S
@@ -524,7 +523,7 @@ void App::showSettingsNow(const std::function<void(QQuickWindow*)>& at)
         editor->setSearchBoxForm(searchBoxFormName(m_searchBoxForm));
         editor->setClassicTaskbar(m_classicTaskbar);
 
-        prepareBackdrop(window); // once: the format is the window's for good
+        win::keepAlpha(window, true); // once: the format is the window's for good
         window->create();
         win::attachIdleGraphics(window, 3s); // return D3D11 staging/command buffers 3s after hide while keeping instant reopen
         window->installEventFilter(this); // pasting into its fields
@@ -544,7 +543,7 @@ void App::showSettingsNow(const std::function<void(QQuickWindow*)>& at)
                 QCoreApplication::sendEvent(window, &leave);
                 m_contentStatusTimer.stop();
                 m_idleTrim->poke(); // Qt may stay "active" after this close; do not wait for a focus event
-                m_settingsUnload.start(); // not opened again soon: its pages go (SettingsWindow.unloadPages)
+                m_settingsUnload.start(); // not opened again soon: it goes (unloadClosedSettings)
                 // An entry 设置快捷键 was for, left without keys, is not listed next time.
                 if (m_entryHotkeyPending != 0 || !m_entryHotkeyRefused.second.isEmpty()) {
                     m_entryHotkeyPending = 0;
@@ -599,7 +598,7 @@ void App::showSettingsNow(const std::function<void(QQuickWindow*)>& at)
         // Isolated runtime QA: on screen, never activated or brought to the
         // front (bringToFront may send an empty mouse event).
         m_settingsWindow->setProperty("_q_showWithoutActivating", true);
-        m_settingsWindow->show();
+        win::showInItsState(m_settingsWindow);
         return;
     }
     if (opening) {
@@ -608,7 +607,7 @@ void App::showSettingsNow(const std::function<void(QQuickWindow*)>& at)
         win::expectActivation(m_settingsWindow);
         win::setCloaked(m_settingsWindow, true); // until that frame
     }
-    m_settingsWindow->show();
+    win::showInItsState(m_settingsWindow);
     m_settingsWindow->raise();
     win::bringToFront(m_settingsWindow);
     m_settingsWindow->requestActivate();
@@ -970,8 +969,42 @@ void App::exportDiagnostics(std::function<void(const QString&)> done)
         {u"keys"_s, doubleCtrlName()}, {u"elevated"_s, integrity::processElevated()},
         {u"listening"_s, m_keyListener && m_keyListener->isActive()},
         {u"over_administrator_windows"_s, QString::fromLatin1(admintap::name(tapListener()))}};
+    // Space preview hook & QuickLook state (GitHub #831; no paths or titles).
+    {
+        QJsonObject spacePreview {
+            {u"enabled"_s, m_settings.spacePreview},
+            {u"folders"_s, m_settings.spacePreviewFolders},
+            {u"skip_types_count"_s, static_cast<int>(m_settings.spacePreviewSkipTypes.size())},
+            {u"typing_running"_s, m_typing != nullptr},
+        };
+        if (m_typing) {
+            const TypeToSearch::DiagnosticStatus ts = m_typing->diagnosticStatus();
+            spacePreview[u"hooked"_s] = ts.hooked;
+            spacePreview[u"hook_events"_s] = static_cast<qint64>(ts.hookEvents);
+            spacePreview[u"front_ours"_s] = ts.frontOurs;
+            spacePreview[u"explorer_front"_s] = ts.explorerFront;
+            spacePreview[u"opus_front"_s] = ts.opusFront;
+            spacePreview[u"pane_front"_s] = ts.paneFront;
+            spacePreview[u"desktop_front"_s] = ts.desktopFront;
+            spacePreview[u"dialog_front"_s] = ts.dialogFront;
+            spacePreview[u"waiting_behind"_s] = ts.waitingBehind;
+            spacePreview[u"routed"_s] = static_cast<int>(ts.routed);
+            spacePreview[u"preview_state"_s] = static_cast<int>(ts.previewState);
+        }
+        if (m_quickLook)
+            spacePreview[u"quicklook"_s] = m_quickLook->diagnosticStatus();
+        context[u"space_preview"_s] = spacePreview;
+    }
     if (m_clipWatcher)
         context[u"clipboard"_s] = m_clipWatcher->diagnosticStatus();
+    // "The clipboard stalls" (官网反馈 dcc3b147): how long its history is, a
+    // count only.
+    if (m_clipStore && m_clipStore->isOpen()) {
+        QJsonObject clipboard = context[u"clipboard"_s].toObject();
+        clipboard[u"history_entries"_s] = static_cast<qint64>(m_clipStore->clips().size());
+        clipboard[u"history_groups"_s] = static_cast<qint64>(m_clipStore->groups().size());
+        context[u"clipboard"_s] = clipboard;
+    }
     // "Win顺 uses a lot of memory" (GitHub #459): what holds the memory
     // from going back, here; where it is, on the export thread below.
     if (m_idleTrim)
@@ -1001,17 +1034,29 @@ void App::exportDiagnostics(std::function<void(const QString&)> done)
         QStringList refused = m_settingHotkeyErrors.keys(); // "plugin/key"
         refused.sort();
         context[u"hotkeys"_s] = QJsonObject {{u"plugins"_s, held},
-            {u"plugin_refused"_s, QJsonArray::fromStringList(refused)}, {u"win_s"_s, m_winSState},
+            {u"plugin_refused"_s, QJsonArray::fromStringList(refused)}, {u"win_s"_s, m_winSState}, {u"win_shift_s"_s, m_settings.winShiftS},
             {u"win_v"_s, m_winVState}, {u"explorer_without_s"_s, winv::releasedByExplorer(L'S')},
             {u"explorer_without_v"_s, winv::releasedByExplorer(L'V')},
             // PrintScreenKeyForSnippingEnabled: anything but 0 is the Snipping Tool's.
             {u"print_screen_snipping"_s, printscreen::encode(printscreen::read())}};
     }
+    const QString appDir = QDir::toNativeSeparators(QCoreApplication::applicationDirPath());
     const QString dataFolder = Settings::dataDir();
+    const QString indexFolder = m_indexDir.isEmpty() ? m_settings.indexDir() : m_indexDir;
+    const bool portable = !Settings::portableFolder().isEmpty();
+    const auto kind = update::installKind(appDir, portable);
+    const QString installKind = kind == update::Kind::Portable    ? u"portable"_s
+                              : kind == update::Kind::AllUsers    ? u"all-users"_s
+                              : kind == update::Kind::CurrentUser ? u"current-user"_s
+                              : kind == update::Kind::Scoop       ? u"scoop"_s
+                                                                  : u"other"_s;
     const QString serviceFolder = QDir(QString::fromStdWString(win32::expandEnvironment(L"%ProgramData%")))
                                       .filePath(u"WinShun"_s);
+    const QString updatesFolder = update::updatesFolder(kind, Settings::profile(), Settings::portableFolder(),
+        QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation));
     m_diagnosticsExporting = true;
-    m_diagnosticsExport = std::jthread([this, log, context = std::move(context), index, dataFolder, serviceFolder,
+    m_diagnosticsExport = std::jthread([this, log, context = std::move(context), index, appDir, dataFolder, indexFolder,
+                                           portable, installKind, serviceFolder, updatesFolder,
                                            launcherPages = m_launcherPages, clipPages = m_clipPages, barPages = m_barPages,
                                            done = std::move(done)]() mutable {
         diagnostics::Exported exported;
@@ -1098,9 +1143,15 @@ void App::exportDiagnostics(std::function<void(const QString&)> done)
             // Who may refuse to start Win顺's programs (a plugin's "错误 5").
             context[u"security"_s] = QJsonObject {{u"products"_s, diagnostics::securityProducts()},
                 {u"blocks"_s, diagnostics::programBlocks()}};
+            // Autostart task, Run key, StartupApproved and RUNASADMIN state (no user names or personal paths).
+            context[u"autostart"_s] = autostart::diagnosticStatus();
             // Office / PDF preview handlers registered on this PC and recent failures (GitHub #764).
             context[u"preview"_s] = FilePreview::diagnosticStatus();
-            exported = diagnostics::exportArchive(*log, dataFolder, serviceFolder, std::move(context));
+            // Disk usage by WinShun's own categories (bytes only, no paths or filenames).
+            context[u"storage"_s] = diagnostics::storageSummary(appDir, dataFolder, indexFolder, portable, installKind);
+            // Installed OCR runtime and active recognition model (built-in id only, no custom paths).
+            context[u"ocr"_s] = ocr::diagnosticStatus(appDir);
+            exported = diagnostics::exportArchive(*log, dataFolder, serviceFolder, std::move(context), updatesFolder);
         } catch (...) {
             qWarning("WinShun: diagnostics export threw an unexpected exception");
             exported.error = QCoreApplication::translate("ws::diagnostics", "生成诊断包失败");

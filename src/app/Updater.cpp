@@ -140,6 +140,33 @@ bool deltaAllowed()
     return !qEnvironmentVariableIsSet("WINSHUN_UPDATE_NODELTA");
 }
 
+QString kindName(update::Kind kind)
+{
+    switch (kind) {
+    case update::Kind::AllUsers:
+        return u"all-users"_s;
+    case update::Kind::CurrentUser:
+        return u"current-user"_s;
+    case update::Kind::Portable:
+        return u"portable"_s;
+    case update::Kind::Scoop:
+        return u"scoop"_s;
+    case update::Kind::None:
+        return u"none"_s;
+    }
+    return {};
+}
+
+// Structured lifecycle event for the in-app update: lets a diagnostics bundle
+// distinguish a normal wait for plugin updates from a timeout or failure,
+// without any file paths or personal data.
+void recordInstall(const QString& version, const QString& event, QJsonObject extra = {})
+{
+    extra.insert(u"version"_s, version);
+    extra.insert(u"event"_s, event);
+    diagnostics::record(u"update-install"_s, std::move(extra));
+}
+
 } // namespace
 
 struct Updater::Job {
@@ -174,9 +201,11 @@ Updater::Updater(QObject* parent)
     connect(&m_reportTimer, &QTimer::timeout, this, &Updater::reportIfDue);
     m_progressTimer.setInterval(200);
     connect(&m_progressTimer, &QTimer::timeout, this, [this] {
-        if (m_job && m_job->received != m_received) {
+        if (m_stage == Stage::Downloading && m_job && m_job->received != m_received) {
             m_received = m_job->received;
             emit installChanged();
+        } else if (m_stage == Stage::Plugins) {
+            refreshPluginProgress();
         }
     });
     m_pluginWait.setSingleShot(true);
@@ -184,6 +213,10 @@ Updater::Updater(QObject* parent)
     connect(&m_pluginWait, &QTimer::timeout, this, [this] {
         if (m_stage != Stage::Plugins)
             return;
+        const auto waitMs = std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::steady_clock::now() - m_pluginWaitStarted).count();
+        recordInstall(m_job ? m_job->release.version : QString(), u"plugins-timeout"_s,
+            {{u"wait_ms"_s, static_cast<qint64>(waitMs)}});
         qInfo() << "Update: the plugins were not ready in time, the new version fetches the rest";
         switchOver();
     });
@@ -194,10 +227,38 @@ void Updater::setPluginsPending(std::function<bool()> pending)
     m_pluginsPending = std::move(pending);
 }
 
+void Updater::setPluginsProgress(std::function<PluginProgress()> progress)
+{
+    m_pluginsProgress = std::move(progress);
+}
+
+void Updater::refreshPluginProgress()
+{
+    if (m_stage != Stage::Plugins || !m_pluginsProgress)
+        return;
+    const PluginProgress p = m_pluginsProgress();
+    const int index = p.checking ? 0 : p.current;
+    const int count = p.checking ? 0 : p.total;
+    const qint64 received = count > 0 ? p.received : 0;
+    const qint64 total = count > 0 ? p.itemSize : 0;
+    if (index == m_pluginIndex && count == m_pluginCount && received == m_received && total == m_total)
+        return;
+    m_pluginIndex = index;
+    m_pluginCount = count;
+    m_received = received;
+    m_total = total;
+    emit installChanged();
+}
+
 void Updater::pluginsReady()
 {
-    if (m_stage == Stage::Plugins)
-        switchOver();
+    if (m_stage != Stage::Plugins)
+        return;
+    const auto waitMs = std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::now() - m_pluginWaitStarted).count();
+    recordInstall(m_job ? m_job->release.version : QString(), u"plugins-ready"_s,
+        {{u"wait_ms"_s, static_cast<qint64>(waitMs)}});
+    switchOver();
 }
 
 void Updater::afterStart()
@@ -567,6 +628,38 @@ void Updater::showFailedForPreview(const QString& version, const QString& notes,
         fail(tr("下载的安装包没有通过检查（已删除），没有安装。请重试。"));
 }
 
+void Updater::showStageForPreview(const QString& version, const QString& notes, const QString& stage)
+{
+    showFoundForPreview(version, notes);
+    m_installProblem.clear();
+    m_progressTimer.stop();
+    m_pluginWait.stop();
+    m_pluginIndex = 0;
+    m_pluginCount = 0;
+    m_received = 0;
+    m_total = 0;
+    if (stage == u"downloading"_s) {
+        m_stage = Stage::Downloading;
+        m_total = 10LL << 20;
+        m_received = 4404019; // ~4.2 MB
+    } else if (stage == u"verifying"_s) {
+        m_stage = Stage::Verifying;
+    } else if (stage == u"plugins"_s) {
+        m_stage = Stage::Plugins;
+    } else if (stage == u"plugins-downloading"_s) {
+        m_stage = Stage::Plugins;
+        m_pluginIndex = 1;
+        m_pluginCount = 2;
+        m_total = 12LL << 20;
+        m_received = 4404019; // ~4.2 MB
+    } else if (stage == u"installing"_s) {
+        m_stage = Stage::Installing;
+    } else {
+        m_stage = Stage::Idle;
+    }
+    emit installChanged();
+}
+
 void Updater::skip()
 {
     if (!m_release)
@@ -590,10 +683,28 @@ void Updater::noteShown()
 void Updater::setStage(Stage stage)
 {
     m_stage = stage;
-    if (stage == Stage::Downloading)
+    if (stage == Stage::Downloading || stage == Stage::Plugins)
         m_progressTimer.start();
     else
         m_progressTimer.stop();
+    if (stage == Stage::Plugins) {
+        m_pluginIndex = 0;
+        m_pluginCount = 0;
+        m_received = 0;
+        m_total = 0;
+        if (m_pluginsProgress) {
+            const PluginProgress p = m_pluginsProgress();
+            if (!p.checking && p.total > 0) {
+                m_pluginIndex = p.current;
+                m_pluginCount = p.total;
+                m_received = p.received;
+                m_total = p.itemSize;
+            }
+        }
+    } else {
+        m_pluginIndex = 0;
+        m_pluginCount = 0;
+    }
     if (stage == Stage::Idle)
         m_job.reset();
     emit installChanged();
@@ -601,6 +712,8 @@ void Updater::setStage(Stage stage)
 
 void Updater::fail(const QString& problem)
 {
+    if (m_job)
+        recordInstall(m_job->release.version, u"failed"_s, {{u"stage"_s, installStage()}, {u"delta"_s, m_job->delta}});
     m_installProblem = problem;
     setStage(Stage::Idle);
 }
@@ -662,7 +775,7 @@ void Updater::install()
     job->full = *asset;
     job->kind = m_kind;
     job->file = packageFile(job->release.version, package == release::Package::Setup ? u"setup.exe"_s : u"portable.zip"_s);
-    job->stage = appDir() + u'\\' + QLatin1StringView(kStageFolder);
+        job->stage = appDir() + u'\\' + QLatin1StringView(kStageFolder);
     job->backup = appDir() + u'\\' + QLatin1StringView(kBackupFolder);
     // Only the files that changed, when the release has a package for
     // this version: a few MB instead of the whole program.
@@ -721,8 +834,10 @@ void Updater::fallBackToFull(const std::shared_ptr<Job>& job, const QString& why
     QFile::remove(job->file);
     if (!job->deltaDir.isEmpty())
         win32::removeTreeNoFollow(job->deltaDir.toStdWString());
-    if (job->kind == update::Kind::Portable && !helperRunning())
+    if (job->kind == update::Kind::Portable && !helperRunning()) {
         win32::removeTreeNoFollow(job->stage.toStdWString());
+        job->stage = appDir() + u'\\' + QLatin1StringView(kStageFolder);
+    }
     job->delta = false;
     job->asset = job->full;
     job->deltaDir.clear();
@@ -734,9 +849,22 @@ void Updater::cancelInstall()
 {
     if (!m_job || m_stage != Stage::Downloading)
         return;
+    recordInstall(m_job->release.version, u"cancelled"_s, {{u"delta"_s, m_job->delta}});
     m_job->cancel = true;
     m_installProblem.clear();
     setStage(Stage::Idle); // the worker ends by itself; its file goes unless a new job has that name
+}
+
+void Updater::skipPluginsWait()
+{
+    if (m_stage != Stage::Plugins)
+        return;
+    const auto waitMs = std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::now() - m_pluginWaitStarted).count();
+    recordInstall(m_job ? m_job->release.version : QString(), u"plugins-skipped"_s,
+        {{u"wait_ms"_s, static_cast<qint64>(waitMs)}});
+    qInfo() << "Update: user skipped waiting for plugins, installing now";
+    switchOver();
 }
 
 void Updater::downloaded(const std::shared_ptr<Job>& job, const update::DownloadResult& result)
@@ -776,7 +904,7 @@ void Updater::downloaded(const std::shared_ptr<Job>& job, const update::Download
         };
         const auto checkVersion = [&](const QString& file, const QString& what) {
             unsigned long error = 0;
-            const QString version = update::fileVersion(file, &error);
+            const QString version = update::fileVersion(file, &error, update::kHoldWait, &job->cancel);
             if (version.isEmpty() && error != 0)
                 refused(u"cannot read the version of %1"_s.arg(what), error);
             else if (!release::sameVersion(version, job->release.version))
@@ -801,8 +929,8 @@ void Updater::downloaded(const std::shared_ptr<Job>& job, const update::Download
             update::delta::ApplyOptions options;
             options.cancel = &job->cancel;
             if (portable) {
-                if (QFileInfo::exists(job->stage) && !helperRunning())
-                    win32::removeTreeNoFollow(job->stage.toStdWString()); // left by an update that did not finish
+                if (!helperRunning())
+                    job->stage = update::prepareStageFolder(job->stage); // left by an update that did not finish
                 verdict.why = update::delta::apply(bytes, appDir(), job->stage, options);
                 if (verdict.why.isEmpty())
                     checkVersion(job->stage + u"\\WinShun.exe"_s, u"WinShun.exe"_s);
@@ -837,8 +965,8 @@ void Updater::downloaded(const std::shared_ptr<Job>& job, const update::Download
         if (verdict.why.isEmpty() && !portable)
             checkVersion(job->file, u"Setup"_s);
         if (verdict.why.isEmpty() && portable) {
-            if (QFileInfo::exists(job->stage) && !helperRunning())
-                win32::removeTreeNoFollow(job->stage.toStdWString()); // left by an update that did not finish
+            if (!helperRunning())
+                job->stage = update::prepareStageFolder(job->stage); // left by an update that did not finish
             bool writeFailed = false;
             verdict.why = update::unpackPortable(bytes, job->stage, &writeFailed);
             verdict.blocked = writeFailed;
@@ -887,6 +1015,8 @@ void Updater::verified(const std::shared_ptr<Job>& job, const Verdict& verdict)
     }
     // The plugins coming along, when still on their way: one restart for both.
     if (m_pluginsPending && m_pluginsPending()) {
+        m_pluginWaitStarted = std::chrono::steady_clock::now();
+        recordInstall(job->release.version, u"plugins-wait"_s, {{u"delta"_s, job->delta}});
         setStage(Stage::Plugins);
         m_pluginWait.start();
         return;
@@ -900,6 +1030,7 @@ void Updater::switchOver()
     const std::shared_ptr<Job> job = m_job;
     if (!job || job->cancel)
         return;
+    recordInstall(job->release.version, u"installing"_s, {{u"kind"_s, kindName(job->kind)}, {u"delta"_s, job->delta}});
     setStage(Stage::Installing);
     if (job->kind == update::Kind::Portable)
         runPortableSwap(job);
@@ -979,6 +1110,7 @@ void Updater::setupEnded(unsigned long exitCode)
 {
     if (!m_job)
         return;
+    recordInstall(m_job->release.version, u"setup-ended"_s, {{u"exit_code"_s, static_cast<qint64>(exitCode)}});
     qWarning() << "Update: Setup ended with" << exitCode << "while this version still runs";
     setPending({});
     m_job->held.close();
@@ -1161,21 +1293,65 @@ void Updater::reportLastUpdate()
         return;
     setPending({});
     const QString current = currentVersion();
-    if (release::sameVersion(current, pending) || release::isNewer(current, pending))
+    if (release::sameVersion(current, pending) || release::isNewer(current, pending)) {
+        recordInstall(pending, u"updated"_s, {{u"current"_s, current}, {u"kind"_s, kindName(m_kind)}});
         emit notice(tr("Win顺 已更新到 %1").arg(current),
             m_pluginsUpdated > 0 ? tr("%n 个插件也一起更新了。设置、索引和剪贴板记录都还在。", "", m_pluginsUpdated)
                                  : tr("设置、索引和剪贴板记录都还在。"));
-    else {
-        // What held the files, when that was why (GitHub #300): the log of the
-        // Setup just run, not one left by an update long ago.
-        QString holders;
-        if (QFile log(updatesDir() + u"\\setup.log"_s);
-            QFileInfo(log).lastModified().secsTo(QDateTime::currentDateTime()) < 30 * 60 && log.open(QIODevice::ReadOnly))
-            holders = update::setupBlockedBy(log.readAll());
-        emit notice(tr("Win顺 没有更新到 %1").arg(pending),
-            holders.isEmpty() ? tr("现在仍是 %1，照常可用。可以稍后再试一次。").arg(current)
-                              : tr("%1 还占着 Win顺 的文件。关掉它（关不掉就重启电脑）再试；现在仍是 %2，照常可用。").arg(holders, current));
+        return;
     }
+    // What held the files, when that was why (GitHub #300): the log of the
+    // Setup just run, not one left by an update long ago.
+    QString holders;
+    std::optional<update::PortableFailure> portableFailure;
+    if (m_kind == update::Kind::Portable) {
+        if (QFile log(updatesDir() + u"\\update.log"_s);
+            QFileInfo(log).lastModified().secsTo(QDateTime::currentDateTime()) < 30 * 60 && log.open(QIODevice::ReadOnly)) {
+            if (log.size() > (256 << 10))
+                log.seek(log.size() - (256 << 10));
+            portableFailure = update::portableUpdateFailure(log.readAll());
+            if (portableFailure && !portableFailure->holder.isEmpty())
+                holders = portableFailure->holder;
+        }
+    } else if (QFile log(updatesDir() + u"\\setup.log"_s);
+               QFileInfo(log).lastModified().secsTo(QDateTime::currentDateTime()) < 30 * 60 && log.open(QIODevice::ReadOnly)) {
+        holders = update::setupBlockedBy(log.readAll());
+    }
+    QJsonObject details {{u"current"_s, current}, {u"kind"_s, kindName(m_kind)}};
+    if (!holders.isEmpty())
+        details.insert(u"holders"_s, holders);
+    if (portableFailure) {
+        if (!portableFailure->stage.isEmpty())
+            details.insert(u"stage"_s, portableFailure->stage);
+        if (portableFailure->error != 0)
+            details.insert(u"error"_s, static_cast<qint64>(portableFailure->error));
+    }
+    recordInstall(pending, u"not-updated"_s, details);
+    qWarning().noquote() << "Update: still" << current << "after trying" << pending << "(" << kindName(m_kind) << ")"
+                         << (portableFailure ? u"stage=%1 error=%2"_s.arg(portableFailure->stage).arg(portableFailure->error)
+                                             : QString())
+                         << (holders.isEmpty() ? QString() : u"holders=%1"_s.arg(holders));
+    QString detail;
+    if (!holders.isEmpty()) {
+        detail = tr("%1 还占着 Win顺 的文件。关掉它（关不掉就重启电脑）再试；现在仍是 %2，照常可用。").arg(holders, current);
+    } else if (portableFailure && portableFailure->stage == u"swap"_s && portableFailure->error != 0) {
+        detail = tr("替换文件失败（错误 %1，可能是文件被占用或安全软件拦截）。现在仍是 %2，照常可用；如需排查可在设置里导出诊断日志。")
+                     .arg(portableFailure->error)
+                     .arg(current);
+    } else if (portableFailure && (portableFailure->stage == u"start"_s || portableFailure->stage == u"startup"_s)) {
+        detail = tr("新版本没能正常启动（代码 %1，可能是安全软件拦截），已自动回退到 %2。如需排查可在设置里导出诊断日志。")
+                     .arg(portableFailure->error)
+                     .arg(current);
+    } else if (portableFailure && portableFailure->stage == u"startup-timeout"_s) {
+        detail = tr("新版本启动超时（可能是安全软件拦截），已自动回退到 %1。如需排查可在设置里导出诊断日志。").arg(current);
+    } else if (portableFailure && portableFailure->stage == u"wait-exit"_s) {
+        detail = tr("旧版 Win顺 退出超时，没有替换文件。请先手动退出 Win顺 再试；现在仍是 %1，如需排查可在设置里导出诊断日志。").arg(current);
+    } else if (portableFailure && portableFailure->stage == u"backup"_s) {
+        detail = tr("无法准备备份目录（可能是上次残留的备份目录被占用或安全软件拦截）。现在仍是 %1，照常可用；如需排查可在设置里导出诊断日志。").arg(current);
+    } else {
+        detail = tr("现在仍是 %1，照常可用。可以稍后再试一次。").arg(current);
+    }
+    emit notice(tr("Win顺 没有更新到 %1").arg(pending), detail);
 }
 
 // What earlier updates left: downloads (their Setup may still be ending
@@ -1203,10 +1379,12 @@ void Updater::cleanUp()
     for (const QFileInfo& entry : updates.entryInfoList({u"WinShun-*-x64-delta"_s}, QDir::Dirs | QDir::NoDotAndDotDot))
         all = win32::removeTreeNoFollow(entry.absoluteFilePath().toStdWString()) && all;
     if (m_kind == update::Kind::Portable) {
-        for (const auto folder : {kStageFolder, kBackupFolder}) {
-            const QString dir = appDir() + u'\\' + QLatin1StringView(folder);
-            if (QFileInfo::exists(dir))
-                all = win32::removeTreeNoFollow(dir.toStdWString()) && all;
+        const QDir app(appDir());
+        const QStringList patterns {QString::fromLatin1(kStageFolder) + u'*', QString::fromLatin1(kBackupFolder) + u'*'};
+        for (const QFileInfo& entry : app.entryInfoList(patterns, QDir::Dirs | QDir::Hidden | QDir::NoDotAndDotDot)) {
+            if (entry.isSymLink() || entry.isJunction())
+                continue; // never follow a reparse point into user data
+            all = QDir(entry.absoluteFilePath()).removeRecursively() && all;
         }
         // Versions before 0.51 kept a portable copy's downloads on the system drive (GitHub #484).
         if (Settings::isPortableProfile(Settings::profile(), Settings::portableFolder()))

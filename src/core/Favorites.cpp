@@ -1,6 +1,7 @@
 #include "Favorites.h"
 
 #include "AppCatalog.h"
+#include "HeldFile.h"
 #include "History.h"
 #include "KeyChord.h"
 #include "LinkPage.h"
@@ -16,6 +17,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QSaveFile>
+#include <QTimer>
 #include <QUrl>
 #include <QUuid>
 #include <QtEndian>
@@ -23,6 +25,7 @@
 #include <algorithm>
 
 using namespace Qt::StringLiterals;
+using namespace std::chrono_literals;
 
 namespace ws {
 
@@ -489,6 +492,34 @@ QString commandWords(const Favorite& favorite, QStringView text)
         ? typed.sliced(n).trimmed().toString() : QString();
 }
 
+qsizetype typedFolderKeyword(const FavoriteList& favorites, QStringView text)
+{
+    qsizetype start = 0;
+    while (start < text.size() && text[start].isSpace())
+        ++start;
+    const QStringView from = text.sliced(start);
+    for (qsizetype i = 0; i < favorites.size(); ++i) {
+        const Favorite& f = favorites[i];
+        const qsizetype n = f.keyword.size();
+        if (f.kind == Favorite::Kind::Folder && n > 0 && from.size() > n
+            && from.first(n).compare(f.keyword, Qt::CaseInsensitive) == 0 && from[n].isSpace())
+            return i;
+    }
+    return -1;
+}
+
+QString folderKeywordWords(const Favorite& favorite, QStringView text)
+{
+    qsizetype start = 0;
+    while (start < text.size() && text[start].isSpace())
+        ++start;
+    const QStringView from = text.sliced(start);
+    const qsizetype n = favorite.keyword.size();
+    return favorite.kind == Favorite::Kind::Folder && n > 0 && from.size() > n && from[n].isSpace()
+            && from.first(n).compare(favorite.keyword, Qt::CaseInsensitive) == 0
+        ? from.sliced(n).trimmed().toString() : QString();
+}
+
 QString commandArguments(QStringView arguments, QStringView words)
 {
     // CommandLineToArgvW / CRT quoting: preserve spaces, quotes and trailing
@@ -864,6 +895,16 @@ void Favorites::load()
     m_groups.clear();
     m_order = {};
     m_readOnly = false;
+    // Waited for at the start only: this is the GUI thread.
+    const bool again = m_held;
+    m_held = fileHeld(QDir::toNativeSeparators(m_filePath).toStdWString(), again ? 0ms : 1000ms);
+    if (m_held) {
+        if (!again)
+            qWarning("WinShun: another program holds the favorites file, read again soon");
+        QTimer::singleShot(2s, this, &Favorites::load);
+        emit changed();
+        return;
+    }
     QFile file(m_filePath);
     if (file.open(QIODevice::ReadOnly)) {
         const QByteArray bytes = file.read(kMaxFile);
@@ -1216,7 +1257,7 @@ bool Favorites::restoreOrder()
 
 void Favorites::replaceAll(const FavoritesFile& file)
 {
-    if (m_readOnly)
+    if (readOnly())
         return;
     m_items = file.favorites;
     m_groups = file.groups;
@@ -1227,7 +1268,7 @@ void Favorites::replaceAll(const FavoritesFile& file)
 
 void Favorites::save()
 {
-    if (m_readOnly)
+    if (readOnly())
         return;
     QDir().mkpath(QFileInfo(m_filePath).absolutePath());
     QSaveFile file(m_filePath);

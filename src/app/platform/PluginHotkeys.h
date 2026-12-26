@@ -1,5 +1,7 @@
 #pragma once
 
+#include "HotkeyPresses.h"
+
 #include <QJsonObject>
 #include <QStringList>
 #include <windows.h>
@@ -33,6 +35,9 @@ public:
     // A malformed request (see valid) changes nothing. Empty releases.
     QJsonObject replace(const QString& owner, const QStringList& keys);
     void remove(const QString& owner);
+    // Lets go of these keys, whoever has them (Explorer is about to start and
+    // takes them back); the owner's next replace() asks for them anew.
+    void letGo(const QStringList& keys);
     // Whose registration these keys are (however spelled); empty: nobody's here.
     QString holder(const QString& keys) const;
     // Temporarily release all held shortcuts (e.g. while recording a shortcut
@@ -49,6 +54,7 @@ private:
     Pressed m_pressed;
     std::map<int, Key> m_keys;
     int m_nextId = 1;
+    HotkeyPresses m_presses; // one held down is one press
     bool m_suspended = false;
 };
 

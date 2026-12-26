@@ -36,6 +36,8 @@
 //     --glass-controls checks liquid sliders, drag preview versus persistence,
 //     keyboard/accessibility, reset, visibility and narrow/default layouts.
 //     --composited-frame shows Windows 10's square frame on any OS.
+//     --seasonal <auto|off|christmas|spring> [--seasonal-full] enables seasonal
+//     decorations (and optionally the full warm holiday UI theme) in previews.
 //     --glass [--glass-levels 透明程度,卡片清晰度] (any preview that writes a
 //     folder): the windows see-through as a user has them, each picture laid
 //     over a made-up desktop, so whatever hides it shows as solid.
@@ -44,6 +46,9 @@
 //     --command-form and --keys-form (a command of the user's being written, its keys recorded).
 //     --wsl-folders checks WSL folder identity and renders stopped/running
 //     cards; --english and --compact cover translation and minimum size.
+//     --file-type-drag and --row-action-drag: at 760x420, where the page scrolls, a file
+//     type dragged two places down by its grip, a key of 结果行按钮 two places on with the
+//     hand wandering down 14 px; each must land there and the page not move.
 //     The whole settings window (the real SettingsWindow.qml over a real
 //     SettingsEditor, WindowFrame and Updater on a temporary profile): every
 //     page and every tab of it as <folder>\pNN-tT.png, the window as tall
@@ -71,6 +76,9 @@
 //     is not kept (GitHub #263); scope-memory.json lists what failed.
 //     --search-navigation also checks the production result menus in the
 //     search box and panel: arrows, Ctrl+O, caret/selection, IME, and Enter.
+//     --preview-reveal checks that reopening a hidden PreviewWindow (e.g.
+//     desktop space preview -> Arke previewFile) stays cloaked until a fresh
+//     frame swaps, uncloaks on close or timeout, and never flashes stale frames.
 //     --search-workload checks automatic vs explicit content searches over
 //     real temporary OOXML/text files, records app/extractor CPU time, and
 //     checks the continuation in the box, panel and gallery without busy waits.
@@ -153,6 +161,11 @@ void pump(int ms);
 // Windows never asks a window off the screen to draw itself, and for one that was not asked Qt makes a Direct3D device
 // and loads every picture again for each grab. Told that it was asked, the window keeps its own.
 void keepRendering(QQuickWindow* window);
+
+// For a probe with a Placement: it brings its window onto the screen, where
+// somebody is working. From this on the process' windows are there for Windows
+// and for the program, cloaked: not seen, and the pointer passes through them.
+void keepWindowsUnseen();
 
 inline constexpr auto kPluginsFlag = u"--preview-plugins";
 inline constexpr auto kSettingsFlag = u"--preview-settings";

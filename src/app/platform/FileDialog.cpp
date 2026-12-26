@@ -4,11 +4,15 @@
 
 #include "PathBoxDialog.h"
 #include "PathText.h"
+#include "PulsePickerDialog.h"
+#include "SpacePreview.h"
+#include "TessoaQuery.h"
 #include "Win32Util.h"
 
 #include <QCoreApplication>
 #include <QDeadlineTimer>
 #include <QDebug>
+#include <QDir>
 #include <QTimer>
 #include <QScopeGuard>
 #include <QString>
@@ -16,12 +20,14 @@
 #include <ole2.h> // before uiautomation.h: WIN32_LEAN_AND_MEAN leaves it out of windows.h
 
 #include <commctrl.h>
+#include <knownfolders.h>
 #include <shellapi.h>
 #include <shlobj.h> // BFFM_SETSELECTIONW
 #include <uiautomation.h>
 #include <wrl/client.h>
 
 #include <algorithm>
+#include <array>
 #include <bitset>
 #include <chrono>
 #include <concepts>
@@ -275,6 +281,58 @@ bool isFolder(const std::wstring& path)
     return attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_DIRECTORY);
 }
 
+std::wstring knownFolderPath(REFKNOWNFOLDERID id)
+{
+    PWSTR path = nullptr;
+    if (FAILED(::SHGetKnownFolderPath(id, KF_FLAG_DEFAULT, nullptr, &path)) || !path)
+        return {};
+    std::wstring result = path;
+    ::CoTaskMemFree(path);
+    return result;
+}
+
+std::wstring knownFolderDisplayName(REFKNOWNFOLDERID id)
+{
+    PIDLIST_ABSOLUTE pidl = nullptr;
+    if (FAILED(::SHGetKnownFolderIDList(id, KF_FLAG_DEFAULT, nullptr, &pidl)) || !pidl)
+        return {};
+    PWSTR name = nullptr;
+    std::wstring result;
+    if (SUCCEEDED(::SHGetNameFromIDList(pidl, SIGDN_NORMALDISPLAY, &name)) && name) {
+        result = name;
+        ::CoTaskMemFree(name);
+    }
+    ::ILFree(pidl);
+    return result;
+}
+
+// Resolves localized known-folder breadcrumbs ("地址: 桌面", "Address: Desktop")
+// that carry no drive letter or UNC path.
+std::wstring knownFolderFromAddress(const QString& addressCaption)
+{
+    const QString label = pathtext::addressLabel(addressCaption);
+    if (label.isEmpty() || label.contains(u'\\') || label.contains(u'/'))
+        return {};
+    const HRESULT com = ::CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    const auto uninit = qScopeGuard([com] {
+        if (SUCCEEDED(com))
+            ::CoUninitialize();
+    });
+    static constexpr std::array kKnown {
+        &FOLDERID_Desktop, &FOLDERID_Documents, &FOLDERID_Downloads, &FOLDERID_Pictures,
+        &FOLDERID_Music, &FOLDERID_Videos, &FOLDERID_Profile, &FOLDERID_Objects3D,
+    };
+    for (const KNOWNFOLDERID* id : kKnown) {
+        const std::wstring display = knownFolderDisplayName(*id);
+        if (display.empty() || label.compare(QString::fromStdWString(display), Qt::CaseInsensitive) != 0)
+            continue;
+        const std::wstring path = knownFolderPath(*id);
+        if (!path.empty() && isFolder(path))
+            return QDir::toNativeSeparators(QString::fromStdWString(path)).toStdWString();
+    }
+    return {};
+}
+
 bool waitFor(std::predicate auto done, std::chrono::milliseconds limit, std::chrono::milliseconds interval = 5ms)
 {
     const auto end = std::chrono::steady_clock::now() + limit;
@@ -291,36 +349,6 @@ HWND focusedControl(HWND dialog)
     GUITHREADINFO info {sizeof(GUITHREADINFO)};
     const DWORD thread = ::GetWindowThreadProcessId(dialog, nullptr);
     return thread && ::GetGUIThreadInfo(thread, &info) ? info.hwndFocus : nullptr;
-}
-
-HWND pulseEdit(HWND dialog, int id)
-{
-    const HWND edit = ::GetDlgItem(dialog, id);
-    return edit && ::GetParent(edit) == dialog && hasClass(edit, L"Edit") ? edit : nullptr;
-}
-
-bool goInPulse(HWND dialog, const std::wstring& folder)
-{
-    const HWND address = pulseEdit(dialog, 101);
-    const auto inFront = [&] {
-        return ::GetForegroundWindow() == dialog && ::IsWindowEnabled(dialog)
-            && !::GetPropW(dialog, L"Pulse.PickerOverwriteGeneration");
-    };
-    const auto addressReady = [&] {
-        return inFront() && pulseEdit(dialog, 101) == address
-            && ::IsWindowVisible(address) && ::IsWindowEnabled(address) && focusedControl(dialog) == address;
-    };
-    if (!address || !inFront())
-        return false;
-    // F4 opens Pulse's address editor. The separate file name editor accepts
-    // the dialog on Enter, so send Enter only to the verified address HWND.
-    if (!addressReady() && (!send(dialog, WM_KEYDOWN, VK_F4, 0x003E0001)
-            || !waitFor(addressReady, 500ms)))
-        return false;
-    const std::wstring typed = folder.ends_with(L'\\') ? folder : folder + L'\\';
-    return isFolder(typed) && addressReady() && setText(address, typed) && controlText(address, 500) == typed
-        && addressReady() && send(address, WM_KEYDOWN, VK_RETURN, 0x001C0001)
-        && ::IsWindowVisible(dialog) && !::IsWindowVisible(address);
 }
 
 // Types the folder into the address bar, as in Explorer. Unlike the file
@@ -900,6 +928,8 @@ Kind knownKind(HWND hwnd)
         return Kind::None;
     if (folderBox(hwnd) || isPulsePicker(hwnd))
         return Kind::Folder;
+    if (hasClass(hwnd, L"tessoa.picker") && isTessoaPicker(hwnd))
+        return Kind::Tessoa;
     if (blenderdialog::isOne(hwnd)) {
         const auto mode = reinterpret_cast<quintptr>(::GetPropW(hwnd, L"WinShun.Blender.Mode.v1"));
         return mode == 1 ? Kind::Open : mode == 3 ? Kind::Folder : Kind::Save;
@@ -947,10 +977,7 @@ bool hasFolderBox(HWND hwnd)
 
 bool isPulsePicker(HWND hwnd)
 {
-    // The replacement can live in pulse.exe or in the application that
-    // summoned it. The picker class and its three edit roles identify it.
-    return hwnd && hasClass(hwnd, L"PulseFolderPickerWindow") && ::GetAncestor(hwnd, GA_ROOT) == hwnd
-        && pulseEdit(hwnd, 101) && pulseEdit(hwnd, 102) && pulseEdit(hwnd, 103);
+    return pulsepicker::isOne(hwnd);
 }
 
 bool mayBeKingsoft(HWND hwnd)
@@ -967,14 +994,17 @@ bool mayBeKingsoft(HWND hwnd)
 
 bool isTessoaPicker(HWND hwnd)
 {
-    // Its owner is the calling program's window; Tessoa's own windows (the
-    // main ones, their menus and its own pickers) have none, or one of Tessoa's.
-    const HWND owner = hwnd ? ::GetWindow(hwnd, GW_OWNER) : nullptr;
-    if (!owner || ::GetAncestor(hwnd, GA_ROOT) != hwnd)
+    if (!hwnd || ::GetAncestor(hwnd, GA_ROOT) != hwnd)
         return false;
+    // Tessoa 0.33.1+ identifies pickers at creation, even without an owner.
+    // Only a worker about to navigate asks the running process for API 3.
+    if (hasClass(hwnd, L"tessoa.picker"))
+        return win32::equalsIgnoreCase(programOf(hwnd), L"tessoa.exe");
+    // Older versions: the owner must be another program's window.
+    const HWND owner = ::GetWindow(hwnd, GW_OWNER);
     DWORD process = 0;
     DWORD caller = 0;
-    if (!::GetWindowThreadProcessId(hwnd, &process) || !::GetWindowThreadProcessId(owner, &caller) || process == caller)
+    if (!owner || !::GetWindowThreadProcessId(hwnd, &process) || !::GetWindowThreadProcessId(owner, &caller) || process == caller)
         return false;
     return win32::equalsIgnoreCase(programOf(hwnd), L"tessoa.exe");
 }
@@ -998,13 +1028,19 @@ Kind probe(HWND hwnd)
 
 std::wstring currentFolder(HWND dialog)
 {
+    if (hasClass(dialog, L"tessoa.picker") && isTessoaPicker(dialog))
+        return tessoa::currentFolder(dialog).toStdWString();
     if (blenderdialog::isOne(dialog))
         return blenderdialog::currentFolder(dialog);
     if (const pathbox::Box box = folderBox(dialog))
         return pathbox::folder(box);
     const HWND crumbs = kingsoft::isOne(dialog) ? nullptr : crumbBar(dialog);
-    return crumbs ? pathtext::folderFromAddress(QString::fromStdWString(caption(crumbs))).toStdWString()
-                  : std::wstring();
+    if (!crumbs)
+        return {};
+    const QString text = QString::fromStdWString(caption(crumbs));
+    if (const QString path = pathtext::folderFromAddress(text); !path.isEmpty())
+        return path.toStdWString();
+    return knownFolderFromAddress(text);
 }
 
 std::wstring fileType(HWND dialog)
@@ -1023,7 +1059,7 @@ bool waitForFront(HWND dialog)
 
 bool waitForLocation(HWND dialog)
 {
-    if (blenderdialog::isOne(dialog))
+    if (blenderdialog::isOne(dialog) || hasClass(dialog, L"tessoa.picker"))
         return true;
     if (folderBox(dialog) || isPulsePicker(dialog))
         return true;
@@ -1048,7 +1084,7 @@ bool goTo(HWND dialog, const std::wstring& folder)
     if (!isFolder(folder))
         return false; // gone (or a file): nothing is typed anywhere
     if (isPulsePicker(dialog))
-        return goInPulse(dialog, folder);
+        return pulsepicker::goTo(dialog, folder);
     const Kind k = kind(dialog);
     if (blenderdialog::isOne(dialog))
         return blenderdialog::goTo(dialog, folder);
@@ -1058,8 +1094,8 @@ bool goTo(HWND dialog, const std::wstring& folder)
         return goByName(dialog, folder);
     if (k == Kind::Browse)
         return goByTree(dialog, folder);
-    if (k == Kind::None)
-        return false;
+    if (k == Kind::None || k == Kind::Tessoa)
+        return false; // Tessoa pickers are driven via tessoa::navigate in DialogJump
     if (kingsoft::isOne(dialog))
         return kingsoft::goTo(dialog, folder);
     if (pathtext::sameFolder(QString::fromStdWString(currentFolder(dialog)), QString::fromStdWString(folder)))
@@ -1076,7 +1112,7 @@ bool setFileName(HWND dialog, const std::wstring& name)
 {
     if (blenderdialog::isOne(dialog))
         return blenderdialog::setFileName(dialog, name);
-    if (folderBox(dialog) || isPulsePicker(dialog))
+    if (folderBox(dialog) || isPulsePicker(dialog) || kind(dialog) == Kind::Tessoa)
         return false;
     if (kingsoft::isOne(dialog))
         return kingsoft::setFileName(dialog, name);
@@ -1093,7 +1129,7 @@ bool accept(HWND dialog)
 {
     if (blenderdialog::isOne(dialog))
         return blenderdialog::accept(dialog);
-    if (folderBox(dialog) || isPulsePicker(dialog))
+    if (folderBox(dialog) || isPulsePicker(dialog) || kind(dialog) == Kind::Tessoa)
         return false;
     if (kingsoft::isOne(dialog))
         return kingsoft::accept(dialog);
@@ -1186,6 +1222,364 @@ bool opensFiles(HWND dialog, Kind kind)
     if (::GetWindowTextW(ok, label, static_cast<int>(std::size(label))) > 0)
         return saysOpen(label);
     return saysOpen(controlText(ok, 250));
+}
+
+namespace {
+
+std::wstring takeBstr(BSTR text)
+{
+    if (!text)
+        return {};
+    std::wstring result(text, ::SysStringLen(text));
+    ::SysFreeString(text);
+    return result;
+}
+
+std::wstring cachedTextProperty(IUIAutomationElement* element, PROPERTYID propertyId)
+{
+    VARIANT val {};
+    if (FAILED(element->GetCachedPropertyValue(propertyId, &val)))
+        return {};
+    std::wstring result;
+    if (val.vt == VT_BSTR && val.bstrVal)
+        result.assign(val.bstrVal, ::SysStringLen(val.bstrVal));
+    ::VariantClear(&val);
+    return result;
+}
+
+struct ItemFields {
+    std::wstring displayName;
+    std::wstring directPath; // System.ItemPathDisplay
+    std::wstring folderPath; // System.ItemFolderPathDisplay
+    std::wstring itemType;   // System.ItemTypeText
+};
+
+ItemFields readItemFields(IUIAutomation* uia, IUIAutomationElement* item)
+{
+    ItemFields fields;
+    BSTR name = nullptr;
+    if (SUCCEEDED(item->get_CurrentName(&name)))
+        fields.displayName = takeBstr(name);
+    ComPtr<IUIAutomationCacheRequest> cache;
+    ComPtr<IUIAutomationCondition> all;
+    ComPtr<IUIAutomationElementArray> children;
+    if (FAILED(uia->CreateCacheRequest(&cache)) || FAILED(uia->CreateTrueCondition(&all)))
+        return fields;
+    cache->AddProperty(UIA_AutomationIdPropertyId);
+    cache->AddProperty(UIA_NamePropertyId);
+    cache->AddProperty(UIA_ValueValuePropertyId);
+    if (FAILED(item->FindAllBuildCache(TreeScope_Children, all.Get(), cache.Get(), &children)) || !children)
+        return fields;
+    int count = 0;
+    if (FAILED(children->get_Length(&count)))
+        return fields;
+    for (int i = 0; i < count; ++i) {
+        ComPtr<IUIAutomationElement> child;
+        if (FAILED(children->GetElement(i, &child)) || !child)
+            continue;
+        BSTR idBstr = nullptr;
+        if (FAILED(child->get_CachedAutomationId(&idBstr)))
+            continue;
+        const std::wstring id = takeBstr(idBstr);
+        if (id != L"System.ItemPathDisplay" && id != L"System.ItemFolderPathDisplay" && id != L"System.ItemTypeText"
+            && id != L"System.ItemNameDisplay")
+            continue;
+        std::wstring value = cachedTextProperty(child.Get(), UIA_ValueValuePropertyId);
+        if (value.empty()) {
+            BSTR childName = nullptr;
+            if (SUCCEEDED(child->get_CachedName(&childName)))
+                value = takeBstr(childName);
+        }
+        if (value.empty())
+            continue;
+        if (id == L"System.ItemPathDisplay")
+            fields.directPath = std::move(value);
+        else if (id == L"System.ItemFolderPathDisplay")
+            fields.folderPath = std::move(value);
+        else if (id == L"System.ItemTypeText")
+            fields.itemType = std::move(value);
+        else if (id == L"System.ItemNameDisplay" && fields.displayName.empty())
+            fields.displayName = std::move(value);
+    }
+    return fields;
+}
+
+bool listIsSingleColumn(IUIAutomation* uia, IUIAutomationElement* list, HWND view, bool isDirectUi)
+{
+    if (!isDirectUi)
+        return (::GetWindowLongPtrW(view, GWL_STYLE) & LVS_TYPEMASK) == LVS_REPORT;
+    VARIANT headerType {};
+    headerType.vt = VT_I4;
+    headerType.lVal = UIA_HeaderControlTypeId;
+    ComPtr<IUIAutomationCondition> isHeader;
+    ComPtr<IUIAutomationElement> header;
+    RECT bounds {};
+    if (SUCCEEDED(uia->CreatePropertyCondition(UIA_ControlTypePropertyId, headerType, &isHeader)) && isHeader
+        && SUCCEEDED(list->FindFirst(TreeScope_Children, isHeader.Get(), &header)) && header
+        && SUCCEEDED(header->get_CurrentBoundingRectangle(&bounds)) && !::IsRectEmpty(&bounds))
+        return true;
+    // Content view has no column header, but arranges multiple items in a single column.
+    ComPtr<IUIAutomationGridPattern> grid;
+    int rows = 0, cols = 0;
+    if (SUCCEEDED(list->GetCurrentPatternAs(UIA_GridPatternId, IID_PPV_ARGS(&grid))) && grid
+        && SUCCEEDED(grid->get_CurrentRowCount(&rows)) && SUCCEEDED(grid->get_CurrentColumnCount(&cols)))
+        return cols == 1 && rows > 1;
+    return false;
+}
+
+std::optional<SelectedItem> resolveInFolder(const std::wstring& folder, const std::wstring& displayName,
+    const std::wstring& itemType, const QStringList& filterExts, bool singleColumn)
+{
+    if (folder.empty() || displayName.empty() || displayName.find_first_of(L"\\/:*?\"<>|") != std::wstring::npos)
+        return std::nullopt;
+    const std::wstring prefix = folder.ends_with(L'\\') ? folder : folder + L'\\';
+    WIN32_FIND_DATAW data {};
+    const HANDLE search = ::FindFirstFileExW((prefix + displayName + L'*').c_str(), FindExInfoBasic, &data,
+        FindExSearchNameMatch, nullptr, FIND_FIRST_EX_LARGE_FETCH);
+    if (search == INVALID_HANDLE_VALUE)
+        return std::nullopt;
+    const auto close = qScopeGuard([&] { ::FindClose(search); });
+
+    const QString targetName = QString::fromStdWString(displayName);
+    std::vector<spacepreview::DialogCandidate> candidates;
+    do {
+        const std::wstring_view entry(data.cFileName);
+        if (entry == L"." || entry == L"..")
+            continue;
+        const bool same = win32::equalsIgnoreCase(entry, displayName);
+        const bool prefixed = entry.size() > displayName.size() && entry[displayName.size()] == L'.'
+            && win32::equalsIgnoreCase(entry.substr(0, displayName.size()), displayName);
+        if (!same && !prefixed)
+            continue;
+        std::wstring full = prefix;
+        full += entry;
+        SHFILEINFOW info {};
+        QString shown = QString::fromWCharArray(entry.data(), static_cast<qsizetype>(entry.size()));
+        if (::SHGetFileInfoW(full.c_str(), 0, &info, sizeof(info), SHGFI_DISPLAYNAME) && info.szDisplayName[0])
+            shown = QString::fromWCharArray(info.szDisplayName);
+        candidates.push_back({
+            .path = QString::fromStdWString(full),
+            .fileName = QString::fromWCharArray(entry.data(), static_cast<qsizetype>(entry.size())),
+            .displayName = std::move(shown),
+            .folder = (data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0,
+        });
+    } while (::FindNextFileW(search, &data));
+
+    if (candidates.size() > 1 && !itemType.empty()) {
+        for (spacepreview::DialogCandidate& c : candidates) {
+            SHFILEINFOW info {};
+            const std::wstring wpath = c.path.toStdWString();
+            if (::SHGetFileInfoW(wpath.c_str(), 0, &info, sizeof(info), SHGFI_TYPENAME) && info.szTypeName[0])
+                c.typeName = QString::fromWCharArray(info.szTypeName);
+        }
+    }
+
+    const std::optional<spacepreview::DialogCandidate> picked = spacepreview::pickDialogCandidate(
+        targetName, QString::fromStdWString(itemType), filterExts, candidates);
+    if (!picked)
+        return std::nullopt;
+    return SelectedItem {
+        .path = picked->path.toStdWString(),
+        .name = displayName,
+        .folder = picked->folder,
+        .singleColumn = singleColumn,
+    };
+}
+
+} // namespace
+
+struct SelectionReader::Impl {
+    ComPtr<IUIAutomation> uia;
+    HWND view = nullptr;
+    ComPtr<IUIAutomationElement> list;
+    ComPtr<IUIAutomationSelectionPattern> selection;
+    bool isDirectUi = false;
+
+    // Cache of the last resolved item so 150 ms polling avoids disk I/O while unchanged.
+    bool hasLast = false;
+    HWND lastDialog = nullptr;
+    std::wstring lastFolder;
+    std::wstring lastDisplayName;
+    std::wstring lastDirectPath;
+    std::wstring lastItemType;
+    std::optional<SelectedItem> lastItem;
+
+    void clearView()
+    {
+        view = nullptr;
+        list.Reset();
+        selection.Reset();
+        isDirectUi = false;
+    }
+
+    void clearCache()
+    {
+        hasLast = false;
+        lastDialog = nullptr;
+        lastFolder.clear();
+        lastDisplayName.clear();
+        lastDirectPath.clear();
+        lastItemType.clear();
+        lastItem.reset();
+    }
+
+    bool bindView(HWND targetView)
+    {
+        if (view == targetView && list && selection)
+            return true;
+        clearView();
+        if (!uia)
+            uia = automationClient();
+        if (!uia)
+            return false;
+        isDirectUi = hasClass(targetView, L"DirectUIHWND");
+        ComPtr<IUIAutomationElement> host;
+        if (FAILED(uia->ElementFromHandle(targetView, &host)) || !host)
+            return false;
+        if (isDirectUi) {
+            VARIANT cls {};
+            cls.vt = VT_BSTR;
+            cls.bstrVal = ::SysAllocString(L"UIItemsView");
+            const auto freeCls = qScopeGuard([&] { ::VariantClear(&cls); });
+            ComPtr<IUIAutomationCondition> isList;
+            if (!cls.bstrVal || FAILED(uia->CreatePropertyCondition(UIA_ClassNamePropertyId, cls, &isList))
+                || FAILED(host->FindFirst(TreeScope_Subtree, isList.Get(), &list)) || !list)
+                return false;
+        } else {
+            list = host;
+        }
+        if (FAILED(list->GetCurrentPatternAs(UIA_SelectionPatternId, IID_PPV_ARGS(&selection))) || !selection) {
+            list.Reset();
+            return false;
+        }
+        view = targetView;
+        return true;
+    }
+};
+
+SelectionReader::SelectionReader() : m_impl(std::make_unique<Impl>()) {}
+
+SelectionReader::~SelectionReader() = default;
+
+void SelectionReader::clear()
+{
+    m_impl->clearView();
+    m_impl->clearCache();
+    m_impl->uia.Reset();
+    m_unanswered = false;
+}
+
+std::optional<SelectedItem> SelectionReader::read(HWND dialog, HWND view)
+{
+    if (!dialog || !::IsWindow(dialog) || ::IsHungAppWindow(dialog) || !view || !::IsWindow(view)
+        || !::IsWindowVisible(view)) {
+        m_unanswered = true;
+        m_impl->clearView();
+        m_impl->clearCache();
+        return std::nullopt;
+    }
+
+    ComPtr<IUIAutomationElementArray> chosen;
+    for (int attempt = 0; attempt < 2; ++attempt) {
+        if (!m_impl->bindView(view)) {
+            m_unanswered = true;
+            return std::nullopt;
+        }
+        if (SUCCEEDED(m_impl->selection->GetCurrentSelection(&chosen)) && chosen)
+            break;
+        m_impl->clearView();
+    }
+    if (!chosen) {
+        m_unanswered = true;
+        return std::nullopt;
+    }
+    m_unanswered = false;
+
+    int count = 0;
+    if (FAILED(chosen->get_Length(&count)) || count <= 0)
+        return std::nullopt;
+
+    ComPtr<IUIAutomationElement> picked;
+    if (count == 1) {
+        chosen->GetElement(0, &picked);
+    } else {
+        const int inspect = std::min(count, 64);
+        for (int i = 0; i < inspect; ++i) {
+            ComPtr<IUIAutomationElement> candidate;
+            BOOL focused = FALSE;
+            if (SUCCEEDED(chosen->GetElement(i, &candidate)) && candidate
+                && SUCCEEDED(candidate->get_CurrentHasKeyboardFocus(&focused)) && focused) {
+                picked = std::move(candidate);
+                break;
+            }
+        }
+        if (!picked)
+            chosen->GetElement(0, &picked);
+    }
+    if (!picked)
+        return std::nullopt;
+
+    const bool singleColumn = listIsSingleColumn(m_impl->uia.Get(), m_impl->list.Get(), view, m_impl->isDirectUi);
+    const ItemFields fields = readItemFields(m_impl->uia.Get(), picked.Get());
+    if (fields.displayName.empty())
+        return std::nullopt;
+
+    std::wstring folder;
+    if (!fields.folderPath.empty() && isFolder(fields.folderPath))
+        folder = fields.folderPath;
+    else
+        folder = currentFolder(dialog);
+
+    if (m_impl->hasLast && m_impl->lastDialog == dialog && m_impl->lastFolder == folder
+        && m_impl->lastDisplayName == fields.displayName && m_impl->lastDirectPath == fields.directPath
+        && m_impl->lastItemType == fields.itemType) {
+        if (m_impl->lastItem)
+            m_impl->lastItem->singleColumn = singleColumn;
+        return m_impl->lastItem;
+    }
+
+    std::optional<SelectedItem> result;
+    if (!fields.directPath.empty()) {
+        if (const DWORD attrs = ::GetFileAttributesW(fields.directPath.c_str()); attrs != INVALID_FILE_ATTRIBUTES) {
+            result = SelectedItem {
+                .path = fields.directPath,
+                .name = fields.displayName,
+                .folder = (attrs & FILE_ATTRIBUTE_DIRECTORY) != 0,
+                .singleColumn = singleColumn,
+            };
+        }
+    }
+    if (!result && !folder.empty()) {
+        const QStringList filterExts = pathtext::filterExtensions(QString::fromStdWString(fileType(dialog)));
+        result = resolveInFolder(folder, fields.displayName, fields.itemType, filterExts, singleColumn);
+        // The shell's Desktop view merges user Desktop and Public Desktop.
+        if (!result) {
+            const std::wstring userDesktop = knownFolderPath(FOLDERID_Desktop);
+            if (!userDesktop.empty()
+                && pathtext::sameFolder(QString::fromStdWString(folder), QString::fromStdWString(userDesktop))) {
+                const std::wstring publicDesktop = knownFolderPath(FOLDERID_PublicDesktop);
+                if (!publicDesktop.empty())
+                    result = resolveInFolder(publicDesktop, fields.displayName, fields.itemType, filterExts, singleColumn);
+            }
+        }
+    } else if (!result && folder.empty()) {
+        // Virtual location (This PC, Recycle Bin, inside an archive): report name with empty path.
+        result = SelectedItem {
+            .path = {},
+            .name = fields.displayName,
+            .folder = false,
+            .singleColumn = singleColumn,
+        };
+    }
+
+    m_impl->hasLast = true;
+    m_impl->lastDialog = dialog;
+    m_impl->lastFolder = std::move(folder);
+    m_impl->lastDisplayName = fields.displayName;
+    m_impl->lastDirectPath = fields.directPath;
+    m_impl->lastItemType = fields.itemType;
+    m_impl->lastItem = result;
+    return result;
 }
 
 } // namespace ws::filedialog

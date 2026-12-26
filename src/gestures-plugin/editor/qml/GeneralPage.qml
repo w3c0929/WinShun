@@ -16,6 +16,131 @@ Column {
     readonly property int currentPage: -1
     readonly property int currentTab: 0
 
+    function comboLabel(combo: string): string {
+        const idx = combo.lastIndexOf("+")
+        if (idx <= 0)
+            return combo
+        const modsRaw = combo.slice(0, idx)
+        const btnRaw = combo.slice(idx + 1)
+        const modMap = { "alt": "Alt", "ctrl+alt": "Ctrl+Alt", "ctrl+shift": "Ctrl+Shift", "alt+shift": "Alt+Shift" }
+        const btnMap = {
+            "left": qsTr("左键", "drag button"),
+            "middle": qsTr("中键", "drag button"),
+            "right": qsTr("右键", "drag button"),
+            "x1": qsTr("侧键 1"),
+            "x2": qsTr("侧键 2")
+        }
+        return (modMap[modsRaw] || modsRaw) + " + " + (btnMap[btnRaw] || btnRaw)
+    }
+
+    component DragComboPicker: Column {
+        id: picker
+
+        required property string combo
+        property string blockedCombo: ""
+        property string namePrefix: "drag"
+        signal chosen(string value)
+
+        readonly property int sep: combo.lastIndexOf("+")
+        readonly property string mods: sep > 0 ? combo.slice(0, sep) : "alt"
+        readonly property string button: sep > 0 ? combo.slice(sep + 1) : "middle"
+        readonly property var modOptions: [
+            { id: "alt", label: "Alt" },
+            { id: "ctrl+alt", label: "Ctrl+Alt" },
+            { id: "ctrl+shift", label: "Ctrl+Shift" },
+            { id: "alt+shift", label: "Alt+Shift" }
+        ]
+        readonly property var btnOptions: [
+            { id: "left", label: qsTr("左键", "drag button") },
+            { id: "middle", label: qsTr("中键", "drag button") },
+            { id: "right", label: qsTr("右键", "drag button") },
+            { id: "x1", label: qsTr("侧键 1") },
+            { id: "x2", label: qsTr("侧键 2") }
+        ]
+        readonly property bool hasBlockedButton: blockedCombo.length > 0 && blockedCombo.indexOf(mods + "+") === 0
+
+        function pickModifier(modId: string) {
+            let candidate = modId + "+" + button
+            if (candidate === blockedCombo) {
+                for (let i = 0; i < btnOptions.length; ++i) {
+                    const alt = modId + "+" + btnOptions[i].id
+                    if (alt !== blockedCombo) {
+                        candidate = alt
+                        break
+                    }
+                }
+            }
+            picker.chosen(candidate)
+        }
+
+        width: parent ? parent.width : 0
+        spacing: 8
+
+        Flow {
+            width: parent.width
+            spacing: 6
+
+            Text {
+                height: 28
+                verticalAlignment: Text.AlignVCenter
+                text: qsTr("修饰键")
+                color: Theme.subtext
+                font.pixelSize: Theme.fontCaption
+            }
+            Repeater {
+                model: picker.modOptions
+                delegate: FlatButton {
+                    required property var modelData
+                    objectName: picker.namePrefix + "Mod_" + modelData.id
+                    dpr: page.dpr
+                    implicitHeight: 28
+                    fontSize: Theme.fontCaption
+                    highlighted: picker.mods === modelData.id
+                    text: modelData.label
+                    onClicked: picker.pickModifier(modelData.id)
+                }
+            }
+        }
+
+        Flow {
+            width: parent.width
+            spacing: 6
+
+            Text {
+                height: 28
+                verticalAlignment: Text.AlignVCenter
+                text: qsTr("鼠标键")
+                color: Theme.subtext
+                font.pixelSize: Theme.fontCaption
+            }
+            Repeater {
+                model: picker.btnOptions
+                delegate: FlatButton {
+                    required property var modelData
+                    readonly property string candidate: picker.mods + "+" + modelData.id
+                    readonly property bool blocked: picker.blockedCombo.length > 0 && candidate === picker.blockedCombo
+                    objectName: picker.namePrefix + "Btn_" + modelData.id
+                    dpr: page.dpr
+                    implicitHeight: 28
+                    fontSize: Theme.fontCaption
+                    highlighted: picker.button === modelData.id
+                    enabled: !blocked
+                    text: modelData.label
+                    onClicked: picker.chosen(candidate)
+                }
+            }
+        }
+
+        Text {
+            visible: picker.hasBlockedButton
+            width: parent.width
+            text: qsTr("与另一项窗口操作相同的按键已禁用")
+            color: Theme.subtext
+            font.pixelSize: Theme.fontCaption
+            wrapMode: Text.Wrap
+        }
+    }
+
     width: parent ? parent.width : 0
     spacing: 20
 
@@ -26,7 +151,8 @@ Column {
 
         SettingRow {
             title: qsTr("触发手势的鼠标按键")
-            description: qsTr("可同时启用多个按键（至少保留一个）；左键仅作为组合手势的第二个按键，不影响正常点击和拖拽")
+            description: qsTr("可多选（至少保留一个）")
+            tip: qsTr("左键仅作为组合手势的第二个按键，不影响正常点击和拖拽")
 
             body: Flow {
                 width: parent.width
@@ -59,7 +185,7 @@ Column {
         }
         SettingRow { // GitHub #747: the line and the words are two switches
             title: qsTr("画出轨迹")
-            description: qsTr("画的时候显示鼠标走过的线，屏幕边上的小标记也归它")
+            tip: qsTr("绘制手势时显示鼠标轨迹与屏幕边缘标记")
 
             ToggleSwitch {
                 dpr: page.dpr
@@ -69,7 +195,7 @@ Column {
         }
         SettingRow {
             title: qsTr("显示文字提示")
-            description: qsTr("画的时候说明松手会做什么；做完后“已复制”这类小提示也归它")
+            tip: qsTr("绘制时显示动作提示，以及执行后的“已复制”等小提示")
 
             ToggleSwitch {
                 dpr: page.dpr
@@ -79,7 +205,7 @@ Column {
         }
         SettingRow {
             title: qsTr("全屏的程序里也用手势")
-            description: qsTr("关着时，游戏、放幻灯片、全屏看视频时鼠标按键和平常一样，角落和屏幕边也不触发")
+            tip: qsTr("关闭时，全屏游戏、幻灯片或视频里不触发手势、角落和屏幕边")
 
             ToggleSwitch {
                 dpr: page.dpr
@@ -87,10 +213,12 @@ Column {
                 onToggled: (on) => page.editor.fullScreen = on
             }
         }
-        SettingRow { // GitHub #717
+        SettingRow { // GitHub #717, #829
             objectName: "altDragRow"
-            title: qsTr("Alt + 中键拖动移动窗口")
-            description: qsTr("按住 Alt 和鼠标中键拖动，指针下面的窗口跟着走，最大化的先还原；只点一下不拖，仍是原来的点击。开着时 Alt + 中键拖动不再画手势。不少 3D 软件用它转视角，可以加进下面的排除名单")
+            title: qsTr("按住组合键拖动移动窗口")
+            description: qsTr("当前：%1").arg(page.comboLabel(page.editor.dragCombo))
+            tip: qsTr("按住组合键拖动指针下方的窗口（最大化窗口会先还原），按 Esc 取消；只点一下仍原样放行。与修饰键手势冲突时以此项优先，可在下方排除名单避开特定软件")
+            bodyShown: page.editor.altDrag
 
             ToggleSwitch {
                 objectName: "altDragSwitch"
@@ -98,10 +226,38 @@ Column {
                 checked: page.editor.altDrag
                 onToggled: (on) => page.editor.altDrag = on
             }
+
+            body: DragComboPicker {
+                namePrefix: "drag"
+                combo: page.editor.dragCombo
+                blockedCombo: page.editor.altResize ? page.editor.resizeCombo : ""
+                onChosen: (value) => page.editor.dragCombo = value
+            }
+        }
+        SettingRow { // GitHub #829
+            objectName: "altResizeRow"
+            title: qsTr("按住组合键拖动调整窗口大小")
+            description: qsTr("当前：%1").arg(page.comboLabel(page.editor.resizeCombo))
+            tip: qsTr("按窗口九宫格分区缩放，按 Esc 恢复原大小；最大化或固定大小的窗口不动，只点一下仍原样放行")
+            bodyShown: page.editor.altResize
+
+            ToggleSwitch {
+                objectName: "altResizeSwitch"
+                dpr: page.dpr
+                checked: page.editor.altResize
+                onToggled: (on) => page.editor.altResize = on
+            }
+
+            body: DragComboPicker {
+                namePrefix: "resize"
+                combo: page.editor.resizeCombo
+                blockedCombo: page.editor.altDrag ? page.editor.dragCombo : ""
+                onChosen: (value) => page.editor.resizeCombo = value
+            }
         }
         SettingRow {
             title: qsTr("亮度调节步长")
-            description: qsTr("每次“亮度加”或“亮度减”调整的百分比（1%–25%），滚轮也可微调")
+            tip: qsTr("每次“亮度加/减”的百分比（1%–25%），滚轮也可微调")
 
             Row {
                 spacing: 6
@@ -171,7 +327,7 @@ Column {
         }
         SettingRow {
             title: qsTr("暂停鼠标手势")
-            description: qsTr("暂停后划词工具条也会关闭。在 Win顺 里输入“手势”可暂停或恢复")
+            description: qsTr("暂停后划词工具条也会关闭；在 Win顺 中搜“手势”可切换")
 
             ToggleSwitch {
                 dpr: page.dpr
@@ -190,7 +346,7 @@ Column {
             id: leftAlone
 
             title: qsTr("这些程序里不用手势")
-            description: qsTr("这些程序里鼠标按键和平常一样，角落和屏幕边也不触发（想让角落和屏幕边照常用，打开下一项）。在要排除的程序里，用手势、角落或快捷键做“这个程序里不用手势”，也能直接加进来")
+            tip: qsTr("排除程序内默认同时停用角落和屏幕边（可由下方开关放行）；也可在目标程序中通过“这个程序里不用手势”动作快速加入")
 
             FlatButton {
                 id: addExcluded
@@ -228,7 +384,7 @@ Column {
         SettingRow { // GitHub #651
             objectName: "cornersInExcludedRow"
             title: qsTr("排除的程序里，角落和屏幕边照常用")
-            description: qsTr("开着时，上面的程序只是鼠标按键不触发手势，推到角落、在屏幕边蹭或滚滚轮照常做事。比如 Photoshop 里右键留给它自己，贴着屏幕边调音量仍然可以")
+            tip: qsTr("例如在 Photoshop 中把右键留给软件本身，贴着屏幕边滚轮调音量仍照常生效")
 
             ToggleSwitch {
                 objectName: "cornersInExcludedSwitch"
@@ -246,8 +402,7 @@ Column {
 
         SettingRow {
             title: qsTr("恢复默认手势")
-            description: page.confirming ? qsTr("所有手势、角落、屏幕边和滚轮都会改回刚装好时的样子，你加的会被清掉。确定吗？")
-                                         : qsTr("把所有手势、角落、屏幕边和滚轮改回刚装好时的样子")
+            description: page.confirming ? qsTr("将清除所有自定义手势、角落、屏幕边和滚轮规则，确定吗？") : ""
 
             FlatButton {
                 visible: !page.confirming

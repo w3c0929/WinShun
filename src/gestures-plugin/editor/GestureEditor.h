@@ -38,15 +38,20 @@ class GestureEditor : public QObject {
     Q_PROPERTY(int brightnessStep READ brightnessStep WRITE setBrightnessStep NOTIFY brightnessStepChanged)
     // The corners and edges work in the programs left alone too (GitHub #651).
     Q_PROPERTY(bool cornersInExcluded READ cornersInExcluded WRITE setCornersInExcluded NOTIFY cornersInExcludedChanged)
-    // Alt + the middle button drags the window under the pointer (GitHub #717).
+    // Modifier + mouse button moves or resizes the window under the pointer (GitHub #717, #829).
     Q_PROPERTY(bool altDrag READ altDrag WRITE setAltDrag NOTIFY altDragChanged)
+    Q_PROPERTY(QString dragCombo READ dragCombo WRITE setDragCombo NOTIFY dragComboChanged)
+    Q_PROPERTY(bool altResize READ altResize WRITE setAltResize NOTIFY altResizeChanged)
+    Q_PROPERTY(QString resizeCombo READ resizeCombo WRITE setResizeCombo NOTIFY resizeComboChanged)
     // How long the pointer stays in a corner before its rule is done, ms.
     Q_PROPERTY(int cornerDelay READ cornerDelay WRITE setCornerDelay NOTIFY cornerDelayChanged)
     // Enabled trigger mouse buttons ("right", "middle", "x1", "x2"), at least one.
     Q_PROPERTY(QStringList buttons READ buttons NOTIFY buttonsChanged)
     Q_PROPERTY(QStringList excluded READ excluded NOTIFY excludedChanged)
-    // The programs with rules of their own ({name, count}), those added here after them.
+    // The programs with rules of their own ({name, count, groupRefs}), those added here after them.
     Q_PROPERTY(QVariantList programs READ programs NOTIFY programsChanged)
+    // Named program groups ({id, scope, name, apps, count}) (GitHub #826).
+    Q_PROPERTY(QVariantList groups READ groups NOTIFY groupsChanged)
     // The builtin actions by category ({title, icon, items: [{id, title, note}]}), for the picker.
     Q_PROPERTY(QVariantList categories READ categories NOTIFY chineseChanged)
     // The places in Windows 打开 offers by name ({target, title}).
@@ -76,10 +81,15 @@ public:
     int brightnessStep() const { return m_brightnessStep; }
     bool cornersInExcluded() const { return m_cornersInExcluded; }
     bool altDrag() const { return m_altDrag; }
+    QString dragCombo() const { return m_dragCombo; }
+    bool altResize() const { return m_altResize; }
+    QString resizeCombo() const { return m_resizeCombo; }
     int cornerDelay() const { return m_cornerDelay; }
     QStringList buttons() const;
     QStringList excluded() const { return m_excluded; }
     QVariantList programs() const { return m_programs; }
+    QVariantList groups() const { return m_groupEntries; }
+    const std::vector<gestures::AppGroup>& appGroups() const { return m_groups; }
     QVariantList categories() const;
     QVariantList places() const;
     QStringList taken() const { return m_taken; }
@@ -91,6 +101,9 @@ public:
     void setBrightnessStep(int step);
     void setCornersInExcluded(bool on);
     void setAltDrag(bool on);
+    void setDragCombo(const QString& combo);
+    void setAltResize(bool on);
+    void setResizeCombo(const QString& combo);
     void setCornerDelay(int ms);
     void setChinese(bool chinese);
     void setWindow(QWindow* window) { m_window = window; }
@@ -123,8 +136,17 @@ public:
         const QVariant& name = QVariant());
     Q_INVOKABLE void setSlotName(const QString& on, const QString& app, const QString& name); // a slot that is set
     Q_INVOKABLE void clearSlot(const QString& on, const QString& app);
+    // Modifier wheel rules ("ctrl:wheel:up", "ctrl+shift:wheel:down", GitHub #769)
+    // for global (empty `app`) or a specific program: [{trigger, title}].
+    Q_INVOKABLE QVariantList modifierWheelSlots(const QString& app) const;
+    Q_INVOKABLE QString wheelTrigger(bool ctrl, bool shift, bool alt, bool up) const;
     Q_INVOKABLE QString addProgram(const QString& name); // its name as kept ("" when it is none)
     Q_INVOKABLE void removeProgram(const QString& app);
+    Q_INVOKABLE QString addGroup(const QString& name); // returns scope "group:<id>", or "" when name is empty
+    Q_INVOKABLE bool renameGroup(const QString& id, const QString& name);
+    Q_INVOKABLE void removeGroup(const QString& id);
+    Q_INVOKABLE void addAppToGroup(const QString& id, const QString& program);
+    Q_INVOKABLE void removeAppFromGroup(const QString& id, const QString& program);
     Q_INVOKABLE QString normalizeProgram(const QString& text) const; // "C:\x\Foo.EXE" -> "foo.exe", "" when none
     Q_INVOKABLE void addExcluded(const QString& program);
     Q_INVOKABLE void removeExcluded(const QString& program);
@@ -157,10 +179,14 @@ signals:
     void brightnessStepChanged();
     void cornersInExcludedChanged();
     void altDragChanged();
+    void dragComboChanged();
+    void altResizeChanged();
+    void resizeComboChanged();
     void cornerDelayChanged();
     void buttonsChanged();
     void excludedChanged();
     void programsChanged();
+    void groupsChanged();
     // A rule the pad drew: the one there was already (flash it) or a new one (ask for its action).
     void ruleFocused(int sourceRow, bool created);
     // A shortcut's rule added or found (addShortcut): flash it.
@@ -196,10 +222,15 @@ private:
     int m_brightnessStep = 5;
     bool m_cornersInExcluded = false;
     bool m_altDrag = false;
+    QString m_dragCombo = QString::fromStdString(gestures::formatDragCombo(gestures::kDefaultMoveCombo));
+    bool m_altResize = false;
+    QString m_resizeCombo = QString::fromStdString(gestures::formatDragCombo(gestures::kDefaultResizeCombo));
     int m_cornerDelay = gestures::kDefaultCornerDwellMs;
     std::vector<gestures::MouseButton> m_buttons = gestures::defaultTriggerButtons();
     QStringList m_excluded;
     QStringList m_added; // programs added here that have no rule yet
+    std::vector<gestures::AppGroup> m_groups;
+    QVariantList m_groupEntries;
     QVariantList m_programs;
     QStringList m_taken;
     bool m_recording = false;
@@ -216,6 +247,9 @@ private:
     QStringList m_pendingBrightnessStep;
     QStringList m_pendingCornersInExcluded;
     QStringList m_pendingAltDrag;
+    QStringList m_pendingDragCombo;
+    QStringList m_pendingAltResize;
+    QStringList m_pendingResizeCombo;
     QStringList m_pendingCornerDelay;
     // What the plugin said last, per setting: an answer that still says that carries a change of
     // another setting (the answers are of everything), not a change of this one.
@@ -229,6 +263,9 @@ private:
     QString m_heardBrightnessStep;
     QString m_heardCornersInExcluded;
     QString m_heardAltDrag;
+    QString m_heardDragCombo;
+    QString m_heardAltResize;
+    QString m_heardResizeCombo;
     QString m_heardCornerDelay;
 };
 

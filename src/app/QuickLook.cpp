@@ -1,11 +1,13 @@
 #include "QuickLook.h"
 
+#include "DiagnosticLog.h"
 #include "FilePreview.h"
 #include "PreviewPlacement.h"
 #include "platform/ComWorker.h"
 #include "platform/ExplorerSelection.h"
 #include "platform/FileManagers.h"
 #include "platform/FolderViewHit.h"
+#include "platform/Foreground.h"
 #include "platform/IniStore.h"
 #include "platform/KeyRouter.h" // kOwnInput
 
@@ -39,9 +41,17 @@ constexpr int kAnswersPerWatch = 10;
 constexpr auto kWatchSlowest = 1000ms;
 // An arrow typed: Explorer has moved its selection by then.
 constexpr auto kAfterKey = 30ms;
+// Space given back to it (giveSpaceBack): asked so often, each time after twice
+// as long, whether it has selected a file. An empty folder has none.
+constexpr int kAsksAfterSpace = 3;
 // A video or a document let go of the file before Delete reaches Explorer.
 constexpr auto kLetGo = 250ms;
 constexpr int kHintTimes = 3;
+// Space pressed and no word of what is selected: the worker waits on
+// something (Explorer is given up after half a second and a bit).
+constexpr auto kAnswerLate = 4s;
+// A preview just shown is on the screen by then.
+constexpr auto kSeenBy = 500ms;
 
 void sendOwnKey(WORD vk, bool extended)
 {
@@ -54,6 +64,14 @@ void sendOwnKey(WORD vk, bool extended)
     keys[1] = keys[0];
     keys[1].ki.dwFlags |= KEYEVENTF_KEYUP;
     ::SendInput(2, keys, sizeof(INPUT));
+}
+
+bool modifierHeld()
+{
+    return ((::GetAsyncKeyState(VK_CONTROL) | ::GetAsyncKeyState(VK_SHIFT) | ::GetAsyncKeyState(VK_MENU)
+                | ::GetAsyncKeyState(VK_LWIN) | ::GetAsyncKeyState(VK_RWIN))
+               & 0x8000)
+        != 0;
 }
 
 QScreen* screenOfWindow(HWND window)
@@ -74,6 +92,10 @@ std::optional<HWND> filesOf(HWND front)
         return HWND(nullptr);
     if (folderview::isOpusLister(front)) {
         const HWND view = folderview::opusTypingView(front);
+        return view ? std::optional(view) : std::nullopt;
+    }
+    if (folderview::isShellFileDialog(front)) {
+        const HWND view = folderview::dialogFileView(front);
         return view ? std::optional(view) : std::nullopt;
     }
     wchar_t name[32] {};
@@ -158,12 +180,24 @@ bool QuickLook::hasTextPicked() const
 
 bool QuickLook::holdsFile() const
 {
-    return m_preview->isOpen() && (m_preview->kind() == FilePreview::Video || m_preview->kind() == FilePreview::Handler);
+    const FilePreview::Kind kind = m_preview->kind();
+    return m_preview->isOpen()
+        && (kind == FilePreview::Video || kind == FilePreview::Audio || kind == FilePreview::Handler || kind == FilePreview::Pages);
 }
 
 bool QuickLook::singleColumn() const
 {
     return m_preview->isOpen() && m_singleColumn;
+}
+
+bool QuickLook::canScroll() const
+{
+    return m_preview->isOpen() && m_preview->canScroll();
+}
+
+bool QuickLook::canZoom() const
+{
+    return m_preview->isOpen() && m_preview->canZoom();
 }
 
 void QuickLook::key(spacepreview::Act act, HWND root, HWND tab, unsigned vk)
@@ -181,6 +215,17 @@ void QuickLook::key(spacepreview::Act act, HWND root, HWND tab, unsigned vk)
             m_root = root;
             m_tab = tab;
             look();
+            break;
+        }
+        // If the hook thought a preview was still showing after it closed
+        // (desynced m_previewState), recover and open instead of silently
+        // dropping Space (#831), unless it closed moments ago.
+        if (vk == VK_SPACE && !isShowing() && root) {
+            const qint64 closedAgo = m_closedAt.isValid() ? m_closedAt.elapsed() : -1;
+            const bool recover = !m_closedAt.isValid() || closedAgo > 250;
+            journal(u"stale-showing"_s, {{u"closed_ms_ago"_s, closedAgo}, {u"recovered"_s, recover}});
+            if (recover)
+                open(root, tab);
             break;
         }
         close();
@@ -212,6 +257,33 @@ void QuickLook::key(spacepreview::Act act, HWND root, HWND tab, unsigned vk)
             }
             stepSelection(vk);
         }
+        break;
+    case spacepreview::Act::Scroll:
+        switch (vk) {
+        case 'J':
+        case 'N':
+        case VK_DOWN: m_preview->scroll(FilePreview::LineDown); break;
+        case 'K':
+        case 'P':
+        case VK_UP: m_preview->scroll(FilePreview::LineUp); break;
+        case 'D':
+        case VK_NEXT: m_preview->scroll(FilePreview::PageDown); break;
+        case 'U':
+        case VK_PRIOR: m_preview->scroll(FilePreview::PageUp); break;
+        case VK_LEFT: m_preview->scroll(FilePreview::LineLeft); break;
+        case VK_RIGHT: m_preview->scroll(FilePreview::LineRight); break;
+        case VK_HOME: m_preview->scroll(FilePreview::Top); break;
+        case VK_END: m_preview->scroll(FilePreview::Bottom); break;
+        default: break;
+        }
+        break;
+    case spacepreview::Act::Zoom:
+        if (spacepreview::zoomInKey(vk))
+            m_preview->zoom(FilePreview::ZoomIn);
+        else if (spacepreview::zoomOutKey(vk))
+            m_preview->zoom(FilePreview::ZoomOut);
+        else if (spacepreview::zoomResetKey(vk))
+            m_preview->zoom(FilePreview::ZoomReset);
         break;
     case spacepreview::Act::None:
         break;
@@ -267,6 +339,10 @@ void QuickLook::heldKey(unsigned vk)
         key(spacepreview::Act::Copy, m_root, m_tab, vk);
     else if (vk == 'A')
         key(spacepreview::Act::SelectAll, m_root, m_tab, vk);
+    else if (spacepreview::scrollKey(vk))
+        key(spacepreview::Act::Scroll, m_root, m_tab, vk);
+    else if (spacepreview::zoomKey(vk))
+        key(spacepreview::Act::Zoom, m_root, m_tab, vk);
     else
         typeAfterClosing(vk); // Delete, F2
 }
@@ -284,7 +360,7 @@ void QuickLook::holdKeys()
     unsigned keys = 0;
     if (externalInFront())
         keys = HoldEscape | (holdsFile() ? HoldFileKeys : 0u) | (hasTextPicked() ? HoldCopy : 0u)
-            | (hasText() ? HoldSelectAll : 0u);
+            | (hasText() ? HoldSelectAll : 0u) | (canScroll() ? HoldScroll : 0u) | (canZoom() ? HoldZoom : 0u);
     if (std::exchange(m_held, keys) != keys)
         emit heldKeysChanged(keys);
 }
@@ -300,19 +376,61 @@ void QuickLook::open(HWND root, HWND tab)
     m_tab = tab;
     m_waiting = true;
     m_lookAgain = false;
+    m_afterSpace = 0;
     m_buttonWasDown = false;
     m_rootInFront = true;
     m_singleColumn = false;
+    m_openedAt.restart();
     // The desktop spans every monitor: the one the pointer is on.
     QScreen* screen = tab ? screenOfWindow(root) : QGuiApplication::screenAt(QCursor::pos());
     m_preview->setStandalone(screen ? screen : QGuiApplication::primaryScreen());
     emit stateChanged();
     look();
+    QTimer::singleShot(kAnswerLate, this, [this, session = m_session] {
+        if (session == m_session && m_waiting)
+            journal(u"no-answer"_s);
+    });
+}
+
+// Space taken and no preview to be seen: where that ended, for the diagnostics
+// (two reports, after File Explorer had crashed and after Windows' Photos, and
+// nothing in the package to tell by). Each way once a run; no file's name.
+void QuickLook::journal(const QString& step, QJsonObject details)
+{
+    if (m_journaled.contains(step))
+        return;
+    m_journaled.append(step);
+    details[u"step"_s] = step;
+    details[u"desktop"_s] = m_tab == nullptr;
+    diagnostics::record(u"space-preview"_s, std::move(details));
+}
+
+void QuickLook::recordIgnored(const QString& why, QJsonObject details)
+{
+    journal(u"ignored:"_s + why, std::move(details));
+}
+
+QJsonObject QuickLook::diagnosticStatus() const
+{
+    const QQuickWindow* window = m_preview ? m_preview->window() : nullptr;
+    return {
+        {u"showing"_s, isShowing()},
+        {u"waiting"_s, m_waiting},
+        {u"looking"_s, m_looking},
+        {u"pinned"_s, m_pinned},
+        {u"external"_s, m_external},
+        {u"preview_open"_s, m_preview && m_preview->isOpen()},
+        {u"preview_reading"_s, m_preview && m_preview->reading()},
+        {u"preview_kind"_s, m_preview ? static_cast<int>(m_preview->kind()) : -1},
+        {u"window_exists"_s, window != nullptr},
+        {u"window_visible"_s, window != nullptr && window->isVisible()},
+    };
 }
 
 void QuickLook::close()
 {
     const bool was = isShowing();
+    const bool hadRoot = m_root != nullptr;
     ++m_session;
     m_waiting = false;
     m_lookAgain = false;
@@ -322,6 +440,8 @@ void QuickLook::close()
     m_watch.stop();
     m_watch.setInterval(kWatchEvery);
     m_preview->close();
+    if (was || hadRoot)
+        m_closedAt.restart();
     if (std::exchange(m_pinned, false))
         emit pinnedChanged();
     if (was)
@@ -362,12 +482,14 @@ void QuickLook::look()
         clock.start();
         std::optional<explorerselection::Item> item = reader->read(tab);
         const int took = static_cast<int>(clock.elapsed());
+        const bool unanswered = !item && reader->unanswered();
         QMetaObject::invokeMethod(
-            this, [this, session, item = std::move(item), took] { looked(session, item, took); }, Qt::QueuedConnection);
+            this, [this, session, item = std::move(item), took, unanswered] { looked(session, item, took, unanswered); },
+            Qt::QueuedConnection);
     });
 }
 
-void QuickLook::looked(quint64 session, std::optional<explorerselection::Item> item, int tookMs)
+void QuickLook::looked(quint64 session, std::optional<explorerselection::Item> item, int tookMs, bool unanswered)
 {
     m_looking = false;
     const bool again = std::exchange(m_lookAgain, false);
@@ -389,8 +511,12 @@ void QuickLook::looked(quint64 session, std::optional<explorerselection::Item> i
             shown.message = tr("“%1”不是电脑上的文件，没法预览").arg(shown.name);
         const bool layoutChanged = std::exchange(m_singleColumn, item->singleColumn) != item->singleColumn;
         if (m_waiting) {
-            if (!m_external && spacepreview::skipped(shown.path, shown.isDir, m_skipTypes, m_folders)) {
-                close(); // not a kind to open (another program's asking is)
+            // Not a kind to open (another program's asking is), or a thing the user
+            // did not pick themselves with nothing to show (此电脑 on the desktop).
+            if ((!m_external && spacepreview::skipped(shown.path, shown.isDir, m_skipTypes, m_folders))
+                || (m_afterSpace > 0 && shown.path.isEmpty())) {
+                journal(u"skipped"_s, {{u"folder"_s, shown.isDir}, {u"after_space"_s, m_afterSpace}});
+                close();
                 return;
             }
             m_waiting = false;
@@ -399,12 +525,31 @@ void QuickLook::looked(quint64 session, std::optional<explorerselection::Item> i
             m_preview->show(shown);
             m_watch.start();
             emit stateChanged();
+            QTimer::singleShot(kSeenBy, this, [this, session] {
+                if (session != m_session || !m_preview->isOpen())
+                    return;
+                const QQuickWindow* window = m_preview->window();
+                const HWND hwnd = window && window->handle() ? reinterpret_cast<HWND>(window->winId()) : nullptr;
+                if (!hwnd) {
+                    journal(u"no-window"_s, {{u"kind"_s, static_cast<int>(m_preview->kind())}, {u"reading"_s, m_preview->reading()}});
+                    return;
+                }
+                DWORD cloaked = 0;
+                ::DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, &cloaked, sizeof cloaked);
+                const bool topmost = (::GetWindowLongPtrW(hwnd, GWL_EXSTYLE) & WS_EX_TOPMOST) != 0;
+                if (!::IsWindowVisible(hwnd) || cloaked || !topmost)
+                    journal(u"not-on-screen"_s, {{u"window"_s, ::IsWindow(hwnd) != FALSE}, {u"visible"_s, ::IsWindowVisible(hwnd) != FALSE},
+                        {u"cloaked"_s, static_cast<int>(cloaked)}, {u"topmost"_s, topmost}});
+            });
         } else {
             m_preview->follow(shown);
             if (layoutChanged)
                 emit stateChanged();
         }
     } else if (m_waiting) {
+        if (!unanswered && giveSpaceBack())
+            return;
+        journal(unanswered ? u"no-view"_s : u"nothing-selected"_s, {{u"milliseconds"_s, tookMs}});
         close(); // nothing selected: nothing to show
         return;
     }
@@ -415,8 +560,21 @@ void QuickLook::looked(quint64 session, std::optional<explorerselection::Item> i
 
 void QuickLook::watch()
 {
+    const auto noteEarlyClose = [this](const QString& why, HWND front = nullptr) {
+        if (m_pinned || !m_openedAt.isValid() || m_openedAt.elapsed() >= 2000)
+            return;
+        QJsonObject details {{u"why"_s, why}, {u"ms"_s, m_openedAt.elapsed()}};
+        if (front) {
+            wchar_t cls[64] {};
+            if (::GetClassNameW(front, cls, static_cast<int>(std::size(cls))) > 0)
+                details[u"front_class"_s] = QString::fromWCharArray(cls);
+            details[u"front_program"_s] = foreground::programOf(front);
+        }
+        journal(u"closed-by-watch"_s, std::move(details));
+    };
     const auto gone = [this] { return !::IsWindow(m_root) || ::IsIconic(m_root) || !::IsWindowVisible(m_root); };
     if (!m_preview->isOpen() || (!m_pinned && gone()) || (m_follows && !::IsWindow(m_root))) {
+        noteEarlyClose(!m_preview->isOpen() ? u"not-open"_s : u"root-gone"_s);
         close();
         return;
     }
@@ -452,6 +610,7 @@ void QuickLook::watch()
             m_rootInFront = true;
         } else if (m_external ? ::GetAncestor(front, GA_ROOTOWNER) != m_root // its own menus and dialogs: still there
                               : m_tab || folderview::desktopHostOf(front) != folderview::DesktopHost::Shell) {
+            noteEarlyClose(u"front-changed"_s, front);
             close();
             return;
         }
@@ -464,9 +623,15 @@ void QuickLook::watch()
         watchOpus();
         return;
     }
-    if (m_tab) // another tab of the window brought up: its selection from now on
-        if (const HWND active = ::FindWindowExW(m_root, nullptr, L"ShellTabWindowClass", nullptr))
+    if (m_tab) { // another tab of the window brought up, or a dialog recreated its file view
+        if (folderview::isShellFileDialog(m_root)) {
+            if (!::IsWindow(m_tab) || !::IsWindowVisible(m_tab))
+                if (const HWND view = folderview::dialogFileView(m_root))
+                    m_tab = view;
+        } else if (const HWND active = ::FindWindowExW(m_root, nullptr, L"ShellTabWindowClass", nullptr)) {
             m_tab = active;
+        }
+    }
     look();
 }
 
@@ -492,12 +657,26 @@ void QuickLook::stepSelection(unsigned vk)
 {
     if (!isShowing() || ::GetForegroundWindow() != m_root)
         return;
-    if ((::GetAsyncKeyState(VK_CONTROL) | ::GetAsyncKeyState(VK_SHIFT) | ::GetAsyncKeyState(VK_MENU)
-            | ::GetAsyncKeyState(VK_LWIN) | ::GetAsyncKeyState(VK_RWIN))
-        & 0x8000)
+    if (modifierHeld())
         return;
     sendOwnKey(vk == VK_LEFT ? VK_UP : VK_DOWN, true);
     QTimer::singleShot(kAfterKey, this, &QuickLook::look);
+}
+
+// Nothing selected: Space is the file manager's then, and selects the file with
+// the focus (in a folder just opened its first), as it does without Win顺. Taken
+// from it, the key did nothing at all (GitHub #815). It gets it after all (as
+// Win顺's own, which our hook passes on), and what it selects is shown. False:
+// asked often enough, or another window is in front by now.
+bool QuickLook::giveSpaceBack()
+{
+    if (m_external || m_afterSpace >= kAsksAfterSpace || ::GetForegroundWindow() != m_root || modifierHeld())
+        return false;
+    if (m_afterSpace == 0)
+        sendOwnKey(VK_SPACE, false);
+    QTimer::singleShot(kAfterKey * (1 << m_afterSpace), this, &QuickLook::look);
+    ++m_afterSpace;
+    return true;
 }
 
 // Delete or F2 with a video or a document open: Explorer would say the file

@@ -264,6 +264,72 @@ private slots:
         QCOMPARE(manager.count(), 0);
     }
 
+    // GitHub #806: single pins out of sight without closing them, and the ways back.
+    void singlePinsPutAwayAndBack()
+    {
+        int told = 0;
+        QString pick;
+        QStringList offered;
+        PinManager::Callbacks cb;
+        cb.noneLeft = [&] { ++told; };
+        cb.popupMenu = [&](HWND, const std::vector<ws::shell::MenuItem>& items, POINT) {
+            offered.clear();
+            int chosen = 0;
+            for (const auto& item : items) {
+                if (item.enabled)
+                    offered.append(item.text);
+                if (item.text == pick)
+                    chosen = item.id;
+            }
+            return chosen;
+        };
+        PinManager manager(std::move(cb));
+        const auto menu = [&](PinWindow* pin, const QString& text) {
+            pick = text;
+            ::SendMessageW(pin->hwnd(), WM_CONTEXTMENU, reinterpret_cast<WPARAM>(pin->hwnd()), MAKELPARAM(100, 100));
+        };
+        PinWindow* a = manager.pin(sampleImage(Qt::red), {40, 40});
+        menu(a, {});
+        QVERIFY(offered.contains(u"隐藏"_s) && !offered.contains(u"隐藏其他"_s)); // there are no others
+        PinWindow* b = manager.pin(sampleImage(Qt::green), {120, 40});
+        PinWindow* c = manager.pin(sampleImage(Qt::blue), {200, 40});
+
+        menu(a, u"隐藏"_s);
+        QVERIFY(!a->visibleNow() && !::IsWindowVisible(a->hwnd()) && b->visibleNow() && c->visibleNow());
+        QCOMPARE(manager.count(), 3);
+        QCOMPARE(told, 0); // the others' menus show the way back
+        menu(b, u"隐藏其他"_s);
+        QVERIFY(b->visibleNow() && !c->visibleNow());
+        QCOMPARE(manager.putAwayCount(), 2);
+
+        // A new pin leaves them away; 关闭其他 closes none the user does not see.
+        PinWindow* d = manager.pin(sampleImage(Qt::yellow), {280, 40});
+        QVERIFY(!a->visibleNow() && !c->visibleNow());
+        manager.closeOthers(b);
+        QCoreApplication::processEvents();
+        QVERIFY(!manager.contains(d) && manager.contains(a) && manager.contains(c));
+        menu(b, u"显示隐藏的贴图（2）"_s);
+        QVERIFY(a->visibleNow() && b->visibleNow() && c->visibleNow());
+        QCOMPARE(manager.putAwayCount(), 0);
+
+        // The last in sight: said once where they come back; the one key shows all of them.
+        manager.putOthersAway(a);
+        manager.putAway(a);
+        QVERIFY(manager.noneInSight());
+        manager.toggleAll();
+        QVERIFY(a->visibleNow() && b->visibleNow() && c->visibleNow() && !manager.noneInSight());
+        manager.toggleAll();
+        QVERIFY(manager.allHidden() && !a->visibleNow());
+        manager.toggleAll();
+        QVERIFY(a->visibleNow());
+        manager.putOthersAway(a);
+        manager.putAway(a);
+        QCOMPARE(told, 1);
+        manager.closeAll();
+        QCoreApplication::processEvents();
+        QCOMPARE(manager.count(), 0);
+    }
+
     void pinContextMenuOffersSaveAsPdfAndMultiFormatSaveAs()
     {
         QString menuPickText;
@@ -308,23 +374,91 @@ private slots:
         QVERIFY(foundPdfItem);
         QCOMPARE(ws::shell::g_lastSaveCall.title, u"保存为 PDF"_s);
         QCOMPARE(ws::shell::g_lastSaveCall.fileName, u"report.pdf"_s);
-        QCOMPARE(ws::shell::g_lastSaveCall.filters.size(), std::size_t(5));
+        QCOMPARE(ws::shell::g_lastSaveCall.filters.size(), std::size_t(6));
         QCOMPARE(ws::shell::g_lastSaveCall.defaultIndex, 1);
         QCOMPARE(ws::shell::g_lastSaveCall.filters[1].extension, u"pdf"_s);
         QCOMPARE(saveCalls, 1);
         QCOMPARE(savedPath, u"C:\\out\\report.pdf"_s);
 
-        // 2) "另存为…" offers all 5 formats (including PDF) and defaults to source format (JPEG = index 2).
+        // 2) "另存为…" offers all 6 formats (including PDF) and defaults to source format (JPEG = index 2).
         menuPickText = u"另存为…"_s;
         ws::shell::g_lastSaveCall = {};
         ws::shell::g_saveReturn = u"C:\\out\\report.jpg"_s;
         ::SendMessageW(pin->hwnd(), WM_CONTEXTMENU, reinterpret_cast<WPARAM>(pin->hwnd()), MAKELPARAM(100, 100));
         QCOMPARE(ws::shell::g_lastSaveCall.fileName, u"report.jpg"_s);
-        QCOMPARE(ws::shell::g_lastSaveCall.filters.size(), std::size_t(5));
+        QCOMPARE(ws::shell::g_lastSaveCall.filters.size(), std::size_t(6));
         QCOMPARE(ws::shell::g_lastSaveCall.defaultIndex, 2);
         QCOMPARE(saveCalls, 2);
         QCOMPARE(savedPath, u"C:\\out\\report.jpg"_s);
 
+        // A WebP pinned is saved as a WebP.
+        pin->setSourcePath(u"C:\\work\\report.webp"_s);
+        ::SendMessageW(pin->hwnd(), WM_CONTEXTMENU, reinterpret_cast<WPARAM>(pin->hwnd()), MAKELPARAM(100, 100));
+        QCOMPARE(ws::shell::g_lastSaveCall.fileName, u"report.webp"_s);
+
+        manager.closeAll();
+        QCoreApplication::processEvents();
+    }
+
+    // 透明度 in a pin's menu, where Ctrl+wheel's opacity can be found: the
+    // steps with the pin's own checked, one the wheel put between them too.
+    void pinMenuSetsTheOpacity()
+    {
+        std::vector<ws::shell::MenuItem> lastMenu;
+        QString pick;
+        PinManager::Callbacks cb;
+        cb.popupMenu = [&](HWND, const std::vector<ws::shell::MenuItem>& items, POINT) {
+            lastMenu = items;
+            for (const auto& item : items) {
+                for (const auto& child : item.children) {
+                    if (!pick.isEmpty() && child.text == pick && child.enabled)
+                        return child.id;
+                }
+            }
+            return 0;
+        };
+        PinManager manager(std::move(cb));
+        PinWindow* pin = manager.pin(sampleImage(Qt::blue), {80, 80});
+        QVERIFY(pin != nullptr);
+        const auto open = [&](const QString& choose) {
+            pick = choose;
+            ::SendMessageW(pin->hwnd(), WM_CONTEXTMENU, reinterpret_cast<WPARAM>(pin->hwnd()), MAKELPARAM(100, 100));
+        };
+        const auto opacityMenu = [&]() -> const ws::shell::MenuItem* {
+            const auto at = std::ranges::find(lastMenu, u"ph:drop-half"_s, &ws::shell::MenuItem::glyph);
+            return at == lastMenu.end() ? nullptr : &*at;
+        };
+        const auto steps = [](const ws::shell::MenuItem& menu) {
+            QStringList shown;
+            for (const auto& step : menu.children) {
+                if (step.id)
+                    shown << (step.checked ? u"*"_s : QString()) + step.text;
+            }
+            return shown;
+        };
+
+        open({});
+        const ws::shell::MenuItem* menu = opacityMenu();
+        QVERIFY(menu);
+        QCOMPARE(menu->text, u"透明度"_s);
+        QCOMPARE(steps(*menu), (QStringList {u"*100%"_s, u"80%"_s, u"60%"_s, u"40%"_s, u"20%"_s}));
+        QVERIFY(!menu->children.back().enabled); // the line that tells of Ctrl+wheel
+        QVERIFY(menu->children.back().text.contains(u"Ctrl"_s));
+
+        open(u"60%"_s);
+        QCOMPARE(pin->opacity(), 0.6);
+
+        // A notch of Ctrl+wheel up: 70 %, between two steps, and checked there.
+        ::SendMessageW(pin->hwnd(), WM_MOUSEWHEEL, MAKEWPARAM(MK_CONTROL, WHEEL_DELTA), MAKELPARAM(100, 100));
+        QCOMPARE(pin->opacity(), 0.7);
+        open({});
+        menu = opacityMenu();
+        QVERIFY(menu);
+        QCOMPARE(menu->text, u"透明度 70%"_s);
+        QCOMPARE(steps(*menu), (QStringList {u"100%"_s, u"80%"_s, u"*70%"_s, u"60%"_s, u"40%"_s, u"20%"_s}));
+
+        open(u"100%"_s);
+        QCOMPARE(pin->opacity(), 1.0);
         manager.closeAll();
         QCoreApplication::processEvents();
     }

@@ -7,6 +7,7 @@
 #include "HoverMotion.h"
 #include "KeyHintPolicy.h"
 #include "SizePresets.h"
+#include "ToolbarLayout.h"
 
 #include <QElapsedTimer>
 #include <QImage>
@@ -46,10 +47,15 @@ class CaptureScreen : public QObject {
     Q_PROPERTY(QPoint origin READ origin NOTIFY geometryChanged FINAL) // its top left, physical, virtual desktop
     // Without the taskbar: physical, its own (the whole monitor when unknown).
     Q_PROPERTY(QRect workArea READ workArea NOTIFY geometryChanged FINAL)
+    // Where the toolbar may sit (physical, its own): normally the whole monitor,
+    // narrowed if a taskbar window stays above the overlay (GitHub #834).
+    Q_PROPERTY(QRect toolbarBounds READ toolbarBounds NOTIFY toolbarBoundsChanged FINAL)
     // What a click would pick, and the selection; null when none here. One over
     // several monitors (GitHub #409) is given whole, in this monitor's own
     // pixels, beyond its edges: what lies elsewhere is cut by the window.
     Q_PROPERTY(QRect hover READ hover NOTIFY changed FINAL)
+    // True while `hover` previews an element to union with the selection (Shift+click, #776).
+    Q_PROPERTY(bool hoverAdds READ hoverAdds NOTIFY changed FINAL)
     // Visually smoothed hover outline and its committed size target (HoverMotion, #761).
     Q_PROPERTY(QRect shownHover READ shownHover NOTIFY hoverVisualChanged FINAL)
     Q_PROPERTY(QRect hoverLabelRect READ hoverLabelRect NOTIFY hoverVisualChanged FINAL)
@@ -94,10 +100,12 @@ public:
     QPoint origin() const { return m_rect.topLeft(); }
     QRect bounds() const { return QRect(QPoint(0, 0), m_rect.size()); } // physical, its own
     QRect workArea() const;
+    QRect toolbarBounds() const;
     qreal dpr() const { return m_dpr; }
     qreal scaleX() const { return m_scaleX; }
     qreal scaleY() const { return m_scaleY; }
     QRect hover() const { return m_hover; }
+    bool hoverAdds() const { return m_hoverAdds; }
     QRect shownHover() const { return m_hoverMotion.current(); }
     QRect hoverLabelRect() const { return m_hoverMotion.committed(); }
     bool hoverAnimating() const { return m_hoverMotion.active(); }
@@ -122,6 +130,7 @@ public:
     // window's logical size, which the scale follows.
     void setGeometry(const QRect& rect, qreal dpr, QSize logicalWindow);
     void setWorkArea(const QRect& rect); // physical, virtual desktop (the monitor's rcWork)
+    void setToolbarBounds(const QRect& rect); // physical, its own; empty: whole monitor
     void setImage(const QImage& image);
     // The format the colour is written in; the magnifier shows it at once.
     void setColorFormat(ColorFormat format);
@@ -140,6 +149,7 @@ public:
 signals:
     void imageChanged();
     void geometryChanged();
+    void toolbarBoundsChanged();
     void changed();
     void hoverVisualChanged();
     void cursorChanged();
@@ -149,7 +159,7 @@ signals:
 private:
     friend class CaptureSession;
     void setState(const QRect& hover, const QRect& selection, bool dimmed, bool adjusting, bool magnifierShown,
-        bool home = false, const QRect& annotationArea = {}, bool hoverImmediate = true);
+        bool home = false, const QRect& annotationArea = {}, bool hoverImmediate = true, bool hoverAdds = false);
     void setHoverSpeed(HoverSpeed speed);
     void setMagnifierShown(bool shown); // alone, between two setState()
     void setCursor(bool here, QPoint at, int shape, qreal brushSize = 0, QRgb brushColor = 0);
@@ -162,10 +172,12 @@ private:
     QImage m_image;
     QRect m_rect;
     QRect m_work; // physical, virtual desktop; null: the whole monitor
+    QRect m_toolbarBounds; // physical, its own; null: the whole monitor
     qreal m_dpr = 1;
     qreal m_scaleX = 1;
     qreal m_scaleY = 1;
     QRect m_hover;
+    bool m_hoverAdds = false;
     HoverMotion m_hoverMotion;
     QRect m_selection;
     bool m_home = false;
@@ -234,12 +246,24 @@ class CaptureSession : public QObject {
     // `text`, and `link` when that is a web address. A button by each reads it.
     Q_PROPERTY(QVariantList codeMarks READ codeMarks NOTIFY codeMarksChanged FINAL)
     // H hides the toolbar (the selection may sit under it).
-    Q_PROPERTY(bool toolbarHidden READ toolbarHidden NOTIFY toolbarHiddenChanged FINAL)
+    Q_PROPERTY(bool toolbarHidden READ toolbarHidden WRITE setToolbarHidden NOTIFY toolbarHiddenChanged FINAL)
+    // With Shift held to add an element to the selection (#776), the toolbar
+    // and the size box are out of the way: the element may lie under them.
+    // From the pointer coming onto one, or an element added, until Shift is let go.
+    Q_PROPERTY(bool toolsAside READ toolsAside NOTIFY toolsAsideChanged FINAL)
     // The buttons left off the toolbar (settings; ids as ToolbarLayout.h has
     // them, the tools' too): their keys still work.
     Q_PROPERTY(QStringList hiddenButtons READ hiddenButtons NOTIFY hiddenButtonsChanged FINAL)
     // The toolbar's two rows, each its buttons' ids in their order, "undo,redo,…" (settings, GitHub #579).
+    // With 同类按钮合在一起 on, those of a kind are one entry: "rect+ellipse" (toolbar::inFamilies, #790).
+    // 二维码 only while the selection has a code (refreshCodeButton).
     Q_PROPERTY(QStringList toolbarRows READ toolbarRows NOTIFY toolbarRowsChanged FINAL)
+    // 默认收起第二行 (GitHub #796): the second row starts folded and expands on click for this capture.
+    Q_PROPERTY(bool toolbarFoldSecondRow READ toolbarFoldSecondRow NOTIFY toolbarFoldSecondRowChanged FINAL)
+    Q_PROPERTY(bool toolbarSecondRowExpanded READ toolbarSecondRowExpanded WRITE setToolbarSecondRowExpanded NOTIFY toolbarSecondRowExpandedChanged FINAL)
+    // The tools last in hand, newest first, by their names (annot::kindName()):
+    // the button of several shows the one of them used last.
+    Q_PROPERTY(QStringList lastTools READ lastTools NOTIFY lastToolsChanged FINAL)
     // The hint about the tool keys has been shown (once per run).
     Q_PROPERTY(bool toolHintSeen READ toolHintSeen WRITE setToolHintSeen NOTIFY toolHintSeenChanged FINAL)
     Q_PROPERTY(int selectionHistoryCount READ selectionHistoryCount NOTIFY selectionHistoryChanged FINAL)
@@ -252,6 +276,8 @@ class CaptureSession : public QObject {
     // a drag, a stroke or a text is under way.
     // 选区显示三分线: two lines each way over the selection, to frame a picture by (CaptureOverlay.qml).
     Q_PROPERTY(bool gridLines READ gridLines NOTIFY gridLinesChanged FINAL)
+    // 选区边框粗细 (#823): Geometry.h's LineWeight, for the two below.
+    Q_PROPERTY(int frameWeight READ frameWeight NOTIFY frameWeightChanged FINAL)
     Q_PROPERTY(bool keyHintsEnabled READ keyHintsEnabled NOTIFY keyHintsChanged FINAL)
     Q_PROPERTY(bool keyHintsShown READ keyHintsShown NOTIFY keyHintsChanged FINAL)
     Q_PROPERTY(QStringList keyHints READ keyHints NOTIFY keyHintsChanged FINAL)
@@ -272,6 +298,10 @@ class CaptureSession : public QObject {
     // the picture (0: square); for this capture only, like the ratio. The
     // toolbar's 圆角 button steps it (nextCornerRadius), the overlay shows it.
     Q_PROPERTY(int cornerRadius READ cornerRadius NOTIFY cornerRadiusChanged FINAL)
+    // Mouse cursor drawn into this capture's frozen picture (#758): per-capture toggle
+    // initialized from [Capture] IncludeCursor without modifying the global setting.
+    Q_PROPERTY(bool cursorShown READ cursorShown NOTIFY cursorShownChanged FINAL)
+    Q_PROPERTY(bool cursorAvailable READ cursorAvailable NOTIFY cursorAvailableChanged FINAL)
     // The sizes and shapes to pick from, in order: {label, ratio, width, height}.
     Q_PROPERTY(QVariantList sizePresets READ sizePresetList NOTIFY sizePresetsChanged FINAL)
     Q_PROPERTY(bool sizePresetsFull READ sizePresetsFull NOTIFY sizePresetsChanged FINAL)
@@ -297,7 +327,8 @@ public:
     // Formula: the formula in it read as LaTeX (Shift+F; CaptureFormula).
     // Hang: onto the 晾衣绳 (F4), the clipboard left alone: where a picture goes
     // because the user sent it there, whether or not the others hang by themselves.
-    enum class Action { Copy, Save, Cancel, Pin, Ocr, OcrCopy, OcrSearch, OcrWeb, Long, Qr, Delay, CopyPin, Record, SavePrevious, SaveAs, OcrTranslate, Formula, Hang, SavePdf, OcrTable };
+    // Collage: into the 拼图 window (#802, Alt+D), the clipboard left alone.
+    enum class Action { Copy, Save, Cancel, Pin, Ocr, OcrCopy, OcrSearch, OcrWeb, Long, Qr, Delay, CopyPin, Record, SavePrevious, SaveAs, OcrTranslate, Formula, Hang, SavePdf, OcrTable, Collage, HangNew };
     Q_ENUM(Action)
     // One-shot picking modes: a drag or click finishes immediately without the toolbar.
     // Ocr: 识别屏幕文字 / 截图翻译 (#198, #356); Pin: 截图并直接贴图 (#450);
@@ -311,6 +342,10 @@ public:
     // saved, pinned, hung (CopyPin is a copy that also pins). Not what is read,
     // or taken on to record or scroll.
     static bool roundsPicture(Action action);
+    // What auto-save (#853) writes a background copy for: capture outputs that
+    // produce a screenshot without already writing a file (copy, pin, hang).
+    // Never manual saves, OCR-only flows, or actions that leave no picture yet.
+    static bool autoSavesPicture(Action action, bool ocrOnly = false);
     static constexpr int kLongMinimum = 48;
     static constexpr int kSelectionHistoryLimit = 10;
     // The "screen" of a selection over more than one monitor (GitHub #409):
@@ -379,6 +414,11 @@ public:
     void setHiddenButtons(const QStringList& ids);
     QStringList toolbarRows() const { return m_toolbarRows; }
     void setToolbarOrder(const QString& order); // as the settings keep it (toolbar::normalizedOrder)
+    void setButtonFamilies(bool together); // those of a kind in one place (#790)
+    bool toolbarFoldSecondRow() const { return m_toolbarFoldSecondRow; }
+    void setToolbarFoldSecondRow(bool folded);
+    bool toolbarSecondRowExpanded() const { return m_toolbarSecondRowExpanded; }
+    void setToolbarSecondRowExpanded(bool expanded);
     bool active() const { return m_active; }
     bool hasSelection() const { return m_selection.screen >= 0; }
     int selectionScreen() const { return m_selection.screen; } // a monitor's index, or kDesktop
@@ -429,11 +469,21 @@ public:
         if (std::exchange(m_gridLines, on) != on)
             emit gridLinesChanged();
     }
-    // The tool last in hand, by its name in the settings (annot::kindName();
-    // empty: none yet). Kept whether the switch is on or not, so turning it
-    // on brings the tool the user had just now.
-    void setLastTool(const QString& name);
-    QString lastTool() const;
+    LineWeight lineWeight() const { return m_lineWeight; }
+    int frameWeight() const { return static_cast<int>(m_lineWeight); }
+    void setLineWeight(LineWeight weight)
+    {
+        if (std::exchange(m_lineWeight, weight) != weight)
+            emit frameWeightChanged();
+    }
+    // Geometry.h's selectionLine() and selectionHandle(), for the overlay.
+    Q_INVOKABLE static int frameLine(double dpr, int weight) { return selectionLine(dpr, static_cast<LineWeight>(weight)); }
+    Q_INVOKABLE static int frameHandle(double dpr, int weight) { return selectionHandle(dpr, static_cast<LineWeight>(weight)); }
+    // The tools last in hand, newest first, by their names in the settings
+    // (annot::kindName(); empty: none yet). Kept whether the switch is on or
+    // not, so turning it on brings the tool the user had just now.
+    void setLastTools(const QStringList& names);
+    QStringList lastTools() const { return m_lastTools; }
     void setMagnifier(bool on) { m_magnifier = on; } // takes effect with the next publish()
     void setPinOnCopy(bool on) { m_pinOnCopy = on; }
     // One-shot picking (set before begin(), cleared on end()): a drag let go
@@ -460,9 +510,18 @@ public:
     bool ratioLocked() const { return !m_ratio.isEmpty(); }
     QSize ratio() const { return m_ratio; }
     int cornerRadius() const { return m_cornerRadius; }
+    int defaultCornerRadius() const { return m_defaultCornerRadius; }
+    // Default corner radius for each new capture (0..kMaxCornerRadius; #855).
+    void setDefaultCornerRadius(int pixels);
     // 0 to kMaxCornerRadius (RoundedCorners.h); the toolbar button goes to the next step.
     Q_INVOKABLE void setCornerRadius(int pixels);
     Q_INVOKABLE void stepCornerRadius();
+    bool cursorShown() const { return m_cursorShown; }
+    bool cursorAvailable() const { return m_cursorAvailable; }
+    void setCursorState(bool available, bool shown);
+    Q_INVOKABLE void toggleCursor();
+    // Called after a screen's frozen image was patched in place (e.g. cursor toggle).
+    void pictureUpdated(int screenIndex, const QRect& changed);
     // The selection made `width` x `height` (its top left stays where the
     // monitor has room); with none, one of that size about the pointer. Held
     // to the shape when locked: the side along `lead` (a Qt::Orientation, the
@@ -508,6 +567,8 @@ public:
     annot::StyleMemory styles() const;
     bool stylesChanged() const;
     bool toolbarHidden() const { return m_toolbarHidden; }
+    void setToolbarHidden(bool hidden);
+    bool toolsAside() const { return m_toolsAside; }
     bool toolHintSeen() const { return m_toolHintSeen; }
     void setToolHintSeen(bool seen);
 
@@ -539,6 +600,8 @@ public:
     Q_INVOKABLE void keepKeyHints(bool on);
 
     void pointerMove(int screen, QPoint p, Qt::KeyboardModifiers modifiers = {});
+    // Over the toolbar or the size box, which keep the picture from seeing it.
+    void pointerOverTools(int screen, QPoint p, Qt::KeyboardModifiers modifiers);
     void pointerPress(int screen, QPoint p, Qt::MouseButton button, Qt::KeyboardModifiers modifiers = {});
     void pointerRelease(int screen, QPoint p, Qt::MouseButton button);
     void doubleClick(int screen, QPoint p);
@@ -557,6 +620,7 @@ public:
     Q_INVOKABLE void mouseDoubleClicked(int screen, qreal x, qreal y);
     // The picture lost the mouse: the toolbar above it took it, or another monitor.
     Q_INVOKABLE void mouseLeft(int screen);
+    Q_INVOKABLE void mouseOverTools(int screen, qreal x, qreal y);
     Q_INVOKABLE void wheeled(int screen, qreal x, qreal y, int angleDeltaY, int angleDeltaX = 0, int modifiers = 0);
     Q_INVOKABLE bool keyPressed(int key, int modifiers, bool autoRepeat = false);
     Q_INVOKABLE void keyReleased(int key); // a Shift alone, let go of: the colour's next format
@@ -585,9 +649,14 @@ signals:
     void lineAvailableChanged();
     void hiddenButtonsChanged();
     void toolbarRowsChanged();
+    void toolbarFoldSecondRowChanged();
+    void toolbarSecondRowExpandedChanged();
+    void lastToolsChanged();
     void toolbarHiddenChanged();
+    void toolsAsideChanged();
     void toolHintSeenChanged();
     void gridLinesChanged();
+    void frameWeightChanged();
     void selectionHistoryChanged();
     void keyHintsChanged();
     void keyHintsKept(bool on); // the panel's button: [Capture] KeyHints
@@ -596,6 +665,9 @@ signals:
     void sizeEditingChanged();
     void ratioChanged();
     void cornerRadiusChanged();
+    void cursorShownChanged();
+    void cursorAvailableChanged();
+    void cursorToggleRequested(bool show);
     void sizePresetsChanged();
     void sizePresetsEdited(); // by the user, in the panel: [Capture] SizePresets
     void windowsOnlyChanged(bool on); // Tab, or the setting: [Capture] WindowsOnly
@@ -636,10 +708,12 @@ private:
     // Shift or Alt went down or up while the selection is drawn or resized:
     // the shape follows at once, not at the next move of the mouse.
     void modifierChanged(Qt::KeyboardModifier modifier, bool down);
-    // Space held while the selection is drawn: the box goes by `delta` (kept on
-    // its monitor, or on the desktop where it spans them), the corner pressed
-    // with it, so that the pointer stretches it from there once Space is let go.
+    // Space held while the selection is drawn or resized: the box goes by
+    // `delta` (kept on its monitor, or on the desktop where it spans them),
+    // the anchor with it, so that the pointer stretches/resizes it again once
+    // Space is let go.
     void carryDrag(QPoint delta);
+    void carryAdjust(QPoint delta);
     QImage pictureOf(int screen) const; // a monitor's frozen picture, or the desktop's
     void updateHover(int screen, QPoint p);
     void updateCursor(int screen, QPoint p);
@@ -668,16 +742,22 @@ private:
     // A step back: the right button; `leave`, Esc, which ends the capture
     // where the step would only take a bare selection back to picking.
     void back(bool leave = false);
-    enum class MouseAct { None, Copy, Save, Pin, Ocr, Cancel, Back, OcrCopy, OcrSearch, OcrWeb, CopyPin, OcrTranslate, Hang };
+    enum class MouseAct { None, Copy, Save, Pin, Ocr, Cancel, Back, OcrCopy, OcrSearch, OcrWeb, CopyPin, OcrTranslate, Hang, Collage };
     static MouseAct parseMouseAct(const QString& name, MouseAct fallback);
-    static QStringList toolbarRowsOf(const QString& order);
-    bool buttonMayAct() const; // a mouse button's action from the settings may run now
+    static QStringList toolbarRowsOf(const toolbar::Rows& buttons);
+    void refreshToolbarRows();
+    void refreshCodeButton(); // 二维码 is on the toolbar with a code in the selection only; Q reads all the same
+    bool buttonMayAct(Qt::MouseButton button) const; // that button's action from the settings may run now
     void mouseButton(Qt::MouseButton button, int screen, QPoint p); // right, middle, X1, X2
     void perform(MouseAct act);
     void syncAnnotation(); // the model follows the selection
     void retireAnnotation(); // the model ended, its styles kept
     void dropParked(); // a new selection: the annotations put down with Esc are gone
     void growTo(int screen, QPoint p); // a click beside the selection: out to that pixel
+    void growToElement(int screen, QPoint p); // Shift+click beside the selection: union with the element under it (#776)
+    bool shiftPickingAt(int screen, QPoint p, Qt::KeyboardModifiers modifiers) const;
+    bool shiftPicking() const;
+    void setToolsAside(bool aside);
     void showNotice(const QString& text);
     // keyHints follows keyHintRows, keyHintsShown the policy (its stage, its
     // timers); told only when either changed.
@@ -697,11 +777,18 @@ private:
     bool m_ocrAvailable = false;
     bool m_lineAvailable = false;
     QStringList m_hiddenButtons;
-    QStringList m_toolbarRows = toolbarRowsOf({});
+    QStringList m_toolbarRows; // refreshToolbarRows
+    QString m_toolbarOrder; // the settings'
+    bool m_codeButton = false; // refreshCodeButton
+    bool m_buttonFamilies = false;
+    bool m_toolbarFoldSecondRow = false;
+    bool m_toolbarSecondRowExpanded = false;
     bool m_copyOnSelect = false;
     bool m_keepTool = false;
     bool m_gridLines = false;
-    int m_lastTool = -1; // index into annot::tools(): the tool last in hand, in this capture or an earlier one
+    LineWeight m_lineWeight = LineWeight::Thin;
+    QStringList m_lastTools; // in this capture or an earlier one
+    int m_lastTool = -1; // the first of them, an index into annot::tools()
     int m_handTool = -1; // what a new selection of this capture starts with (m_keepTool)
     bool m_toolArmed = false; // the tool on is the one we put there, not yet changed by the user
     bool m_toolQuiet = false; // our own setTool() and the model's begin and end: not the user's choice
@@ -713,7 +800,10 @@ private:
     bool m_switchNotice = false; // the notice up is Tab's (switchPicking): a press that picks puts it away
     bool m_sizeEditing = false;
     QSize m_ratio; // the shape held; empty: none
+    int m_defaultCornerRadius = 0; // pixels of the picture; restored for each new capture (#855)
     int m_cornerRadius = 0; // pixels of the picture; for this capture only
+    bool m_cursorShown = false;
+    bool m_cursorAvailable = false;
     std::vector<SizePreset> m_sizePresets;
     MouseAct m_actDoubleLeft = MouseAct::Copy;
     MouseAct m_actRight = MouseAct::Back;
@@ -728,6 +818,7 @@ private:
     Phase m_phase = Phase::Hover;
     Pick m_selection;
     Pick m_previous; // kept while a press outside it may still be a click
+    bool m_pressShift = false; // Shift held on the press outside a selection (growToElement on click, #776)
     int m_pressScreen = -1;
     QPoint m_pressAt;
     Handle m_handle = Handle::None;
@@ -745,11 +836,18 @@ private:
     int m_moveScreen = -1;
     QPoint m_moveAt;
     Qt::KeyboardModifiers m_moveModifiers;
+    // Where the pointer last was without Shift, on the picture or on the tools
+    // over it: Shift pressed for a key (Shift+C) with the mouse at rest on the
+    // toolbar moves nothing out of the way.
+    int m_plainScreen = -1;
+    QPoint m_plainAt;
+    bool m_toolsAside = false;
     // Space is down in a drag (the mouse's release ends it, as does Space's own),
     // and where the pointer was at the last move of the drag, in the space of
     // the screen pressed (m_pressAt's).
     bool m_spaceHeld = false;
     QPoint m_dragAt;
+    QPoint m_adjustShift; // whole-pixel shift carried by Space while Adjusting (m_startRect stays untouched for Esc)
     // The hover: its monitor, the picks under the cursor smallest first
     // (hitChain), and how far out the wheel went.
     int m_hoverScreen = -1;

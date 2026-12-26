@@ -132,6 +132,20 @@ void PluginHotkeys::remove(const QString& owner)
     replace(owner, {});
 }
 
+void PluginHotkeys::letGo(const QStringList& keys)
+{
+    QStringList wanted;
+    for (const QString& key : keys)
+        wanted.append(hotkeys::normalized(key));
+    std::erase_if(m_keys, [&](const auto& entry) {
+        if (!wanted.contains(entry.second.normalized))
+            return false;
+        if (!m_suspended)
+            plainkeys::unregisterHotkey(m_window, entry.first);
+        return true;
+    });
+}
+
 std::map<QString, QJsonObject> PluginHotkeys::setSuspended(bool suspended)
 {
     std::map<QString, QJsonObject> failed;
@@ -168,7 +182,7 @@ LRESULT CALLBACK PluginHotkeys::windowProc(HWND window, UINT message, WPARAM w, 
     }
     auto* self = reinterpret_cast<PluginHotkeys*>(::GetWindowLongPtrW(window, GWLP_USERDATA));
     if (self && message == WM_HOTKEY) {
-        if (!self->m_suspended) {
+        if (!self->m_suspended && self->m_presses.press(HIWORD(l), static_cast<std::uint32_t>(::GetMessageTime()))) {
             plainkeys::maskShiftTap(l);
             const auto it = self->m_keys.find(static_cast<int>(w));
             if (it != self->m_keys.end() && self->m_pressed) {

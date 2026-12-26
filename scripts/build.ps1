@@ -25,6 +25,7 @@ param(
     # Also the tests with this in their name (a regular expression; '.' for all), of them those the change can have
     # broken (test.ps1); none without it.
     [string] $Tests,
+    [int] $Jobs, # optional override for parallel compile jobs (default set conservatively by devshell.ps1)
     [switch] $IncludeOcr # full offline deployment; the standard package downloads enhanced OCR on demand
 )
 $ErrorActionPreference = 'Stop'
@@ -81,17 +82,9 @@ try {
                 ForEach-Object { "src/$($_.Name)/all" }) + @('bundled_plugins', 'library_plugins', 'WinShunDelta')
         if (-not $Probes) { $what += 'WinShunShipped' } # the program users get (src/app/CMakeLists.txt)
     }
-    if ($Tests) {
-        # tests asked: everything (the test programs too); a deploy also needs
-        # the shipped program, which is EXCLUDE_FROM_ALL.
-        $what = if ($Deploy -and -not $Probes) { @('--target', 'all', 'WinShunShipped') } else { @() }
-    }
-    # Leave the desktop its share of the machine (the user may be working):
-    # below normal priority, and a tenth of the cores short. WINSHUN_BUILD_JOBS
-    # overrides the thread count (the build.ps1 -Deploy run the release script
-    # makes inherits it).
     try { (Get-Process -Id $PID).PriorityClass = [System.Diagnostics.ProcessPriorityClass]::BelowNormal } catch {}
-    $jobs = if ($env:WINSHUN_BUILD_JOBS) { [int]$env:WINSHUN_BUILD_JOBS }
+    $jobs = if ($Jobs -gt 0) { $Jobs }
+        elseif ($env:WINSHUN_BUILD_JOBS) { [int]$env:WINSHUN_BUILD_JOBS }
         else { [Math]::Max(1, [int][Math]::Ceiling([Environment]::ProcessorCount * 0.9)) }
     cmake --build $binary --config $Config @what --parallel $jobs
     if ($LASTEXITCODE) { throw 'build failed' }

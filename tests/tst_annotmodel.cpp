@@ -5,6 +5,7 @@
 // regions the model reports covering every pixel that changed; and the
 // canvas's tiles grabbed from an offscreen window on the software scene
 // graph, the same pixels as the compositor's.
+#include "AnnotRig.h"
 #include "AnnotationCanvas.h"
 #include "AnnotationModel.h"
 
@@ -44,337 +45,6 @@
 using namespace ws::capture;
 using namespace ws::capture::annot;
 using namespace Qt::StringLiterals;
-
-namespace ws::capture::annot {
-
-// QCOMPARE shows a document as its doc.json.
-char* toString(const Document& doc)
-{
-    return qstrdup(QJsonDocument(toJson(doc)).toJson(QJsonDocument::Compact).constData());
-}
-
-} // namespace ws::capture::annot
-
-namespace {
-
-constexpr QRgb kMagenta = 0xffff00ffu;
-
-// splitmix64: the same picture with every compiler and library.
-QImage noiseImage(QSize size, quint64 seed)
-{
-    quint64 state = seed;
-    QImage image(size, QImage::Format_RGB32);
-    for (int y = 0; y < size.height(); ++y) {
-        QRgb* line = reinterpret_cast<QRgb*>(image.scanLine(y));
-        for (int x = 0; x < size.width(); ++x) {
-            quint64 z = (state += 0x9E3779B97F4A7C15ull);
-            z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ull;
-            z = (z ^ (z >> 27)) * 0x94D049BB133111EBull;
-            line[x] = 0xff000000u | QRgb((z ^ (z >> 31)) & 0xffffffu);
-        }
-    }
-    return image;
-}
-
-void blit(QImage& target, QPoint at, const QImage& piece)
-{
-    for (int y = 0; y < piece.height(); ++y)
-        std::memcpy(target.scanLine(at.y() + y) + at.x() * 4, piece.constScanLine(y), std::size_t(piece.width()) * 4);
-}
-
-struct Diff {
-    int count = 0; // -1: the sizes or formats differ
-    QPoint first;
-    QRgb got = 0;
-    QRgb want = 0;
-};
-
-// Pixels of `got` within `area` against `want` (whole pictures of one size).
-Diff compare(const QImage& got, const QImage& want, QRect area = {})
-{
-    Diff d;
-    if (got.size() != want.size() || got.format() != QImage::Format_RGB32 || want.format() != QImage::Format_RGB32) {
-        d.count = -1;
-        return d;
-    }
-    if (area.isNull())
-        area = got.rect();
-    for (int y = area.top(); y <= area.bottom(); ++y) {
-        const QRgb* g = reinterpret_cast<const QRgb*>(got.constScanLine(y));
-        const QRgb* w = reinterpret_cast<const QRgb*>(want.constScanLine(y));
-        for (int x = area.left(); x <= area.right(); ++x) {
-            if (g[x] == w[x])
-                continue;
-            if (d.count == 0) {
-                d.first = QPoint(x, y);
-                d.got = g[x];
-                d.want = w[x];
-            }
-            ++d.count;
-        }
-    }
-    return d;
-}
-
-QByteArray describe(const Diff& d)
-{
-    return u"%1 pixels differ, the first at (%2, %3): #%4, not #%5"_s.arg(d.count)
-        .arg(d.first.x())
-        .arg(d.first.y())
-        .arg(d.got, 8, 16, QChar(u'0'))
-        .arg(d.want, 8, 16, QChar(u'0'))
-        .toUtf8();
-}
-
-int toolIndex(Kind kind)
-{
-    const QList<ToolInfo>& list = tools();
-    for (qsizetype i = 0; i < list.size(); ++i) {
-        if (list[i].kind == kind)
-            return int(i);
-    }
-    return -1;
-}
-
-// As CaptureSession routes a press (3.6): the model's first questions, the
-// selection's own handles (none here), then the rest.
-void press(AnnotationModel& m, QPoint p, Qt::KeyboardModifiers modifiers = {})
-{
-    if (!m.pressFirst(p, modifiers))
-        m.pressSecond(p, modifiers);
-}
-
-void drag(AnnotationModel& m, QPoint from, QPoint to, Qt::KeyboardModifiers modifiers = {}, int steps = 6)
-{
-    press(m, from, modifiers);
-    for (int i = 1; i <= steps; ++i)
-        m.move(from + (to - from) * i / steps, modifiers);
-    m.release(to);
-}
-
-// A drag through `points`, one move each.
-void stroke(AnnotationModel& m, const QList<QPoint>& points)
-{
-    press(m, points.first());
-    for (qsizetype i = 1; i < points.size(); ++i)
-        m.move(points[i], {});
-    m.release(points.last());
-}
-
-void click(AnnotationModel& m, QPoint p)
-{
-    press(m, p);
-    m.release(p);
-}
-
-QList<QPoint> zigzag(QPoint from, int count, QPoint step, QPoint swing)
-{
-    QList<QPoint> points;
-    for (int i = 0; i < count; ++i)
-        points.append(from + step * i + (i % 2 ? swing : QPoint()));
-    return points;
-}
-
-// A pixel on which `id` is the topmost object, as far from its handles as
-// the object allows, so a press there picks it up rather than a handle.
-QPoint pointOn(const AnnotationModel& m, quint32 id)
-{
-    const Document& doc = m.document();
-    const Item* item = findItem(doc, id);
-    if (!item)
-        return QPoint(-1, -1);
-    const QRect r = bounds(doc, *item).toAlignedRect() & QRect(QPoint(0, 0), doc.canvas);
-    const QList<QPointF> marks = handles(*item);
-    QPoint best(-1, -1);
-    qreal farthest = -1;
-    for (int y = r.top(); y <= r.bottom(); ++y) {
-        for (int x = r.left(); x <= r.right(); ++x) {
-            if (hitTest(doc, QPointF(x, y), 4 * doc.dpr) != id)
-                continue;
-            qreal nearest = 1e9;
-            for (const QPointF& h : marks)
-                nearest = std::min(nearest, std::hypot(h.x() - (x + 0.5), h.y() - (y + 0.5)));
-            if (nearest > farthest) {
-                farthest = nearest;
-                best = QPoint(x, y);
-            }
-        }
-    }
-    return best;
-}
-
-quint32 selectedId(const AnnotationModel& m)
-{
-    const QVariantList s = m.selection();
-    return s.isEmpty() ? 0 : s[0].toMap().value(u"id"_s).toUInt();
-}
-
-const Item* lastOf(const AnnotationModel& m, Kind kind)
-{
-    const Item* found = nullptr;
-    for (const Item& item : m.document().items) {
-        if (item.kind == kind)
-            found = &item;
-    }
-    return found;
-}
-
-QList<int> shownNumbers(const AnnotationModel& m)
-{
-    const QHash<quint32, int> n = numbers(m.document());
-    QList<int> out;
-    for (const Item& item : m.document().items) {
-        if (item.kind == Kind::Number)
-            out.append(n.value(item.id));
-    }
-    return out;
-}
-
-QList<Kind> kinds(const AnnotationModel& m)
-{
-    QList<Kind> out;
-    for (const Item& item : m.document().items)
-        out.append(item.kind);
-    return out;
-}
-
-qreal degrees(const Item& line)
-{
-    const QPointF v = line.points[1] - line.points[0];
-    return std::atan2(-v.y(), v.x()) * 180 / std::numbers::pi;
-}
-
-// A capture: a noise picture, its whole area selected unless told.
-// A reader that only records what it was asked, and answers when told to.
-struct FakeReader {
-    int scans = 0;
-    int cancels = 0;
-    QImage last;
-    QImage frozen;
-    QRect region;
-    std::function<void(QList<RedactLine>)> answer;
-    bool prescan = true;
-    SmartHooks hooks()
-    {
-        SmartHooks h;
-        h.scan = [this](const QImage& image, const QRect& rect, double, std::function<void(RedactScan)> done) {
-            ++scans;
-            frozen = image;
-            region = rect;
-            last = image.copy(rect);
-            answer = [done = std::move(done), gray = last.convertToFormat(QImage::Format_Grayscale8)](QList<RedactLine> lines) {
-                done(RedactScan {std::move(lines), gray});
-            };
-        };
-        h.cancel = [this] { ++cancels; };
-        h.rules = [] { return RedactRules(); };
-        h.prescan = [this] { return prescan; };
-        return h;
-    }
-};
-
-// Three phone numbers on three lines, in the scanned picture's own pixels.
-QList<RedactLine> phoneLines()
-{
-    QList<RedactLine> lines;
-    for (int i = 0; i < 3; ++i) {
-        RedactLine line;
-        line.text = u"13812345678"_s;
-        const int top = 20 + 40 * i;
-        line.quad = QPolygonF({QPointF(10, top), QPointF(120, top), QPointF(120, top + 20), QPointF(10, top + 20)});
-        for (int k = 0; k < 11; ++k)
-            line.chars.append({k, float((k + 0.5) / 11)});
-        lines.append(line);
-    }
-    return lines;
-}
-
-struct Rig {
-    explicit Rig(QSize size = QSize(400, 300), qreal dpr = 1.0, QRect selection = {})
-        : base(noiseImage(size, 7))
-    {
-        model.begin(base, dpr, StyleMemory());
-        model.setSelection(selection.isNull() ? QRect(QPoint(0, 0), size) : selection);
-    }
-    QImage base;
-    AnnotationModel model;
-};
-
-// The editing window's model: a project's whole picture opened, nothing cropped.
-struct EditRig {
-    explicit EditRig(QSize size = QSize(400, 300), qreal dpr = 1.0)
-        : base(noiseImage(size, 9))
-    {
-        Project project;
-        project.base = base;
-        project.doc.canvas = size;
-        project.doc.crop = QRect(QPoint(0, 0), size);
-        project.doc.dpr = dpr;
-        model.begin(project, dpr, StyleMemory());
-    }
-    QImage base;
-    AnnotationModel model;
-};
-
-// What the canvas does with changed(): a picture brought up to date only
-// where the model says something changed. Checked against the whole picture
-// drawn afresh by another compositor, which also catches a cache the model
-// forgot to drop.
-class Screen {
-public:
-    explicit Screen(AnnotationModel& model)
-        : m_model(model)
-    {
-        m_connection = QObject::connect(&model, &AnnotationModel::changed, [this](const QRectF& dirty) {
-            if (dirty.isEmpty())
-                m_all = true;
-            else
-                m_pending += dirty.toAlignedRect();
-        });
-    }
-    ~Screen() { QObject::disconnect(m_connection); }
-
-    Diff check()
-    {
-        const QRect canvas(QPoint(0, 0), m_model.base().size());
-        const std::optional<quint32> skip = m_model.skipped();
-        if (m_all || m_image.isNull()) {
-            m_model.compositor().render(m_model.document(), m_model.base(), m_model.sampleBounds(), canvas, &m_image,
-                skip);
-        } else {
-            for (const QRect& r : m_pending) {
-                const QRect area = r & canvas;
-                if (area.isEmpty())
-                    continue;
-                QImage piece;
-                m_model.compositor().render(m_model.document(), m_model.base(), m_model.sampleBounds(), area, &piece,
-                    skip);
-                blit(m_image, area.topLeft(), piece);
-            }
-        }
-        m_all = false;
-        m_pending = QRegion();
-        Compositor fresh;
-        QImage whole;
-        fresh.render(m_model.document(), m_model.base(), m_model.sampleBounds(), canvas, &whole, skip);
-        return compare(m_image, whole);
-    }
-
-private:
-    AnnotationModel& m_model;
-    QMetaObject::Connection m_connection;
-    QImage m_image;
-    QRegion m_pending;
-    bool m_all = true;
-};
-
-#define CHECK_SCREEN(screen)                                                                                           \
-    do {                                                                                                               \
-        const Diff diff_ = (screen).check();                                                                           \
-        QVERIFY2(diff_.count == 0, describe(diff_).constData());                                                       \
-    } while (false)
-
-} // namespace
 
 class TestAnnotModel : public QObject {
     Q_OBJECT
@@ -777,7 +447,7 @@ private slots:
                 QVERIFY(selection.value(u"box"_s).toBool());
                 QCOMPARE(selection.value(u"handles"_s).toList().size(), 8);
                 if (kind == Kind::Redact)
-                    QVERIFY(item->seed != 0);
+                    QVERIFY(item->seed != 0 && item->ofPicture);
                 break;
             case Kind::Arrow:
             case Kind::Line:
@@ -1043,7 +713,7 @@ private slots:
         click(m, pointOn(m, ellipse));
         QCOMPARE(selectedId(m), ellipse);
         QVERIFY(m.onHandle(QPoint(221, 91)));
-        drag(m, QPoint(221, 91), QPoint(241, 101)); // the bottom right handle
+        drag(m, QPoint(221, 91), QPoint(241, 101), Qt::AltModifier); // the bottom right handle, free of the rectangle's edge
         QCOMPARE(itemBox(*findItem(m.document(), ellipse)), QRect(QPoint(150, 40), QPoint(240, 100)));
         step(); // 6: reshaped
         click(m, pointOn(m, arrow));
@@ -1488,6 +1158,7 @@ private slots:
         click(m, onFirst);
         QCOMPARE(m.itemCount(), 1);
         QCOMPARE(annot::redactModeName(m.document().items[0].style.redact), mode);
+        QVERIFY(!m.document().items[0].ofPicture); // words are hidden without a trace, Blur too (#814)
         const QPoint inCrop = line.topLeft() - selection.topLeft();
         QCOMPARE(wordsLeft(m.composed(), line, inCrop), 0);
         // Another kind on the hidden line: changed, still hidden.
@@ -1592,6 +1263,7 @@ private slots:
         QCOMPARE(item.style.redact, RedactMode::Solid);
         QCOMPARE(item.style.color, 0xff112233u);
         QCOMPARE(item.style.shape, RedactShape::Box); // a brush has no place on a line
+        QVERIFY(!item.ofPicture); // nor has a blur of the picture on a phone number (#814)
         QVERIFY(QRect(50, 60, 220, 180).contains(itemBox(item)));
         // Cropping again reads again.
         m.undo();
@@ -2024,7 +1696,7 @@ private slots:
         // Shift pressed while the mouse holds still shows at once.
         m.setTool(toolIndex(Kind::Rect));
         press(m, QPoint(200, 30));
-        m.move(QPoint(260, 50), {});
+        m.move(QPoint(260, 50), Qt::AltModifier);
         QCOMPARE(itemBox(m.document().items.last()), QRect(QPoint(200, 30), QPoint(260, 50)));
         QVERIFY(!m.key(Qt::Key_Shift, Qt::ShiftModifier));
         QCOMPARE(itemBox(m.document().items.last()), QRect(QPoint(200, 30), QPoint(260, 90)));
@@ -2319,6 +1991,24 @@ private slots:
         QCOMPARE(m.styles().tool(Kind::Arrow), StyleMemory::defaults(Kind::Arrow));
         m.setPanel({{u"color"_s, u"#43A047"_s}});
         QCOMPARE(m.styles().tool(Kind::Arrow).color, qRgb(0x43, 0xA0, 0x47));
+        // #793: the arrow's opacity, and the light fill's for a box, each with its presets.
+        QCOMPARE(m.panel().value(u"opacity"_s).toInt(), 100);
+        QCOMPARE(m.panel().value(u"opacities"_s).toList().size(), opacityPresets().size());
+        QVERIFY(!m.panel().contains(u"fillOpacity"_s));
+        m.setPanel({{u"opacity"_s, 45}, {u"fillOpacity"_s, 80}});
+        QCOMPARE(m.styles().tool(Kind::Arrow).opacity, 45);
+        QCOMPARE(m.styles().tool(Kind::Arrow).fillOpacity, 20);
+        m.setPanel({{u"opacity"_s, 2}});
+        QCOMPARE(m.panel().value(u"opacity"_s).toInt(), 10);
+        m.setTool(toolIndex(Kind::Rect));
+        QVERIFY(!m.panel().contains(u"opacity"_s));
+        m.setPanel({{u"fill"_s, u"soft"_s}, {u"fillOpacity"_s, 60}});
+        QCOMPARE(m.panel().value(u"fillOpacity"_s).toInt(), 60);
+        drag(m, QPoint(150, 40), QPoint(220, 100));
+        QCOMPARE(lastOf(m, Kind::Rect)->style.fillOpacity, 60);
+        m.setPanel({{u"fillOpacity"_s, 30}}); // the box just drawn is selected: it and the tool
+        QCOMPARE(lastOf(m, Kind::Rect)->style.fillOpacity, 30);
+        QCOMPARE(m.styles().tool(Kind::Rect).fillOpacity, 30);
         // The redaction's panel: mode and cell.
         m.setTool(toolIndex(Kind::Redact));
         p = m.panel();
@@ -2406,6 +2096,117 @@ private slots:
         const StyleMemory styles = m.styles();
         QVERIFY(styles.toJson().contains(u"\"stroke\":3"_s));
         QVERIFY(StyleMemory::fromJson(styles.toJson()) == styles);
+    }
+
+    // 水印 (#805): typed the first time, one click the next; its look and
+    // the text tool's are remembered apart; undo; the selection moved.
+    void watermarkPanel()
+    {
+        Rig rig(QSize(800, 600), 1.5, QRect(50, 40, 600, 500));
+        AnnotationModel& m = rig.model;
+        Screen screen(m);
+        m.setTool(toolIndex(Kind::Text));
+        const annot::Style plain = m.styles().forTool(Kind::Text, 1.5);
+        QVERIFY(m.panel().contains(u"tiled"_s) && !m.panel().value(u"tiled"_s).toBool());
+        m.setPanel({{u"tiled"_s, true}}); // no words yet: typed
+        QVERIFY(m.editingText());
+        QVERIFY(m.panel().value(u"tiled"_s).toBool());
+        m.setEditingText(u"内部资料"_s);
+        click(m, QPoint(60, 50)); // ends the typing, and does not begin the next text
+        QVERIFY(!m.editingText());
+        QCOMPARE(m.itemCount(), 1);
+        const quint32 id = m.document().items[0].id;
+        QVERIFY(findItem(m.document(), id)->style.tiled);
+        QCOMPARE(selectedId(m), id);
+        CHECK_SCREEN(screen);
+        const QVariantMap frame = m.selection().first().toMap();
+        QVERIFY(QRectF(m.sampleBounds()).contains(QPointF(frame.value(u"x"_s).toReal(), frame.value(u"y"_s).toReal())));
+        QVERIFY(frame.value(u"width"_s).toReal() < 300); // one copy, not the picture
+        QCOMPARE(tileGrid(*findItem(m.document(), id)).centre, QRect(50, 40, 600, 500).center());
+        // Its settings.
+        m.setPanel({{u"tileAngle"_s, 0}});
+        m.setPanel({{u"tileOpacity"_s, 50}});
+        m.setPanel({{u"tileGap"_s, 100}});
+        m.setPanel({{u"color"_s, u"#1E88E5"_s}});
+        CHECK_SCREEN(screen);
+        QCOMPARE(findItem(m.document(), id)->style.tileGap, 150);
+        QCOMPARE(m.styles().watermark().gap, 100);
+        QCOMPARE(m.styles().watermark().words, u"内部资料"_s);
+        QCOMPARE(m.styles().forTool(Kind::Text, 1.5), plain); // the text tool's own is as it was
+        QVERIFY(m.stylesChanged());
+        // Another selection: drawn to its new edges, gone from the old ones.
+        m.setSelection(QRect(200, 100, 300, 300));
+        CHECK_SCREEN(screen);
+        // Dragged by any copy that is seen; away from the selection there is none.
+        const TileGrid grid = tileGrid(*findItem(m.document(), id));
+        const QPoint copy = grid.copyAt(QPointF(300, 200));
+        QVERIFY(m.sampleBounds().contains(copy));
+        const QPointF before = findItem(m.document(), id)->points[0];
+        drag(m, copy, copy + QPoint(20, 10));
+        QCOMPARE(findItem(m.document(), id)->points[0], before + QPointF(20, 10));
+        CHECK_SCREEN(screen);
+        // Not selected, it is no text for the text tool: a click on its words types there.
+        m.setTool(-1);
+        m.setTool(toolIndex(Kind::Text));
+        while (m.escape() && m.tool() < 0) { }
+        m.setTool(toolIndex(Kind::Text));
+        QCOMPARE(selectedId(m), quint32(0));
+        const QPoint word = tileGrid(*findItem(m.document(), id)).copyAt(QPointF(350, 250));
+        click(m, word);
+        QVERIFY(m.editingText());
+        QCOMPARE(m.editing().value(u"id"_s).toInt(), 0);
+        m.commitPending();
+        QCOMPARE(m.itemCount(), 1);
+        // The switch with nothing selected: the one that is there, not a second.
+        m.setPanel({{u"tiled"_s, true}});
+        QCOMPARE(m.itemCount(), 1);
+        QCOMPARE(selectedId(m), id);
+        // Off: one text again, where it can be seen; undone in one step.
+        const annot::Item tiled = *findItem(m.document(), id);
+        m.setPanel({{u"tiled"_s, false}});
+        QVERIFY(!findItem(m.document(), id)->style.tiled);
+        QVERIFY(m.sampleBounds().intersects(bounds(m.document(), *findItem(m.document(), id)).toRect()));
+        CHECK_SCREEN(screen);
+        m.undo();
+        QCOMPARE(*findItem(m.document(), id), tiled);
+        CHECK_SCREEN(screen);
+        // The next picture: one click.
+        const StyleMemory styles = StyleMemory::fromJson(m.styles().toJson());
+        AnnotationModel next;
+        next.begin(rig.base, 1.5, styles);
+        next.setSelection(QRect(0, 0, 800, 600));
+        next.setTool(toolIndex(Kind::Text));
+        next.setPanel({{u"tiled"_s, true}});
+        QCOMPARE(next.itemCount(), 1);
+        QCOMPARE(next.document().items[0].text, u"内部资料"_s);
+        QCOMPARE(next.document().items[0].style, styles.watermarkStyle(1.5));
+        next.undo();
+        QCOMPARE(next.itemCount(), 0);
+    }
+
+    // It lies under everything the mouse means: the double click that copies, the eraser passing over.
+    void watermarkStaysOutOfTheWay()
+    {
+        Rig rig(QSize(800, 600));
+        AnnotationModel& m = rig.model;
+        m.setTool(toolIndex(Kind::Rect));
+        drag(m, QPoint(100, 100), QPoint(300, 250));
+        m.setTool(toolIndex(Kind::Text));
+        m.setPanel({{u"tiled"_s, true}});
+        m.commitText(u"内部资料"_s);
+        QCOMPARE(m.itemCount(), 2);
+        const Item mark = *lastOf(m, Kind::Text);
+        const QPoint word = tileGrid(mark).copyAt(QPointF(500, 400));
+        m.setTool(-1);
+        QVERIFY(!m.doubleClick(word, true)); // the caller copies
+        QVERIFY(m.doubleClick(word, false)); // in the editor its words open
+        QVERIFY(m.editingText());
+        m.commitPending();
+        m.setErasing(true);
+        drag(m, QPoint(100, 60), QPoint(100, 300)); // over the frame, and the words on the way
+        QCOMPARE(kinds(m), QList<Kind> {Kind::Text});
+        click(m, word);
+        QCOMPARE(m.itemCount(), 0);
     }
 
     // GitHub #719: with a tool on, a click on a shape drawn earlier picks it
@@ -2985,6 +2786,10 @@ private slots:
         drag(m, QPoint(want.right() + 4, 100), QPoint(2000, 100));
         QCOMPARE(m.cropRect().right(), canvas.right());
         QCOMPARE(m.cropRect().height(), want.height());
+        // A corner's marks are 18 px long: along all of them it is the corner.
+        drag(m, QPoint(m.cropRect().right() - 14, m.cropRect().bottom()), QPoint(m.cropRect().right() - 24, m.cropRect().bottom() - 20));
+        QCOMPARE(m.cropRect().size(), QSize(canvas.width() - 10, want.height() - 20));
+        m.undo();
         // Esc mid-drag puts it back.
         const QRect before = m.cropRect();
         press(m, QPoint(0, 0));
@@ -3759,7 +3564,7 @@ private slots:
 
         // Dragging unselected A directly from its outer border moves A without spawning a new text box
         // and without exiting the Text tool.
-        drag(m, borderA, borderA + QPoint(50, 20));
+        drag(m, borderA, borderA + QPoint(50, 20), Qt::AltModifier);
         QVERIFY(!m.editingText());
         QCOMPARE(m.itemCount(), 2);
         QCOMPARE(selectedId(m), a);
@@ -3905,7 +3710,218 @@ private slots:
         QCOMPARE(selectedId(m), id1);
     }
 
+    void spaceCarriesDrawnShapesLinesAndNumbers()
+    {
+        Rig rig;
+        AnnotationModel& m = rig.model;
+        // Selection is (40, 30, 360, 270) -> left=40, top=30, right=399, bottom=299.
+        const QRect sel = m.selectionRect();
+
+        // 1) Rectangle: draw, hold Space to move, clamp at selection edge, release Space to keep stretching.
+        m.setTool(toolIndex(Kind::Rect));
+        press(m, QPoint(80, 60));
+        m.move(QPoint(179, 109), {});
+        QCOMPARE(itemBox(m.document().items.last()), QRect(80, 60, 100, 50));
+        QVERIFY(m.key(Qt::Key_Space, Qt::NoModifier));
+        QVERIFY(m.spaceHeld());
+        QCOMPARE(m.cursorAt(QPoint(179, 109)), int(Qt::SizeAllCursor));
+        m.move(QPoint(209, 129), {}); // +30, +20
+        QCOMPARE(itemBox(m.document().items.last()), QRect(110, 80, 100, 50));
+        // Push past bottom-right of selection: stops at selection edge without shrinking.
+        m.move(QPoint(600, 500), {});
+        QCOMPARE(itemBox(m.document().items.last()), QRect(sel.right() - 99, sel.bottom() - 49, 100, 50));
+        // Push past top-left of selection: stops at sel.topLeft().
+        m.move(QPoint(-100, -100), {});
+        QCOMPARE(itemBox(m.document().items.last()), QRect(sel.topLeft(), QSize(100, 50)));
+        // Release while Space is still held (clampToSelection(p) == pressAt): box is kept!
+        m.release(QPoint(-100, -100));
+        QVERIFY(!m.spaceHeld());
+        QCOMPARE(m.itemCount(), 1);
+        QCOMPARE(itemBox(m.document().items.last()), QRect(sel.topLeft(), QSize(100, 50)));
+
+        // 2) Ellipse + Shift (circle) carried with Space, then stretched further after releasing Space.
+        m.setTool(toolIndex(Kind::Ellipse));
+        press(m, QPoint(100, 80), Qt::ShiftModifier);
+        m.move(QPoint(159, 110), Qt::ShiftModifier); // square 60x60 at (100, 80)
+        QCOMPARE(itemBox(m.document().items.last()), QRect(100, 80, 60, 60));
+        QVERIFY(m.key(Qt::Key_Space, Qt::ShiftModifier));
+        m.move(QPoint(189, 130), Qt::ShiftModifier); // +30, +20
+        QCOMPARE(itemBox(m.document().items.last()), QRect(130, 100, 60, 60));
+        QVERIFY(m.setSpaceHeld(false));
+        QCOMPARE(itemBox(m.document().items.last()), QRect(130, 100, 60, 60)); // zero jump on Space release
+        m.move(QPoint(209, 130), Qt::ShiftModifier); // stretches to 80x80 from carried corner (130, 100)
+        QCOMPARE(itemBox(m.document().items.last()), QRect(130, 100, 80, 80));
+        m.release(QPoint(209, 130));
+        QCOMPARE(itemBox(m.document().items.last()), QRect(130, 100, 80, 80));
+
+        // 3) Redact box & Spotlight rect & Marker rectangle.
+        m.setTool(toolIndex(Kind::Redact));
+        m.setPanel({{u"shape"_s, u"box"_s}});
+        press(m, QPoint(60, 50));
+        m.move(QPoint(109, 89), {});
+        QVERIFY(m.setSpaceHeld(true));
+        m.move(QPoint(129, 99), {}); // +20, +10
+        m.release(QPoint(129, 99));
+        QCOMPARE(itemBox(*lastOf(m, Kind::Redact)), QRect(80, 60, 50, 40));
+
+        m.setTool(toolIndex(Kind::Spotlight));
+        m.setPanel({{u"spotlightShape"_s, u"rect"_s}});
+        press(m, QPoint(70, 50));
+        m.move(QPoint(119, 89), {});
+        QVERIFY(m.setSpaceHeld(true));
+        m.move(QPoint(139, 109), {}); // +20, +20
+        m.release(QPoint(139, 109));
+        QCOMPARE(itemBox(*lastOf(m, Kind::Spotlight)), QRect(90, 70, 50, 40));
+
+        m.setTool(toolIndex(Kind::Marker));
+        m.setPanel({{u"markerMode"_s, u"rectangle"_s}});
+        press(m, QPoint(70, 60));
+        m.move(QPoint(119, 89), {});
+        QVERIFY(m.setSpaceHeld(true));
+        m.move(QPoint(134, 99), {}); // +15, +10
+        m.release(QPoint(134, 99));
+        QCOMPARE(itemBox(*lastOf(m, Kind::Marker)), QRect(85, 70, 50, 30));
+
+        // 4) Arrow (Straight & Bezier): both endpoints (and curve controls) translate together, then resume.
+        m.setTool(toolIndex(Kind::Arrow));
+        m.setPanel({{u"lineMode"_s, u"straight"_s}});
+        press(m, QPoint(80, 80));
+        m.move(QPoint(160, 120), {});
+        QVERIFY(m.setSpaceHeld(true));
+        m.move(QPoint(190, 140), {}); // +30, +20
+        QCOMPARE(m.document().items.last().points[0], QPointF(110.5, 100.5));
+        QCOMPARE(m.document().items.last().points[1], QPointF(190.5, 140.5));
+        QVERIFY(m.setSpaceHeld(false));
+        m.move(QPoint(220, 150), {});
+        m.release(QPoint(220, 150));
+        QCOMPARE(m.document().items.last().points[0], QPointF(110.5, 100.5));
+        QCOMPARE(m.document().items.last().points[1], QPointF(220.5, 150.5));
+
+        m.setPanel({{u"lineMode"_s, u"bezier"_s}});
+        press(m, QPoint(80, 90));
+        m.move(QPoint(180, 90), {});
+        const QList<QPointF> beforeCarry = m.document().items.last().points;
+        QCOMPARE(beforeCarry.size(), qsizetype(4));
+        QVERIFY(m.setSpaceHeld(true));
+        m.move(QPoint(200, 115), {}); // +20, +25
+        for (qsizetype i = 0; i < 4; ++i)
+            QCOMPARE(m.document().items.last().points[i], beforeCarry[i] + QPointF(20, 25));
+        m.release(QPoint(200, 115));
+
+        // 5) Number with leader arrow: carries both disc and arrow tip.
+        m.setTool(toolIndex(Kind::Number));
+        press(m, QPoint(100, 100));
+        m.move(QPoint(180, 140), {});
+        QVERIFY(m.setSpaceHeld(true));
+        m.move(QPoint(200, 155), {}); // +20, +15
+        QCOMPARE(m.document().items.last().points[0], QPointF(120.5, 115.5));
+        QCOMPARE(m.document().items.last().points[1], QPointF(200.5, 155.5));
+        m.release(QPoint(200, 155));
+        m.commitPending();
+        QCOMPARE(lastOf(m, Kind::Number)->points[0], QPointF(120.5, 115.5));
+        QCOMPARE(lastOf(m, Kind::Number)->points[1], QPointF(200.5, 155.5));
+
+        // 6) Stroke tools (Pen, Redact brush, Spotlight lasso), Polyline, Eraser, and idle do NOT take Space.
+        QVERIFY(!m.setSpaceHeld(true)); // idle
+        m.setTool(toolIndex(Kind::Pen));
+        press(m, QPoint(80, 80));
+        m.move(QPoint(120, 100), {});
+        QVERIFY(!m.setSpaceHeld(true));
+        m.cancelGesture();
+
+        m.setTool(toolIndex(Kind::Redact));
+        m.setPanel({{u"shape"_s, u"brush"_s}});
+        press(m, QPoint(80, 80));
+        m.move(QPoint(120, 100), {});
+        QVERIFY(!m.setSpaceHeld(true));
+        m.cancelGesture();
+
+        m.setTool(toolIndex(Kind::Spotlight));
+        m.setPanel({{u"spotlightShape"_s, u"freehand"_s}});
+        press(m, QPoint(80, 80));
+        m.move(QPoint(120, 100), {});
+        QVERIFY(!m.setSpaceHeld(true));
+        m.cancelGesture();
+
+        m.setTool(toolIndex(Kind::Line));
+        m.setPanel({{u"lineMode"_s, u"polyline"_s}});
+        press(m, QPoint(80, 80));
+        QVERIFY(m.pathActive());
+        QVERIFY(!m.setSpaceHeld(true));
+        m.cancelGesture();
+
+        m.setErasing(true);
+        press(m, QPoint(80, 80));
+        QVERIFY(!m.setSpaceHeld(true));
+        m.cancelGesture();
+    }
+
+    void spaceCarriesReshapeCropAndMarquee()
+    {
+        EditRig rig;
+        AnnotationModel& m = rig.model; // 400x300 editor canvas
+
+        // 1) Reshape a Rect's BottomRight handle, hold Space to move it, resume reshaping, Esc/Undo restores original.
+        m.setTool(toolIndex(Kind::Rect));
+        drag(m, QPoint(60, 50), QPoint(159, 129));
+        QCOMPARE(itemBox(m.document().items.first()), QRect(60, 50, 100, 80));
+        // Grab BottomRight handle at (159, 129), stretch +20,+10 -> 120x90, then Space-carry +30,+20.
+        QVERIFY(m.pressFirst(QPoint(159, 129), {}));
+        m.move(QPoint(179, 139), {});
+        QCOMPARE(itemBox(m.document().items.first()), QRect(60, 50, 120, 90));
+        QVERIFY(m.setSpaceHeld(true));
+        QCOMPARE(m.cursorAt(QPoint(179, 139)), int(Qt::SizeAllCursor));
+        m.move(QPoint(209, 159), {}); // +30, +20
+        QCOMPARE(itemBox(m.document().items.first()), QRect(90, 70, 120, 90));
+        QVERIFY(m.setSpaceHeld(false));
+        QCOMPARE(itemBox(m.document().items.first()), QRect(90, 70, 120, 90)); // zero jump
+        m.move(QPoint(219, 169), {}); // +10, +10 more resize
+        QCOMPARE(itemBox(m.document().items.first()), QRect(90, 70, 130, 100));
+        // Esc cancels BOTH the resize and the Space carry back to the original rect.
+        QVERIFY(m.escape());
+        QCOMPARE(itemBox(m.document().items.first()), QRect(60, 50, 100, 80));
+        // Do it again and commit: one Ctrl+Z undoes both.
+        QVERIFY(m.pressFirst(QPoint(159, 129), {}));
+        m.move(QPoint(179, 139), {});
+        QVERIFY(m.setSpaceHeld(true));
+        m.move(QPoint(209, 159), {});
+        m.release(QPoint(209, 159));
+        QCOMPARE(itemBox(m.document().items.first()), QRect(90, 70, 120, 90));
+        m.undo();
+        QCOMPARE(itemBox(m.document().items.first()), QRect(60, 50, 100, 80));
+
+        // 2) Editor Crop handle drag + Space carry + resume + Undo.
+        m.setTool(-1);
+        m.escape(); // deselect
+        QVERIFY(m.pressFirst(QPoint(399, 299), {})); // BottomRight crop handle
+        m.move(QPoint(299, 199), {}); // crop -> (0, 0, 300, 200)
+        QCOMPARE(m.cropRect(), QRect(0, 0, 300, 200));
+        QVERIFY(m.setSpaceHeld(true));
+        m.move(QPoint(349, 239), {}); // carry +50, +40 -> (50, 40, 300, 200)
+        QCOMPARE(m.cropRect(), QRect(50, 40, 300, 200));
+        QVERIFY(m.setSpaceHeld(false));
+        QCOMPARE(m.cropRect(), QRect(50, 40, 300, 200)); // zero jump
+        m.move(QPoint(369, 249), {}); // grow +20, +10 -> (50, 40, 320, 210)
+        QCOMPARE(m.cropRect(), QRect(50, 40, 320, 210));
+        m.release(QPoint(369, 249));
+        QCOMPARE(m.cropRect(), QRect(50, 40, 320, 210));
+        m.undo();
+        QCOMPARE(m.cropRect(), QRect(0, 0, 400, 300));
+
+        // 3) Editor Marquee selection box + Space carry moves the box onto the rect and selects it.
+        press(m, QPoint(250, 200));
+        m.move(QPoint(309, 249), {}); // 60x50 box away from rect (60, 50, 100, 80)
+        QCOMPARE(m.selectedCount(), 0);
+        QVERIFY(m.setSpaceHeld(true));
+        m.move(QPoint(159, 129), {}); // carry by (-150, -120) -> box overlaps rect at (100, 80, 60, 50)
+        QCOMPARE(m.marquee(), QRectF(100, 80, 60, 50));
+        QCOMPARE(m.selectedCount(), 1);
+        m.release(QPoint(159, 129));
+        QCOMPARE(m.selectedCount(), 1);
+    }
+
     void qmlAnnotateObjectsLiveTextBorderDrag();
+    void qmlSelectedOutlineLeavesInteriorClear();
 };
 
 class StubTheme : public QObject {
@@ -4215,6 +4231,92 @@ void TestAnnotModel::qmlAnnotateObjectsLiveTextBorderDrag()
     QCOMPARE(m.itemCount(), 3);
 
     QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join(u'\n')));
+}
+
+// GitHub #498, #824: the outline around a selected box (Rect, Ellipse, …)
+// must never place a transparent Rectangle with border.width over the picture:
+// in Qt 6 Quick, QSGDefaultInternalRectangleNode turns Blending off when
+// color.alpha == 0 and border.color is opaque, and when border.width * dpr
+// rounds to 0 it draws an unindexed quad with (0,0,0,0) as a solid black block.
+void TestAnnotModel::qmlSelectedOutlineLeavesInteriorClear()
+{
+    static StubTheme theme;
+    qmlRegisterSingletonInstance("WinShun", 1, 0, "Theme", &theme);
+    qmlRegisterType<StubHook>("WinShun", 1, 0, "Hook");
+    qmlRegisterUncreatableType<AnnotationModel>("WinShun", 1, 0, "AnnotationModel", u"test"_s);
+
+    Rig rig(QSize(320, 240), 1.0, QRect(0, 0, 320, 240));
+    AnnotationModel& m = rig.model;
+    m.setTool(toolIndex(Kind::Rect));
+    press(m, QPoint(40, 40));
+    m.move(QPoint(220, 170), {});
+    m.release(QPoint(220, 170));
+    QCOMPARE(m.selectedCount(), 1);
+
+    QQmlEngine engine;
+    const QUrl objectsUrl = QUrl::fromLocalFile(QStringLiteral(WINSHUN_CAPTURE_QML) + u"/AnnotateObjects.qml"_s);
+    engine.rootContext()->setContextProperty(u"testModel"_s, &m);
+    engine.rootContext()->setContextProperty(u"objectsUrl"_s, objectsUrl);
+
+    QQmlComponent comp(&engine);
+    comp.setData(R"(
+        import QtQuick
+        import WinShun
+        Window {
+            width: 320; height: 240
+            color: "#FFFFFF"
+            Item { id: keys; focus: true }
+            Loader {
+                id: loader
+                objectName: "objectsLoader"
+                anchors.fill: parent
+                Component.onCompleted: setSource(objectsUrl, {
+                    annot: testModel,
+                    keyTarget: keys,
+                    sx: 1,
+                    sy: 1,
+                    dpr: 1,
+                    unitX: 0.4,
+                    unitY: 0.4
+                })
+                onLoaded: item.anchors.fill = loader
+            }
+        }
+    )", QUrl());
+    QVERIFY2(!comp.isError(), qPrintable(comp.errorString()));
+    std::unique_ptr<QQuickWindow> win(qobject_cast<QQuickWindow*>(comp.create()));
+    QVERIFY(win);
+    win->show();
+    QVERIFY(QTest::qWaitForWindowExposed(win.get()));
+    QCoreApplication::processEvents();
+
+    QQuickItem* loader = win->findChild<QQuickItem*>(u"objectsLoader"_s);
+    QVERIFY(loader);
+    QQuickItem* objects = loader->property("item").value<QQuickItem*>();
+    QVERIFY(objects);
+
+    // No single visible QQuickRectangle should span the selected box's interior.
+    QList<QQuickItem*> coversInterior;
+    std::function<void(QQuickItem*)> walk = [&](QQuickItem* item) {
+        if (!item || !item->isVisible())
+            return;
+        if (QString::fromLatin1(item->metaObject()->className()).contains(u"QQuickRectangle"_s)
+            && item->width() > 60 && item->height() > 60) {
+            coversInterior.append(item);
+        }
+        for (QQuickItem* child : item->childItems())
+            walk(child);
+    };
+    walk(objects);
+    QVERIFY2(coversInterior.isEmpty(), "Selected outline must be drawn as thin edges, not a Rectangle covering the interior");
+
+    const QImage shot = win->grabWindow().convertToFormat(QImage::Format_RGB32);
+    const QColor inside = shot.pixelColor(130, 105);
+    QVERIFY2(inside.red() > 240 && inside.green() > 240 && inside.blue() > 240,
+        qPrintable(u"interior covered by "_s + inside.name()));
+    // Top outline edge just above the rectangle (y = 39) is painted in Theme.accent.
+    const QColor edge = shot.pixelColor(130, 39);
+    QVERIFY2(edge.blue() > edge.red() + 40, qPrintable(u"top outline edge missing: "_s + edge.name()));
 }
 
 int main(int argc, char** argv)

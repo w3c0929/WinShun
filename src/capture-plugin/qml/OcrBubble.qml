@@ -23,13 +23,16 @@ Window {
     property string words
     property string detail // summary for table/fallback, or why nothing was read
     property int hideSeconds: 2 // 0: no timer; 2 or 4 seconds (CaptureOptions::ocrBubbleSeconds)
+    property bool unsure: false // the words may be another language's (CaptureOcr::textUnsure); set before present()
+    property string activeLanguageName: "" // non-empty when a non-Chinese language model read the picture (#861)
     property bool pinned: false
     property bool hadHover: false
 
     readonly property bool copiedAny: phase === "copied" || phase === "copiedTable" || phase === "copiedFallback"
     readonly property int padding: 14
     readonly property real dpr: Screen.devicePixelRatio
-    readonly property bool hovered: hover.hovered || (frame.pointer.x >= 0 && frame.pointer.y >= 0)
+    readonly property bool hovered: hover.hovered || pinButton.hovered || editButton.hovered || closeButton.hovered
+                                    || (frame.pointer.x >= 0 && frame.pointer.y >= 0)
     // Watched by CaptureApp (OcrBubbleWatch): outside click or foreground change dismisses it.
     readonly property bool dismissOnOutside: visible && phase !== "reading" && !pinned
     readonly property real headerWidth: (mark.visible ? mark.width + 8 : 0) + headline.implicitWidth + 8 + buttons.implicitWidth
@@ -88,7 +91,8 @@ Window {
     Timer {
         id: hideTimer
         interval: ((bubble.phase === "copied" || bubble.phase === "copiedTable")
-                   ? bubble.hideSeconds : Math.max(bubble.hideSeconds, 3)) * 1000
+                   ? Math.max(bubble.hideSeconds, (bubble.unsure || bubble.activeLanguageName.length > 0) ? 4 : 0)
+                   : Math.max(bubble.hideSeconds, bubble.activeLanguageName.length > 0 ? 4 : 3)) * 1000
         running: bubble.visible && bubble.phase !== "reading" && !bubble.pinned
                  && !bubble.hovered && !bubble.hadHover && bubble.hideSeconds > 0
         onTriggered: bubble.dismiss()
@@ -100,16 +104,18 @@ Window {
         onTriggered: if (!bubble.hovered && !bubble.pinned) bubble.dismiss()
     }
 
-    // Whole window is draggable without activating (WindowFrame::setNoActivate + HTCAPTION);
-    // hover is observed both via HoverHandler and frame.pointer over the drag surface.
+    // Whole window is draggable without activating (WindowFrame::setNoActivate + HTCAPTION).
+    // HoverHandler sits on the window (ancestor of dragSurface and body) and is combined with
+    // each button's hovered state so moving onto 编辑/钉住/关闭 (HTCLIENT MouseAreas) never drops
+    // bubble.hovered and triggers leaveTimer/hideTimer under the cursor (#838).
     Item {
         id: dragSurface
         anchors.fill: parent
         Component.onCompleted: bubble.frame.addDragArea(dragSurface)
+    }
 
-        HoverHandler {
-            id: hover
-        }
+    HoverHandler {
+        id: hover
     }
 
     Column {
@@ -232,6 +238,20 @@ Window {
             maximumLineCount: 3
             elide: Text.ElideRight
             color: bubble.copiedAny ? Theme.text : Theme.subtext
+            font.pixelSize: Theme.uiCaption
+            lineHeight: 1.3
+        }
+        Text {
+            objectName: "ocrBubbleUnsure"
+            width: parent.width
+            visible: (bubble.unsure && bubble.copiedAny) || (bubble.activeLanguageName.length > 0 && bubble.phase !== "reading")
+            text: bubble.activeLanguageName.length > 0
+                ? (bubble.copiedAny
+                    ? qsTr("当前按「%1」识别，中文、日文认不出。点“编辑”可一键换回").arg(bubble.activeLanguageName)
+                    : qsTr("当前按「%1」识别，中文、日文认不出，可在设置中改回“不用”").arg(bubble.activeLanguageName))
+                : qsTr("认得不太准，可能是日文等别的语言。点“编辑”可以换识别语言")
+            wrapMode: Text.Wrap
+            color: Theme.subtext
             font.pixelSize: Theme.uiCaption
             lineHeight: 1.3
         }

@@ -38,11 +38,20 @@ const QUuid kHandler(u"{7d0c4c7e-5a1b-4a55-9a63-2f6a0d9c1b44}"_s);
 // The same, drawing a window like Excel's previewer (class EXCEL9…), which wants the focus told to it.
 const QUuid kExcelLike(u"{7d0c4c7e-5a1b-4a55-9a63-2f6a0d9c1b45}"_s);
 
-// The page of the Excel-like handler: its title says whether it was told it has the focus.
+// The page of the Excel-like handler: its title says whether it was told it has
+// the focus, or the cumulative wheel delta posted to it by PreviewHost::scroll (#795).
 LRESULT CALLBACK excelLikeProc(HWND window, UINT message, WPARAM wParam, LPARAM lParam)
 {
     if (message == WM_SETFOCUS) {
         ::SetWindowTextW(window, L"focused");
+        return 0;
+    }
+    if (message == WM_MOUSEWHEEL || message == WM_MOUSEHWHEEL) {
+        const auto delta = static_cast<LONG_PTR>(GET_WHEEL_DELTA_WPARAM(wParam));
+        const LONG_PTR total = ::GetWindowLongPtrW(window, GWLP_USERDATA) + delta;
+        ::SetWindowLongPtrW(window, GWLP_USERDATA, total);
+        const std::wstring text = (message == WM_MOUSEWHEEL ? L"wheel:" : L"hwheel:") + std::to_wstring(total);
+        ::SetWindowTextW(window, text.c_str());
         return 0;
     }
     return ::DefWindowProcW(window, message, wParam, lParam);
@@ -795,6 +804,72 @@ private slots:
 
         ws::PreviewHost::tryAgain(altFile.fileName());
         QCOMPARE(ws::PreviewHost::handlerFor(altFile.fileName()), std::optional<QUuid>(brokenPrimary));
+    }
+
+    void registeredPreviewersListsHkcuEntries()
+    {
+        QFETCH_GLOBAL(bool, helper);
+        if (helper)
+            return; // pure registry inspection
+        const QUuid probeClsid = QUuid::createUuid();
+        const std::wstring clsidText = probeClsid.toString(QUuid::WithBraces).toStdWString();
+        static constexpr wchar_t kKey[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\PreviewHandlers";
+        HKEY key = nullptr;
+        QCOMPARE(::RegCreateKeyExW(HKEY_CURRENT_USER, kKey, 0, nullptr, 0, KEY_SET_VALUE | KEY_WOW64_64KEY, nullptr, &key, nullptr),
+            ERROR_SUCCESS);
+        const auto cleanup = qScopeGuard([&] {
+            ::RegDeleteValueW(key, clsidText.c_str());
+            ::RegCloseKey(key);
+        });
+        static constexpr wchar_t kLabel[] = L"WinShun Test Previewer";
+        QCOMPARE(::RegSetValueExW(key, clsidText.c_str(), 0, REG_SZ, reinterpret_cast<const BYTE*>(kLabel), sizeof kLabel),
+            ERROR_SUCCESS);
+        const QJsonArray list = ws::PreviewHost::registeredPreviewers();
+        bool found = false;
+        for (const QJsonValue& item : list) {
+            const QJsonObject o = item.toObject();
+            if (o.value(u"clsid"_s).toString().compare(probeClsid.toString(QUuid::WithBraces), Qt::CaseInsensitive) == 0
+                && o.value(u"hive"_s).toString() == u"hkcu"_s) {
+                QCOMPARE(o.value(u"name"_s).toString(), u"WinShun Test Previewer"_s);
+                found = true;
+                break;
+            }
+        }
+        QVERIFY(found);
+    }
+
+    // GitHub #795: PreviewHost::scroll delivers wheel scrolling to the hosted
+    // handler window without taking focus, both in-process and via PreviewHelper.
+    void scrollsHostedHandler()
+    {
+        ws::PreviewHost host(way());
+        QVERIFY(!host.scroll(ws::PreviewHost::Scroll::LineDown)); // hidden: nothing to scroll
+        Server server;
+        QVERIFY(server.ready());
+
+        show(host, 1, kExcelLike);
+        QTRY_VERIFY_WITH_TIMEOUT(shownPage(host), 10'000);
+        const HWND page = shownPage(host);
+        QVERIFY(page);
+        const auto title = [page] {
+            wchar_t text[64] {};
+            ::GetWindowTextW(page, text, static_cast<int>(std::size(text)));
+            return QString::fromWCharArray(text);
+        };
+        QTRY_COMPARE(title(), u"focused"_s);
+
+        QVERIFY(host.scroll(ws::PreviewHost::Scroll::LineDown));
+        QTRY_COMPARE(title(), u"wheel:-120"_s);
+        QVERIFY(host.scroll(ws::PreviewHost::Scroll::PageDown)); // 400px tall -> 3 notches = -360
+        QTRY_COMPARE(title(), u"wheel:-480"_s);
+        QVERIFY(host.scroll(ws::PreviewHost::Scroll::LineUp));
+        QTRY_COMPARE(title(), u"wheel:-360"_s);
+        QVERIFY(host.scroll(ws::PreviewHost::Scroll::LineRight));
+        QTRY_COMPARE(title(), u"hwheel:-240"_s);
+
+        host.hide();
+        QTRY_VERIFY(!shownPage(host));
+        QVERIFY(!host.scroll(ws::PreviewHost::Scroll::LineDown));
     }
 
 private:

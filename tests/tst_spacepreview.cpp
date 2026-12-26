@@ -41,7 +41,9 @@ private slots:
     {
         Keys keys;
         QCOMPARE(keys.key(kVkSpace, true, onFiles(), 1000), kShow);
+        QCOMPARE(keys.lastIgnore(), IgnoreReason::None);
         QCOMPARE(keys.key(kVkSpace, true, upOverFiles(), 1500), kSwallow); // held: once for one press
+        QCOMPARE(keys.lastIgnore(), IgnoreReason::AlreadyTaken);
         QCOMPARE(keys.key(kVkSpace, false, upOverFiles(), 1080), kSwallow); // a tap: stays up
         QCOMPARE(keys.key(kVkSpace, true, upOverFiles(), 3000), kClose);
         QCOMPARE(keys.key(kVkSpace, false, Context {}, 3050), kSwallow); // its release goes with it
@@ -75,16 +77,25 @@ private slots:
     {
         Keys keys;
         QCOMPARE(keys.key(kVkSpace, true, Context {}, 1000), kPass); // a name being renamed, the address bar
-        for (const auto set : {&Context::ctrl, &Context::shift, &Context::altOrWin, &Context::dragging, &Context::others}) {
+        QCOMPARE(keys.lastIgnore(), IgnoreReason::NotFiles);
+        for (const auto& [set, expected] : std::initializer_list<std::pair<bool Context::*, IgnoreReason>> {
+                 {&Context::ctrl, IgnoreReason::Modifiers},
+                 {&Context::shift, IgnoreReason::Modifiers},
+                 {&Context::altOrWin, IgnoreReason::Modifiers},
+                 {&Context::dragging, IgnoreReason::Dragging},
+                 {&Context::others, IgnoreReason::OthersRunning},
+             }) {
             Context c = onFiles();
             c.*set = true;
             QCOMPARE(keys.key(kVkSpace, true, c, 2000), kPass);
+            QCOMPARE(keys.lastIgnore(), expected);
             QCOMPARE(keys.key(kVkSpace, false, c, 2010), kPass);
         }
         // QuickLook started while ours is up: Space still closes ours.
         Context c = upOverFiles();
         c.others = true;
         QCOMPARE(keys.key(kVkSpace, true, c, 3000), kClose);
+        QCOMPARE(keys.lastIgnore(), IgnoreReason::None);
     }
 
     void aSpaceInANameBeingTyped()
@@ -93,9 +104,12 @@ private slots:
         QCOMPARE(keys.key('M', true, onFiles(), 1000), kPass);
         QCOMPARE(keys.key('Y', true, onFiles(), 1200), kPass);
         QCOMPARE(keys.key(kVkSpace, true, onFiles(), 1600), kPass); // "my "
+        QCOMPARE(keys.lastIgnore(), IgnoreReason::TypingCooldown);
         QCOMPARE(keys.key(kVkSpace, false, onFiles(), 1650), kPass);
         QCOMPARE(keys.key(kVkSpace, true, onFiles(), 2500), kPass); // the space went on with the name
+        QCOMPARE(keys.lastIgnore(), IgnoreReason::TypingCooldown);
         QCOMPARE(keys.key(kVkSpace, true, onFiles(), 2500 + kTypingMs), kShow); // a pause: done typing
+        QCOMPARE(keys.lastIgnore(), IgnoreReason::None);
     }
 
     void movingOnEndsTheName()
@@ -202,6 +216,18 @@ private slots:
         QVERIFY(concerns(kVkSpace));
         QVERIFY(concerns('A'));
         QVERIFY(concerns('C'));
+        QVERIFY(concerns('J'));
+        QVERIFY(concerns('K'));
+        QVERIFY(concerns('N'));
+        QVERIFY(concerns('P'));
+        QVERIFY(concerns('U'));
+        QVERIFY(concerns('D'));
+        QVERIFY(concerns(kVkOemPlus));
+        QVERIFY(concerns(kVkAdd));
+        QVERIFY(concerns(kVkOemMinus));
+        QVERIFY(concerns(kVkSubtract));
+        QVERIFY(concerns('0'));
+        QVERIFY(concerns(kVkNumpad0));
         QVERIFY(concerns(kVkF2));
         QVERIFY(!concerns(0x70)); // F1
         QVERIFY(!concerns(0x10)); // Shift
@@ -271,6 +297,127 @@ private slots:
         QCOMPARE(keys.key(kVkRight, false, c, 6120), kSwallow);
         QCOMPARE(keys.key(kVkSpace, true, c, 6200), kClose);
         QCOMPARE(keys.key(kVkSpace, false, Context {}, 6220), kSwallow);
+    }
+
+    // GitHub #795: Ctrl+J/K/N/P/U/D and Ctrl+arrows/PageUp/PageDown/Home/End scroll or page
+    // the preview while plain arrows/PageUp/PageDown keep switching files.
+    void ctrlScrollKeysScrollAndPagePreview()
+    {
+        constexpr Decision kScroll {Act::Scroll, true};
+        Keys keys;
+        Context c = upOverFiles();
+        c.ctrl = true;
+        c.canScroll = true;
+
+        for (const unsigned vk : {unsigned('J'), unsigned('N'), unsigned('K'), unsigned('P'), unsigned('U'), unsigned('D'),
+                 kVkDown, kVkUp, kVkLeft, kVkRight, kVkNext, kVkPrior}) {
+            QCOMPARE(keys.key(vk, true, c, 1000), kScroll);
+            QCOMPARE(keys.key(vk, true, c, 1300), kScroll); // auto-repeat keeps scrolling
+            QCOMPARE(keys.key(vk, false, c, 1350), kSwallow);
+            QCOMPARE(keys.key(vk, false, c, 1360), kPass);
+        }
+        for (const unsigned vk : {kVkHome, kVkEnd}) {
+            QCOMPARE(keys.key(vk, true, c, 2000), kScroll);
+            QCOMPARE(keys.key(vk, true, c, 2300), kSwallow); // Home/End do not repeat
+            QCOMPARE(keys.key(vk, false, c, 2350), kSwallow);
+        }
+
+        // Plain arrows and PageUp/PageDown still go to Explorer to switch files.
+        Context plain = upOverFiles();
+        plain.canScroll = true;
+        QCOMPARE(keys.key(kVkDown, true, plain, 3000), kFollow);
+        QCOMPARE(keys.key(kVkNext, true, plain, 3010), kFollow);
+
+        // Non-scrollable preview: Ctrl+J/D pass through, Ctrl+Down follows Explorer.
+        Context noScroll = upOverFiles();
+        noScroll.ctrl = true;
+        QCOMPARE(keys.key('D', true, noScroll, 3500), kPass);
+        QCOMPARE(keys.key(kVkDown, true, noScroll, 3510), kFollow);
+
+        // Not showing, or extra modifiers / dragging: never taken.
+        Context hidden = onFiles();
+        hidden.ctrl = true;
+        hidden.canScroll = true;
+        QCOMPARE(keys.key('D', true, hidden, 4000), kPass);
+        for (const auto set : {&Context::shift, &Context::altOrWin, &Context::dragging}) {
+            Context mod = c;
+            mod.*set = true;
+            QCOMPARE(keys.key('D', true, mod, 4100), kPass);
+            QCOMPARE(keys.key(kVkNext, true, mod, 4110), kFollow);
+        }
+    }
+
+    // GitHub #795: Ctrl++ / Ctrl+= / Ctrl+- / Ctrl+0 zoom a previewed picture.
+    void ctrlZoomKeysZoomPicturePreview()
+    {
+        constexpr Decision kZoom {Act::Zoom, true};
+        Keys keys;
+        Context c = upOverFiles();
+        c.ctrl = true;
+        c.canZoom = true;
+
+        for (const unsigned vk : {kVkOemPlus, kVkAdd, kVkOemMinus, kVkSubtract}) {
+            QCOMPARE(keys.key(vk, true, c, 1000), kZoom);
+            QCOMPARE(keys.key(vk, true, c, 1300), kZoom); // auto-repeat keeps zooming
+            QCOMPARE(keys.key(vk, false, c, 1350), kSwallow);
+        }
+        // Ctrl+Shift+= (Ctrl++ on US layout) zooms in; Ctrl+Shift+- and Ctrl+Shift+0 stay free.
+        Context shifted = c;
+        shifted.shift = true;
+        QCOMPARE(keys.key(kVkOemPlus, true, shifted, 1500), kZoom);
+        QCOMPARE(keys.key(kVkOemPlus, false, shifted, 1550), kSwallow);
+        QCOMPARE(keys.key(kVkOemMinus, true, shifted, 1600), kPass);
+        QCOMPARE(keys.key('0', true, shifted, 1610), kPass);
+
+        for (const unsigned vk : {unsigned('0'), kVkNumpad0}) {
+            QCOMPARE(keys.key(vk, true, c, 2000), kZoom);
+            QCOMPARE(keys.key(vk, true, c, 2300), kSwallow); // reset does not repeat
+            QCOMPARE(keys.key(vk, false, c, 2350), kSwallow);
+        }
+
+        // Non-picture preview: zoom keys pass through.
+        Context noZoom = upOverFiles();
+        noZoom.ctrl = true;
+        QCOMPARE(keys.key(kVkOemPlus, true, noZoom, 3000), kPass);
+        QCOMPARE(keys.key(kVkOemMinus, true, noZoom, 3010), kPass);
+        QCOMPARE(keys.key('0', true, noZoom, 3020), kPass);
+    }
+
+    // GitHub #845: resolving the disk entry chosen in a file dialog's Shell view,
+    // including hidden extensions, type filters, and Details-view type names.
+    void dialogCandidatePicking()
+    {
+        const auto pick = [](QStringView name, QStringView type, const QStringList& filter,
+                              const std::vector<DialogCandidate>& candidates) -> QString {
+            const std::optional<DialogCandidate> chosen = pickDialogCandidate(name, type, filter, candidates);
+            return chosen ? chosen->path : QString();
+        };
+
+        // Single exact file or hidden-extension file or folder.
+        const DialogCandidate md {u"C:\\work\\notes.md"_s, u"notes.md"_s, u"notes.md"_s, u"MD 文件"_s, false};
+        const DialogCandidate pdfHidden {u"C:\\work\\report.pdf"_s, u"report.pdf"_s, u"report"_s, u"PDF 文档"_s, false};
+        const DialogCandidate docxHidden {u"C:\\work\\report.docx"_s, u"report.docx"_s, u"report"_s, u"Word 文档"_s, false};
+        const DialogCandidate folder {u"C:\\work\\report"_s, u"report"_s, u"report"_s, u"文件夹"_s, true};
+        const DialogCandidate shortcut {u"C:\\work\\MyDoc.lnk"_s, u"MyDoc.lnk"_s, u"MyDoc"_s, u"快捷方式"_s, false};
+
+        QCOMPARE(pick(u"notes.md", {}, {}, {md}), u"C:\\work\\notes.md"_s);
+        QCOMPARE(pick(u"report", {}, {}, {pdfHidden}), u"C:\\work\\report.pdf"_s);
+        QCOMPARE(pick(u"report", {}, {}, {folder}), u"C:\\work\\report"_s);
+        QCOMPARE(pick(u"MyDoc", {}, {}, {shortcut}), u"C:\\work\\MyDoc.lnk"_s);
+
+        // Two hidden-extension files: narrowed by the dialog's file-type filter.
+        QCOMPARE(pick(u"report", {}, {u"pdf"_s}, {pdfHidden, docxHidden}), u"C:\\work\\report.pdf"_s);
+
+        // Two hidden-extension files with *.*: narrowed by Details view's System.ItemTypeText.
+        QCOMPARE(pick(u"report", u"Word 文档", {}, {pdfHidden, docxHidden}), u"C:\\work\\report.docx"_s);
+
+        // Folder and hidden-extension file sharing a display name: filter keeps folders too,
+        // so type text distinguishes them; without type text, ambiguity refuses to guess.
+        QCOMPARE(pick(u"report", u"文件夹", {u"pdf"_s}, {folder, pdfHidden}), u"C:\\work\\report"_s);
+        QCOMPARE(pick(u"report", u"PDF 文档", {u"pdf"_s}, {folder, pdfHidden}), u"C:\\work\\report.pdf"_s);
+        QCOMPARE(pick(u"report", {}, {u"pdf"_s}, {folder, pdfHidden}), QString());
+        QCOMPARE(pick(u"report", {}, {}, {pdfHidden, docxHidden}), QString());
+        QCOMPARE(pick(u"missing", {}, {}, {md}), QString());
     }
 };
 

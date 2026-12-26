@@ -1,8 +1,10 @@
 #include "PinKeep.h"
 
+#include "../core/HeldFile.h"
 #include "PinHistory.h"
 #include "PinTools.h"
 
+#include <QDateTime>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -71,6 +73,10 @@ QJsonObject toJson(const Item& item)
         {u"screenshot"_s, s.screenshot},
         {u"form"_s, formName(s.form)}};
     // Only what a pin has: most have none of these.
+    if (!s.scroll.isNull()) {
+        o.insert(u"scrollX"_s, s.scroll.x());
+        o.insert(u"scrollY"_s, s.scroll.y());
+    }
     if (s.form == PinForm::Edge) {
         o.insert(u"tabX"_s, s.tab.x());
         o.insert(u"tabY"_s, s.tab.y());
@@ -125,11 +131,29 @@ void Store::load()
     m_nextFile = 1;
     m_dirty = false;
     const QDir dir(m_folder);
-    QFile file(dir.filePath(QLatin1StringView(kIndex)));
+    const QString indexPath = dir.filePath(QLatin1StringView(kIndex));
+    m_held = fileHeld(QDir::toNativeSeparators(indexPath).toStdWString(), std::chrono::seconds(2));
+    if (m_held) {
+        qWarning().noquote() << u"PinKeep: another program holds %1, the pins are kept for the next start"_s.arg(indexPath);
+        return;
+    }
+    QFile file(indexPath);
     QJsonObject root;
     if (file.open(QIODevice::ReadOnly)) {
-        root = QJsonDocument::fromJson(file.readAll()).object();
+        const QByteArray bytes = file.readAll();
         file.close();
+        if (!bytes.trimmed().isEmpty()) {
+            QJsonParseError parseError {};
+            const QJsonDocument doc = QJsonDocument::fromJson(bytes, &parseError);
+            if (parseError.error != QJsonParseError::NoError || !doc.isObject()) {
+                const QString backup = dir.filePath(u"index.corrupt-%1.json"_s.arg(QDateTime::currentMSecsSinceEpoch()));
+                QFile::copy(indexPath, backup);
+                qWarning().noquote() << u"PinKeep: corrupt %1 (%2), backed up to %3 and skipping orphan cleanup"_s
+                                            .arg(indexPath, parseError.errorString(), backup);
+                return;
+            }
+            root = doc.object();
+        }
     }
     QStringList named;
     for (const QJsonValue& value : root.value(u"items"_s).toArray()) {
@@ -175,6 +199,7 @@ void Store::load()
         s.zoom = std::clamp(o.value(u"zoom"_s).toDouble(1.0), 0.01, 64.0);
         s.fitZoom = std::clamp(o.value(u"fitZoom"_s).toDouble(1.0), 0.01, 1.0);
         s.opacity = std::clamp(o.value(u"opacity"_s).toDouble(1.0), 0.1, 1.0);
+        s.scroll = QPoint(std::max(0, o.value(u"scrollX"_s).toInt()), std::max(0, o.value(u"scrollY"_s).toInt()));
         s.topmost = o.value(u"topmost"_s).toBool(true);
         s.clickThrough = o.value(u"clickThrough"_s).toBool();
         s.framed = o.value(u"framed"_s).toBool(true);
@@ -232,7 +257,11 @@ bool Store::setState(quint64 id, const State& state)
 Files Store::reserve(quint64 id, const Content& content)
 {
     const QDir dir(m_folder);
-    const QString stem = u"pin-%1-%2"_s.arg(id).arg(m_nextFile++);
+    // Never over a file that is there: of a list that could not be read.
+    QString stem;
+    do
+        stem = u"pin-%1-%2"_s.arg(id).arg(m_nextFile++);
+    while (QFileInfo::exists(dir.filePath(stem + u".png"_s)));
     Files files;
     files.picture = dir.filePath(stem + u".png"_s);
     if (!content.translated.isNull())
@@ -313,7 +342,7 @@ bool Store::removeOwn(const QString& path) const
 
 void Store::save()
 {
-    if (!m_dirty)
+    if (!m_dirty || m_held)
         return;
     QJsonArray items;
     for (const Item& item : std::as_const(m_items)) {

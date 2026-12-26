@@ -26,23 +26,26 @@ winshun_standalone(WinShunCapture "Win顺 截图与录屏")
 # into this one, whose URI is WinShun too (another process, so no clash).
 set(app_dir ${PROJECT_SOURCE_DIR}/src/app)
 set(own_qml)
-foreach(name IN ITEMS CaptureOverlay AnnotateToolbar AnnotateToolIcon AnnotateStylePanel AnnotateSmartHint AnnotateLayer AnnotateObjects
-                      EditWindow OcrPanel OcrBubble KeyAgainHint LongCapturePanel RecordingPanel RecordingButton RecordingOptions CaptureOptions CaptureSettingsWindow CaptureSaveButton
+foreach(name IN ITEMS CaptureOverlay AnnotateToolbar AnnotateToolIcon AnnotateStylePanel AnnotateSmartHint AnnotateLayer AnnotateObjects AnnotateGuides
+                      EditWindow EditPinBar EditCropFrame OcrPanel OcrBubble KeyAgainHint LongCapturePanel RecordingPanel RecordingButton RecordingOptions CaptureOptions CaptureSettingsWindow CaptureSaveButton
                       SettingsSearch CaptureKeyHints CaptureKeyList CaptureSizeBox PresenterOverlay PresenterToolbar PinGroupPrompt
-                      FormulaPanel CaptureToolbarButtons CaptureToolbarEditor CaptureCodeMarks)
+                      FormulaPanel CollagePanel PinHistoryPanel CaptureToolbarButtons CaptureToolbarEditor CaptureCodeMarks
+                      CaptureButtonIcon CaptureFamilyButton CaptureFamilyMenu)
     list(APPEND own_qml "qml/${name}.qml")
 endforeach()
 winshun_window(WinShunCaptureApp
     SOURCES
         PluginMain.cpp
-        CaptureApp.cpp CaptureApp.h
+        CaptureApp.cpp CaptureApp.h CaptureAppPinHistory.cpp
+        CaptureCollage.cpp CaptureCollage.h
+        CapturePinHistory.cpp CapturePinHistory.h
         OcrBubbleWatch.cpp OcrBubbleWatch.h
         LineHost.cpp LineHost.h
         FileClip.cpp FileClip.h
         LineWindow.cpp LineWindow.h
-        LineZoom.cpp LineZoom.h
+        LineZoom.cpp LineZoom.h LineHanger.cpp LineHanger.h LayeredPicture.cpp LayeredPicture.h
         PinImage.cpp PinImage.h
-        CapturePreview.cpp CapturePreview.h LongCapturePreview.cpp OverlayPixelsPreview.cpp LinePreview.cpp TaskViewPreview.cpp PinKeyLook.h
+        CapturePreview.cpp CapturePreview.h CollagePreview.cpp PinHistoryPreview.cpp LongCapturePreview.cpp OverlayPixelsPreview.cpp OverlayLatencyPreview.cpp LinePreview.cpp TaskViewPreview.cpp PresenterPreview.cpp WinShiftSPreview.cpp PinKeyLook.h
         RawClicks.cpp RawClicks.h
         RawKeys.cpp RawKeys.h
         Protocol.cpp Protocol.h
@@ -53,6 +56,7 @@ winshun_window(WinShunCaptureApp
         ${app_dir}/PictureFile.cpp ${app_dir}/PictureFile.h
         ${app_dir}/ClipImage.cpp ${app_dir}/ClipImage.h
         ${app_dir}/platform/HotkeyText.h
+        ${app_dir}/platform/ShortcutCapture.cpp ${app_dir}/platform/ShortcutCapture.h
         ${app_dir}/platform/Integrity.cpp ${app_dir}/platform/Integrity.h
         ${app_dir}/platform/PaddleOcr.cpp ${app_dir}/platform/PaddleOcr.h
         ${app_dir}/platform/FormulaReader.cpp ${app_dir}/platform/FormulaReader.h
@@ -83,10 +87,11 @@ winshun_window(WinShunCaptureApp
         ../capture/LongCapture.cpp ../capture/LongCapture.h
         ../capture/Recorder.cpp ../capture/Recorder.h
         ../capture/PinManager.cpp ../capture/PinManager.h
+        ../capture/PictureSave.cpp ../capture/PictureSave.h
         ../capture/PinWindow.cpp ../capture/PinWindow.h
         ../capture/Presenter.cpp ../capture/Presenter.h
         ../capture/LaserTrailItem.cpp ../capture/LaserTrailItem.h
-    SHARED ToggleSwitch ToggleGlow InputBox CenteredNumber KeyCap HotkeyRecorder SettingsSection SettingsSectionLead SettingRow
+    SHARED ToggleSwitch ToggleGlow InputBox CenteredNumber KeyCap HotkeyRecorder SettingsSection SettingsSectionLead SettingRow SettingSlider
            SettingRowMarks SettingRowTip PageTabs ScopeTabs ScopeTabSub ScopeTabPluginSub
     OWN ${own_qml}
     LIBRARIES wscapture wsformula wsonnx d2d1 dxgi windowscodecs mfplat mfreadwrite mfuuid delayimp winmm)
@@ -96,7 +101,7 @@ target_link_options(WinShunCaptureApp PRIVATE /DELAYLOAD:mfplat.dll /DELAYLOAD:m
 # Embedded English and Russian translations, as in the host.
 # cmake --build --preset release --target update_translations.
 qt_add_lupdate(WinShunCaptureApp LUPDATE_TARGET capture_lupdate
-    TS_FILES i18n/capture_en.ts i18n/capture_ru.ts
+    TS_FILES i18n/capture_en.ts i18n/capture_ru.ts i18n/capture_zh_TW.ts
     SOURCES ${PROJECT_SOURCE_DIR}/src/capture/AnnotationCommands.cpp
             ${PROJECT_SOURCE_DIR}/src/capture/AnnotationFormat.cpp
             ${PROJECT_SOURCE_DIR}/src/capture/AnnotationStyles.cpp
@@ -121,6 +126,7 @@ qt_add_resources(WinShunCaptureApp "capture_sounds"
 winshun_library_plugin(winshun.capture PROGRAMS WinShunCapture WinShunCaptureApp
     FILES third_party/zxing-cpp/LICENSE licenses/zxing-cpp.txt
           third_party/miniz/LICENSE licenses/miniz.txt
+          third_party/libwebp/COPYING licenses/libwebp.txt
           third_party/microtex/LICENSE licenses/microtex.txt
           third_party/microtex/res/GUST-FONT-LICENSE.txt licenses/latinmodern-math.txt
           "${WS_TABLE_MODEL}" table/slanet-plus.onnx

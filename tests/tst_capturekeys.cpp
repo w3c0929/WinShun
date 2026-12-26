@@ -39,10 +39,21 @@ private slots:
         // 挂到晾衣绳: one key in the capture and on a pin, beside the pin's F3.
         QCOMPARE(k.key(KeyAction::Hang), combo({}, Qt::Key_F4));
         QCOMPARE(k.triggered(KeyContext::Capture, Qt::Key_F4, {}), KeyAction::Hang);
+        QCOMPARE(k.key(KeyAction::Cursor), combo(Qt::ControlModifier, Qt::Key_M));
+        QCOMPARE(k.triggered(KeyContext::Capture, Qt::Key_M, Qt::ControlModifier), KeyAction::Cursor);
+        QVERIFY(!k.captureTakesLetter(Qt::Key_M)); // default uses Ctrl+M, leaving plain M for the marker tool
         QCOMPARE(k.key(KeyAction::PinHang), combo({}, Qt::Key_F4));
         QCOMPARE(k.triggered(KeyContext::PinWindow, Qt::Key_F4, {}), KeyAction::PinHang);
         QVERIFY(!k.triggered(KeyContext::PinWindow, Qt::Key_F4, Qt::AltModifier).has_value()); // closing the window stays Windows'
         QVERIFY(k.problem(KeyAction::Pin, combo({}, Qt::Key_F4)).has_value()); // taken, until 挂到晾衣绳 gives it up
+        // 加入拼图 (#802): Alt+D in the capture and on a pin, as in PixPin.
+        QCOMPARE(k.key(KeyAction::Collage), combo(Qt::AltModifier, Qt::Key_D));
+        QCOMPARE(k.triggered(KeyContext::Capture, Qt::Key_D, Qt::AltModifier), KeyAction::Collage);
+        QVERIFY(!k.problem(KeyAction::Collage, k.key(KeyAction::Collage)).has_value());
+        QCOMPARE(k.key(KeyAction::PinCollage), combo(Qt::AltModifier, Qt::Key_D));
+        QCOMPARE(k.triggered(KeyContext::PinWindow, Qt::Key_D, Qt::AltModifier), KeyAction::PinCollage);
+        QVERIFY(!k.problem(KeyAction::PinCollage, k.key(KeyAction::PinCollage)).has_value());
+        QVERIFY(!k.triggered(KeyContext::Capture, Qt::Key_D, {}).has_value()); // plain D still moves the pointer
         QCOMPARE(CaptureKeys::defaults(), k);
         QCOMPARE(QString::fromLatin1(keys::info(KeyAction::PinFlipVertical).id), u"PinFlipVertical"_s);
         for (std::size_t i = 0; i < keys::kCount; ++i)

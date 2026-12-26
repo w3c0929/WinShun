@@ -445,6 +445,58 @@ private slots:
         Backup::applyRestored();
         QVERIFY(QDir(Settings::dataDir() + u"/backups"_s).removeRecursively());
     }
+
+    void cloudStateDefaultsAndUpdates()
+    {
+        Backup backup;
+        QVERIFY(backup.cloud().contains(u"installed"_s));
+        QCOMPARE(backup.cloud().value(u"installed"_s, true).toBool(), false);
+        QCOMPARE(backup.cloud().value(u"enabled"_s, true).toBool(), false);
+        QCOMPARE(backup.cloud().value(u"ready"_s, true).toBool(), false);
+
+        QSignalSpy spy(&backup, &Backup::cloudChanged);
+        backup.setCloud(backup.cloud());
+        QCOMPARE(spy.count(), 0);
+
+        const QVariantMap configured {{u"installed"_s, true}, {u"enabled"_s, true}, {u"ready"_s, true}};
+        backup.setCloud(configured);
+        QCOMPARE(spy.count(), 1);
+        QCOMPARE(backup.cloud(), configured);
+
+        backup.setCloud(configured);
+        QCOMPARE(spy.count(), 1);
+    }
+
+    // Export omits official plugin binaries (even >16 MB DLLs) and records
+    // their IDs; restoring with the plugins part stages restore-plugins.json.
+    void exportsOfficialPluginsAsIdsAndStagesPendingRestore()
+    {
+        const QString mediaDir = Settings::dataDir() + u"/plugins/winshun.media"_s;
+        const QString mediaData = Settings::dataDir() + u"/plugins/winshun.media.data"_s;
+        const auto cleanup = qScopeGuard([&] {
+            QDir(mediaDir).removeRecursively();
+            QDir(mediaData).removeRecursively();
+            QFile::remove(Settings::dataDir() + u"/restore-plugins.json"_s);
+            QDir(Settings::dataDir() + u"/backups"_s).removeRecursively();
+        });
+        writeFile(mediaDir + u"/plugin.json"_s, "{\"id\":\"winshun.media\"}");
+        writeFile(mediaDir + u"/avcodec-62.dll"_s, QByteArray(1024 * 128, 'A'));
+        writeFile(mediaData + u"/media.ini"_s, "[Media]\nAutoPlay=true\n");
+
+        Backup backup;
+        QSignalSpy restart(&backup, &Backup::restartRequested);
+        const QString file = m_tmp.filePath(u"plugin.data/slim.zip"_s);
+        const Backup::Exported made = exported(backup, file, {});
+        QVERIFY2(made.problem.isEmpty(), qPrintable(made.problem));
+        QVERIFY(made.written);
+        QVERIFY(QFileInfo(file).size() < 32 * 1024);
+
+        const QVariantMap pending = offered(backup, file);
+        QVERIFY(pending.value(u"parts"_s).toStringList().contains(u"plugins"_s));
+        QVERIFY(confirmed(backup, restart, kAll));
+        Backup::applyRestored();
+        QCOMPARE(backupfiles::pendingLibraryPlugins(Settings::dataDir()), (QStringList {u"winshun.media"_s}));
+    }
 };
 
 QTEST_MAIN(TestBackupService)

@@ -97,8 +97,9 @@ def notify(text):
     return {"type": "notify", "text": str(text)}
 
 
-def copy(text):
-    return {"type": "copy", "text": str(text)}
+def copy(text, secret=False):
+    """`secret` (0.99.17): copied without a trace in the clipboard histories, Win顺's and Windows'."""
+    return {"type": "copy", "text": str(text), **({"secret": True} if secret else {})}
 
 
 def set_query(text):
@@ -558,7 +559,9 @@ class Plugin:
                               trigger=params.get("trigger", ""), files=params.get("files") or [])
             if self._on_action is None:
                 text = a.item.get("copy", a.item.get("title", ""))
-                result = [copy(text), notify("已复制" if self.locale == "zh" else "Copied"), hide()]
+                loc = self.locale.lower()
+                copied = "已複製" if loc in ("zh_tw", "zh-tw", "zh_hant", "zh-hant") else ("已复制" if loc.startswith("zh") else "Copied")
+                result = [copy(text), notify(copied), hide()]
             else:
                 try:
                     result = self._on_action(a, self)

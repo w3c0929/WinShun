@@ -96,14 +96,24 @@ void Launcher::markHistoryDirty()
     emit historyChanged();
 }
 
-void Launcher::markOpened(const SearchResult& r)
+QString Launcher::openedKey() const
 {
     const QString words = searchText();
-    if (words.isEmpty() || r.isApp() || r.path.isEmpty())
+    if (!words.isEmpty())
+        return u"q:"_s + words;
+    if (m_panel && (filtersActive() || m_panelListsAll))
+        return u"p:"_s + panelKey();
+    return {};
+}
+
+void Launcher::markOpened(const SearchResult& r)
+{
+    const QString key = openedKey();
+    if (key.isEmpty() || r.isApp() || r.path.isEmpty())
         return;
-    if (words != m_openedWords) {
+    if (key != m_openedWords) {
         m_results.clearOpened();
-        m_openedWords = words;
+        m_openedWords = key;
     }
     m_results.markOpened(r.path);
 }
@@ -976,9 +986,16 @@ QVariantList Launcher::menuItems(int row) const
         return items;
     }
     if (r->isApp()) {
-        // Enter runs it as administrator (GitHub #313): said so, with the way back.
+        // Enter runs it as administrator (GitHub #313), or wakes its hidden
+        // tray window when running in the tray (GitHub #859): said so, with
+        // Shift+Enter to launch a new instance.
         const bool admin = adminRemembered(*r);
-        items.append(entry(Open, admin ? tr("以管理员身份运行") : tr("打开"), u"Enter"_s, admin ? u"\uE7EF"_s : u"\uE8A7"_s)); // Admin, OpenInNewWindow
+        if (r->inTray && !admin) {
+            items.append(entry(Open, tr("唤起窗口"), u"Enter"_s, u"ph:app-window"_s));
+            items.append(entry(Alternate, tr("新开一个"), u"Shift+Enter"_s, u"\uE8A7"_s));
+        } else {
+            items.append(entry(Open, admin ? tr("以管理员身份运行") : tr("打开"), u"Enter"_s, admin ? u"\uE7EF"_s : u"\uE8A7"_s)); // Admin, OpenInNewWindow
+        }
         if (admin)
             items.append(entry(RunAsUser, tr("以普通权限运行"), QString(), u"\uE8A7"_s));
         else if (r->elevatable && !r->missing && !r->offline)

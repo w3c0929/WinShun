@@ -237,9 +237,8 @@ SettingsSection {
         }
     }
 
-    note: qsTr("什么都不输入时，收藏排在最前（可切换为图标平铺）；只输入关键词再按 Enter 就打开。支持应用、文件、文件夹、网址、命令、系统位置和单层分组。")
-          + (linksDroppable ? qsTr("文件、文件夹和浏览器里的链接都可以拖到这里。")
-                            : qsTr("文件和文件夹可以拖到这里；Win顺 以管理员身份运行时，Windows 不让浏览器里的链接拖进来，用“添加网址”粘贴。"))
+    note: linksDroppable ? qsTr("支持拖入文件、文件夹和浏览器链接；点“编辑”可为任意收藏设关键词，输入关键词回车即开。")
+                         : qsTr("支持拖入文件和文件夹；管理员模式下请用“添加网址”粘贴链接。点“编辑”可为任意收藏设关键词，输入关键词回车即开。")
 
     onVisibleChanged: if (!visible) {
         editing = -1
@@ -274,8 +273,11 @@ SettingsSection {
         title: qsTr("拖文件时按 ` 键或点中键，弹出收藏圆盘")
         keywords: qsTr("拖放;拖动;拖拽;圆盘;按键;中键;移动;复制;收藏;drag;drop;pie;key;middle;favorite").split(";")
         description: section.editor.dropPie && DropPieText.folderCount > DropPieText.pageSize
-                     ? qsTr("%1。文件夹收藏每 8 个一页（现有 %2 个）：按 Tab 翻到下一页，Shift+Tab 翻回上一页").arg(how).arg(DropPieText.folderCount)
-                   : how
+                     ? qsTr("文件夹收藏每 8 个一页（现有 %1 个），按 Tab 翻页").arg(DropPieText.folderCount)
+                     : ""
+        tip: section.editor.dropPie && DropPieText.folderCount > DropPieText.pageSize
+             ? qsTr("%1。文件夹收藏每 8 个一页（现有 %2 个）：按 Tab 翻到下一页，Shift+Tab 翻回上一页").arg(how).arg(DropPieText.folderCount)
+             : how
 
         unlocks: [dropPieHotkeyRow]
 
@@ -291,7 +293,7 @@ SettingsSection {
         sub: true
         shown: section.editor.dropPie
         title: qsTr("对选中的文件弹出圆盘")
-        description: qsTr("在资源管理器或桌面选中文件后按它，点文件夹就移过去（按住 Ctrl 复制）。鼠标手势软件里把手势设成发送这个键就行")
+        tip: qsTr("在资源管理器或桌面选中文件后按它，点文件夹就移过去（按住 Ctrl 复制）。鼠标手势软件里把手势设成发送这个键就行")
         keywords: qsTr("圆盘;收藏;快捷键;热键;手势;鼠标手势;移动;复制;gesture;pie;hotkey;shortcut;favorite").split(";")
         values: [section.editor.dropPieHotkey]
 
@@ -369,7 +371,7 @@ SettingsSection {
         id: listRow
 
         title: qsTr("收藏")
-        keywords: qsTr("收藏;常用;书签;网址;链接;网站;固定;分组;分类;关键词;自定义命令;命令;参数;命令图标;自定义图标;快捷键;组合键;按键;command;favorites;bookmark;url;link;website;pin;group;category;icon;shortcut;keys").split(";")
+        keywords: qsTr("收藏;常用;书签;网址;链接;网站;固定;分组;分类;关键词;关键字;目录;文件夹;快捷打开;Listary;自定义命令;命令;参数;命令图标;自定义图标;快捷键;组合键;按键;command;favorites;bookmark;url;link;website;pin;group;category;keyword;folder;directory;icon;shortcut;keys").split(";")
         values: {
             const words = []
             for (const g of section.favorites.groups)
@@ -709,6 +711,7 @@ SettingsSection {
                                 anchors.margins: parent.borderEdge
                                 visible: appPicker.matchedApps.length > 0
                                 clip: true
+                                reuseItems: true
                                 boundsBehavior: Flickable.StopAtBounds
                                 interactive: contentHeight > height + 0.5
                                 model: appPicker.matchedApps

@@ -1,5 +1,6 @@
 #include "Favorites.h"
 
+#include "FileHold.h"
 #include "History.h"
 #include "AppCatalog.h"
 #include "IndexService.h"
@@ -531,6 +532,23 @@ private slots:
         QCOMPARE(typedFavoriteKeyword(favorites, u""), -1);
         QCOMPARE(typedFavoriteKeyword(favorites, u"  "), -1);
 
+        // Folder keyword followed by space scopes search directly inside that folder (#867).
+        const FavoriteList mixed {
+            folder(u"D:\\work\\dev"_s, {}, u"dev"_s),
+            Favorite {Favorite::Kind::File, u"D:\\notes.txt"_s, u"notes"_s, u"nt"_s},
+            Favorite {Favorite::Kind::Command, u"winshun-command:c"_s, u"c"_s, u"cm"_s, u"a.exe {query}"_s},
+        };
+        QCOMPARE(typedFolderKeyword(mixed, u"dev"), -1); // no space: opens the folder itself
+        QCOMPARE(typedFolderKeyword(mixed, u"dev "), 0);
+        QCOMPARE(folderKeywordWords(mixed[0], u"dev "), QString());
+        QCOMPARE(typedFolderKeyword(mixed, u"  DEV   login.cpp  "), 0);
+        QCOMPARE(folderKeywordWords(mixed[0], u"  DEV   login.cpp  "), u"login.cpp"_s);
+        QCOMPARE(typedFolderKeyword(mixed, u"dev *.md"), 0);
+        QCOMPARE(folderKeywordWords(mixed[0], u"dev *.md"), u"*.md"_s);
+        QCOMPARE(typedFolderKeyword(mixed, u"devx login"), -1);
+        QCOMPARE(typedFolderKeyword(mixed, u"nt foo"), -1); // file favorite, not a folder
+        QCOMPARE(typedFolderKeyword(mixed, u"cm foo"), -1); // command favorite, not a folder
+
         QVERIFY(isValidFavoriteKeyword(u"gz"));
         QVERIFY(isValidFavoriteKeyword(u"工作"));
         QVERIFY(!isValidFavoriteKeyword(u""));
@@ -950,6 +968,42 @@ private slots:
         QVERIFY(store.add(folder(u"D:\\a"_s)));
         QCOMPARE(readAll(path + u".bad"_s), bad);
         QVERIFY(readFavoritesFile(readAll(path)));
+    }
+
+    // Held by another program as it is read: not written over, and read once it is let go.
+    void heldFileIsNotEmpty()
+    {
+        QTemporaryDir dir;
+        const QString path = dir.filePath(u"favorites.json"_s);
+        Favorites before(path);
+        before.load();
+        QVERIFY(before.add(folder(u"D:\\a"_s)) && before.add(folder(u"D:\\b"_s)));
+        const QByteArray had = readAll(path);
+        FileHold hold(path);
+        QVERIFY(hold.held());
+        Favorites store(path);
+        store.load();
+        QVERIFY(store.items().isEmpty() && store.readOnly()); // sync takes nothing for removed
+        hold.let();
+        store.add(folder(u"D:\\c"_s));
+        QCOMPARE(readAll(path), had);
+        QTRY_COMPARE_WITH_TIMEOUT(store.items().size(), 2, 10'000);
+        QVERIFY(store.add(folder(u"D:\\c"_s)));
+        QCOMPARE(readFavoritesFile(readAll(path))->favorites.size(), 3);
+
+        // The recent choices the same, without the second reading.
+        const QString recent = dir.filePath(u"recent.txt"_s);
+        History history(recent, 10);
+        history.record(u"D:\\a"_s, 1000);
+        FileHold holdRecent(recent);
+        QVERIFY(holdRecent.held());
+        History later(recent, 10);
+        later.load();
+        holdRecent.let();
+        later.record(u"D:\\b"_s, 2000);
+        History again(recent, 10);
+        again.load();
+        QVERIFY(again.items().contains(u"D:\\a"_s));
     }
 
     // A newer Win顺's file: read-only until that one runs again.

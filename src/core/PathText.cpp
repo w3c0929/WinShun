@@ -248,9 +248,11 @@ SearchResults listTyped(const TypedPath& typed, bool foldersOnly, int max)
         const QString diskName = entry.fileName();
         row.path = prefix + diskName;
         row.isDir = entry.isDir();
-        const QString displayName
-            = row.isDir && resolveLocalDisplayNames ? displayNames.resolveFolderQ(row.path, diskName) : QString();
+        const shellname::FolderInfoQ info
+            = row.isDir && resolveLocalDisplayNames ? displayNames.resolveFolderInfoQ(row.path, diskName) : shellname::FolderInfoQ {};
+        const QString& displayName = info.displayName;
         row.name = displayName.isEmpty() ? diskName : displayName;
+        row.icon = info.iconSpec;
         row.modified = static_cast<std::uint32_t>(std::max<qint64>(0, entry.lastModified(QTimeZone::UTC).toSecsSinceEpoch()));
         if (!row.isDir)
             row.size = entry.size(); // for the sorts by size (#44)
@@ -292,9 +294,10 @@ SearchResults listTyped(const TypedPath& typed, bool foldersOnly, int max)
         row.path = typed.folder;
         const qsizetype slash = typed.folder.lastIndexOf(u'\\');
         const QString diskName = slash < 0 || slash == typed.folder.size() - 1 ? typed.folder : typed.folder.mid(slash + 1);
-        const QString displayName
-            = resolveLocalDisplayNames ? displayNames.resolveFolderQ(typed.folder, diskName) : QString();
-        row.name = displayName.isEmpty() ? diskName : displayName;
+        const shellname::FolderInfoQ info
+            = resolveLocalDisplayNames ? displayNames.resolveFolderInfoQ(typed.folder, diskName) : shellname::FolderInfoQ {};
+        row.name = info.displayName.isEmpty() ? diskName : info.displayName;
+        row.icon = info.iconSpec;
         row.isDir = true;
         row.modified = static_cast<std::uint32_t>(std::max<qint64>(0, folderInfo.lastModified(QTimeZone::UTC).toSecsSinceEpoch()));
         rows.append(std::move(row));
@@ -328,6 +331,22 @@ QString folderFromAddress(const QString& caption)
     static const QRegularExpression start(u"(?<![A-Za-z])[A-Za-z]:\\\\|\\\\\\\\"_s);
     const QRegularExpressionMatch m = start.match(caption);
     return m.hasMatch() ? normalized(caption.mid(m.capturedStart()).trimmed()) : QString();
+}
+
+QString addressLabel(QStringView caption)
+{
+    const QStringView trimmed = caption.trimmed();
+    if (trimmed.isEmpty())
+        return {};
+    const qsizetype asciiColon = trimmed.indexOf(u':');
+    const qsizetype fullColon = trimmed.indexOf(u'：');
+    qsizetype colon = -1;
+    if (asciiColon >= 0 && fullColon >= 0)
+        colon = std::min(asciiColon, fullColon);
+    else
+        colon = std::max(asciiColon, fullColon);
+    const QStringView tail = colon >= 0 ? trimmed.mid(colon + 1).trimmed() : trimmed;
+    return tail.toString();
 }
 
 bool sameFolder(const QString& a, const QString& b)
@@ -585,6 +604,14 @@ QString xyplorerGoScript(const QString& folder, const QStringList& names)
     return script + u" focus 'XY';"_s;
 }
 
+QString xyplorerCurrentTabScript(const QString& folder, const QStringList& names)
+{
+    QString script = u"::goto %1;"_s.arg(xyplorerQuoted(folder));
+    if (!names.isEmpty())
+        script += u' ' + xyplorerSelectScript(names);
+    return script + u" focus 'XY';"_s;
+}
+
 QString xyplorerSelectScript(const QStringList& names)
 {
     const QString select = u"selectitems %1, , 1;"_s.arg(xyplorerQuoted(names.join(u'|')));
@@ -713,7 +740,19 @@ QList<RustyfilesWindow> rustyfilesWindows(const QByteArray& reply)
         const QJsonObject object = value.toObject();
         const QJsonArray tabs = object.value(u"tabs").toArray();
         const qsizetype active = object.value(u"active_tab").toInteger(-1);
-        RustyfilesWindow window {object.value(u"active").toBool(), {}};
+        const QJsonValue hwndValue = object.value(u"hwnd");
+        quintptr hwnd = 0;
+        if (hwndValue.isString()) {
+            const QString text = hwndValue.toString().trimmed();
+            const bool hex = text.startsWith(u"0x", Qt::CaseInsensitive);
+            bool ok = false;
+            const qulonglong parsed = text.toULongLong(&ok, hex ? 16 : 10);
+            if (ok)
+                hwnd = static_cast<quintptr>(parsed);
+        } else if (const qint64 n = hwndValue.toInteger(0); n > 0) {
+            hwnd = static_cast<quintptr>(n);
+        }
+        RustyfilesWindow window {hwnd, object.value(u"active").toBool(), {}};
         QList<XYplorerTab>& folders = window.folders;
         QList<XYplorerTab> behind; // the other tabs'
         for (qsizetype t = 0; t < tabs.size(); ++t) {
@@ -804,6 +843,116 @@ bool arkePreviewMatches(const QString& command, const QString& program)
 bool arkeAccepted(const QByteArray& reply)
 {
     return QJsonDocument::fromJson(reply).object().value(u"ok").toBool();
+}
+
+namespace {
+
+bool isDriveRoot(QStringView path)
+{
+    return path.size() == 3 && ((path[0] >= u'A' && path[0] <= u'Z') || (path[0] >= u'a' && path[0] <= u'z'))
+        && path[1] == u':' && path[2] == u'\\';
+}
+
+QString normalizeArkeFolder(QStringView folder)
+{
+    QString p = folder.trimmed().toString().replace(u'/', u'\\');
+    while (p.size() > 3 && p.endsWith(u'\\'))
+        p.chop(1);
+    if (p.size() == 2 && ((p[0] >= u'A' && p[0] <= u'Z') || (p[0] >= u'a' && p[0] <= u'z')) && p[1] == u':')
+        p.append(u'\\');
+    return p;
+}
+
+} // namespace
+
+QString arkeCustomPlaceName(const QJsonObject& settings, QStringView folder)
+{
+    const QJsonObject names = settings.value(u"place_names"_s).toObject();
+    if (names.isEmpty())
+        return {};
+    const QString norm = normalizeArkeFolder(folder);
+    if (norm.isEmpty())
+        return {};
+    const bool drive = isDriveRoot(norm);
+    const QString keyNoSlash = drive ? norm.left(2) : norm;
+    for (auto it = names.constBegin(); it != names.constEnd(); ++it) {
+        if (!it.value().isString())
+            continue;
+        QString candidate = it.key().trimmed().replace(u'/', u'\\');
+        while (candidate.size() > 3 && candidate.endsWith(u'\\'))
+            candidate.chop(1);
+        const bool match = candidate.compare(keyNoSlash, Qt::CaseInsensitive) == 0
+            || (drive && candidate.compare(norm, Qt::CaseInsensitive) == 0);
+        if (!match)
+            continue;
+        const QString custom = it.value().toString().trimmed();
+        if (custom.isEmpty())
+            return {};
+        if (drive)
+            return u"%1 (%2:)"_s.arg(custom, QChar(norm[0].toUpper()));
+        return custom;
+    }
+    return {};
+}
+
+bool arkeListLabelMatches(QStringView label, QStringView folder, QStringView shellDisplayName,
+    QStringView customPlaceName)
+{
+    const QStringView cleanLabel = label.trimmed();
+    if (cleanLabel.isEmpty())
+        return false;
+    const QString norm = normalizeArkeFolder(folder);
+    if (norm.isEmpty())
+        return false;
+
+    if (cleanLabel.compare(norm, Qt::CaseInsensitive) == 0)
+        return true;
+    if (const QStringView shell = shellDisplayName.trimmed();
+        !shell.isEmpty() && cleanLabel.compare(shell, Qt::CaseInsensitive) == 0)
+        return true;
+    if (const QStringView custom = customPlaceName.trimmed();
+        !custom.isEmpty() && cleanLabel.compare(custom, Qt::CaseInsensitive) == 0)
+        return true;
+
+    if (isDriveRoot(norm)) {
+        // Arke may label a drive root as "C:\", "C:", or "<Name> (C:)" (volume/custom label).
+        if (cleanLabel.compare(QStringView(norm).left(2), Qt::CaseInsensitive) == 0)
+            return true;
+        const QString suffix = u"(%1:)"_s.arg(QChar(norm[0].toUpper()));
+        if (cleanLabel.size() >= suffix.size()
+            && cleanLabel.right(suffix.size()).compare(suffix, Qt::CaseInsensitive) == 0) {
+            const qsizetype before = cleanLabel.size() - suffix.size();
+            if (before == 0 || cleanLabel[before - 1].isSpace())
+                return true;
+        }
+        return false;
+    }
+
+    // UNC share root ("\\server\share"): leaf or Arke's share_label ("share (server)").
+    if (norm.startsWith(u"\\\\"_s)) {
+        const QStringView rest = QStringView(norm).mid(2);
+        const qsizetype sep = rest.indexOf(u'\\');
+        if (sep > 0 && rest.indexOf(u'\\', sep + 1) < 0) {
+            const QStringView server = rest.left(sep);
+            const QStringView share = rest.mid(sep + 1);
+            if (!share.isEmpty()) {
+                if (cleanLabel.compare(share, Qt::CaseInsensitive) == 0)
+                    return true;
+                const QString shareLabel = u"%1 (%2)"_s.arg(share, server);
+                if (cleanLabel.compare(shareLabel, Qt::CaseInsensitive) == 0)
+                    return true;
+            }
+            return false;
+        }
+    }
+
+    const qsizetype lastSep = norm.lastIndexOf(u'\\');
+    if (lastSep >= 0) {
+        const QStringView leaf = QStringView(norm).mid(lastSep + 1);
+        if (!leaf.isEmpty() && cleanLabel.compare(leaf, Qt::CaseInsensitive) == 0)
+            return true;
+    }
+    return false;
 }
 
 QString pulseTitle(const QString& name)

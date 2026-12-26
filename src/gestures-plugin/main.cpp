@@ -15,6 +15,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <condition_variable>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -78,24 +79,26 @@ std::vector<std::pair<std::string, std::wstring>> oldSlots(const Json& s)
     return slots;
 }
 
-// The rules: the setting "rules" once written; before that 1.0's seven
+// The rules and groups: the setting "rules" once written; before that 1.0's seven
 // slots and "more" when they were changed (main() keeps them as rules once,
 // Gestures::keepOldSettings); else the defaults.
-std::vector<gestures::Rule> rulesFrom(const Json& s)
+gestures::RulesData rulesDataFrom(const Json& s)
 {
     if (const std::string text = s["rules"].toString(); !text.empty()) {
-        if (auto rules = gestures::parseRules(text))
-            return std::move(*rules);
+        if (auto data = gestures::parseRulesData(text))
+            return std::move(*data);
     }
     if (auto rules = gestures::migrate(oldSlots(s), winshun::wide(s["more"].toString())))
-        return std::move(*rules);
-    return gestures::defaultRules();
+        return {std::move(*rules), {}};
+    return {gestures::defaultRules(), {}};
 }
 
 gestures::Settings settingsFrom(const Json& s)
 {
     gestures::Settings out;
-    out.rules = rulesFrom(s);
+    gestures::RulesData data = rulesDataFrom(s);
+    out.rules = std::move(data.rules);
+    out.groups = std::move(data.groups);
     out.excluded = gestures::programList(winshun::wide(s["exclude"].toString()));
     out.buttons = gestures::parseTriggerButtons(s["buttons"].toString());
     if (s["trail"].isBool())
@@ -111,6 +114,9 @@ gestures::Settings settingsFrom(const Json& s)
     if (s["brightnessStep"].isNumber())
         out.brightnessStep = gestures::clampBrightnessStep(static_cast<int>(s["brightnessStep"].toInt()));
     out.altDrag = s["altDrag"].toBool();
+    out.dragCombo = gestures::parseDragComboOr(s["dragCombo"].toString(), gestures::kDefaultMoveCombo);
+    out.altResize = s["altResize"].toBool();
+    out.resizeCombo = gestures::parseDragComboOr(s["resizeCombo"].toString(), gestures::kDefaultResizeCombo);
     out.barOnly = s["barOnly"].toBool();
     out.bar = out.barOnly || s["bar"].toBool();
     return out;
@@ -131,9 +137,20 @@ class Gestures : public winshun::Plugin {
 public:
     ~Gestures() override
     {
-        // The editor goes before the engine (members): the engine's thread must not reach it then.
-        const std::lock_guard lock(m_editorMutex);
-        m_ending = true;
+        // Stop the editor and engine first so no new gesture callbacks start,
+        // cancel in-flight host calls, and wait for all worker threads before destruction.
+        {
+            const std::lock_guard lock(m_editorMutex);
+            m_ending = true;
+        }
+        {
+            const std::lock_guard lock(m_workersMutex);
+            m_stopping = true;
+        }
+        m_editor.reset();
+        m_engine.reset();
+        std::unique_lock lock(m_workersMutex);
+        m_workersDone.wait(lock, [this] { return m_activeWorkers == 0; });
     }
 
 protected:
@@ -148,22 +165,25 @@ protected:
         o.showSearch = [this] { showSearch(); };
         o.screenshot = [this](const std::string& item) { screenshot(item); };        o.open = [this](const std::wstring& target) { open(target); };
         o.run = [this](const std::wstring& line, const std::wstring& words, bool hidden, bool admin) {
-            std::thread([this, line = winshun::utf8(line), words = winshun::utf8(words), hidden, admin] {
+            spawnWorker([this, line = winshun::utf8(line), words = winshun::utf8(words), hidden, admin] {
                 runLine(line, words, hidden, admin);
-            }).detach();
+            });
         };
         o.findInWinShun = [this](const std::wstring& words) { askHost("show_launcher", Json::Object {{"text", winshun::utf8(words)}}); };
         o.webSearch = [this](const std::wstring& words) { askHost("web_search", Json::Object {{"text", winshun::utf8(words)}}); };
         o.translate = [this](const std::wstring& words, std::function<void(gestures::Translation)> done) {
-            std::thread([this, text = winshun::utf8(words), done = std::move(done)] { done(translate(text)); }).detach();
+            spawnWorker([this, text = winshun::utf8(words), done = std::move(done)] {
+                if (!m_stopping)
+                    done(translate(text));
+            });
         };
         o.translateSetup = [this] { askHost("translate_text", Json::Object {{"setup", true}}); };
         o.copy = [this](const std::wstring& words) {
-            std::thread([this, text = winshun::utf8(words)] {
+            spawnWorker([this, text = winshun::utf8(words)] {
                 const Json answer = tool("clipboard_copy", Json::Object {{"text", text}}, &m_stopping);
                 if (answer.has("error"))
                     log("warning", "clipboard_copy: " + answer["error"]["message"].toString());
-            }).detach();
+            });
         };
         o.selectedText = [this](HWND root, bool copy) -> gestures::Selected {
             Json arguments = Json::Object {{"window", static_cast<double>(reinterpret_cast<std::uintptr_t>(root))}};
@@ -287,7 +307,7 @@ protected:
         int n = 0;
         for (const gestures::Rule& rule : s.rules) {
             if (rule.action.kind != gestures::Action::Kind::Nothing)
-                items.push_back(row(rule, n++, zh));
+                items.push_back(row(rule, s.groups, n++, zh));
         }
         return items;
     }
@@ -333,7 +353,7 @@ private:
     {
         const gestures::Settings g = settingsFrom(s);
         Json state = Json::Object {};
-        state.set("rules", gestures::rulesJson(g.rules));
+        state.set("rules", gestures::rulesJson(g.rules, g.groups));
         state.set("buttons", gestures::formatTriggerButtons(g.buttons));
         state.set("exclude", s["exclude"].toString());
         state.set("trail", g.trail);
@@ -341,6 +361,9 @@ private:
         state.set("fullScreen", g.fullScreen);
         state.set("cornersInExcluded", g.cornersInExcluded);
         state.set("altDrag", g.altDrag);
+        state.set("dragCombo", gestures::formatDragCombo(g.dragCombo));
+        state.set("altResize", g.altResize);
+        state.set("resizeCombo", gestures::formatDragCombo(g.resizeCombo));
         state.set("cornerDelay", g.cornerDwellMs);
         state.set("brightnessStep", g.brightnessStep);
         state.set("bar", g.bar);
@@ -422,7 +445,7 @@ private:
         return l;
     }
 
-    Item row(const gestures::Rule& rule, int n, bool zh) const
+    Item row(const gestures::Rule& rule, const std::vector<gestures::AppGroup>& groups, int n, bool zh) const
     {
         std::wstring title = gestures::triggerTitle(rule.on, zh);
         std::wstring when;
@@ -431,7 +454,11 @@ private:
             add(std::wstring(zh ? L"从" : L"started in the ") + gestures::zoneTitle(rule.where, zh) + (zh ? L"画" : L""));
         if (rule.selection)
             add(zh ? L"选中文字时" : L"with words selected");
-        if (!rule.apps.empty()) {
+        if (!rule.group.empty()) {
+            const auto it = std::ranges::find_if(groups, [&](const gestures::AppGroup& g) { return g.id == rule.group; });
+            const std::wstring name = it != groups.end() ? it->name : winshun::wide(rule.group);
+            add(zh ? L"在「" + name + L"」分组里" : L"in group “" + name + L"”");
+        } else if (!rule.apps.empty()) {
             std::wstring apps;
             for (const std::wstring& app : rule.apps)
                 apps += (apps.empty() ? L"" : L", ") + app;
@@ -446,15 +473,51 @@ private:
         return item;
     }
 
+    template <typename Fn>
+    void spawnWorker(Fn&& fn)
+    {
+        {
+            const std::lock_guard lock(m_workersMutex);
+            if (m_stopping)
+                return;
+            ++m_activeWorkers;
+        }
+        try {
+            std::thread([this, task = std::forward<Fn>(fn)]() mutable {
+                struct Guard {
+                    Gestures* self;
+                    ~Guard()
+                    {
+                        {
+                            const std::lock_guard lock(self->m_workersMutex);
+                            --self->m_activeWorkers;
+                        }
+                        self->m_workersDone.notify_all();
+                    }
+                } guard {this};
+                try {
+                    task();
+                } catch (...) {
+                }
+            }).detach();
+        } catch (...) {
+            {
+                const std::lock_guard lock(m_workersMutex);
+                --m_activeWorkers;
+            }
+            m_workersDone.notify_all();
+        }
+    }
+
     // A tool of Win顺's that answers at once; on a thread of its own so the
     // engine's window thread does not wait for it.
     void askHost(std::string name, Json arguments)
     {
-        std::thread([this, name = std::move(name), arguments = std::move(arguments)]() mutable {
+        spawnWorker([this, name = std::move(name), arguments = std::move(arguments)]() mutable {
             const Json answer = tool(name, std::move(arguments), &m_stopping);
             if (answer.has("error"))
                 log("warning", name + ": " + answer["error"]["message"].toString());
-        }).detach();
+        });
     }
 
     gestures::Translation translate(const std::string& text)
@@ -518,7 +581,7 @@ private:
     void screenshot(const std::string& item)
     {
         letWinShunToTheFront();
-        std::thread([this, item] {
+        spawnWorker([this, item] {
             const Json answer = tool("screenshot", Json::Object {{"item", item}}, &m_stopping);
             const bool zh = chinese();
             if (answer.has("error")) {
@@ -532,7 +595,7 @@ private:
             } else if (answer["state"].toString() == "off") {
                 notifyUser(zh ? "“截图与录屏”插件没有打开" : "The Screenshot plugin is off");
             }
-        }).detach();
+        });
     }
 
     static std::string needsNewerWinShun(bool zh)
@@ -547,7 +610,7 @@ private:
     // Win顺 before 0.85.0 cannot.
     void open(const std::wstring& target)
     {
-        std::thread([this, t = winshun::utf8(target)] {
+        spawnWorker([this, t = winshun::utf8(target)] {
             const bool web = gestures::isWebAddress(winshun::wide(t));
             const bool fullPath = (t.size() >= 3 && t[1] == ':' && (t[2] == '\\' || t[2] == '/')) || t.rfind("\\\\", 0) == 0;
             if (!web && !fullPath) {
@@ -560,7 +623,7 @@ private:
                 log("warning", "open " + t + ": " + answer["error"]["message"].toString());
                 notifyUser((chinese() ? "鼠标手势没能打开 " : "The gesture could not open ") + t);
             }
-        }).detach();
+        });
     }
 
     // A command line run by Win顺 (run_line); waits for its answer, so on a
@@ -599,6 +662,9 @@ private:
     bool m_ending = false;
     std::wstring m_pauseFile; // <dataDir>\paused: there while paused (survives a restart)
     std::atomic_bool m_stopping {false};
+    std::mutex m_workersMutex;
+    std::condition_variable m_workersDone;
+    int m_activeWorkers = 0;
 };
 
 } // namespace

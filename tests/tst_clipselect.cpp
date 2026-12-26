@@ -9,6 +9,10 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QImage>
+#include <QPersistentModelIndex>
+#include <QQmlComponent>
+#include <QQmlContext>
+#include <QQmlEngine>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
@@ -122,17 +126,29 @@ private slots:
         ClipModel model(&store);
         model.setRows(store.find({}), {});
         const QModelIndex index = model.index(0);
-        const QString image = model.data(index, ClipModel::ImageRole).toString();
-        QCOMPARE(image, thumbnail ? ClipThumbnailProvider::url(path, QFileInfo(path).lastModified(QTimeZone::UTC).toMSecsSinceEpoch()) : QString());
+        const QString expected = thumbnail
+            ? ClipThumbnailProvider::url(path, QFileInfo(path).lastModified(QTimeZone::UTC).toMSecsSinceEpoch())
+            : QString();
+        // Local file probing runs asynchronously off the GUI thread (GitHub #846).
+        (void)model.data(index, ClipModel::ImageRole);
+        if (thumbnail) {
+            QTRY_COMPARE(model.data(index, ClipModel::ImageRole).toString(), expected);
+        } else {
+            QCoreApplication::processEvents();
+            QTest::qWait(20);
+            QCOMPARE(model.data(index, ClipModel::ImageRole).toString(), QString());
+        }
         QCOMPARE(model.data(index, ClipModel::KindRole).toInt(), static_cast<int>(kind));
         QCOMPARE(store.payload(id).text, path);
         if (thumbnail) {
             QSignalSpy changes(&model, &ClipModel::dataChanged);
             QVERIFY(QFile::remove(path));
             model.refreshTimes();
-            QCOMPARE(changes.size(), 1);
+            QVERIFY(changes.size() >= 1);
             QVERIFY(changes.front().at(2).value<QList<int>>().contains(ClipModel::ImageRole));
-            QVERIFY(model.data(index, ClipModel::ImageRole).toString().isEmpty());
+            // Trigger stale re-probe; background worker clears the thumbnail once removal is confirmed.
+            (void)model.data(index, ClipModel::ImageRole);
+            QTRY_VERIFY(model.data(index, ClipModel::ImageRole).toString().isEmpty());
         }
     }
 
@@ -170,9 +186,12 @@ private slots:
         QCOMPARE(model.rowCount(), 3); // the newest first
         const QString thumbnail
             = ClipThumbnailProvider::url(first, QFileInfo(first).lastModified(QTimeZone::UTC).toMSecsSinceEpoch());
-        QCOMPARE(model.data(model.index(0), ClipModel::ImageRole).toString(), thumbnail);
+        (void)model.data(model.index(0), ClipModel::ImageRole);
+        QTRY_COMPARE(model.data(model.index(0), ClipModel::ImageRole).toString(), thumbnail);
         QCOMPARE(model.data(model.index(0), ClipModel::FileCountRole).toInt(), 2);
         QCOMPARE(model.data(model.index(0), ClipModel::KindRole).toInt(), static_cast<int>(ClipKind::Files));
+        (void)model.data(model.index(1), ClipModel::ImageRole);
+        QTest::qWait(20);
         QVERIFY(model.data(model.index(1), ClipModel::ImageRole).toString().isEmpty()); // a text file among them
         QCOMPARE(model.data(model.index(1), ClipModel::FileCountRole).toInt(), 2);
         QCOMPARE(model.data(model.index(2), ClipModel::FileCountRole).toInt(), 0);
@@ -243,34 +262,64 @@ private slots:
         QCOMPARE(f.picked(), (QStringList {u"香蕉"_s}));
     }
 
-    // GitHub #682: a history imported from Ditto is all in a group, and Ctrl+A
-    // did nothing. Only pinned and grouped listed: those are what is picked.
-    void onlyKeptOnesListedArePicked()
+    // In 全部 (`grouped == false`), Ctrl+A never selects pinned or grouped
+    // entries — even when only kept entries are listed or Ctrl+A is pressed
+    // twice — so Delete in 全部 can never wipe kept groups.
+    void onlyKeptOnesListedAreNotPickedInAll()
     {
         Fixture f;
         f.show({ClipFilter::Category::All, 0, u"苹果"_s}, u"苹果"_s);
         QCOMPARE(f.model.count(), 2); // 苹果 (pinned) and 苹果派 (in 工作)
-        QCOMPARE(f.model.selectListed(false), 2);
-        QCOMPARE(f.picked().size(), 2);
+        QCOMPARE(f.model.selectListed(false), 0);
+        QCOMPARE(f.picked().size(), 0);
         QCOMPARE(f.model.keptLeft(), 0);
     }
 
-    // Pressed again: the pinned and grouped ones with the history's.
-    void againTakesTheKeptOnesToo()
+    void againStillSkipsPinnedAndGrouped()
     {
         Fixture f;
         QSignalSpy spy(&f.model, &ClipModel::selectionChanged);
         QCOMPARE(f.model.keptLeft(), 0);
         QCOMPARE(f.model.selectListed(false), 3);
-        QCOMPARE(f.model.keptLeft(), 3); // what a second press adds
-        QCOMPARE(f.model.selectListed(false), 6);
-        QCOMPARE(f.model.keptLeft(), 0);
-        QCOMPARE(f.model.selectListed(false), 6);
-        QCOMPARE(spy.size(), 2);
+        QCOMPARE(f.model.keptLeft(), 3);
+        QCOMPARE(f.model.selectListed(false), 3);
+        QCOMPARE(f.model.keptLeft(), 3);
+        QCOMPARE(spy.size(), 1);
         // Another pick is not the history's Ctrl+A: nothing is said of it.
         f.model.clearSelection();
         f.model.toggle(1);
         QCOMPARE(f.model.keptLeft(), 0);
+    }
+
+    // Orthogonal content-type filtering composes with both 全部 and any group.
+    void orthogonalTypeFilterComposesWithGroups()
+    {
+        QTemporaryDir dir;
+        ClipStore store(dir.path());
+        QVERIFY(store.open(kStart));
+        const qint64 work = store.addGroup(u"工作"_s);
+        const qint64 plainText = store.add(text(u"普通笔记"_s), kStart + 1);
+        const qint64 plainLink = store.add(text(u"https://example.org/plain"_s), kStart + 2);
+        const qint64 workText = store.add(text(u"工作笔记"_s), kStart + 3);
+        const qint64 workLink = store.add(text(u"https://example.org/work"_s), kStart + 4);
+        const qint64 workIds[] {workText, workLink};
+        store.setGroup(workIds, work);
+
+        const auto ids = [&](const ClipFilter& filter) {
+            QList<qint64> out;
+            for (const int row : store.find(filter))
+                out.append(store.clips()[static_cast<std::size_t>(row)].id);
+            return out;
+        };
+        QCOMPARE(ids({ClipFilter::Category::All, 0, {}, false, false, ClipFilter::Category::Links}),
+            (QList<qint64> {workLink, plainLink}));
+        QCOMPARE(ids({ClipFilter::Category::Group, work, {}, false, false, ClipFilter::Category::Links}),
+            (QList<qint64> {workLink}));
+        QCOMPARE(ids({ClipFilter::Category::Group, work, {}, false, false, ClipFilter::Category::Text}),
+            (QList<qint64> {workText}));
+        QCOMPARE(ids({ClipFilter::Category::Group, work, {}, false, false, ClipFilter::Category::Images}),
+            QList<qint64> {});
+        QVERIFY(plainText > 0);
     }
 
     // 删除全部, then Ctrl+Z: one remove, one restore; the pinned and the
@@ -395,7 +444,7 @@ private slots:
     }
 
     // GitHub #573: a link whose page is known is listed by the page's title,
-    // the site it is on in its details; one not known, by its address.
+    // its address leading its details (GitHub #804); one not known, by its address.
     void linksListedByTheirPage()
     {
         QTemporaryDir dir;
@@ -410,7 +459,9 @@ private slots:
         const auto role = [&](qint64 id, int which) { return model.data(model.index(model.rowOf(id)), which).toString(); };
         QCOMPARE(role(known, ClipModel::TitleRole), u"今日要闻 &lt;快讯&gt; &amp; 更多"_s); // StyledText: its markup is words
         QCOMPARE(role(known, ClipModel::SpokenRole), u"今日要闻 <快讯> & 更多"_s);
-        QVERIFY(role(known, ClipModel::DetailRole).endsWith(u" · example.com"_s));
+        QCOMPARE(role(known, ClipModel::AddressRole), u"example.com/news/2026?id=7"_s);
+        QVERIFY(role(known, ClipModel::DetailRole).startsWith(u"example.com/news/2026?id=7 · 记事本 · "_s));
+        QVERIFY(role(plain, ClipModel::AddressRole).isEmpty()); // the row's line is the address
         QCOMPARE(role(known, ClipModel::KindRole).toInt(), int(ClipKind::Link));
         QCOMPARE(role(plain, ClipModel::TitleRole), u"https://example.org/a?b=1&amp;c=2"_s);
         QVERIFY(!role(plain, ClipModel::DetailRole).contains(u"example.org"_s)); // the address says it already
@@ -426,6 +477,8 @@ private slots:
         model.setRows(store.find(filter), filter.query);
         QCOMPARE(model.count(), 1);
         QVERIFY(role(known, ClipModel::TitleRole).startsWith(u"https://www.example.com/news/<font"_s));
+        QVERIFY(role(known, ClipModel::AddressRole).isEmpty()); // said once
+        QVERIFY(!role(known, ClipModel::DetailRole).contains(u"example.com"_s));
         filter.query = u"要闻 example"_s;
         model.setRows(store.find(filter), filter.query);
         QCOMPARE(model.count(), 1);
@@ -438,11 +491,54 @@ private slots:
         model.pageRead(plain);
         QCOMPARE(changed.size(), 1);
         QVERIFY(changed.front().at(2).value<QList<int>>().contains(ClipModel::TitleRole));
+        QVERIFY(changed.front().at(2).value<QList<int>>().contains(ClipModel::AddressRole));
         QCOMPARE(role(plain, ClipModel::TitleRole), u"Example Org"_s);
         // Kept from view: dots, as anything else.
         store.setMasked(std::array {plain}, true);
         QVERIFY(!role(plain, ClipModel::TitleRole).contains(u"Example"_s));
         QVERIFY(!role(plain, ClipModel::DetailRole).contains(u"example.org"_s));
+        QVERIFY(role(plain, ClipModel::AddressRole).isEmpty());
+    }
+
+    // GitHub #804: with the pages' titles off a link goes by its address
+    // alone, as the setting says: also one whose title was read before, and
+    // one copied in Edge, which gives the title with the address.
+    void linksListedByTheirAddressWithTitlesOff()
+    {
+        QTemporaryDir dir;
+        ClipStore store(dir.path());
+        QVERIFY(store.open(kStart));
+        const QString readAddress = u"https://www.example.com/news/2026"_s;
+        const QString edgeAddress = u"https://example.org/start"_s;
+        const qint64 read = store.add(text(readAddress), kStart);
+        QVERIFY(store.setPage(read, u"今日要闻"_s, u"每天早上八点更新"_s));
+        store.setLinkTitles(false);
+        ClipCapture edge = text(edgeAddress);
+        edge.html = "<!--StartFragment--><a href=\"https://example.org/start\">新手要闻</a><!--EndFragment-->";
+        const qint64 copied = store.add(edge, kStart + 1);
+
+        ClipModel model(&store);
+        model.setRows(store.find({}), {});
+        const auto role = [&](qint64 id, int which) { return model.data(model.index(model.rowOf(id)), which).toString(); };
+        QCOMPARE(role(read, ClipModel::TitleRole), readAddress);
+        QCOMPARE(role(read, ClipModel::SpokenRole), readAddress);
+        QVERIFY(!role(read, ClipModel::DetailRole).contains(u"example.com"_s)); // the address says it already
+        QCOMPARE(role(copied, ClipModel::TitleRole), edgeAddress);
+
+        // The search does not find what no row shows.
+        ClipFilter filter;
+        filter.query = u"要闻"_s;
+        QVERIFY(store.find(filter).empty());
+        filter.query = u"news"_s;
+        QCOMPARE(store.find(filter).size(), std::size_t(1));
+
+        // On again: the titles known are still there.
+        store.setLinkTitles(true);
+        filter.query = u"要闻"_s;
+        QCOMPARE(store.find(filter).size(), std::size_t(2));
+        model.setRows(store.find({}), {});
+        QCOMPARE(role(read, ClipModel::TitleRole), u"今日要闻"_s);
+        QCOMPARE(role(copied, ClipModel::TitleRole), u"新手要闻"_s);
     }
 
     void manyEntries()
@@ -472,6 +568,51 @@ private slots:
         store.restore(std::move(removed));
         model.setRows(store.find({}), {});
         QCOMPARE(model.count(), n);
+    }
+
+    // A history of tens of thousands, one imported from Ditto: picking a row
+    // with Ctrl or Shift held stopped the whole program for seconds (官网反馈
+    // dcc3b147), each pick looking every listed entry up in the whole history
+    // again; so did what was done to many picked ones at once.
+    void picksInALongHistoryStayQuick()
+    {
+        QTemporaryDir dir;
+        ClipStore store(dir.path());
+        QVERIFY(store.open(kStart));
+        store.setLimits({0, 0}, kStart);
+        constexpr int n = 30'000;
+        std::vector<ClipImportItem> items(n);
+        for (int i = 0; i < n; ++i) {
+            items[static_cast<std::size_t>(i)].text = u"条目 %1"_s.arg(i);
+            items[static_cast<std::size_t>(i)].created = items[static_cast<std::size_t>(i)].used = kStart - 1000 - i;
+        }
+        QCOMPARE(store.importClips(std::move(items), u"Ditto"_s).added, n);
+        store.add(text(u"刚复制的"_s), kStart);
+        ClipModel model(&store);
+        model.setRows(store.find({}), {});
+        QCOMPARE(model.count(), n + 1);
+
+        QElapsedTimer timer;
+        timer.start();
+        model.toggle(3); // Ctrl+click
+        QCOMPARE(model.keptLeft(), 0); // read again by the page on every pick
+        model.selectRange(3, 40, true); // Shift+click
+        QCOMPARE(model.keptLeft(), 0);
+        QCOMPARE(model.selection().size(), std::size_t(38));
+        QVERIFY2(timer.elapsed() < 200, qPrintable(u"picking took %1 ms"_s.arg(timer.elapsed())));
+
+        // All of them picked, out of their group, listed again.
+        timer.restart();
+        QCOMPARE(model.selectListed(true), n + 1);
+        std::vector<qint64> ids;
+        for (const Clip* c : model.selection())
+            ids.push_back(c->id);
+        QCOMPARE(ids.size(), std::size_t(n + 1));
+        store.setGroup(ids, 0);
+        model.setRows(store.find({}), {});
+        QCOMPARE(model.selectedCount(), n + 1);
+        QCOMPARE(model.listedIds(false).size(), std::size_t(n + 1));
+        QVERIFY2(timer.elapsed() < 1000, qPrintable(u"all of them took %1 ms"_s.arg(timer.elapsed())));
     }
 
     void batchFilterRemovalsAndInsertions()
@@ -567,6 +708,372 @@ private slots:
         store.setMasked(std::array {idLink}, true);
         QVERIFY(!model.data(rowOf(idLink), ClipModel::TitleRole).toString().contains(u"Docs Title"_s));
         QVERIFY(model.data(rowOf(idLink), ClipModel::DetailRole).toString().contains(u"已遮住"_s));
+    }
+
+    // GitHub #781: AfterPinnedRole marks only the boundary right after the
+    // promoted leading pinned rows (even when capped and another pinned item
+    // remains in chronological order below).
+    void afterPinnedSeparatorMatchesPromotedLeadingCount()
+    {
+        QTemporaryDir dir;
+        ClipStore store(dir.path());
+        QVERIFY(store.open(1'700'000'000'000ll));
+        for (int i = 1; i <= 4; ++i) {
+            const qint64 id = store.add(text(u"固定条目 %1"_s.arg(i)), 1'700'000'000'000ll + i);
+            store.setGroup(std::span(&id, 1), ClipStore::kPinned);
+        }
+        store.add(text(u"普通条目 1"_s), 1'700'000'000'010ll);
+
+        ClipModel model(&store);
+        int leading = 0;
+        const auto rows = store.find({ClipFilter::Category::All, 0, u"条目"_s, false}, &leading);
+        QCOMPARE(leading, ClipStore::kSearchPinnedPromoted);
+        model.setOrdering(leading, ClipModel::Movable::None);
+        model.setRows(rows, u"条目"_s);
+        QCOMPARE(model.count(), 5);
+        for (int r = 0; r < model.count(); ++r)
+            QCOMPARE(model.data(model.index(r), ClipModel::AfterPinnedRole).toBool(), r == leading);
+    }
+
+    // GitHub #846: switching from "固定" (38 old rows at the end of a large
+    // history) back to "全部" (10,000 rows), or toggling a heavily scattered
+    // filter, must reset cleanly instead of emitting thousands of insert/remove
+    // batches or flooding ListView with thousands of delegates.
+    void switchingFromOldPinnedToAllDoesNotFloodDelegates()
+    {
+        QTemporaryDir dir;
+        ClipStore store(dir.path());
+        QVERIFY(store.open(kStart));
+        store.setLimits({0, 0}, kStart);
+        constexpr int total = 10'000;
+        constexpr int pinnedCount = 38;
+        std::vector<ClipImportItem> items(total);
+        for (int i = 0; i < total; ++i) {
+            items[static_cast<std::size_t>(i)].text = (i % 3 == 0 ? u"alpha_%1"_s : u"beta_%1"_s).arg(i);
+            items[static_cast<std::size_t>(i)].created = items[static_cast<std::size_t>(i)].used = kStart - i;
+        }
+        QCOMPARE(store.importClips(std::move(items), u"CopyQ"_s).added, total);
+        // Pin the oldest 38 entries (at the very end of the newest-first list).
+        std::vector<qint64> oldestPinned;
+        oldestPinned.reserve(pinnedCount);
+        const auto& clips = store.clips();
+        for (int i = total - pinnedCount; i < total; ++i)
+            oldestPinned.push_back(clips[static_cast<std::size_t>(i)].id);
+        store.setGroup(oldestPinned, ClipStore::kPinned);
+
+        ClipModel model(&store);
+        const std::vector<int> pinnedRows = store.find({ClipFilter::Category::Group, ClipStore::kPinned, {}});
+        const std::vector<int> allRows = store.find({});
+        const std::vector<int> alphaRows = store.find({ClipFilter::Category::All, 0, u"alpha_"_s});
+        QCOMPARE(static_cast<int>(pinnedRows.size()), pinnedCount);
+        QCOMPARE(static_cast<int>(allRows.size()), total);
+
+        model.setRows(pinnedRows, {});
+
+        QQmlEngine engine;
+        engine.rootContext()->setContextProperty(u"clipModel"_s, &model);
+        QQmlComponent component(&engine);
+        component.setData(QByteArray(
+            "import QtQuick\n"
+            "Item {\n"
+            "    width: 420; height: 480\n"
+            "    property int made: 0\n"
+            "    property alias list: list\n"
+            "    ListView {\n"
+            "        id: list\n"
+            "        anchors.fill: parent\n"
+            "        model: clipModel\n"
+            "        reuseItems: true\n"
+            "        delegate: Item { width: 400; height: 40; Component.onCompleted: made++ }\n"
+            "    }\n"
+            "}\n"),
+            QUrl(u"qrc:/tst_clipselect_pinned_to_all.qml"_s));
+        std::unique_ptr<QObject> root(component.create());
+        QVERIFY2(root != nullptr, qPrintable(component.errorString()));
+        QObject* list = root->property("list").value<QObject*>();
+        QVERIFY(list != nullptr);
+        QMetaObject::invokeMethod(list, "forceLayout");
+        root->setProperty("made", 0);
+
+        QSignalSpy reset(&model, &QAbstractItemModel::modelReset);
+        QSignalSpy inserted(&model, &QAbstractItemModel::rowsInserted);
+        QSignalSpy removed(&model, &QAbstractItemModel::rowsRemoved);
+
+        QElapsedTimer timer;
+        timer.start();
+        model.setRows(allRows, {});
+        list->setProperty("currentIndex", 0);
+        QMetaObject::invokeMethod(list, "positionViewAtBeginning");
+        QMetaObject::invokeMethod(list, "forceLayout");
+        const qint64 switchMs = timer.elapsed();
+        const int made = root->property("made").toInt();
+        QVERIFY2(reset.size() == 1 && inserted.isEmpty(),
+            qPrintable(u"expected single modelReset on massive pinned->all switch, got reset=%1 inserted=%2"_s
+                           .arg(reset.size()).arg(inserted.size())));
+        QVERIFY2(made < 60, qPrintable(u"created %1 delegates (expected < 60)"_s.arg(made)));
+        QVERIFY2(switchMs < 300, qPrintable(u"pinned->all took %1 ms"_s.arg(switchMs)));
+
+        // Heavily scattered filter (~3,334 disjoint runs) must reset in O(N) instead
+        // of emitting thousands of remove/insert signals.
+        reset.clear();
+        removed.clear();
+        inserted.clear();
+        timer.restart();
+        model.setRows(alphaRows, u"alpha_"_s);
+        model.setRows(allRows, {});
+        const qint64 scatterMs = timer.elapsed();
+        QCOMPARE(reset.size(), 2);
+        QCOMPARE(removed.size(), 0);
+        QCOMPARE(inserted.size(), 0);
+        QVERIFY2(scatterMs < 300, qPrintable(u"scattered filter round-trip took %1 ms"_s.arg(scatterMs)));
+    }
+
+    // GitHub #846: probing local files must not block the GUI thread synchronously
+    // on GetFileAttributesExW; the first read returns optimistic defaults and the
+    // background worker emits dataChanged once disk metadata arrives.
+    void localFileProbeRunsAsynchronously()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString gonePath = QDir::toNativeSeparators(dir.filePath(u"gone.txt"_s));
+        const QString presentPath = QDir::toNativeSeparators(dir.filePath(u"present.png"_s));
+        {
+            QFile f(presentPath);
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write("placeholder");
+        }
+        ClipStore store(dir.filePath(u"history"_s));
+        QVERIFY(store.open(kStart));
+        store.add(ClipCapture {.kind = ClipKind::Files, .text = gonePath}, kStart);
+        store.add(ClipCapture {.kind = ClipKind::Files, .text = presentPath}, kStart + 1);
+
+        ClipModel model(&store);
+        model.setRows(store.find({}), {});
+        QSignalSpy changed(&model, &ClipModel::dataChanged);
+
+        // First read returns optimistic non-missing defaults without blocking.
+        QCOMPARE(model.data(model.index(1), ClipModel::MissingRole).toBool(), false);
+        QCOMPARE(model.data(model.index(0), ClipModel::ImageRole).toString(), QString());
+
+        // Background worker probes both paths and notifies the rows.
+        QTRY_COMPARE(model.data(model.index(1), ClipModel::MissingRole).toBool(), true);
+        QTRY_VERIFY(!model.data(model.index(0), ClipModel::ImageRole).toString().isEmpty());
+        QVERIFY(changed.size() >= 2);
+        QVERIFY(model.data(model.index(1), ClipModel::DetailRole).toString().contains(u"已不存在"_s));
+
+        // Cached probes survive setRows() resets without re-flickering to empty.
+        const QString thumb = model.data(model.index(0), ClipModel::ImageRole).toString();
+        model.setRows(store.find({}), {}, true);
+        QCOMPARE(model.data(model.index(0), ClipModel::ImageRole).toString(), thumb);
+        QCOMPARE(model.data(model.index(1), ClipModel::MissingRole).toBool(), true);
+        const ClipModel::FileProbe probe = model.fileProbe(presentPath, model.idAt(0));
+        QVERIFY(probe.ready && probe.exists && !probe.isDir);
+        QCOMPARE(probe.size, qint64(11));
+    }
+
+    // m_storeRows must stay aligned with m_store->clips() even when an entry in
+    // another category shifts store indexes while the listed IDs stay identical.
+    void storeRowsStayAlignedWhenUnlistedEntriesShiftStore()
+    {
+        QTemporaryDir dir;
+        ClipStore store(dir.path());
+        QVERIFY(store.open(kStart));
+        const qint64 p1 = store.add(text(u"固定甲"_s), kStart);
+        const qint64 p2 = store.add(text(u"固定乙"_s), kStart + 1);
+        store.setGroup(std::array {p1, p2}, ClipStore::kPinned);
+
+        ClipModel model(&store);
+        const ClipFilter pinnedFilter {ClipFilter::Category::Group, ClipStore::kPinned, {}};
+        model.setRows(store.find(pinnedFilter), {});
+        QCOMPARE(model.count(), 2);
+        // Group tab lists entries in the group's own order; capture their initial texts.
+        const QString first0 = model.data(model.index(0), ClipModel::SpokenRole).toString();
+        const QString second0 = model.data(model.index(1), ClipModel::SpokenRole).toString();
+        QVERIFY((first0 == u"固定甲"_s && second0 == u"固定乙"_s) || (first0 == u"固定乙"_s && second0 == u"固定甲"_s));
+
+        // Add unlisted entries at the front of the store, shifting p1/p2's store indexes.
+        store.add(text(u"新普通1"_s), kStart + 10);
+        store.add(text(u"新普通2"_s), kStart + 11);
+        model.setRows(store.find(pinnedFilter), {});
+        QCOMPARE(model.count(), 2);
+        QCOMPARE(model.data(model.index(0), ClipModel::SpokenRole).toString(), first0);
+        QCOMPARE(model.data(model.index(1), ClipModel::SpokenRole).toString(), second0);
+
+        // Pin one more while store indexes shift again; every row must still read its own text.
+        const qint64 p3 = store.add(text(u"固定丙"_s), kStart + 20);
+        store.setGroup(std::span(&p3, 1), ClipStore::kPinned);
+        store.add(text(u"新普通3"_s), kStart + 21);
+        model.setRows(store.find(pinnedFilter), {});
+        QCOMPARE(model.count(), 3);
+        QStringList shown;
+        for (int i = 0; i < 3; ++i)
+            shown.append(model.data(model.index(i), ClipModel::SpokenRole).toString());
+        QVERIFY(shown.contains(u"固定甲"_s) && shown.contains(u"固定乙"_s) && shown.contains(u"固定丙"_s));
+    }
+
+    // Measure 57,601-row setRows() (same, reset, single prepend) without hash rebuilds.
+    void largeHistorySetRowsStaysFast()
+    {
+        QTemporaryDir dir;
+        ClipStore store(dir.path());
+        QVERIFY(store.open(kStart));
+        store.setLimits({0, 0}, kStart);
+        constexpr int total = 57'601;
+        std::vector<ClipImportItem> items(total);
+        for (int i = 0; i < total; ++i) {
+            items[static_cast<std::size_t>(i)].text = u"条目_%1"_s.arg(i);
+            items[static_cast<std::size_t>(i)].created = items[static_cast<std::size_t>(i)].used = kStart - i;
+        }
+        QCOMPARE(store.importClips(std::move(items), u"CopyQ"_s).added, total);
+        const std::vector<int> all = store.find({});
+
+        ClipModel model(&store);
+        QElapsedTimer timer;
+        timer.start();
+        model.setRows(all, {}, true);
+        const qint64 resetMs = timer.elapsed();
+        timer.restart();
+        model.setRows(all, {}, false);
+        const qint64 sameMs = timer.elapsed();
+        store.add(text(u"最新一条"_s), kStart + 100);
+        const std::vector<int> withOne = store.find({});
+        timer.restart();
+        model.setRows(withOne, {}, false);
+        const qint64 prependMs = timer.elapsed();
+        qInfo("57601-row ClipModel::setRows: reset=%lld ms, same=%lld ms, prepend1=%lld ms",
+            resetMs, sameMs, prependMs);
+        QCOMPARE(model.count(), total + 1);
+        QCOMPARE(model.data(model.index(0), ClipModel::SpokenRole).toString(), u"最新一条"_s);
+        QCOMPARE(model.data(model.index(total), ClipModel::SpokenRole).toString(), u"条目_57600"_s);
+        QVERIFY2(resetMs < 50 && sameMs < 50 && prependMs < 50,
+            qPrintable(u"57601-row setRows too slow: reset=%1 same=%2 prepend=%3"_s
+                           .arg(resetMs).arg(sameMs).arg(prependMs)));
+    }
+
+    // Same-length replacements (oldMid == newMid == 1) and capacity evictions
+    // ([A, B, C] -> [X, A, B]) must not be mistaken for a single-row move:
+    // calling beginMoveRows(i, i, i+1) fails without pushing onto Qt's change
+    // stack, so an unchecked endMoveRows() pops out-of-bounds memory and crashes.
+    void sameLengthReplacementAndEvictionDoNotMisuseMove()
+    {
+        QTemporaryDir dir;
+        ClipStore store(dir.path());
+        QVERIFY(store.open(kStart));
+        store.setLimits({3, 0}, kStart);
+
+        const qint64 a = store.add(text(u"条目甲"_s), kStart + 1);
+        const qint64 b = store.add(text(u"条目乙"_s), kStart + 2);
+        const qint64 c = store.add(text(u"条目丙"_s), kStart + 3);
+        ClipModel model(&store);
+        model.setRows(store.find({}), {});
+        QCOMPARE(model.count(), 3);
+        QCOMPARE(model.idAt(0), c);
+        QCOMPARE(model.idAt(1), b);
+        QCOMPARE(model.idAt(2), a);
+
+        QSignalSpy moved(&model, &QAbstractItemModel::rowsMoved);
+        QSignalSpy reset(&model, &QAbstractItemModel::modelReset);
+        QPersistentModelIndex keepB(model.index(1));
+        QPersistentModelIndex keepA(model.index(2));
+
+        // 1. Single-slot replacement (oldMid == newMid == 1): [c, b, a] -> [d, b, a].
+        QCOMPARE(store.remove(std::span(&c, 1)).size(), std::size_t(1));
+        const qint64 d = store.add(text(u"条目丁"_s), kStart + 4);
+        model.setRows(store.find({}), {});
+        QCOMPARE(moved.size(), 0);
+        QCOMPARE(reset.size(), 0);
+        QCOMPARE(model.count(), 3);
+        QCOMPARE(model.idAt(0), d);
+        QCOMPARE(model.idAt(1), b);
+        QCOMPARE(model.idAt(2), a);
+        QCOMPARE(model.data(model.index(0), ClipModel::SpokenRole).toString(), u"条目丁"_s);
+        QVERIFY(keepB.isValid() && keepB.row() == 1);
+        QVERIFY(keepA.isValid() && keepA.row() == 2);
+
+        // 2. Single-entry list replaced in place ([only] -> [other]).
+        ClipModel single(&store);
+        const std::vector<int> allNow = store.find({});
+        single.setRows({allNow[0]}, {});
+        QPersistentModelIndex keepSingle(single.index(0));
+        QSignalSpy singleMoved(&single, &QAbstractItemModel::rowsMoved);
+        single.setRows({allNow[1]}, {});
+        QCOMPARE(singleMoved.size(), 0);
+        QCOMPARE(single.count(), 1);
+        QCOMPARE(single.idAt(0), b);
+        QCOMPARE(single.data(single.index(0), ClipModel::SpokenRole).toString(), u"条目乙"_s);
+        QVERIFY(!keepSingle.isValid());
+
+        // 3. Capacity eviction: new entry prepended, oldest evicted ([d, b, a] -> [e, d, b]).
+        const qint64 e = store.add(text(u"条目戊"_s), kStart + 5);
+        model.setRows(store.find({}), {});
+        QCOMPARE(moved.size(), 0);
+        QCOMPARE(model.count(), 3);
+        QCOMPARE(model.idAt(0), e);
+        QCOMPARE(model.idAt(1), d);
+        QCOMPARE(model.idAt(2), b);
+        QCOMPARE(model.data(model.index(0), ClipModel::SpokenRole).toString(), u"条目戊"_s);
+        QCOMPARE(model.data(model.index(1), ClipModel::SpokenRole).toString(), u"条目丁"_s);
+        QCOMPARE(model.data(model.index(2), ClipModel::SpokenRole).toString(), u"条目乙"_s);
+
+        // 4. Reverse shift replacement: [e, d, b] -> [d, b, f] (oldest shifted up, new at tail).
+        const std::vector<int> cur = store.find({});
+        const qint64 f = store.add(text(u"条目己"_s), kStart + 6); // store now [f, e, d]
+        Q_UNUSED(f);
+        const std::vector<int> afterF = store.find({}); // [f, e, d]
+        // Show [e, d] then shift to [d, f] (same length 2, head dropped, new appended).
+        ClipModel shifted(&store);
+        shifted.setRows({afterF[1], afterF[2]}, {}); // [e, d]
+        QSignalSpy shiftedMoved(&shifted, &QAbstractItemModel::rowsMoved);
+        shifted.setRows({afterF[2], afterF[0]}, {}); // [d, f]
+        QCOMPARE(shiftedMoved.size(), 0);
+        QCOMPARE(shifted.count(), 2);
+        QCOMPARE(shifted.idAt(0), d);
+        QCOMPARE(shifted.idAt(1), f);
+        QCOMPARE(shifted.data(shifted.index(0), ClipModel::SpokenRole).toString(), u"条目丁"_s);
+        QCOMPARE(shifted.data(shifted.index(1), ClipModel::SpokenRole).toString(), u"条目己"_s);
+
+        // 5. Genuine single-row moves (up, down, and 2-row swap) still emit rowsMoved,
+        // and data() stays aligned with the pre-move order during rowsAboutToBeMoved.
+        store.setLimits({0, 0}, kStart);
+        ClipModel moveModel(&store);
+        moveModel.setRows(store.find({}), {}); // [f, e, d]
+        QSignalSpy trueMoved(&moveModel, &QAbstractItemModel::rowsMoved);
+        QSignalSpy trueReset(&moveModel, &QAbstractItemModel::modelReset);
+        QStringList duringMove;
+        QObject::connect(&moveModel, &QAbstractItemModel::rowsAboutToBeMoved, &moveModel, [&] {
+            duringMove.clear();
+            for (int r = 0; r < moveModel.count(); ++r)
+                duringMove.append(moveModel.data(moveModel.index(r), ClipModel::SpokenRole).toString());
+        });
+        // Move d (row 2) up to row 0 by touching it (and add an unlisted pinned/other shift via touch).
+        store.touch(d, kStart + 10); // store now [d, f, e]
+        moveModel.setRows(store.find({}), {});
+        QCOMPARE(trueMoved.size(), 1);
+        QCOMPARE(trueReset.size(), 0);
+        QCOMPARE(duringMove, (QStringList {u"条目己"_s, u"条目戊"_s, u"条目丁"_s}));
+        QCOMPARE(moveModel.idAt(0), d);
+        QCOMPARE(moveModel.idAt(1), f);
+        QCOMPARE(moveModel.idAt(2), e);
+
+        // Move d (row 0) down to row 2.
+        const std::vector<int> nowRows = store.find({}); // [d, f, e]
+        moveModel.setRows({nowRows[1], nowRows[2], nowRows[0]}, {}); // [f, e, d]
+        QCOMPARE(trueMoved.size(), 2);
+        QCOMPARE(trueReset.size(), 0);
+        QCOMPARE(duringMove, (QStringList {u"条目丁"_s, u"条目己"_s, u"条目戊"_s}));
+        QCOMPARE(moveModel.idAt(0), f);
+        QCOMPARE(moveModel.idAt(1), e);
+        QCOMPARE(moveModel.idAt(2), d);
+
+        // 2-row swap: [f, e] -> [e, f].
+        moveModel.setRows({nowRows[1], nowRows[2]}, {}, true); // [f, e]
+        trueMoved.clear();
+        trueReset.clear();
+        moveModel.setRows({nowRows[2], nowRows[1]}, {}); // [e, f]
+        QCOMPARE(trueMoved.size(), 1);
+        QCOMPARE(trueReset.size(), 0);
+        QCOMPARE(moveModel.idAt(0), e);
+        QCOMPARE(moveModel.idAt(1), f);
     }
 };
 

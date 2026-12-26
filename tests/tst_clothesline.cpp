@@ -1,4 +1,5 @@
 #include "Clothesline.h"
+#include "FileHold.h"
 
 #include <QDir>
 #include <QFile>
@@ -49,6 +50,70 @@ class ClotheslineTest : public QObject {
 
 private slots:
     // ---- the geometry ----
+
+    // Called from a side the row hangs there, inside the margins; many cards
+    // take the room there is and hang as they do about the middle.
+    void theRowHangsWhereItWasCalledFrom()
+    {
+        const double width = 1707;
+        const double lowest = line::kSideMargin + line::kThumbWidth / 2.0 + line::kInset;
+        QCOMPARE(line::centres(3, width).at(1), width / 2);
+        QCOMPARE(line::centres(3, width, 900).at(1), 900.0);
+        QCOMPARE(line::centres(3, width, width).last(), width - lowest);
+        QCOMPARE(line::centres(3, width, 0).first(), lowest);
+        QCOMPARE(line::centres(1, width, width), QList<double> {width - lowest});
+        QCOMPARE(line::centres(20, width, 0), line::centres(20, width));
+        QCOMPARE(line::centres(2, 100, 0), line::centres(2, 100)); // no room for one
+    }
+
+    // ---- off the middle of the edge: the hanger ----
+
+    void hangerComesDownOnlyWhenGoneTo_data()
+    {
+        QTest::addColumn<int>("x"); // where the pointer rested, on a monitor right of another
+        QTest::addColumn<double>("scale");
+        for (const double scale : {1.0, 1.5}) {
+            QTest::addRow("right corner %g", scale) << 4479 << scale;
+            QTest::addRow("left corner %g", scale) << 1920 << scale;
+            QTest::addRow("a tab %g", scale) << 2300 << scale;
+        }
+    }
+    void hangerComesDownOnlyWhenGoneTo()
+    {
+        QFETCH(int, x);
+        QFETCH(double, scale);
+        using Watch = line::HangerWatch;
+        const QRect monitor(1920, 0, 2560, 1440);
+        const QPoint from(x, 0);
+        QVERIFY(line::edgeBand(monitor, scale, false).contains(from));
+        QVERIFY(!line::restBand(monitor, scale, false).contains(from));
+        const QRect hanger = line::hangerRect(from, monitor, scale);
+        QVERIFY(monitor.contains(hanger));
+        QVERIFY(hanger.top() >= 40 * scale); // clear of a title bar
+        const QPoint below(x, hanger.center().y()); // straight down from there
+        Watch watch;
+        const auto shown = [&] { watch.show(from, hanger, monitor, scale, 0); };
+
+        shown();
+        QCOMPARE(watch.feed(from, false, 100), Watch::Now::Stay);
+        QCOMPARE(watch.feed(QPoint(x, hanger.top() / 2), false, 130), Watch::Now::Stay); // on its way
+        QCOMPARE(watch.feed(below, false, 160), Watch::Now::Stay);
+        QCOMPARE(watch.feed(below, false, 160 + Watch::kOnMs), Watch::Now::Down);
+        QVERIFY(!watch.showing());
+
+        shown(); // over it on the way to the page
+        QCOMPARE(watch.feed(below, false, 100), Watch::Now::Stay);
+        QCOMPARE(watch.feed(QPoint(x, 600), false, 160), Watch::Now::Stay);
+        QCOMPARE(watch.feed(QPoint(x, 700), false, 160 + Watch::kAwayMs), Watch::Now::Gone);
+
+        shown(); // the close button, or a tab, clicked
+        QCOMPARE(watch.feed(from, true, 60), Watch::Now::Gone);
+        QVERIFY(!watch.showing());
+
+        shown(); // resting on, for a tab's tip
+        QCOMPARE(watch.feed(from, false, Watch::kShownMs - 1), Watch::Now::Stay);
+        QCOMPARE(watch.feed(from, false, Watch::kShownMs), Watch::Now::Gone);
+    }
 
     // ---- a card held and moved ----
 
@@ -288,6 +353,26 @@ private slots:
         QVERIFY(QFileInfo::exists(inside.fileName()));
     }
 
+    // Held by another program as it is read: not an empty line, and nothing is hung over it.
+    void aHeldIndexIsNotAnEmptyLine()
+    {
+        QTemporaryDir temp;
+        line::Store store(temp.path());
+        store.load();
+        const line::Item a = hang(store, QSize(40, 30), kNoon);
+        QVERIFY(a.id != 0);
+        FileHold hold(temp.filePath(u"index.json"_s));
+        QVERIFY(hold.held());
+        line::Store unread(temp.path());
+        unread.load();
+        hold.let();
+        unread.add(unread.reserve(QSize(50, 20), false, kNoon + 1000));
+        line::Store again(temp.path());
+        again.load();
+        QVERIFY(again.find(a.id));
+        QCOMPARE(again.find(a.id)->file, a.file);
+    }
+
     void anUnreadableIndexIsAnEmptyLine()
     {
         QTemporaryDir temp;
@@ -298,11 +383,124 @@ private slots:
         line::Store store(temp.path());
         store.load();
         QCOMPARE(store.count(), 0);
+        QCOMPARE(QDir(temp.path()).entryList({u"index.corrupt-*.json"_s}, QDir::Files).size(), 1);
         const line::Item a = hang(store, QSize(40, 30), kNoon);
         QVERIFY(a.id != 0);
         line::Store again(temp.path());
         again.load();
         QCOMPARE(again.count(), 1);
+    }
+
+    // Replacing a hung picture in place keeps its id, order, kept state and
+    // creation time, swaps in a fresh thumbnail path so the window drops its
+    // cached image, and updates or removes the .wsedit project file cleanly.
+    void replaceKeepsOrderKeptAndUpdatesFiles()
+    {
+        QTemporaryDir temp;
+        line::Store store(temp.path());
+        const line::Item a = hang(store, QSize(40, 30), kNoon, false);
+        const line::Item b = hang(store, QSize(50, 40), kNoon + 2000, false);
+        const line::Item c = hang(store, QSize(60, 50), kNoon + 4000, true);
+        QVERIFY(store.setKept(b.id, true));
+        // Order now: [b (kept), a, c]. Move a before b -> [a, b (kept), c].
+        QVERIFY(store.move(a.id, 0));
+        QCOMPARE(ids(store.items()), (QList<quint64> {a.id, b.id, c.id}));
+
+        // 1) Replace b (no project -> has project, resized, kept + position preserved).
+        const QString oldThumb = b.thumb;
+        const std::optional<line::Replacement> r1 = store.prepareReplace(b.id, QSize(80, 60), true);
+        QVERIFY(r1.has_value());
+        QCOMPARE(r1->file, b.file);
+        QVERIFY(r1->thumb != oldThumb);
+        QVERIFY(!r1->project.isEmpty());
+        QImage edited(80, 60, QImage::Format_ARGB32_Premultiplied);
+        edited.fill(Qt::red);
+        QVERIFY(edited.save(r1->file, "PNG"));
+        QVERIFY(line::thumbnail(edited).save(r1->thumb, "PNG"));
+        {
+            QFile out(r1->project);
+            QVERIFY(out.open(QIODevice::WriteOnly));
+            QCOMPARE(out.write("project-v1"), qint64(10));
+        }
+        QVERIFY(store.applyReplace(*r1));
+        QCOMPARE(ids(store.items()), (QList<quint64> {a.id, b.id, c.id}));
+        const line::Item* bAfter1 = store.find(b.id);
+        QVERIFY(bAfter1 != nullptr);
+        QVERIFY(bAfter1->kept);
+        QCOMPARE(bAfter1->createdMs, kNoon + 2000);
+        QCOMPARE(bAfter1->size, QSize(80, 60));
+        QCOMPARE(bAfter1->file, b.file);
+        QCOMPARE(bAfter1->thumb, r1->thumb);
+        QCOMPARE(bAfter1->project, r1->project);
+        QVERIFY(!QFileInfo::exists(oldThumb));
+        QVERIFY(QFileInfo::exists(r1->thumb));
+        QVERIFY(QFileInfo::exists(r1->project));
+
+        // 2) Replace b again with all annotations removed -> old project file deleted.
+        const QString thumb1 = r1->thumb;
+        const QString proj1 = r1->project;
+        const std::optional<line::Replacement> r2 = store.prepareReplace(b.id, QSize(70, 50), false);
+        QVERIFY(r2.has_value());
+        QVERIFY(r2->thumb != thumb1);
+        QVERIFY(r2->project.isEmpty());
+        QImage plain(70, 50, QImage::Format_ARGB32_Premultiplied);
+        plain.fill(Qt::blue);
+        QVERIFY(plain.save(r2->file, "PNG"));
+        QVERIFY(line::thumbnail(plain).save(r2->thumb, "PNG"));
+        QVERIFY(store.applyReplace(*r2));
+        const line::Item* bAfter2 = store.find(b.id);
+        QVERIFY(bAfter2 != nullptr);
+        QVERIFY(bAfter2->project.isEmpty());
+        QCOMPARE(bAfter2->size, QSize(70, 50));
+        QVERIFY(!QFileInfo::exists(thumb1));
+        QVERIFY(!QFileInfo::exists(proj1));
+        QVERIFY(QFileInfo::exists(r2->thumb));
+
+        // Reloading from disk preserves the replaced metadata and order.
+        line::Store reloaded(temp.path());
+        QVERIFY(reloaded.load());
+        QCOMPARE(ids(reloaded.items()), (QList<quint64> {a.id, b.id, c.id}));
+        const line::Item* bLoaded = reloaded.find(b.id);
+        QVERIFY(bLoaded != nullptr);
+        QVERIFY(bLoaded->kept);
+        QCOMPARE(bLoaded->size, QSize(70, 50));
+        QCOMPARE(bLoaded->thumb, r2->thumb);
+        QVERIFY(bLoaded->project.isEmpty());
+    }
+
+    void replaceMissingOrDiscardedLeavesStoreIntact()
+    {
+        QTemporaryDir temp;
+        line::Store store(temp.path());
+        const line::Item a = hang(store, QSize(40, 30), kNoon, true);
+        QVERIFY(!store.prepareReplace(999, QSize(40, 30), false).has_value());
+
+        // Discarding a failed replace cleans only the newly staged files, never the original ones.
+        const std::optional<line::Replacement> staged = store.prepareReplace(a.id, QSize(50, 50), true);
+        QVERIFY(staged.has_value());
+        QImage img(50, 50, QImage::Format_ARGB32_Premultiplied);
+        img.fill(Qt::green);
+        QVERIFY(line::thumbnail(img).save(staged->thumb, "PNG"));
+        {
+            QFile out(staged->project);
+            QVERIFY(out.open(QIODevice::WriteOnly));
+            out.write("staged");
+        }
+        store.discardReplace(*staged);
+        QVERIFY(!QFileInfo::exists(staged->thumb));
+        QVERIFY(!QFileInfo::exists(staged->project));
+        QVERIFY(QFileInfo::exists(a.file));
+        QVERIFY(QFileInfo::exists(a.thumb));
+        QVERIFY(QFileInfo::exists(a.project));
+
+        // Removing the card while a replace is in flight makes applyReplace return false cleanly.
+        const std::optional<line::Replacement> raced = store.prepareReplace(a.id, QSize(50, 50), true);
+        QVERIFY(raced.has_value());
+        QVERIFY(line::thumbnail(img).save(raced->thumb, "PNG"));
+        QVERIFY(store.remove(a.id));
+        QVERIFY(!store.applyReplace(*raced));
+        store.discardReplace(*raced);
+        QVERIFY(!QFileInfo::exists(raced->thumb));
     }
 };
 

@@ -37,10 +37,19 @@ const QList<QRgb>& spotlightColors();
 QList<int> spotlightOpacities();
 // Highlighter (Marker) opacity presets (%).
 QList<int> markerOpacities();
+// The pen's, arrow's and line's opacity (%), and the soft fill's: what a click on the panel's number goes round.
+QList<int> opacityPresets();
+QList<int> fillOpacityPresets();
 // Rectangle corner radius presets, logical px (0 = sharp).
 QList<int> cornerRadiusPresets();
 // The widths of a text's outline, logical px (the panel adds "none").
 QList<int> strokePresets();
+// A watermark's opacity (%), slant (degrees) and gap (logical px): what a click on each number goes round.
+QList<int> tileOpacityPresets();
+QList<int> tileAnglePresets();
+QList<int> tileGapPresets();
+constexpr int kMinTileGap = 10;
+constexpr int kMaxTileGap = 400;
 // The panel's sizes for a tool, logical px: widths, font sizes or cells.
 QList<int> sizePresets(Kind kind);
 // The brush redaction's widths, logical px.
@@ -62,7 +71,9 @@ public:
     struct Tool {
         QRgb color = 0;
         int width = 4;
+        int opacity = 100; // Arrow, Line, Pen: 10..100 %
         Fill fill = Fill::None;
+        int fillOpacity = 20; // Rect, Ellipse: the soft fill's, 10..100 %
         int size = 18;
         bool bold = false;
         bool boxed = false;
@@ -78,6 +89,8 @@ public:
         LineStyle lineStyle = LineStyle::Solid;
         int cornerRadius = 0; // Rect, Marker rectangle: logical px (0 = sharp)
         bool hollowArrow = false;
+        bool taperedArrow = false;
+        bool doubleArrow = false; // never with taperedArrow
         bool endBars = false; // Line: the dimension line's bars
         MarkerMode markerMode = MarkerMode::Freehand;
         int markerOpacity = 100; // Marker: 10..100 %
@@ -85,6 +98,26 @@ public:
         int spotlightOpacity = 60;
         bool operator==(const Tool&) const = default;
     };
+
+    // The last watermark (水印, #805), apart from the text tool's own style:
+    // a mark made once must not leave the next words grey, nor red words the
+    // next mark red. Kept under "watermark" in the same JSON.
+    struct Watermark {
+        QRgb color = qRgb(0x80, 0x80, 0x80); // reads on white and on black
+        int size = 24;
+        bool bold = true;
+        int opacity = 30;
+        int angle = 30;
+        int gap = 60;
+        QString words; // put down at once the next time; empty: none yet
+        bool operator==(const Watermark&) const = default;
+    };
+    static constexpr int kMaxWatermarkWords = 200;
+    const Watermark& watermark() const { return m_watermark; }
+    Style watermarkStyle(qreal dpr) const;
+    void rememberWatermark(const Style& style, qreal dpr);
+    void setWatermarkWords(const QString& words); // longer than kMaxWatermarkWords: not remembered
+    void resetWatermark(); // its look; the words stay
 
     StyleMemory();
     // Unknown tools and fields, and unusable values, are ignored.
@@ -106,5 +139,6 @@ public:
 
 private:
     std::array<Tool, kKindCount> m_tools;
+    Watermark m_watermark;
 };
 }

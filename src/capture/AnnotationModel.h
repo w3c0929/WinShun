@@ -103,12 +103,19 @@ class AnnotationModel : public QObject {
     // What the gesture is changing (image px, set 16 logical px wider): the
     // toolbar steps aside when it reaches it (3.5). Null when no gesture.
     Q_PROPERTY(QRectF gestureBounds READ gestureBounds NOTIFY gestureChanged FINAL)
+    // What the box being dragged holds to now (Align.h), empty most of the
+    // time: [{x, y, length (image px, from the first edge to the last),
+    // upright, size (true: a mark under or beside a box as large; false: a
+    // line through edges that are level)}].
+    Q_PROPERTY(QVariantList guides READ guides NOTIFY guidesChanged FINAL)
     // The pin and save keys as tips and key lists show them ("F3"); empty: none (#187).
     Q_PROPERTY(QString pinKeyText READ pinKeyText NOTIFY keysChanged FINAL)
     Q_PROPERTY(QString saveKeyText READ saveKeyText NOTIFY keysChanged FINAL)
     Q_PROPERTY(QString longKeyText READ longKeyText NOTIFY keysChanged FINAL)
     Q_PROPERTY(QString recordKeyText READ recordKeyText NOTIFY keysChanged FINAL)
     Q_PROPERTY(QString hangKeyText READ hangKeyText NOTIFY keysChanged FINAL)
+    Q_PROPERTY(QString collageKeyText READ collageKeyText NOTIFY keysChanged FINAL)
+    Q_PROPERTY(QString cursorKeyText READ cursorKeyText NOTIFY keysChanged FINAL)
     // A save folder was chosen: Save and its key go straight into it, and the
     // menu offers 另存为… instead of 保存到旧路径 (#194).
     Q_PROPERTY(bool saveDirect READ saveDirect NOTIFY keysChanged FINAL)
@@ -131,6 +138,9 @@ public:
     // monitor's frozen picture with the annotations as they were left
     // (`doc`, on the whole picture), an empty undo stack.
     void begin(const QImage& base, const annot::Document& doc, const annot::StyleMemory& styles);
+    // Replace the underlying frozen picture in place (same dimensions) and
+    // redraw tiles overlapping `area` (e.g. toggling the captured cursor, #758).
+    void replaceBase(const QImage& base, const QRect& area);
     // The annotations as they stand, a text or path under way included, on
     // the whole picture (the history keeps them so); document() leaves those out.
     annot::Document committedDocument() const { return committed(); }
@@ -240,11 +250,16 @@ public:
     //   color       "#RRGGBB" (for a redaction: the solid colour)
     //   colors      the palette
     //   width, widths   line width and its presets (Rect, Ellipse, Arrow, Line, Pen, Marker)
+    //   opacity, opacities      10..100 % and its presets (Arrow, Line, Pen)
+    //   hollowArrow, taperedArrow, doubleArrow      Arrow; turning on one of the last two turns the other off
     //   fill        "none" | "soft" | "solid" (Rect, Ellipse)
+    //   fillOpacity, fillOpacities      the soft fill's, 10..100 %, and its presets (Rect, Ellipse)
     //   size, sizes     font size and presets (Text, Number)
     //   bold, boxed     Text
     //   stroke, strokes     Text: the outline's width (0: none) and its presets, logical px
     //   strokeColor, strokeAuto     Text: the outline's "#RRGGBB" as drawn, and whether it follows the text's
+    //   tiled       Text: a watermark over the whole picture (#805); then, in place of boxed and stroke:
+    //   tileOpacity, tileAngle, tileGap (and …Opacities, …Angles, …Gaps, their presets)     %, degrees, logical px
     //   mode        "mosaic" | "blur" | "solid" (Redact)
     //   cell            mosaic size or blur strength (Redact)
     //   start       the current series' first number (Number)
@@ -273,6 +288,7 @@ public:
     QVariantMap numberEdit() const;
     bool gestureActive() const { return m_gesture != Gesture::None; }
     QRectF gestureBounds() const;
+    QVariantList guides() const;
     QRectF marquee() const;
     bool picking() const { return m_picking; }
     bool cropping() const { return m_gesture == Gesture::Crop; }
@@ -321,6 +337,12 @@ public:
     // [ and ], Ctrl+[ and Ctrl+], Ctrl+A (all objects), Ctrl+D (a copy of
     // the selected ones, a little aside), I (the eyedropper). True when taken.
     bool key(int key, Qt::KeyboardModifiers modifiers);
+    // Space held while a shape, line, number, reshape, crop or marquee drag is
+    // under way: the item/box keeps its size and moves with the pointer; once
+    // Space is let go, the pointer stretches/reshapes it from there again.
+    // Returns true when the model took the change.
+    bool setSpaceHeld(bool held);
+    bool spaceHeld() const;
     // The keys whose owner decides (the pin and save keys, #187): the text
     // box hands them over instead of typing them. The defaults until the owner sets them.
     void setKeys(const CaptureKeys& keys)
@@ -335,7 +357,9 @@ public:
     QString saveKeyText() const { return m_keys.text(KeyAction::Save); }
     QString longKeyText() const { return m_keys.text(KeyAction::Long); }
     QString hangKeyText() const { return m_keys.text(KeyAction::Hang); }
+    QString collageKeyText() const { return m_keys.text(KeyAction::Collage); }
     QString recordKeyText() const { return m_keys.text(KeyAction::Record); }
+    QString cursorKeyText() const { return m_keys.text(KeyAction::Cursor); }
     void setSaveDirect(bool on)
     {
         if (on == m_saveDirect)
@@ -377,6 +401,7 @@ public:
     // A change on the panel: any of color ("#RRGGBB"), width, fill, size,
     // bold, boxed, stroke (0: none; logical px), strokeColor ("#RRGGBB", or "auto"), mode, cell (logical units). Goes to the selected object
     // when there is one, and is remembered as the tool's style either way.
+    // tiled (alone): 水印, see setTiled(); tileOpacity, tileAngle, tileGap go to a watermark.
     Q_INVOKABLE void setPanel(const QVariantMap& change);
     Q_INVOKABLE void undo();
     Q_INVOKABLE void redo();
@@ -413,6 +438,7 @@ signals:
     void editorChanged();
     void cropChanged();
     void marqueeChanged();
+    void guidesChanged();
     void pickingChanged();
     void smartChanged();
     void textTargetChanged();
@@ -441,6 +467,18 @@ private:
         bool words = false; // the words of the Number `id` (in the document), not a Text
         QSize measured; // live TextEdit content size in image px when attached; empty falls back to textMetrics
     };
+    // 水印 on or off for the selected text, or the words being typed. With
+    // only the tool on: the watermark that is there is selected, else the last
+    // one's words are put down, else typing begins.
+    void setTiled(bool on);
+    void rememberWatermark(const annot::Item& item);
+    // What the outline and the toolbar go by: an object's bounds, for a
+    // watermark one copy of its words that can be seen.
+    QRectF frameOf(const annot::Item& item) const;
+    QPoint shownCopy(const annot::Item& item) const; // the middle of that copy
+    // itemAt() without the watermarks: they lie under every click that means something else.
+    std::optional<quint32> drawnAt(QPoint p) const;
+
     // The gesture's command and where it began, the wheel's sum, the clock
     // the undo merges go by, what the change signals were last sent for.
     struct Private;
@@ -481,9 +519,20 @@ private:
     void startErase(QPoint p);
     void eraseTo(QPoint p); // what the tip touches on the way from where it was
     qreal eraserRadius() const; // image px
+    bool canCarryGesture() const;
+    void carryGesture(QPoint delta);
     void updateGesture();
     void finishGesture();
-    annot::Item shapeTo(QPoint p, bool constrain) const;
+    annot::Item shapeTo(QPoint p, bool constrain);
+    // The box others line up with; none for what is drawn freely, for lines
+    // (they have Ctrl and Shift) and for redactions, which must cover what
+    // they were put on to the pixel.
+    std::optional<QRect> alignBox(const annot::Item& item) const;
+    // For the gesture that begins: what `moving` (the objects it changes) may
+    // hold to. Nothing when there are none or one does not line up with others.
+    void alignFrom(const QList<annot::Item>& moving);
+    bool aligns() const; // the gesture holds to other objects now (not with Alt)
+    int alignReach() const;
     // Ctrl held: the pixel of the end or corner of another line or arrow within
     // reach of `p` (the nearest), so that lines can be joined exactly; `p`
     // itself otherwise. `except`: the line being drawn or dragged.

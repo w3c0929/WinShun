@@ -3,6 +3,7 @@
 #include "Download.h"
 #include "FormulaModel.h"
 
+#include <QJsonObject>
 #include <QObject>
 #include <QFileSystemWatcher>
 #include <QString>
@@ -34,6 +35,9 @@ quint32 renameComponentFolder(const QString& source, const QString& destination,
 // Extracts only pinned files; verifies every size and hash before publishing.
 // A failed or cancelled operation leaves the previous installed copy intact.
 QString install(const QByteArray& archive, const QString& root, const Package& package, const std::atomic_bool& cancelled);
+// Removes leftover .previous-* backups, interrupted staging folders, and obsolete
+// ppocr-* runtime folders under `root` without following links or touching locked installs.
+int sweepLeftovers(const QString& root);
 
 // The larger reading model (OcrFiles: ocr::preciseModel), one file fetched
 // from where RapidOCR publishes it and taken only with this size and hash.
@@ -67,6 +71,9 @@ struct Language {
 };
 QList<Language> languages();
 QString fileName(const Model& model); // the last part of its address
+// Privacy-safe OCR component and active recognition model state for
+// WinShun-diagnostics.zip (no custom filenames or user paths).
+QJsonObject diagnosticStatus(const QString& programFolder);
 }
 
 // The larger reading model in the settings: fetched, installed and removed.

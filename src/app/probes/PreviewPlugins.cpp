@@ -129,7 +129,9 @@ int runPlugins(const QStringList& args)
         const QString appDir = QCoreApplication::applicationDirPath();
         const QString userDir = Settings::profile() + u"/plugins"_s;
         for (const QString& id : realIds) {
-            const QString from = appDir + u"/library-plugins/"_s + id;
+            QString from = appDir + u"/library-plugins/"_s + id;
+            if (!QFileInfo(from).isDir())
+                from = appDir + u"/plugins/"_s + id; // one that comes with Win顺
             if (!QFileInfo(from).isDir()) {
                 say(u"--real: no %1"_s.arg(QDir::toNativeSeparators(from)));
                 return 3;
@@ -202,6 +204,7 @@ int runPlugins(const QStringList& args)
     // The plugins' own texts in the asked language too (--real's manifests).
     editor->plugins()->setLocale(args.contains(u"--english"_s) ? u"en"_s
             : args.contains(u"--russian"_s)                    ? u"ru"_s
+            : args.contains(u"--traditional"_s)                ? u"zh_TW"_s
                                                                 : u"zh"_s);
     if (realHost) {
         // The settings as App::applyPlugins tells the host: the INI's.
@@ -254,7 +257,9 @@ int runPlugins(const QStringList& args)
         const QString first = realIds.front();
         QElapsedTimer waited;
         waited.start();
-        while (!realHost->state(first).report && waited.elapsed() < 20000)
+        // One that comes with Win顺 (小工具) need not say anything.
+        const bool bundled = !QFileInfo(QCoreApplication::applicationDirPath() + u"/library-plugins/"_s + first).isDir();
+        while (!bundled && !realHost->state(first).report && waited.elapsed() < 20000)
             pump(100);
         pump(1500);
         const auto report = realHost->state(first).report;
@@ -263,7 +268,7 @@ int runPlugins(const QStringList& args)
             QMetaObject::invokeMethod(section, "expand", Q_ARG(QVariant, QVariant(first)));
         pump(300);
         settle(window);
-        bool ok = report.has_value();
+        bool ok = bundled || report.has_value();
         if (const QString key = valueAfter(args, u"--open-choice"); !key.isEmpty()) {
             QQuickItem* button = visualNamed(window->contentItem(), u"pluginChoice-%1/%2"_s.arg(first, key));
             if (button) {

@@ -7,10 +7,12 @@
 #include <QDate>
 #include <QHash>
 #include <QList>
+#include <QSet>
 #include <QStringList>
 #include <QtQml/qqmlregistration.h>
 
 #include <cstdint>
+#include <memory>
 #include <vector>
 
 namespace ws {
@@ -59,6 +61,9 @@ public:
         // What a screen reader says for the row (ClipRow's Accessible.name):
         // its note, then the words the title shows, plain; a formula's code.
         SpokenRole,
+        // A link listed by its page's title: its address (linkpage::shortAddress,
+        // GitHub #804), which leads the details too; empty for anything else.
+        AddressRole,
     };
 
     // Which rows can be moved in their group's order: none (a search, the
@@ -66,6 +71,7 @@ public:
     enum class Movable { None, All, Pinned };
 
     explicit ClipModel(const ClipStore* store, QObject* parent = nullptr);
+    ~ClipModel() override;
 
     int rowCount(const QModelIndex& parent = {}) const override;
     QVariant data(const QModelIndex& index, int role) const override;
@@ -76,16 +82,34 @@ public:
     int rowOf(qint64 id) const; // -1 if not listed
     Q_INVOKABLE qint64 idAt(int row) const; // 0 if out of range
 
+    struct FileProbe {
+        bool exists = true;
+        bool isDir = false;
+        qint64 size = 0;
+        qint64 modifiedMs = 0;
+        bool ready = false;
+        bool stale = false;
+    };
+
+    // Cached async disk probe for a local file/folder (never blocks the GUI
+    // thread on GetFileAttributesExW). If not cached yet, queues a background
+    // probe and returns optimistic defaults (`ready == false`); once probed,
+    // emits dataChanged for `clipId` so rows and previews refresh cleanly.
+    FileProbe fileProbe(const QString& path, qint64 clipId) const { return probeLocalFile(path, clipId); }
+
     // The rows to show: indexes into the store's clips(); set them again
     // whenever the store changes. Rows that stay keep their delegates (rows
-    // that come and go are inserted and removed, not the whole list reset).
+    // that come and go are inserted and removed, not the whole list reset),
+    // unless `reset` is asked for (switching category, search or order) or the
+    // diff is too large/fragmented.
     // Picked entries stay picked while they are in the history, listed or
     // not: pick one, search for the next, pick that too.
-    void setRows(const std::vector<int>& rows, const QString& query);
-    // How the next setRows() is listed: "固定" first, which rows can move.
-    void setOrdering(bool pinnedFirst, Movable movable)
+    void setRows(const std::vector<int>& rows, const QString& query, bool reset = false);
+    // How the next setRows() is listed: how many leading rows are promoted "固定"
+    // entries (for AfterPinnedRole separator), and which rows can move.
+    void setOrdering(int pinnedLeading, Movable movable)
     {
-        m_pinnedFirst = pinnedFirst;
+        m_pinnedLeading = std::max(0, pinnedLeading);
         m_movable = movable;
     }
     bool movable(int row) const;
@@ -108,11 +132,11 @@ public:
     // of them, or with `grouped` false only those in no group ("固定" too is one).
     std::vector<qint64> listedIds(bool grouped) const;
     // Picks them in the order listed, instead of what was picked; how many.
-    // Nothing to pick leaves the picks as they are. With `grouped` false, the
-    // kept ones (固定 and the groups) come too when the others are picked
-    // already, or are all there is.
+    // Nothing to pick leaves the picks as they are. With `grouped` false,
+    // pinned and grouped entries are always left untouched so Ctrl+A + Delete
+    // in 全部 can never wipe kept groups.
     int selectListed(bool grouped);
-    // With just the history's picked: the kept ones a second Ctrl+A adds.
+    // With just the history's picked: how many pinned/grouped entries were kept out.
     int keptLeft() const;
     std::vector<const Clip*> selection() const; // in the order picked
 
@@ -141,11 +165,13 @@ private:
     QString title(const Clip& clip, bool marked) const;
     QString noteHtml(const Clip& clip) const; // the note leading the title: bold, in its colour
     QString detail(const Clip& clip) const;
+    bool titled(const Clip& clip) const; // a link its row lists by its page's title
+    QString address(const Clip& clip) const;
     QString groupName(qint64 group) const;
     bool fileMissing(const Clip& clip) const;
     void updateNow(qint64 now);
     void selectionEdited(); // repaints the numbers
-    bool moveOne(const std::vector<qint64>& ids); // m_ids to `ids` as one row moved (signalled); else false
+    bool moveOne(const std::vector<qint64>& ids, const std::vector<int>& rows); // m_ids to `ids` as one row moved (signalled); else false
 
     struct CachedRow {
         std::uint8_t mask = 0;
@@ -156,31 +182,31 @@ private:
         QString image;
         QString swatch;
     };
-    struct FileProbe {
-        bool exists = false;
-        bool isDir = false;
-        qint64 modifiedMs = 0;
-    };
-    const FileProbe& probeLocalFile(const QString& path) const;
+    struct FileProbeWorker;
+    const FileProbe& probeLocalFile(const QString& path, qint64 clipId) const;
+    void queueFileProbe(const QString& path, qint64 clipId) const;
+    void onFileProbed(const QString& path, bool exists, bool isDir, qint64 size, qint64 modifiedMs);
     CachedRow& cacheFor(qint64 id) const;
 
     const ClipStore* m_store;
     std::vector<qint64> m_ids; // of the rows
-    QHash<qint64, int> m_index; // id -> index in the store's clips(), as of the last setRows()
+    std::vector<int> m_storeRows; // parallel to m_ids: index in m_store->clips() (-1 if removed)
     QString m_query;
     ClipMatcher m_matcher {QString()}; // of m_query, for the titles
     QList<qint64> m_selected; // ids, in the order picked
     QColor m_highlightColor {0x00, 0x5F, 0xB8};
     int m_highlightWeight = 700; // QFont::Bold
     QStringList m_notePalette;
-    bool m_pinnedFirst = false;
+    int m_pinnedLeading = 0;
     bool m_marksPasted = false;
     Movable m_movable = Movable::None;
     qint64 m_now = 0; // what "3 分钟前" is counted from
     QDate m_today; // local date of m_now
     QDate m_yesterday; // m_today.addDays(-1)
-    mutable QHash<QString, bool> m_missing; // path -> gone, while the rows stay
-    mutable QHash<QString, FileProbe> m_fileProbes; // local path -> single-stat exists/isDir/modifiedMs
+    mutable QHash<QString, FileProbe> m_fileProbes; // local path -> async-probed exists/isDir/modifiedMs
+    mutable QSet<QString> m_pendingProbes; // paths currently queued or in flight on m_probeWorker
+    mutable QHash<QString, QList<qint64>> m_probeWaiters; // path -> clip ids to notify on probe completion
+    mutable std::shared_ptr<FileProbeWorker> m_probeWorker;
     mutable QHash<qint64, CachedRow> m_rowCache; // clip id -> formatted role strings while rows/time stay fixed
 };
 

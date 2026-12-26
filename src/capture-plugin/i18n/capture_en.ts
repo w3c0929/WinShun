@@ -37,6 +37,22 @@
         <translation>Outline arrow</translation>
     </message>
     <message>
+        <source>渐宽</source>
+        <translation>Tapered</translation>
+    </message>
+    <message>
+        <source>渐宽箭头：从细尾渐宽到箭头</source>
+        <translation>Tapered arrow: widens smoothly toward the head</translation>
+    </message>
+    <message>
+        <source>双向</source>
+        <translation>Double</translation>
+    </message>
+    <message>
+        <source>双向箭头：两头都有箭头</source>
+        <translation>Double arrow: a head at each end</translation>
+    </message>
+    <message>
         <source>尺寸线</source>
         <translation>Dimension</translation>
     </message>
@@ -51,6 +67,10 @@
     <message>
         <source>模糊</source>
         <translation>Blur</translation>
+    </message>
+    <message>
+        <source>把画面糊开，还看得出大概的颜色；密码、证件号请用马赛克或纯色</source>
+        <translation>Blurs the picture and leaves its colours; for passwords and ID numbers use Mosaic or Solid</translation>
     </message>
     <message>
         <source>纯色</source>
@@ -147,6 +167,38 @@
     <message>
         <source>描边颜色：开启后，色块改为选描边的颜色</source>
         <translation>Outline colour: while on, the swatches pick the outline&apos;s colour</translation>
+    </message>
+    <message>
+        <source>水印</source>
+        <translation>Watermark</translation>
+    </message>
+    <message>
+        <source>改回一处文字</source>
+        <translation>Back to a single text</translation>
+    </message>
+    <message>
+        <source>文字斜着铺满整张图，下次一点就用上次的字</source>
+        <translation>The words repeated at a slant over the whole picture; next time one click brings the same words back</translation>
+    </message>
+    <message>
+        <source>水印的不透明度 %1%（点一下换一档，滚轮微调）</source>
+        <translation>Watermark opacity %1% (click for the next step, wheel to fine-tune)</translation>
+    </message>
+    <message>
+        <source>倾斜 %1°</source>
+        <translation>Slant %1°</translation>
+    </message>
+    <message>
+        <source>文字的倾斜角度（点一下换一档，滚轮微调）</source>
+        <translation>How far the words lean (click for the next step, wheel to fine-tune)</translation>
+    </message>
+    <message>
+        <source>间距 %1</source>
+        <translation>Gap %1</translation>
+    </message>
+    <message>
+        <source>两处文字隔多远（点一下换一档，滚轮微调）</source>
+        <translation>How far apart the words are (click for the next step, wheel to fine-tune)</translation>
     </message>
     <message>
         <source>自动</source>
@@ -325,8 +377,8 @@
         <translation>Click to add points; double-click or Enter to finish, the head goes on the last point; Backspace to remove a point</translation>
     </message>
     <message>
-        <source>拖出曲线，再拖动两个圆形控制点调整弧度</source>
-        <translation>Drag a curve, then move its two round control points to adjust the bend</translation>
+        <source>单击逐点画连续曲线（双击/回车结束），或直接拖动再调控制点</source>
+        <translation>Click to add bend points for a smooth curve (double-click/Enter to finish), or drag to draw a single curve with control points</translation>
     </message>
     <message>
         <source>拖动绘制直线，Shift 吸附角度</source>
@@ -344,6 +396,14 @@
         <source>新荧光笔标注的绘制方式；叠在文字上仍可读</source>
         <translation>Shape of new highlights; text stays readable underneath</translation>
     </message>
+    <message>
+        <source>不透明度 %1%（点一下换一档，滚轮微调）</source>
+        <translation>Opacity %1% (click for the next step, wheel to fine-tune)</translation>
+    </message>
+    <message>
+        <source>浅色填充的不透明度 %1%（点一下换一档，滚轮微调）</source>
+        <translation>Light fill opacity %1% (click for the next step, wheel to fine-tune)</translation>
+    </message>
 </context>
 <context>
     <name>AnnotateToolbar</name>
@@ -352,12 +412,32 @@
         <translation>Rounded corners</translation>
     </message>
     <message>
+        <source>光标</source>
+        <translation>Cursor</translation>
+    </message>
+    <message>
+        <source>光标：这次截图没有捕获到光标</source>
+        <translation>Cursor: no mouse cursor was captured in this shot</translation>
+    </message>
+    <message>
+        <source>光标：当前包含光标，再点一下隐藏（只管这次截图）</source>
+        <translation>Cursor: shown in this shot; click to hide (for this capture only)</translation>
+    </message>
+    <message>
+        <source>光标：当前不含光标，点一下显示截屏时的光标（只管这次截图）</source>
+        <translation>Cursor: hidden in this shot; click to show the captured cursor (for this capture only)</translation>
+    </message>
+    <message>
+        <source>显示 / 隐藏画面里的鼠标光标（只管这次截图）</source>
+        <translation>Show / hide the mouse cursor in this capture (for this capture only)</translation>
+    </message>
+    <message>
         <source>圆角 %1 像素：再点一下换下一档，右键改回直角</source>
         <translation>Corners rounded by %1 px: click again for the next step, right-click for square corners</translation>
     </message>
     <message>
-        <source>圆角：点一下，复制、保存、贴图的图片四角变圆（6、12、20 像素三档），这次截图有效</source>
-        <translation>Rounded corners: click to round the four corners of what you copy, save or pin (6, 12 or 20 px), for this capture only</translation>
+        <source>圆角：点一下，复制、保存、贴图的图片四角变圆（6、12、20 像素三档）；默认圆角可在截图设置里固定</source>
+        <translation>Rounded corners: click to round the four corners of what you copy, save or pin (6, 12 or 20 px); set a default in Capture settings</translation>
     </message>
     <message>
         <source>另存为：选择保存位置</source>
@@ -380,8 +460,8 @@
         <translation>Restore recent areas: cycle older / newer, up to 10; use the current picture</translation>
     </message>
     <message>
-        <source>按住拖动工具条</source>
-        <translation>Drag to move the toolbar</translation>
+        <source>按住拖动工具条；可在“截图设置 › 工具条”调整顺序或隐藏按钮</source>
+        <translation>Drag to move the toolbar; reorder or hide buttons in Screenshot Settings › Toolbar</translation>
     </message>
     <message>
         <source>移动工具条</source>
@@ -408,8 +488,16 @@
         <translation>Hang on clothesline</translation>
     </message>
     <message>
+        <source>更新回晾衣绳</source>
+        <translation>Update on clothesline</translation>
+    </message>
+    <message>
         <source>挂到晾衣绳：挂在屏幕顶部，之后单击复制或拖进别的程序；不改剪贴板</source>
         <translation>Hang on clothesline: along the top of the screen, to click and copy or drag into another program later; the clipboard is left alone</translation>
+    </message>
+    <message>
+        <source>更新回晾衣绳：替换绳上原图，保留位置、固定状态和标注；右键另挂一张，不改剪贴板</source>
+        <translation>Update on clothesline: replaces the original card in place (right-click to hang a copy); clipboard unchanged</translation>
     </message>
     <message>
         <source>选择：点选画好的标注，再移动、修改或删除</source>
@@ -482,6 +570,22 @@
     <message>
         <source>全部按键</source>
         <translation>All keys</translation>
+    </message>
+    <message>
+        <source>展开第二行</source>
+        <translation>Expand second row</translation>
+    </message>
+    <message>
+        <source>收起第二行</source>
+        <translation>Collapse second row</translation>
+    </message>
+    <message>
+        <source>展开第二行工具条</source>
+        <translation>Expand second toolbar row</translation>
+    </message>
+    <message>
+        <source>收起第二行工具条</source>
+        <translation>Collapse second toolbar row</translation>
     </message>
     <message>
         <source>撤销 %1</source>
@@ -569,7 +673,7 @@
     </message>
     <message>
         <source>端点吸到附近线条的端点或拐点上，把线接起来</source>
-        <translation>The end snaps onto a nearby line's end or corner, so lines join</translation>
+        <translation>The end snaps onto a nearby line&apos;s end or corner, so lines join</translation>
     </message>
     <message>
         <source>双击</source>
@@ -598,6 +702,10 @@
     <message>
         <source>挂到晾衣绳：挂在屏幕顶部，不改剪贴板</source>
         <translation>Hang on clothesline: along the top of the screen, the clipboard left alone</translation>
+    </message>
+    <message>
+        <source>更新回晾衣绳：替换绳上原图，保留位置、固定状态和标注，不改剪贴板</source>
+        <translation>Update on clothesline: replaces the original card in place; clipboard unchanged</translation>
     </message>
     <message>
         <source>隐藏 / 显示工具条</source>
@@ -708,6 +816,10 @@
         <translation>Read text: open the result window</translation>
     </message>
     <message>
+        <source>识别文字：打开识别结果窗口（按 Shift+C 直接识别并复制）</source>
+        <translation>Read text: open the result window (Shift+C copies directly)</translation>
+    </message>
+    <message>
         <source>识别表格</source>
         <translation>Read table</translation>
     </message>
@@ -718,6 +830,18 @@
     <message>
         <source>识别表格：安装增强文字识别后继续，安装后可离线使用</source>
         <translation>Read table: install enhanced text recognition to go on; it then works offline</translation>
+    </message>
+    <message>
+        <source>加入拼图</source>
+        <translation>Add to collage</translation>
+    </message>
+    <message>
+        <source>加入拼图：和别的截图、贴图排成一张，再复制或保存；不改剪贴板</source>
+        <translation>Add to collage: laid out with other screenshots and pins as one picture, then copied or saved; the clipboard is left alone</translation>
+    </message>
+    <message>
+        <source>加入拼图：和别的截图、贴图排成一张，不改剪贴板</source>
+        <translation>Add to collage: one picture with other screenshots and pins, the clipboard left alone</translation>
     </message>
 </context>
 <context>
@@ -765,6 +889,10 @@
     <message>
         <source>另起一组</source>
         <translation>New group</translation>
+    </message>
+    <message>
+        <source>水印</source>
+        <translation>Watermark</translation>
     </message>
     <message>
         <source>改起始值</source>
@@ -851,7 +979,29 @@
     </message>
 </context>
 <context>
+    <name>CaptureFamilyButton</name>
+    <message>
+        <source>同类的还有：%1</source>
+        <translation>Also here: %1</translation>
+    </message>
+    <message>
+        <source>、</source>
+        <translation>, </translation>
+    </message>
+</context>
+<context>
+    <name>CaptureFamilyMenu</name>
+    <message>
+        <source>同类的按钮</source>
+        <translation>Buttons of a kind</translation>
+    </message>
+</context>
+<context>
     <name>CaptureKeyHints</name>
+    <message>
+        <source>按住不自动对齐</source>
+        <translation>Hold to switch off alignment</translation>
+    </message>
     <message>
         <source>滚轮</source>
         <translation>Wheel</translation>
@@ -977,6 +1127,10 @@
         <translation>Undo / redo</translation>
     </message>
     <message>
+        <source>把选中的对象复制一份</source>
+        <translation>Duplicate the selected object</translation>
+    </message>
+    <message>
         <source>删除选中的对象</source>
         <translation>Delete the selected object</translation>
     </message>
@@ -1016,6 +1170,14 @@
 <context>
     <name>CaptureKeyList</name>
     <message>
+        <source>画框、拖动标注时按住 Alt</source>
+        <translation>Hold Alt while drawing or dragging a box</translation>
+    </message>
+    <message>
+        <source>不自动对齐（平时靠近别的标注，会对齐它的边和中线，或变得一样大）</source>
+        <translation>No automatic alignment (otherwise a box near another one lines up with its edges and middle, or takes its size)</translation>
+    </message>
+    <message>
         <source>完成：贴图换成改好的图</source>
         <translation>Done: the pin shows the edited picture</translation>
     </message>
@@ -1036,12 +1198,28 @@
         <translation>Before you select: select at a preset size or ratio; after: type a size, lock the ratio, pick a preset</translation>
     </message>
     <message>
+        <source>拖工具条左侧或空白处</source>
+        <translation>Drag toolbar grip or margin</translation>
+    </message>
+    <message>
+        <source>把工具条移开，避免挡住要标注的位置</source>
+        <translation>Move the toolbar out of the way of what you are annotating</translation>
+    </message>
+    <message>
         <source>拖动时按住 Shift</source>
         <translation>Hold Shift while dragging</translation>
     </message>
     <message>
         <source>框选时拖出正方形；拖选区的边或角时保持原来的比例</source>
         <translation>Drawing the area: a square; dragging its edge or corner: keeps its shape</translation>
+    </message>
+    <message>
+        <source>选区外 Shift+点击</source>
+        <translation>Shift+click outside selection</translation>
+    </message>
+    <message>
+        <source>把光标下的界面元素并入当前选区（连续点选多个相邻项）</source>
+        <translation>Merge the UI element under the cursor into the selection (click consecutive sibling items)</translation>
     </message>
     <message>
         <source>拖选区的边或角时按住 Alt</source>
@@ -1052,8 +1230,16 @@
         <translation>Resize symmetrically about the centre; with Shift, keep the shape too</translation>
     </message>
     <message>
-        <source>框选时按住空格</source>
-        <translation>Hold Space while selecting</translation>
+        <source>画标注 / 调大小时按住空格</source>
+        <translation>Hold Space while drawing or resizing</translation>
+    </message>
+    <message>
+        <source>矩形、椭圆、箭头、直线、打码、聚光灯、序号、拖控制柄、裁剪或框选时保持大小跟着鼠标走，松开继续拉</source>
+        <translation>Keep the size and move with the pointer while drawing rectangles, ellipses, arrows, lines, redactions, spotlights or numbers, or while dragging handles, cropping or marquee-selecting; release to keep stretching</translation>
+    </message>
+    <message>
+        <source>框选 / 调选区时按住空格</source>
+        <translation>Hold Space while selecting or resizing the area</translation>
     </message>
     <message>
         <source>选框保持大小，跟着鼠标走；松开空格，接着从新位置拉大小</source>
@@ -1076,6 +1262,14 @@
         <translation>Finish the text; otherwise stop editing and leave the pin as it was</translation>
     </message>
     <message>
+        <source>拖工具条旁的空白处</source>
+        <translation>Drag the empty part beside the toolbar</translation>
+    </message>
+    <message>
+        <source>挪动正在编辑的贴图</source>
+        <translation>Moves the pin being edited</translation>
+    </message>
+    <message>
         <source>贴图的编辑键：再按一次也是完成</source>
         <translation>The pin&apos;s Edit key: pressed again, it is Done too</translation>
     </message>
@@ -1088,8 +1282,16 @@
         <translation>Move the pin by 1 physical pixel, 10 with Shift</translation>
     </message>
     <message>
-        <source>缩放；Ctrl+滚轮改透明度</source>
-        <translation>Zoom; Ctrl+wheel changes the opacity</translation>
+        <source>缩放；Ctrl+滚轮改透明度；长图按住 Alt 滚轮上下滚动，Shift 左右滚动</source>
+        <translation>Zoom; Ctrl+wheel changes opacity; Alt+wheel scrolls a long pin (Shift sideways)</translation>
+    </message>
+    <message>
+        <source>PageUp / PageDown / Home / End</source>
+        <translation>PageUp / PageDown / Home / End</translation>
+    </message>
+    <message>
+        <source>长图贴图上下翻页、跳回顶部 / 底部</source>
+        <translation>Page through a long pin or jump to its top / bottom</translation>
     </message>
     <message>
         <source>加号 / 减号</source>
@@ -1104,8 +1306,8 @@
         <translation>Drag a corner</translation>
     </message>
     <message>
-        <source>按比例缩放</source>
-        <translation>Resize, keeping the proportions</translation>
+        <source>按比例缩放；长图贴图调整窗口大小</source>
+        <translation>Resize proportionally; resize the viewport on a long pin</translation>
     </message>
     <message>
         <source>中键</source>
@@ -1126,6 +1328,14 @@
     <message>
         <source>截图翻译的贴图：看原文 / 看译文</source>
         <translation>A translated pin: show the original / the translation</translation>
+    </message>
+    <message>
+        <source>截图翻译：在原位置直接显示译文，可悬停对照或切换目标语言</source>
+        <translation>Translate in place: show the translation right over the picture, hover to compare or switch target language</translation>
+    </message>
+    <message>
+        <source>原位翻译贴图里的文字</source>
+        <translation>Translate the pin&apos;s text in place</translation>
     </message>
     <message>
         <source>全选已识别的文字</source>
@@ -1171,60 +1381,276 @@
 <context>
     <name>CaptureOptions</name>
     <message>
+        <source>Win+Shift+S 平时归 Windows 的截图工具。接管后按它就用这里的截图，Win+S 照旧打开 Windows 搜索；Win顺 没运行时，这两个键都没有反应。接管时资源管理器会重启，打开的文件夹窗口会关闭</source>
+        <translation>Win+Shift+S normally belongs to Windows&apos; Snipping Tool. Taken over, it starts this screenshot, and Win+S still opens Windows search; while WinShun is not running, neither key does anything. Taking it over restarts File Explorer and closes open folder windows</translation>
+    </message>
+    <message>
+        <source>没能修改 Windows 的设置，Win+Shift+S 还归 Windows 的截图工具</source>
+        <translation>Windows&apos; setting could not be changed; Win+Shift+S still belongs to the Snipping Tool</translation>
+    </message>
+    <message>
+        <source>正在重启资源管理器，马上就好…</source>
+        <translation>Restarting File Explorer, just a moment…</translation>
+    </message>
+    <message>
+        <source>资源管理器重启后生效，重新登录 Windows 也行</source>
+        <translation>Takes effect once File Explorer restarts, or at your next sign-in</translation>
+    </message>
+    <message>
+        <source>已从 Windows 接管，Win+S 照旧打开 Windows 搜索。还给 Windows 时资源管理器会重启，打开的文件夹窗口会关闭</source>
+        <translation>Taken over from Windows; Win+S still opens Windows search. Giving it back restarts File Explorer and closes open folder windows</translation>
+    </message>
+    <message>
+        <source>Win+Shift+S 还由 Win顺 接管着，现在按它打开 Windows 的截图工具。还给 Windows 时资源管理器会重启，打开的文件夹窗口会关闭</source>
+        <translation>WinShun still holds Win+Shift+S, which now opens the Snipping Tool. Giving it back restarts File Explorer and closes open folder windows</translation>
+    </message>
+    <message>
+        <source>还给 Windows</source>
+        <translation>Give back to Windows</translation>
+    </message>
+    <message>
+        <source>现在重启资源管理器</source>
+        <translation>Restart File Explorer now</translation>
+    </message>
+    <message>
+        <source>再试一次</source>
+        <translation>Try again</translation>
+    </message>
+    <message>
+        <source>接管</source>
+        <translation>Take over</translation>
+    </message>
+    <message>
+        <source>按它开始截图，截图时再按取消</source>
+        <translation>Starts a capture; press again to cancel</translation>
+    </message>
+    <message>
+        <source>拖选区域或单击窗口后直接贴到原位置，不显示工具条；Esc 或右键取消。普通截图选好区域后按它也可直接贴图</source>
+        <translation>Drag a region or click a window to pin it in place with no toolbar (Esc or right-click cancels); also pins the active selection during regular capture</translation>
+    </message>
+    <message>
+        <source>拖选区域或单击窗口后立即复制并关闭，不显示工具条；Esc 或右键取消。普通截图选好区域后按它也可直接复制</source>
+        <translation>Drag a region or click a window to copy immediately with no toolbar (Esc or right-click cancels); also copies the active selection during regular capture</translation>
+    </message>
+    <message>
+        <source>接管 PrtScn 代替 Windows 自带截图工具；关闭此项或退出 Win顺 时自动恢复原设置</source>
+        <translation>Takes over PrtScn instead of Windows Snipping Tool; restored automatically when turned off or when WinShun exits</translation>
+    </message>
+    <message>
+        <source>“再按一次”先在屏幕上方提示，再次按下才截图（独占全屏无提示）；“不响应”直接将按键和单键贴图/演示热键交给游戏。从菜单启动截图不受影响</source>
+        <translation>“Press twice” prompts at the top before capturing (no prompt in exclusive full-screen); “Ignore” passes the key and bare-key pin/present hotkeys to the game. Menu captures are unaffected</translation>
+    </message>
+    <message>
+        <source>在屏幕左下角列出当前可用按键，按鼠标即消失；关闭后按 ? 仍可临时查看</source>
+        <translation>Lists available keys at the bottom-left and hides on mouse input; press ? to peek when off</translation>
+    </message>
+    <message>
+        <source>拖选区域或单击窗口后直接识别文字并复制，不留截图；不设时可从托盘菜单或搜索“识别屏幕文字”使用</source>
+        <translation>Drag a region or click a window to OCR and copy without saving a capture; also available from the tray or by searching “OCR”</translation>
+    </message>
+    <message>
+        <source>拖选表格后识别并复制（保留合并单元格，可直接贴进 Excel / WPS）；不设时可从截图工具条或托盘菜单使用</source>
+        <translation>Drag a table to recognize and copy with merged cells intact for Excel/WPS; also on the capture toolbar or tray menu</translation>
+    </message>
+    <message>
+        <source>快速识别文字/表格或按 Shift+C 复制后在选区旁弹出卡片（可编辑、钉住）；关闭后静默复制，点工具条“识别文字”仍打开完整窗口</source>
+        <translation>Shows an editable, pinnable card beside the selection after quick OCR/table copy or Shift+C; when off, copies silently while toolbar “Recognize text” still opens the full window</translation>
+    </message>
+    <message>
+        <source>点击外部或切窗立即消失，移开鼠标后按此时间消失；点卡片图钉可固定显示</source>
+        <translation>Closes immediately when clicking outside or switching windows, or after this delay when the pointer leaves; click the pin icon to keep open</translation>
+    </message>
+    <message>
+        <source>将同一段因屏幕宽度折开的行合并为一段（保留句末、列表项和空行）；识别窗口右上角可随时切回原换行</source>
+        <translation>Joins wrapped lines within a paragraph while keeping sentence ends, list items, and blank lines; toggle anytime in the OCR window</translation>
+    </message>
+    <message>
+        <source>拖选区域后在原位置显示译文，使用“翻译”插件配置的服务；不设时可从托盘菜单或搜索“截图翻译”使用</source>
+        <translation>Drag a region to show the translation in place using the Translate plugin’s service; also in the tray menu or search</translation>
+    </message>
+    <message>
+        <source>W/K 切白板黑板，Esc 穿透操作下层窗口，再按一次结束</source>
+        <translation>W/K for white/blackboard, Esc to click through, press again to end</translation>
+    </message>
+    <message>
+        <source>可在屏幕上直接画图或使用激光笔；录屏或共享屏幕时请选显示器采集或共享整个屏幕</source>
+        <translation>Draw or use a laser pointer on screen; choose display capture or full-screen sharing when recording or presenting</translation>
+    </message>
+    <message>
+        <source>在指针旁放大显示像素与颜色值；关闭后，按 C 复制颜色与 Shift 切换颜色格式一并停用</source>
+        <translation>Magnifies pixels and shows color values beside the cursor; turning off also disables C to copy color and Shift to switch formats</translation>
+    </message>
+    <message>
+        <source>鼠标移到窗口上只框整个窗口，不框内部元素；截图时按 Tab 也能切换并记住</source>
+        <translation>Highlights whole windows only, skipping inner controls; Tab toggles and remembers this during capture</translation>
+    </message>
+    <message>
+        <source>可框选按钮、图片、卡片或文字（含浏览器、VS Code、微信），滚轮向上扩大范围；关闭后仅识别窗口与系统控件</source>
+        <translation>Detects buttons, images, cards, and text (including browsers, VS Code, WeChat) with wheel-up to expand; when off, detects windows and standard controls only</translation>
+    </message>
+    <message>
+        <source>鼠标在窗口与元素间移动时选框平滑缩放过渡；系统关闭“动画效果”时自动停用</source>
+        <translation>Smoothly animates the selection box between elements; automatically off when Windows Animation effects are disabled</translation>
+    </message>
+    <message>
+        <source>仅影响屏幕上的选区线（含长截图和录屏），不会出现在图片里</source>
+        <translation>Affects only the on-screen outline (including scrolling capture and recording), never saved images</translation>
+    </message>
+    <message>
+        <source>仅用于截图界面辅助构图对齐，不会出现在图片里；使用标注工具时自动收起</source>
+        <translation>Shown on-screen for alignment only, never in saved images; hides when an annotation tool is active</translation>
+    </message>
+    <message>
+        <source>截图框选完或打开标注时直接沿用上次工具；截图时拖边框可移选区，点工具条“选择”可放下工具</source>
+        <translation>Re-selects your last annotation tool automatically; drag the border to move the selection or click “Select” on the toolbar to put the tool down</translation>
+    </message>
+    <message>
+        <source>松开鼠标即复制并退出，不显示工具条</source>
+        <translation>Copies and finishes as soon as you release the mouse, without the toolbar</translation>
+    </message>
+    <message>
+        <source>关闭后可继续标注调整。若只想给单个热键直出复制，请在“快捷键”中设置“截图并直接复制”</source>
+        <translation>When off, lets you edit and annotate first. To copy directly only with one hotkey, use “Capture and copy” under Shortcuts</translation>
+    </message>
+    <message>
+        <source>复制或保存截图时响一声，不会与复制提示音重叠；音量跟随 Windows“系统声音”</source>
+        <translation>Plays on copy or save without doubling the clipboard sound; follows Windows System Sounds volume</translation>
+    </message>
+    <message>
+        <source>从托盘“截图 › 其他截图方式”或搜索 cap 触发，收藏后可设快捷键</source>
+        <translation>Trigger via tray “Screenshot › More capture modes” or search cap; favorite it to bind a hotkey</translation>
+    </message>
+    <message>
+        <source>截取鼠标所在整屏；选“留下标注”可继续调整和标注</source>
+        <translation>Captures the monitor under the pointer; “Keep to annotate” stays in the capture view</translation>
+    </message>
+    <message>
+        <source>也适用于“选好就复制”。只想偶尔使用时，可在“鼠标”分类里配置“复制并贴图”</source>
+        <translation>Also applies to “Copy on select”. For occasional use, assign “Copy and pin” under Mouse</translation>
+    </message>
+    <message>
+        <source>复制、保存、贴图均生效；截图时仍可在工具条临时换档或右键改回直角</source>
+        <translation>Applies to copy, save, and pin; still adjustable on the toolbar or reset to square via right-click</translation>
+    </message>
+    <message>
+        <source>复制、贴图、挂到晾衣绳或完成长截图时自动存一份</source>
+        <translation>Saves a copy automatically on copy, pin, hang, or scrolling capture</translation>
+    </message>
+    <message>
+        <source>使用下方设置的文件夹、格式和命名规则；手动保存不会重复保存</source>
+        <translation>Uses the folder, format, and naming template below; manual saves are not duplicated</translation>
+    </message>
+    <message>
+        <source>留空恢复默认；点下方标签可插入占位符</source>
+        <translation>Leave blank for default; click chips below to insert placeholders</translation>
+    </message>
+    <message>
+        <source>保存截图时额外保存同名 .jxr 文件</source>
+        <translation>Saves an extra matching .jxr file alongside saved screenshots</translation>
+    </message>
+    <message>
+        <source>保留 HDR 亮度，可用 Windows“照片”查看；复制和贴图不变</source>
+        <translation>Preserves full HDR brightness for viewing in Windows Photos; copy and pin are unchanged</translation>
+    </message>
+    <message>
+        <source>平时收在屏外；单击复制、拖出即文件、双击编辑</source>
+        <translation>Tucked off-screen until needed; click to copy, drag out as a file, double-click to edit</translation>
+    </message>
+    <message>
+        <source>右键可贴到屏幕、识别文字或固定；也可从托盘菜单“截图 › 贴图 › 截图晾衣绳”放下</source>
+        <translation>Right-click to pin, OCR, or lock; also accessible from tray “Screenshot › Pins › Clothesline”</translation>
+    </message>
+    <message>
+        <source>关闭时仅挂手动送上去的图（按 F4、工具条衣架按钮或右键“挂到晾衣绳”）</source>
+        <translation>When off, hangs only images you send manually (F4, toolbar hanger button, or right-click “Hang on clothesline”)</translation>
+    </message>
+    <message>
+        <source>自动挂上时滑下约 2 秒，鼠标移上去可留住；手动挂上的图总会放下来看</source>
+        <translation>Drops down for ~2 s when auto-hung (hover to hold); manually hung images always peek</translation>
+    </message>
+    <message>
+        <source>停在顶边中间直接放下，停在两侧先出小衣架防误触；全屏、拖动或路过时不触发</source>
+        <translation>Drops directly at top-center, shows a hanger tab near corners to avoid accidents; ignored in full-screen or while dragging</translation>
+    </message>
+    <message>
+        <source>选 Ctrl 或 Shift 后，需按住该键并停在顶边才放下，平时碰顶边不误触</source>
+        <translation>Requires holding Ctrl or Shift while resting at the top edge so casual bumps never trigger it</translation>
+    </message>
+    <message>
+        <source>玻璃丝：透明细线和小白夹，图片无边框；麻绳木夹：麻绳木夹配相纸白边</source>
+        <translation>Glass line: subtle clear wire with borderless thumbnails. Twine &amp; clips: rope, wooden clips, and white photo borders</translation>
+    </message>
+    <message>
+        <source>单击始终为复制；三项操作右键菜单里也都有</source>
+        <translation>Single-click always copies; all three actions are also in the right-click menu</translation>
+    </message>
+    <message>
+        <source>右键“固定在绳上”的不计入淘汰</source>
+        <translation>Items locked via right-click “Keep on clothesline” are never evicted</translation>
+    </message>
+    <message>
+        <source>从托盘“截图 › 其他截图方式”或截图时按 Ctrl+Shift+D 触发，适合截菜单和悬停提示；再按快捷键或点倒计时取消</source>
+        <translation>Start via tray “Screenshot › More capture modes” or Ctrl+Shift+D during capture; press hotkey again or click the countdown to cancel</translation>
+    </message>
+    <message>
+        <source>截图时按 , / . 切换历史画面；关闭将清除已存画面</source>
+        <translation>Press , / . during capture to step through past screens; Off clears saved screens</translation>
+    </message>
+    <message>
+        <source>恢复之前截屏时的整屏画面、选区和标注以便重框或续改；关闭不影响用关键词搜索截过的图</source>
+        <translation>Restores the full screen, selection, and annotations from previous captures; turning off does not affect keyword screenshot history</translation>
+    </message>
+    <message>
+        <source>复位：恢复原大小；收起：缩成小方块，单击再展开。贴图快捷键见“按键”分类</source>
+        <translation>Reset: restores original size. Collapse: shrinks to a small tile (click to expand). See Keys for pin shortcuts</translation>
+    </message>
+    <message>
+        <source>可在贴图上直接拖选复制文字，拖空白处或按住 Alt 仍可移动；关闭后可按选取文字键或右键开启</source>
+        <translation>Drag directly over text on a pin to select and copy; drag blank areas or hold Alt to move. When off, use the text-pick key or right-click</translation>
+    </message>
+    <message>
+        <source>单张贴图可在右键菜单单独开关；收起的小块和顶边标签始终带边框</source>
+        <translation>Can be toggled per pin from its right-click menu; collapsed tiles and edge tabs always keep borders</translation>
+    </message>
+    <message>
         <source>重启后恢复贴图</source>
         <translation>Restore pins after a restart</translation>
     </message>
     <message>
-        <source>Win顺 更新、重新启动或电脑重启后，屏幕上的贴图回到原来的位置、大小和分组，标注还能再编辑；关掉的贴图不会回来。贴图的图片保存在本机的插件数据里，关闭后立即删除</source>
-        <translation>After WinShun updates or restarts, or the computer does, the pins on the screen are back at their places, sizes and groups, annotations still editable; a pin you closed does not come back. Their pictures are kept in the plugin&apos;s data on this PC; turning this off deletes them at once</translation>
+        <source>画图类与识别类各合为一个按钮，悬停展开</source>
+        <translation>Groups drawing tools and recognition tools into hover-to-expand buttons</translation>
+    </message>
+    <message>
+        <source>直接点按钮使用当前显示的那一项：画图工具记上次用的，识别类取排在最前的；快捷键不变</source>
+        <translation>Clicking uses the currently shown tool (last used for drawing, first enabled for recognition); shortcuts are unchanged</translation>
+    </message>
+    <message>
+        <source>截图时先只显示第一行，点末尾展开按钮显示第二行（下次自动收起）；收起时第二行快捷键照常可用</source>
+        <translation>Shows only the first row initially with an expand button for the second row (re-folds next capture); second-row shortcuts still work</translation>
     </message>
     <message>
         <source>贴图带边框和阴影</source>
         <translation>Border and shadow round pins</translation>
     </message>
     <message>
-        <source>关闭后贴图只有图片本身，贴在原处和屏幕连成一片。单张贴图可在它的右键菜单“边框和阴影”里单独开关；收起的小块和顶边标签始终带边框</source>
-        <translation>Off: a pin is the picture alone, flush with the screen where it was taken. One pin can differ through Border and shadow in its menu; a collapsed tile or tab always has its border</translation>
-    </message>
-    <message>
         <source>识别出的文字自动合并换行</source>
         <translation>Join line breaks in recognized text</translation>
-    </message>
-    <message>
-        <source>一段话被屏幕宽度拆成的几行接回一段再显示和复制，句末、列表项和空行处仍然断开。“识别结果”窗口右上角的“合并换行”亮着，点一下看原来的换行</source>
-        <translation>Lines a paragraph was wrapped into are joined before the text is shown or copied; sentence ends, list items and empty lines still break. Merge lines in the text window is lit: a click on it shows the lines as read</translation>
     </message>
     <message>
         <source>贴图后自动识别文字</source>
         <translation>Recognize text automatically on pins</translation>
     </message>
     <message>
-        <source>贴图出现后在后台识别图里的文字，鼠标移到文字上可直接拖选，按复制键复制选中文字；拖空白处或按住 Alt 仍可移动贴图。关闭后仍可按选取文字键或从右键菜单开启</source>
-        <translation>Reads text on pinned pictures in the background so you can drag-select text directly and press Copy; dragging blank space or holding Alt still moves the pin. Turn off to read text only on demand</translation>
-    </message>
-    <message>
         <source>复制后显示提示卡片</source>
         <translation>Show tip card after quick copy</translation>
-    </message>
-    <message>
-        <source>识别屏幕文字、识别屏幕表格，或截图、贴图按 Shift+C 快速复制后，在选区旁显示提示卡片（可编辑或钉住）。关闭后静默复制；点截图工具条或贴图菜单的“识别文字”仍会打开完整识别窗口（含复制为表格、原图对照）；未识别到内容时仍会提示</source>
-        <translation>Shows a lightweight tip card beside the region after quick text/table OCR or pressing Shift+C (with Edit and Pin). When off, quick copy stays silent while clicking Read text on the toolbar or pin menu still opens the full OCR window (including Copy as table and image comparison); failures are still shown.</translation>
     </message>
     <message>
         <source>提示卡片自动消失</source>
         <translation>Tip card auto-hide</translation>
     </message>
     <message>
-        <source>仅作用于上述提示卡片：点外部或切换窗口时立即消失，移开鼠标后短暂消失；点卡片上的钉住按钮可一直保持显示</source>
-        <translation>Applies to the tip card above only: closes immediately when clicking outside or switching windows, and shortly after the mouse leaves; click Pin on the card to keep it visible.</translation>
-    </message>
-    <message>
         <source>识别表格快捷键</source>
         <translation>Read table hotkey</translation>
-    </message>
-    <message>
-        <source>按下后直接拖选表格区域，松开鼠标就识别表格并复制（保留合并单元格，可直接粘贴进 Excel / WPS）。不设时可点截图工具条的“识别表格”，或从托盘菜单、贴图菜单、搜索“识别屏幕表格”使用</source>
-        <translation>Press to drag over a table and copy it straight to the clipboard with merged cells preserved for Excel or WPS. Leave empty to use Read table on the capture toolbar, the tray menu, the pin menu, or search &quot;Read screen table&quot;.</translation>
     </message>
     <message>
         <source>2 秒</source>
@@ -1327,44 +1753,20 @@
         <translation>None</translation>
     </message>
     <message>
-        <source>按它开始截图，截图时再按一次取消</source>
-        <translation>Starts a screenshot; pressing it again during one cancels it</translation>
-    </message>
-    <message>
         <source>用 PrtScn 键截图</source>
         <translation>Take screenshots with PrtScn</translation>
-    </message>
-    <message>
-        <source>让 PrtScn 不再打开 Windows 的截图工具，改用这里的截图。Win顺 退出时还给截图工具，下次启动再接管；关掉这项也恢复原来的设置</source>
-        <translation>PrtScn takes a screenshot here instead of opening the Windows Snipping Tool. It goes back to the Snipping Tool when WinShun quits and is taken again at the next start; turning this off restores the previous setting too</translation>
     </message>
     <message>
         <source>截图和贴图时显示快捷键提示</source>
         <translation>Show shortcut hints while capturing and on pins</translation>
     </message>
     <message>
-        <source>截图或点了贴图后停下来时，在屏幕左下角列出此刻能用的按键，一按鼠标就消失，挡路时自动让开。关闭后按 ? 仍可临时显示</source>
-        <translation>When you pause while capturing or after clicking a pin, lists the keys that work right now in the bottom-left corner; goes the moment you press a mouse button and moves out of the way. When off, press ? to show it for a moment</translation>
-    </message>
-    <message>
         <source>识别屏幕文字</source>
         <translation>Read text on screen</translation>
     </message>
     <message>
-        <source>识别屏幕表格</source>
-        <translation>Read table on screen</translation>
-    </message>
-    <message>
-        <source>按下后直接拖选区域或单击窗口，松开鼠标就识别文字并复制，没有截图工具条，也不留截图。Esc 或右键取消。不设时可从托盘菜单或搜索“识别屏幕文字”使用</source>
-        <translation>Press it, then drag over an area or click a window: when you let go, its text is read and copied. No screenshot toolbar, and no screenshot is kept. Esc or a right click cancels. Without a shortcut, use the tray menu or search for “Read text on screen”</translation>
-    </message>
-    <message>
         <source>截图翻译</source>
         <translation>Translate screen region</translation>
-    </message>
-    <message>
-        <source>按下后直接拖选区域或单击窗口，松开鼠标就在原位置显示译文，没有截图工具条。Esc 或右键取消。用“翻译”插件里设好的服务。不设时可从托盘菜单或搜索“截图翻译”使用</source>
-        <translation>Press it, then drag over an area or click a window: when you let go, its text is translated in place. No screenshot toolbar. Esc or a right click cancels. It uses the service set up in the Translate plugin. Without a shortcut, use the tray menu or search for “Translate screen region”</translation>
     </message>
     <message>
         <source>截图时</source>
@@ -1395,20 +1797,16 @@
         <translation>These keys are fixed. Click a pin and pause, and its keys are listed in a corner of the screen; ? lists them too</translation>
     </message>
     <message>
-        <source>松开鼠标或点选窗口后立即复制并结束，不出工具条，不能标注和调整。关闭时可继续编辑，再按 Enter 复制，或按保存键保存。只想给某个键这样用，在“快捷键”分类设“截图并直接复制”。</source>
-        <translation>Copy and close as soon as the mouse is released or a window is clicked: no toolbar, no annotating or adjusting. When off, edit first, then press Enter to copy or the save key to save. For one key alone, set “Capture and copy” in the Shortcut category.</translation>
+        <source>演示 / 白板</source>
+        <translation>Present / Whiteboard</translation>
     </message>
     <message>
-        <source>复位：回到原来的大小；关闭：贴图不要了；收起：缩成小方块，点一下再展开。贴图里的按键在“按键”分类设置</source>
-        <translation>Reset: back to its original size; Close: remove the pin; Fold: shrink to a tile, click to unfold. The keys inside a pin are set in the Keys category</translation>
+        <source>自动保存截图</source>
+        <translation>Auto-save screenshots</translation>
     </message>
     <message>
-        <source>演示 / 白板的快捷键</source>
-        <translation>Present / Whiteboard hotkey</translation>
-    </message>
-    <message>
-        <source>在屏幕上直接画、用激光笔指，W/K 切白板黑板，Esc 让鼠标去操作下面的程序；画的时候再按一次结束。录屏或共享时请选显示器采集或共享整个屏幕</source>
-        <translation>Draw right on the screen or point with the laser pen; W/K switch to a whiteboard or blackboard, Esc lets the mouse use the programs underneath; press it again to finish. When recording or sharing, capture the display or share the entire screen</translation>
+        <source>自动保存;自动存盘;留底;归档;auto;save;autosave;PixPin</source>
+        <translation>auto;save;autosave;backup;archive;folder;PixPin</translation>
     </message>
     <message>
         <source>截图保存文件夹</source>
@@ -1431,6 +1829,86 @@
         <translation>Use system default</translation>
     </message>
     <message>
+        <source>截图保存格式</source>
+        <translation>Screenshot file format</translation>
+    </message>
+    <message>
+        <source>和屏幕上一模一样，文件也最大。</source>
+        <translation>Exactly what was on the screen; the largest files. </translation>
+    </message>
+    <message>
+        <source>什么软件都能打开；文字边缘会稍有损失，透明的地方变成白色。</source>
+        <translation>Opens everywhere; text edges lose a little, see-through parts turn white. </translation>
+    </message>
+    <message>
+        <source>文件最小：窗口和文字一点不变，照片和视频画面看着一样；个别旧软件打不开。</source>
+        <translation>The smallest files: windows and text stay exact, photos and video look the same; a few old programs cannot open it. </translation>
+    </message>
+    <message>
+        <source>长截图太长、这种格式存不下时，自动存成 PNG。</source>
+        <translation>A scrolling screenshot too long for it is saved as PNG. </translation>
+    </message>
+    <message>
+        <source>“另存为”也默认用它。</source>
+        <translation>Save As starts with it too.</translation>
+    </message>
+    <message>
+        <source>图片格式</source>
+        <translation>picture format</translation>
+    </message>
+    <message>
+        <source>压缩</source>
+        <translation>compress</translation>
+    </message>
+    <message>
+        <source>文件大小</source>
+        <translation>file size</translation>
+    </message>
+    <message>
+        <source>截图文件命名格式</source>
+        <translation>Screenshot filename format</translation>
+    </message>
+    <message>
+        <source>文件名</source>
+        <translation>filename</translation>
+    </message>
+    <message>
+        <source>命名</source>
+        <translation>naming</translation>
+    </message>
+    <message>
+        <source>模板</source>
+        <translation>template</translation>
+    </message>
+    <message>
+        <source>正则</source>
+        <translation>pattern</translation>
+    </message>
+    <message>
+        <source>预览：%1</source>
+        <translation>Preview: %1</translation>
+    </message>
+    <message>
+        <source>日期</source>
+        <translation>Date</translation>
+    </message>
+    <message>
+        <source>紧凑日期</source>
+        <translation>Compact date</translation>
+    </message>
+    <message>
+        <source>时间</source>
+        <translation>Time</translation>
+    </message>
+    <message>
+        <source>尺寸</source>
+        <translation>Size</translation>
+    </message>
+    <message>
+        <source>当前程序</source>
+        <translation>Active app</translation>
+    </message>
+    <message>
         <source>录屏保存文件夹</source>
         <translation>Recording folder</translation>
     </message>
@@ -1451,10 +1929,6 @@
         <translation>Shutter sound on a screenshot</translation>
     </message>
     <message>
-        <source>复制或保存截图时响一声。开着时复制提示音不会跟着再响一次；音量跟着 Windows 的“系统声音”。</source>
-        <translation>A click when a screenshot is copied or saved. While it is on, the copy sound does not play as well; the volume follows Windows&apos; System Sounds.</translation>
-    </message>
-    <message>
         <source>提示音;声音;快门;sound;shutter</source>
         <translation>sound;shutter;click;beep</translation>
     </message>
@@ -1463,16 +1937,8 @@
         <translation>Show the magnifier while selecting</translation>
     </message>
     <message>
-        <source>在指针旁放大显示像素和颜色值。关闭后，按 C 复制颜色、按 Shift 换颜色格式也一并停用。</source>
-        <translation>Magnified pixels and the colour value beside the pointer. When off, C (copy colour) and Shift (colour format) do nothing either.</translation>
-    </message>
-    <message>
         <source>框选时只检测窗口</source>
         <translation>Detect whole windows only while selecting</translation>
-    </message>
-    <message>
-        <source>鼠标移到窗口上只框出整个窗口，不框里面的按钮、输入框等界面元素。截图时按 Tab 也能切换，下次截图沿用。</source>
-        <translation>Pointing at a window outlines the whole window, not the buttons, input boxes and other UI elements in it. Tab switches it while capturing, and the next capture keeps it.</translation>
     </message>
     <message>
         <source>截当前窗口后</source>
@@ -1483,14 +1949,6 @@
         <translation>After capturing the current screen</translation>
     </message>
     <message>
-        <source>“截当前窗口”截的是最前面的那个窗口，不用框选。在托盘菜单“截图 › 其他截图方式”里，或在搜索框输入 cap 选它；收藏后可以在 Win顺 设置里给它设快捷键。</source>
-        <translation>“Capture current window” takes the window in front, with nothing to select. It is under Screenshot › More ways to capture in the tray menu and under cap in the search box; once it is a favorite, WinShun's settings can give it a shortcut.</translation>
-    </message>
-    <message>
-        <source>“截当前屏幕”截的是鼠标所在的整块屏幕，入口和快捷键的设法同上。选“留下标注”时停在截图界面，可以接着调整和标注。</source>
-        <translation>“Capture current screen” takes the whole monitor the pointer is on; it is found and given a shortcut the same way. With “Stay to annotate” the capture stays open, to adjust and annotate.</translation>
-    </message>
-    <message>
         <source>复制</source>
         <translation>Copy</translation>
     </message>
@@ -1499,44 +1957,72 @@
         <translation>Stay to annotate</translation>
     </message>
     <message>
+        <source>选区边框粗细</source>
+        <translation>Selection frame thickness</translation>
+    </message>
+    <message>
+        <source>边框;线条;粗细;太细;看不清;加粗;选框;border;thickness;frame</source>
+        <translation>border;line;thickness;thin;thick;bold;frame;selection;hard to see</translation>
+    </message>
+    <message>
+        <source>细</source>
+        <translation>Thin</translation>
+    </message>
+    <message>
+        <source>中</source>
+        <translation>Medium</translation>
+    </message>
+    <message>
+        <source>粗</source>
+        <translation>Thick</translation>
+    </message>
+    <message>
         <source>选区显示三分线</source>
         <translation>Show thirds on the selection</translation>
     </message>
     <message>
-        <source>在选区里横竖各画两条细线，把它分成九格，方便构图和对齐。只在截图界面上，不会出现在图片里；拿起标注工具时收起。</source>
-        <translation>Two thin lines each way divide the selection into nine parts, to frame and align by. Only on the capture screen, never in the picture; hidden while an annotation tool is on.</translation>
+        <source>框选或编辑时直接拿起上次的工具</source>
+        <translation>Take up the last tool when selecting or editing</translation>
     </message>
     <message>
-        <source>选好区域后直接拿起上次的工具</source>
-        <translation>Take up the last tool once an area is chosen</translation>
-    </message>
-    <message>
-        <source>框选完就能接着画，不用先点工具条，用的是上次拿过的标注工具。这时在选区里拖动是画，移动选区请拖它的边框；点工具条最前面的“选择”可以放下工具。</source>
-        <translation>Draw as soon as the area is chosen, with no trip to the toolbar: the annotation tool you last used is on. A drag in the selection then draws; move the selection by its edges. Select, first on the toolbar, puts the tool down.</translation>
+        <source>工具;记忆;记住;上次;标注;贴图;编辑;keep;last;tool;remember;pin;edit</source>
+        <translation>tool;remember;last;annotate;pin;edit;keep</translation>
     </message>
     <message>
         <source>复制截图时同时贴图</source>
         <translation>Pin screenshots when copying</translation>
     </message>
     <message>
-        <source>复制时同步贴到屏幕，也适用于“选好就复制”。只想偶尔使用，可在“鼠标”分类设置“复制并贴图”。</source>
-        <translation>Pin the picture whenever you copy it, including instant copying. For occasional use, assign &quot;Copy and pin&quot; in the Mouse category.</translation>
-    </message>
-    <message>
         <source>截图带上鼠标指针</source>
         <translation>Include the mouse cursor</translation>
     </message>
     <message>
-        <source>在图片中保留截图那一刻的鼠标指针，复制、保存、贴图均生效。</source>
-        <translation>Include the cursor as it appeared when the screen was captured. Applies to copied, saved and pinned pictures.</translation>
+        <source>截图默认圆角</source>
+        <translation>Default rounded corners</translation>
+    </message>
+    <message>
+        <source>圆角;直角;方角;像素;默认;固定;corner;rounded;radius</source>
+        <translation>rounded;corners;square;radius;default;px</translation>
+    </message>
+    <message>
+        <source>直角</source>
+        <translation>Square</translation>
+    </message>
+    <message>
+        <source>6 像素</source>
+        <translation>6 px</translation>
+    </message>
+    <message>
+        <source>12 像素</source>
+        <translation>12 px</translation>
+    </message>
+    <message>
+        <source>20 像素</source>
+        <translation>20 px</translation>
     </message>
     <message>
         <source>HDR 屏幕上同时保存 HDR 图片</source>
         <translation>Also save an HDR picture on HDR screens</translation>
-    </message>
-    <message>
-        <source>在开着 HDR 的屏幕上保存截图时，PNG 旁边再存一份同名的 .jxr，亮的地方保持原来的亮度，可用 Windows 自带的“照片”查看。复制和贴图不变。</source>
-        <translation>When you save a screenshot on a screen with HDR on, a .jxr of the same name goes beside the PNG and keeps the bright parts as bright. Open it in Windows Photos. Copies and pins don&apos;t change.</translation>
     </message>
     <message>
         <source>识别窗口里的元素</source>
@@ -1545,10 +2031,6 @@
     <message>
         <source>选框切换过渡动画</source>
         <translation>Outline transition animation</translation>
-    </message>
-    <message>
-        <source>框选前鼠标在窗口和界面元素之间移动时，选框平滑缩放过渡，快速划过元素间隙时不闪烁。系统关闭“动画效果”时自动停用。</source>
-        <translation>Smoothly eases the outline as the pointer moves between windows and UI elements before selection, preventing flashes across narrow gaps. Disabled automatically when Windows animation effects are off.</translation>
     </message>
     <message>
         <source>动画;过渡;缩放;闪烁;速率;速度;丝滑;PixPin;hover;animation;transition</source>
@@ -1580,16 +2062,8 @@
         <translation>Capture and pin</translation>
     </message>
     <message>
-        <source>按下后直接拖选区域或单击窗口，松开鼠标就贴到原位置，没有截图工具条。Esc 或右键取消；普通截图选好区域后按它也能直接贴图</source>
-        <translation>Drag an area or click a window and release to pin it in place right away, without the toolbar. Esc or right-click cancels; pressing it after selecting in a regular capture also pins directly</translation>
-    </message>
-    <message>
         <source>截图并直接复制</source>
         <translation>Capture and copy</translation>
-    </message>
-    <message>
-        <source>按下后直接拖选区域或单击窗口，松开鼠标就复制并关闭，没有截图工具条。Esc 或右键取消；普通截图选好区域后按它也能直接复制</source>
-        <translation>Drag an area or click a window and release to copy it and close, without the toolbar. Esc or right-click cancels; pressing it after selecting in a regular capture also copies directly</translation>
     </message>
     <message>
         <source>截图时的其他按键</source>
@@ -1604,20 +2078,8 @@
         <translation>While editing a picture</translation>
     </message>
     <message>
-        <source>鼠标指到哪，就框出那里的按钮、图片、卡片或一段文字，浏览器、VS Code、微信里也行；滚轮向上框得更大。关闭后只框窗口和系统控件。</source>
-        <translation>Frames the button, picture, card or paragraph under the pointer, in browsers, VS Code and chat apps too; scroll up for a larger area. When off, only windows and system controls are framed.</translation>
-    </message>
-    <message>
-        <source>截图挂在屏幕顶部的一根绳上，平时收在屏幕外。单击复制，拖到聊天窗口、文档或文件夹里就是图片文件，双击继续编辑，右键还有贴到屏幕、识别文字、固定等。也可以从托盘菜单“截图 › 贴图 › 截图晾衣绳”放下它</source>
-        <translation>Screenshots hang on a line along the top of the screen, out of sight until wanted. Click one to copy it, drag it into a chat, a document or a folder as a picture file, double-click to go on editing, right-click to pin it to the screen, recognize its text, keep it and more. Screenshot › Pins › Screenshot clothesline in the tray menu brings the line down too</translation>
-    </message>
-    <message>
         <source>复制、保存或贴图的截图也自动挂上</source>
         <translation>Also hang screenshots that are copied, saved or pinned</translation>
-    </message>
-    <message>
-        <source>关着时绳上只挂你送上去的图：截图或编辑时按 F4（可在“按键”里改）或点工具条上的衣架按钮，贴图上按 F4 或右键“挂到晾衣绳”，资源管理器里右键图片也有这一项。打开后每张复制、保存或贴图的截图都会自己上绳</source>
-        <translation>Off: only the pictures you send there hang. While capturing or editing, press F4 (it can be changed under Keys) or the hanger button on the toolbar; on a pin, F4 or Hang on clothesline in its menu; a picture’s menu in File Explorer has it too. On: every screenshot you copy, save or pin hangs by itself as well</translation>
     </message>
     <message>
         <source>自动;全部;一刀切;手动;挑选;只挂;不挂;F4;auto;manual;hang</source>
@@ -1628,16 +2090,8 @@
         <translation>Show the line for a moment when one hangs by itself</translation>
     </message>
     <message>
-        <source>截图自动挂上时晾衣绳滑下来约 2 秒，新图挂在最右边；鼠标移上去就留住。你自己送上去的图总会放下来给你看</source>
-        <translation>When a screenshot hangs by itself the line comes down for about 2 seconds, the new picture at the right; move the pointer onto it and it stays. A picture you send there is always shown</translation>
-    </message>
-    <message>
         <source>延时截图</source>
         <translation>Delayed capture</translation>
-    </message>
-    <message>
-        <source>从托盘菜单“截图 › 其他截图方式”选几秒后截图，或截图时按 D，适合截菜单和悬停提示。再次按截图快捷键或点击倒计时可取消。</source>
-        <translation>Pick a delay under Screenshot › More ways to capture in the tray menu, or press D during capture. Useful for menus and tooltips. Press the capture shortcut again or click the countdown to cancel.</translation>
     </message>
     <message>
         <source>%1 秒</source>
@@ -1646,10 +2100,6 @@
     <message>
         <source>截图时翻看之前的画面</source>
         <translation>Look back at earlier screenshots</translation>
-    </message>
-    <message>
-        <source>截图时按 , 翻到上一次截图时的画面，按 . 往回翻：整个屏幕、选区和标注都恢复，可以重新框选或接着改。会在本机保存最近几次截图时的整屏画面；选“关闭”不再保存，并删除已保存的（不影响用关键词找截过的图）。</source>
-        <translation>While capturing, press , to go to the screen as it was at the previous screenshot and . to come back: the whole screen, selection and annotations are restored, so you can reselect or keep editing. The last few full-screen pictures are kept on this PC; choose “Off” to stop keeping them and delete the saved ones (finding past screenshots by keyword is not affected).</translation>
     </message>
     <message>
         <source>关闭</source>
@@ -1665,8 +2115,8 @@
         <translation>Mouse buttons after a selection</translation>
     </message>
     <message>
-        <source>选好区域后使用以下动作。标注时右键撤回当前笔画，其他鼠标动作暂停；Esc 可取消选区、重新框选。</source>
-        <translation>These actions apply after selection. While annotating, right-click cancels the current stroke and other mouse actions are paused. Esc clears the selection so you can select again.</translation>
+        <source>选好区域后，或鼠标框住窗口时，使用以下动作；还没选区时右键退出截图。双击左键只在选区内生效（选区外单击用于扩大选区）；中键、侧键和右键在选区外也能触发。标注时右键撤回当前笔画，其他鼠标动作暂停；Esc 可取消选区、重新框选。</source>
+        <translation>These actions apply to a selection, or to the window the pointer frames before one; with nothing selected yet, right-click leaves the capture. Double-clicking left only works inside the selection (a single click outside expands the selection); middle, side, and right buttons also work outside. While annotating, right-click cancels the current stroke and other mouse actions are paused. Esc clears the selection so you can select again.</translation>
     </message>
     <message>
         <source>识别出的文字可直接复制、送到 Win顺 搜索，或用网页搜索列表中的第一个网站查询。</source>
@@ -1713,12 +2163,12 @@
         <translation>Nothing</translation>
     </message>
     <message>
-        <source>连按贴图键贴出历史记录</source>
-        <translation>Cycle pin history on repeated presses</translation>
+        <source>保留原位置、大小、分组和标注；贴图图片存放在本机插件数据里，关闭贴图后立即删除</source>
+        <translation>Restores position, size, group, and annotations after restart; stored locally and deleted immediately when a pin is closed</translation>
     </message>
     <message>
-        <source>剪贴板没变化时，继续按贴图快捷键按顺序把之前截过或关掉的图贴回来，并保留标注；选“关闭”则只贴当前剪贴板或最近一张</source>
-        <translation>When the clipboard has not changed, pressing the pin shortcut again restores earlier captures and closed pins in order, keeping annotations; Off pins only the current clipboard or last capture</translation>
+        <source>连按贴图键贴出历史记录</source>
+        <translation>Cycle pin history on repeated presses</translation>
     </message>
     <message>
         <source>关闭</source>
@@ -1734,10 +2184,6 @@
         <translation>Pin history restore order</translation>
     </message>
     <message>
-        <source>最近关闭优先：优先找回刚关掉的贴图和最新截图；按截图时间：严格按截图先后依次贴出</source>
-        <translation>Recently closed first: brings back the most recently closed pin or newest capture first; By capture time: restores strictly from newest to oldest capture</translation>
-    </message>
-    <message>
         <source>最近关闭优先</source>
         <translation>Recently closed first</translation>
     </message>
@@ -1746,16 +2192,33 @@
         <translation>By capture time</translation>
     </message>
     <message>
+        <source>贴图快捷键内容</source>
+        <translation>Pin shortcut source</translation>
+    </message>
+    <message>
+        <source>全部</source>
+        <comment>pin source</comment>
+        <translation>All</translation>
+    </message>
+    <message>
+        <source>不贴文字</source>
+        <translation>No text</translation>
+    </message>
+    <message>
+        <source>仅历史贴图</source>
+        <translation>Closed pins</translation>
+    </message>
+    <message>
+        <source>上面已关闭历史记录，“仅历史贴图”不会找回任何贴图；请先选择 10、20 或 50 张</source>
+        <translation>Pin history above is off, so “Closed pins” will not restore anything; choose 10, 20, or 50 first</translation>
+    </message>
+    <message>
         <source>贴图分组</source>
         <translation>Pin groups</translation>
     </message>
     <message>
         <source>分组管理</source>
         <translation>Manage groups</translation>
-    </message>
-    <message>
-        <source>为不同工作场景建立贴图分组，切换分组时只显示当前组的贴图；删除分组后，里面的贴图会安全回到“默认”分组。也可从贴图右键菜单、托盘菜单或 cap 搜索里操作</source>
-        <translation>Organize pins by workflow. Switching groups shows only the active group; deleting a group safely moves its pins back to Default. Also available from a pin’s right-click menu, the tray menu, and cap search</translation>
     </message>
     <message>
         <source>新分组名称</source>
@@ -1774,48 +2237,24 @@
         <translation>Pin image shortcut</translation>
     </message>
     <message>
-        <source>优先贴剪贴板里的图片、复制的图片文件或文字（本地图片在资源管理器 Ctrl+C 后按此键即可贴图）；连续按下会按顺序贴出之前的历史截图与贴图（并保留标注）。截图时按它直接贴出选区，可以和“截图时 › 贴到屏幕”设成同一个键。不设时仍可从托盘菜单操作</source>
-        <translation>Pins a clipboard image, copied image file, or text first (press Ctrl+C on an image file in Explorer, then press this shortcut); pressing again cycles through earlier captures and closed pins (keeping annotations). While capturing it pins the selection, so it may be the same key as While capturing › Pin to screen. Still available from the tray menu if left unset</translation>
-    </message>
-    <message>
         <source>隐藏 / 显示全部贴图的快捷键</source>
         <translation>Shortcut to hide / show all pins</translation>
-    </message>
-    <message>
-        <source>按一下藏起所有贴图，再按一下放回来；新贴一张图时也会放回来。不设就只能从托盘菜单或贴图的右键菜单操作</source>
-        <translation>Press once to hide every pin and again to bring them back; pinning a new picture brings them back too. Without one, use the tray menu or a pin’s right-click menu</translation>
     </message>
     <message>
         <source>切换贴图分组的快捷键</source>
         <translation>Switch pin group shortcut</translation>
     </message>
     <message>
-        <source>按一下依次切换贴图分组，只显示当前分组的贴图；不设时仍可从贴图右键菜单、托盘菜单或 cap 搜索切换</source>
-        <translation>Cycles through pin groups to show only the active group. You can still switch from a pin’s right-click menu, the tray menu, or cap search without a shortcut</translation>
-    </message>
-    <message>
         <source>找回穿透贴图的快捷键</source>
         <translation>Shortcut to get click-through pins back</translation>
-    </message>
-    <message>
-        <source>设成“鼠标穿透”的贴图点不到时，按它让所有贴图都能点；平时按住 Ctrl 把鼠标放上去也行</source>
-        <translation>When pins set to “click through” cannot be clicked, press it to make all pins take the mouse again; or hold Ctrl with the mouse over one</translation>
     </message>
     <message>
         <source>智能打码</source>
         <translation>Smart redaction</translation>
     </message>
     <message>
-        <source>在打码工具里点“智能打码”（或按 Shift+B），自动找出图里的手机号、身份证号、银行卡号、邮箱、密钥和密码、本机用户名，一次全部盖住，Ctrl+Z 一次撤销。识别在本机完成，图和文字都不会发出去；自动找的可能有漏，发出去前再看一眼</source>
-        <translation>In the redact tool click &quot;Smart redact&quot; (or press Shift+B) to find the phone numbers, ID numbers, bank card numbers, e-mail addresses, keys, passwords and this computer&apos;s user name in the picture and cover them all at once; Ctrl+Z undoes it in one go. Reading happens on this computer: neither the picture nor its text is sent anywhere. What is found automatically can miss some, so take a look before you send it</translation>
-    </message>
-    <message>
         <source>框选后自动识别</source>
         <translation>Look for it as soon as a selection is made</translation>
-    </message>
-    <message>
-        <source>选好区域停一会儿，就在后台找要打码的内容，找到了在工具条边上提示“发现 N 处”。关掉后，点“智能打码”时才识别</source>
-        <translation>Once the selection has held still for a moment, the picture is searched in the background and the toolbar says &quot;N found&quot;. Turned off, it is read only when you click &quot;Smart redact&quot;</translation>
     </message>
     <message>
         <source>也打码 IP 和 MAC 地址</source>
@@ -1826,24 +2265,20 @@
         <translation>Redact all text</translation>
     </message>
     <message>
-        <source>点“智能打码”就盖住图里每一行字</source>
-        <translation>&quot;Smart redact&quot; then covers every line of text in the picture</translation>
-    </message>
-    <message>
         <source>我自己的词</source>
         <translation>My own words</translation>
-    </message>
-    <message>
-        <source>图里出现这些词就打码，用逗号隔开，比如项目代号、客户名</source>
-        <translation>These words are redacted wherever they appear in the picture; separate them with commas, such as project code names or client names</translation>
     </message>
     <message>
         <source>工具条上的按钮</source>
         <translation>Toolbar buttons</translation>
     </message>
     <message>
-        <source>下面就是截图时的工具条，上面一行靠近选区。按住按钮拖动可以换位置，也能拖到另一行；点一下隐藏或显示，隐藏后快捷键仍可使用。识别文字没有快捷键，隐藏后可在“鼠标”分类设置动作。</source>
-        <translation>This is the toolbar as it is in a capture; the upper row is the one next to the selection. Hold a button and drag it to another place or into the other row; click it to hide or show it. A hidden button&apos;s key still works. Read text has no key: once hidden, give it to a mouse button under Mouse.</translation>
+        <source>同类按钮合在一起</source>
+        <translation>Put similar buttons together</translation>
+    </message>
+    <message>
+        <source>默认收起第二行</source>
+        <translation>Collapse second row by default</translation>
     </message>
     <message>
         <source>按钮的顺序和显示</source>
@@ -1852,6 +2287,66 @@
     <message>
         <source>现在截图时不会出现工具条</source>
         <translation>The toolbar does not appear in captures now</translation>
+    </message>
+    <message>
+        <source>剪贴板未变时，连按贴图快捷键按顺序恢复历史截图/贴图及标注；关闭则只贴当前内容</source>
+        <translation>When the clipboard hasn’t changed, repeated presses recall past pins/captures with annotations; Off pins only the current item</translation>
+    </message>
+    <message>
+        <source>全部：贴剪贴板图片/文字并找回历史；不贴文字：忽略剪贴板文字；仅历史贴图：只找回已关闭的贴图。托盘和 cap 的“贴图”同步生效，截图时按它仍贴选区</source>
+        <translation>All: pins clipboard images/text and recalls history. No text: ignores clipboard text. Pin history only: recalls only previously closed pins. Also applies to tray and cap; during capture always pins selection</translation>
+    </message>
+    <message>
+        <source>切换分组仅显示当前组贴图；删组后贴图归入“默认”</source>
+        <translation>Switching groups shows only that group’s pins; deleting moves pins back to Default</translation>
+    </message>
+    <message>
+        <source>当前仅找回已关闭的历史贴图；截图时按它直接贴选区</source>
+        <translation>Currently recalls closed pins only; during capture pins the selection</translation>
+    </message>
+    <message>
+        <source>贴剪贴板图片或历史贴图（忽略文字）；截图时直接贴选区</source>
+        <translation>Pins clipboard images or history (ignores text); during capture pins the selection</translation>
+    </message>
+    <message>
+        <source>贴剪贴板图片/文字或历史贴图；截图时直接贴选区</source>
+        <translation>Pins clipboard images/text or history; during capture pins the selection</translation>
+    </message>
+    <message>
+        <source>连续按下可按顺序找回历史贴图并保留标注；可与“截图时 › 贴到屏幕”设为同一键，不设时仍可从托盘菜单操作</source>
+        <translation>Press repeatedly to recall past pins with annotations; can share the same key as “Capture › Pin”, or use the tray menu</translation>
+    </message>
+    <message>
+        <source>打开历史贴图窗口查看、恢复或删除记录；不设时可从托盘菜单“截图 › 贴图 › 历史贴图…”或 cap 搜索打开</source>
+        <translation>Opens the pin history window to browse, restore, or delete pins; also in tray “Screenshot › Pins › Pin history…” or cap search</translation>
+    </message>
+    <message>
+        <source>再次按下或新贴图时恢复显示；不设时可从托盘或贴图右键菜单操作</source>
+        <translation>Press again or create a new pin to show all pins; also in the tray or pin context menu</translation>
+    </message>
+    <message>
+        <source>循环切换贴图分组；不设时可从贴图右键菜单、托盘菜单或 cap 搜索切换</source>
+        <translation>Cycles through pin groups; also available via pin right-click, tray menu, or cap search</translation>
+    </message>
+    <message>
+        <source>恢复所有鼠标穿透贴图可点；平时按住 Ctrl 指向也可操作</source>
+        <translation>Makes all click-through pins clickable again; holding Ctrl while pointing also interacts</translation>
+    </message>
+    <message>
+        <source>在打码工具中点“智能打码”（Shift+B）可本地识别手机号、证件、邮箱、密钥等并一键打码（Ctrl+Z 撤销）；发图前请复核。</source>
+        <translation>Click “Smart redact” (Shift+B) in the mosaic tool to locally detect and cover phones, IDs, emails, and keys in one step (Ctrl+Z undoes); review before sharing.</translation>
+    </message>
+    <message>
+        <source>选好区域停顿片刻在后台扫描敏感信息并提示数量；关闭后点“智能打码”时才识别</source>
+        <translation>Scans in the background shortly after selecting and reports matches on the toolbar; when off, runs only when clicking “Smart redact”</translation>
+    </message>
+    <message>
+        <source>用逗号隔开，如项目代号、客户名</source>
+        <translation>Comma-separated, e.g. project codes or client names</translation>
+    </message>
+    <message>
+        <source>拖动按钮调整位置，点击切换显示（隐藏后快捷键照常可用）。“二维码”仅在选区含二维码时出现。</source>
+        <translation>Drag buttons to reorder, click to show/hide (shortcuts still work). “QR code” appears only when a QR code is detected.</translation>
     </message>
     <message>
         <source>“选好就复制”开着：松开鼠标或点选窗口就直接复制并结束。要用工具条标注，先把它关掉。</source>
@@ -1864,10 +2359,6 @@
     <message>
         <source>游戏和全屏程序里按截图快捷键</source>
         <translation>Capture hotkeys in games and full-screen apps</translation>
-    </message>
-    <message>
-        <source>玩游戏或其他程序全屏时按到截图快捷键、PrtScn：“再按一次”先在屏幕上方提示，提示还在时再按一次才截图，两次按键游戏都照常收到（独占全屏的游戏里没有提示）；“不响应”不截图，按键照常交给游戏，贴图和演示的快捷键若是单个键（不带 Ctrl、Alt、Shift、Win）也让给游戏。从菜单开始的截图不受影响</source>
-        <translation>When a capture hotkey or PrtScn is pressed in a game or while another app is full screen. Press again: a hint shows at the top of the screen, and pressing again while it is up starts the capture; the game gets both presses as usual (no hint over a game in exclusive full screen). Ignore: no capture, and the game gets the key as usual; a Pin or Presenter shortcut that is a single key (no Ctrl, Alt, Shift or Win) goes to the game too. Captures started from the menus are not affected.</translation>
     </message>
     <message>
         <source>直接截图</source>
@@ -1910,20 +2401,12 @@
         <translation>Hang screenshots at the top of the screen</translation>
     </message>
     <message>
-        <source>鼠标停在屏幕顶边中间时放下</source>
-        <translation>Bring it down when the pointer rests at the middle of the top edge</translation>
-    </message>
-    <message>
-        <source>鼠标在屏幕顶边中间三分之一处停一下，晾衣绳就滑下来，移开后自动收起。只是路过、按着鼠标键或有程序全屏时不会放下</source>
-        <translation>Rest the pointer for a moment within the middle third of the screen’s top edge and the line slides down; it goes back up when the pointer leaves. Not while only passing, with a mouse button held, or with a program in full screen</translation>
+        <source>鼠标停在屏幕顶边时放下</source>
+        <translation>Bring it down when the pointer rests at the top edge</translation>
     </message>
     <message>
         <source>同时要按住的键</source>
         <translation>Key to hold as well</translation>
-    </message>
-    <message>
-        <source>选 Ctrl 或 Shift 后，要按住它、鼠标又停在顶边中间才放下，平时鼠标碰到顶边不会放下。放下后可以松开键</source>
-        <translation>With Ctrl or Shift chosen, the line comes down only while that key is held and the pointer rests at the middle of the top edge; the pointer alone at the edge brings nothing down. Once it is down the key can be let go of</translation>
     </message>
     <message>
         <source>按住;按键;误触;不想显示;Ctrl;Shift;hold;key</source>
@@ -1938,16 +2421,8 @@
         <translation>Show a picture larger while the pointer rests on it</translation>
     </message>
     <message>
-        <source>鼠标在绳上的某张图上停一下，就在它下方按原始大小显示这张图（屏幕放不下时缩小到放得下），移开就收起；单击、拖动和右键照常</source>
-        <translation>Rest the pointer on a picture on the line and it is shown under it at its own size (fitted to the screen when larger); it goes when the pointer leaves. Clicks, drags and the right-click menu work as before</translation>
-    </message>
-    <message>
         <source>最多挂几张</source>
         <translation>Pictures on the line</translation>
-    </message>
-    <message>
-        <source>挂满后最早的一张让位给新的，右键“固定在绳上”的不会被挤掉</source>
-        <translation>When it is full the oldest makes room for the new one; a picture kept with “Keep on the line” is not pushed off</translation>
     </message>
     <message>
         <source>6 张</source>
@@ -1960,10 +2435,6 @@
     <message>
         <source>20 张</source>
         <translation>20</translation>
-    </message>
-    <message>
-        <source>玻璃丝：一根透明的细线和小白夹，图片不加边框，尽量不打扰桌面；麻绳木夹：麻绳、小木夹，图片带一圈相纸白边</source>
-        <translation>Glass thread: a clear thin line and a small white clip, the pictures without a border, as little in the way as can be. Twine and pegs: twine, small wooden pegs, a white border round each picture like a print&apos;s</translation>
     </message>
     <message>
         <source>样式</source>
@@ -1982,16 +2453,24 @@
         <translation>Double-click a picture on the line</translation>
     </message>
     <message>
-        <source>编辑：打开编辑窗口，原来的标注还能改；贴到屏幕：钉在屏幕上，可缩放、移动；识别文字：读出图里的字。单击始终是复制，三项在右键菜单里都有</source>
-        <translation>Edit: opens the editing window, its annotations still editable; Pin to screen: stays on the screen, to zoom and move; Recognize text: reads the words in it. A click always copies, and all three are in the right-click menu</translation>
-    </message>
-    <message>
         <source>编辑</source>
         <translation>Edit</translation>
     </message>
     <message>
         <source>贴到屏幕</source>
         <translation>Pin to screen</translation>
+    </message>
+    <message>
+        <source>加入拼图</source>
+        <translation>Add to collage</translation>
+    </message>
+    <message>
+        <source>打开</source>
+        <translation>Open</translation>
+    </message>
+    <message>
+        <source>打开历史贴图的快捷键</source>
+        <translation>Pin history shortcut</translation>
     </message>
 </context>
 <context>
@@ -2133,6 +2612,10 @@
         <translation>Rounded corners</translation>
     </message>
     <message>
+        <source>光标</source>
+        <translation>Cursor</translation>
+    </message>
+    <message>
         <source>撤销</source>
         <translation>Undo</translation>
     </message>
@@ -2200,6 +2683,10 @@
         <source>识别表格</source>
         <translation>Read table</translation>
     </message>
+    <message>
+        <source>加入拼图</source>
+        <translation>Add to collage</translation>
+    </message>
 </context>
 <context>
     <name>CaptureToolbarEditor</name>
@@ -2217,7 +2704,177 @@
     </message>
 </context>
 <context>
+    <name>CollagePanel</name>
+    <message>
+        <source>拼图</source>
+        <translation>Collage</translation>
+    </message>
+    <message>
+        <source>%1 张，拖动调整顺序</source>
+        <translation>%1 pictures; drag to reorder</translation>
+    </message>
+    <message>
+        <source>图片</source>
+        <translation>Pictures</translation>
+    </message>
+    <message>
+        <source>第 %1 张，%2 像素</source>
+        <translation>Picture %1, %2 pixels</translation>
+    </message>
+    <message>
+        <source>第 %1 张</source>
+        <translation>Picture %1</translation>
+    </message>
+    <message>
+        <source>去掉第 %1 张</source>
+        <translation>Remove picture %1</translation>
+    </message>
+    <message>
+        <source>粘贴图片</source>
+        <translation>Paste picture</translation>
+    </message>
+    <message>
+        <source>把剪贴板里的图片加进来（Ctrl+V）</source>
+        <translation>Add the picture on the clipboard (Ctrl+V)</translation>
+    </message>
+    <message>
+        <source>截图时按 %1 或点工具条上的“加入拼图”，把截图加进来</source>
+        <translation>While capturing, press %1 or click “Add to collage” on the toolbar to add the screenshot here</translation>
+    </message>
+    <message>
+        <source>截图时点工具条上的“加入拼图”，把截图加进来</source>
+        <translation>While capturing, click “Add to collage” on the toolbar to add the screenshot here</translation>
+    </message>
+    <message>
+        <source>贴图、晾衣绳的右键菜单里也有；还可以把图片拖到这里，或按 Ctrl+V 粘贴</source>
+        <translation>Pins and the clothesline have it in their right-click menus too; you can also drag pictures here or paste one with Ctrl+V</translation>
+    </message>
+    <message>
+        <source>排列</source>
+        <translation>Layout</translation>
+    </message>
+    <message>
+        <source>竖着排</source>
+        <translation>Vertical</translation>
+    </message>
+    <message>
+        <source>横着排</source>
+        <translation>Horizontal</translation>
+    </message>
+    <message>
+        <source>对齐</source>
+        <translation>Align</translation>
+    </message>
+    <message>
+        <source>靠左</source>
+        <translation>Left</translation>
+    </message>
+    <message>
+        <source>居中</source>
+        <translation>Center</translation>
+    </message>
+    <message>
+        <source>靠右</source>
+        <translation>Right</translation>
+    </message>
+    <message>
+        <source>靠上</source>
+        <translation>Top</translation>
+    </message>
+    <message>
+        <source>靠下</source>
+        <translation>Bottom</translation>
+    </message>
+    <message>
+        <source>图片之间</source>
+        <translation>Between pictures</translation>
+    </message>
+    <message>
+        <source>像素</source>
+        <translation>px</translation>
+    </message>
+    <message>
+        <source>图片之间的距离</source>
+        <translation>Space between pictures</translation>
+    </message>
+    <message>
+        <source>四周留白</source>
+        <translation>Margin</translation>
+    </message>
+    <message>
+        <source>背景：%1</source>
+        <translation>Background: %1</translation>
+    </message>
+    <message>
+        <source>背景</source>
+        <translation>Background</translation>
+    </message>
+    <message>
+        <source>白色</source>
+        <translation>White</translation>
+    </message>
+    <message>
+        <source>浅灰</source>
+        <translation>Light grey</translation>
+    </message>
+    <message>
+        <source>黑色</source>
+        <translation>Black</translation>
+    </message>
+    <message>
+        <source>透明</source>
+        <translation>Transparent</translation>
+    </message>
+    <message>
+        <source>太长了，拼不出来：去掉几张或换个方向</source>
+        <translation>Too long to make: remove a few or change the direction</translation>
+    </message>
+    <message>
+        <source>拼成 %1 像素</source>
+        <translation>Comes out at %1 pixels</translation>
+    </message>
+    <message>
+        <source>编辑</source>
+        <translation>Edit</translation>
+    </message>
+    <message>
+        <source>在编辑窗口里打开拼好的图，加标注、裁剪</source>
+        <translation>Open the collage in the editing window to mark it up or crop it</translation>
+    </message>
+    <message>
+        <source>贴图</source>
+        <translation>Pin</translation>
+    </message>
+    <message>
+        <source>另存为…</source>
+        <translation>Save as…</translation>
+    </message>
+    <message>
+        <source>保存</source>
+        <translation>Save</translation>
+    </message>
+    <message>
+        <source>复制</source>
+        <translation>Copy</translation>
+    </message>
+</context>
+<context>
+    <name>EditPinBar</name>
+    <message>
+        <source>拖动边或角，裁剪图片</source>
+        <translation>Drag an edge or a corner to crop the picture</translation>
+    </message>
+    <message>
+        <source>缩放</source>
+        <translation>Zoom</translation>
+    </message>
+</context>
+<context>
     <name>EditWindow</name>
+    <message>
+        <source>拖动边或角，裁剪图片</source>
+        <translation>Drag an edge or a corner to crop the picture</translation>
+    </message>
     <message>
         <source>编辑图片</source>
         <translation>Edit picture</translation>
@@ -2288,6 +2945,10 @@
     <message>
         <source>复制格式</source>
         <translation>Copy as</translation>
+    </message>
+    <message>
+        <source>将复制的内容</source>
+        <translation>What gets copied</translation>
     </message>
     <message>
         <source>导出</source>
@@ -2377,6 +3038,17 @@
     </message>
 </context>
 <context>
+    <name>KeyAgainHint</name>
+    <message>
+        <source>再按一次</source>
+        <translation>Press again</translation>
+    </message>
+    <message>
+        <source>再按一次 &lt;b&gt;%1&lt;/b&gt; %2</source>
+        <translation>Press &lt;b&gt;%1&lt;/b&gt; again: %2</translation>
+    </message>
+</context>
+<context>
     <name>LongCapturePanel</name>
     <message>
         <source>等待滚动</source>
@@ -2451,16 +3123,12 @@
         <translation>Auto-scroll speed: %1, click to cycle</translation>
     </message>
     <message>
-        <source>复制诊断信息</source>
-        <translation>Copy diagnostics</translation>
-    </message>
-    <message>
         <source>取消</source>
         <translation>Cancel</translation>
     </message>
     <message>
-        <source>完成</source>
-        <translation>Done</translation>
+        <source>编辑</source>
+        <translation>Edit</translation>
     </message>
     <message>
         <source>有一段是推测着接上的，请检查预览</source>
@@ -2471,16 +3139,16 @@
         <translation>Preview</translation>
     </message>
     <message>
-        <source>诊断</source>
-        <translation>Diagnostics</translation>
-    </message>
-    <message>
         <source>贴图</source>
         <translation>Pin</translation>
     </message>
     <message>
         <source>保存</source>
         <translation>Save</translation>
+    </message>
+    <message>
+        <source>另存为…</source>
+        <translation>Save as…</translation>
     </message>
     <message>
         <source>复制</source>
@@ -2494,16 +3162,25 @@
         <source>长图预览</source>
         <translation>Long image preview</translation>
     </message>
-</context>
-<context>
-    <name>KeyAgainHint</name>
     <message>
-        <source>再按一次</source>
-        <translation>Press again</translation>
+        <source>改选区</source>
+        <translation>Change area</translation>
     </message>
     <message>
-        <source>再按一次 &lt;b&gt;%1&lt;/b&gt; %2</source>
-        <translation>Press &lt;b&gt;%1&lt;/b&gt; again: %2</translation>
+        <source>回到截图界面，选区还在：拖边框改好后重新开始，已截取的部分不保留</source>
+        <translation>Go back with this area still selected: drag its edges and start again. The capture so far is discarded</translation>
+    </message>
+    <message>
+        <source>滚过头了？停在想要的位置，点“截到这里”去掉多出来的那段</source>
+        <translation>Scrolled too far? Stop where you want it and click “Cut here” to drop the extra part</translation>
+    </message>
+    <message>
+        <source>预览里变暗的那段会去掉，长图以选区里这一屏为界；要找回就再滚过去</source>
+        <translation>The darkened part of the preview is dropped, so the image stops at what the area shows now. To get it back, scroll over it again</translation>
+    </message>
+    <message>
+        <source>截到这里</source>
+        <translation>Cut here</translation>
     </message>
 </context>
 <context>
@@ -2531,6 +3208,18 @@
     <message>
         <source>没识别到文字</source>
         <translation>No text found</translation>
+    </message>
+    <message>
+        <source>认得不太准，可能是日文等别的语言。点“编辑”可以换识别语言</source>
+        <translation>Some of it may be wrong: perhaps another language, such as Japanese. Choose it from Edit</translation>
+    </message>
+    <message>
+        <source>当前按「%1」识别，中文、日文认不出。点“编辑”可一键换回</source>
+        <translation>Reading as %1 (Chinese and Japanese won’t be recognized). Click Edit to switch back</translation>
+    </message>
+    <message>
+        <source>当前按「%1」识别，中文、日文认不出，可在设置中改回“不用”</source>
+        <translation>Reading as %1 (Chinese and Japanese won’t be recognized). Switch back to Off in Settings</translation>
     </message>
     <message>
         <source>编辑</source>
@@ -2612,8 +3301,16 @@
         <translation>Copy all</translation>
     </message>
     <message>
+        <source>复制全部文字并关闭</source>
+        <translation>Copy all text and close</translation>
+    </message>
+    <message>
         <source>复制为表格</source>
         <translation>Copy as a table</translation>
+    </message>
+    <message>
+        <source>复制为表格并关闭，可粘进 Excel / WPS</source>
+        <translation>Copy as a table and close, ready to paste into Excel or WPS</translation>
     </message>
     <message>
         <source>关闭</source>
@@ -2624,6 +3321,10 @@
         <translation>Search the web</translation>
     </message>
     <message>
+        <source>打开网址</source>
+        <translation>Open URL</translation>
+    </message>
+    <message>
         <source>安装增强文字识别…</source>
         <translation>Install enhanced text recognition…</translation>
     </message>
@@ -2632,16 +3333,32 @@
         <translation>Copied</translation>
     </message>
     <message>
-        <source>合并换行</source>
-        <translation>Merge lines</translation>
-    </message>
-    <message>
         <source>还原原始换行</source>
         <translation>Restore original line breaks</translation>
     </message>
     <message>
         <source>识别语言：认韩文、俄文、阿拉伯文等其他语言…</source>
         <translation>Recognition language: read Korean, Russian, Arabic and other languages…</translation>
+    </message>
+    <message>
+        <source>当前按「%1」识别（不含中文），点击切换识别语言…</source>
+        <translation>Reading as %1 (no Chinese); click to switch recognition language…</translation>
+    </message>
+    <message>
+        <source>认得不太准，可能是日文等别的语言，也可能是图太糊</source>
+        <translation>Some of it may be wrong: another language, such as Japanese, or a blurred picture</translation>
+    </message>
+    <message>
+        <source>当前按「%1」识别，中文、日文认不出</source>
+        <translation>Reading as %1; Chinese and Japanese won’t be recognized</translation>
+    </message>
+    <message>
+        <source>换识别语言…</source>
+        <translation>Choose the language…</translation>
+    </message>
+    <message>
+        <source>换回中英文</source>
+        <translation>Switch to CN/EN</translation>
     </message>
     <message>
         <source>合并段落内的换行</source>
@@ -2689,6 +3406,125 @@
     <message>
         <source>取消</source>
         <translation>Cancel</translation>
+    </message>
+</context>
+<context>
+    <name>PinHistoryPanel</name>
+    <message>
+        <source>历史贴图</source>
+        <translation>Pin history</translation>
+    </message>
+    <message>
+        <source>贴图历史已关闭</source>
+        <translation>Pin history is off</translation>
+    </message>
+    <message>
+        <source>暂无历史贴图</source>
+        <translation>No pin history</translation>
+    </message>
+    <message>
+        <source>仅历史贴图</source>
+        <translation>Closed pins</translation>
+    </message>
+    <message>
+        <source>确认清空？</source>
+        <translation>Clear all?</translation>
+    </message>
+    <message>
+        <source>清空历史</source>
+        <translation>Clear</translation>
+    </message>
+    <message>
+        <source>文字贴图：%1，%2</source>
+        <translation>Text pin: %1, %2</translation>
+    </message>
+    <message>
+        <source>贴图 %1，%2</source>
+        <translation>Pin %1, %2</translation>
+    </message>
+    <message>
+        <source>显示中</source>
+        <translation>On screen</translation>
+    </message>
+    <message>
+        <source>文字</source>
+        <translation>Text</translation>
+    </message>
+    <message>
+        <source>带标注</source>
+        <translation>Annotated</translation>
+    </message>
+    <message>
+        <source>截图</source>
+        <translation>Screenshot</translation>
+    </message>
+    <message>
+        <source>磁盘</source>
+        <translation>Disk</translation>
+    </message>
+    <message>
+        <source>复制</source>
+        <translation>Copy</translation>
+    </message>
+    <message>
+        <source>编辑</source>
+        <translation>Edit</translation>
+    </message>
+    <message>
+        <source>删除</source>
+        <translation>Delete</translation>
+    </message>
+    <message>
+        <source>贴图历史记录当前已关闭</source>
+        <translation>Pin history is currently off</translation>
+    </message>
+    <message>
+        <source>还没有历史贴图</source>
+        <translation>No pin history yet</translation>
+    </message>
+    <message>
+        <source>在“截图设置 › 贴图”里开启保留张数后，关掉的贴图和截图会列在这里，方便直接找回或删除。</source>
+        <translation>Enable history retention under Screenshot settings › Pins to see closed pins and captures here for quick restore or removal.</translation>
+    </message>
+    <message>
+        <source>当前为“仅历史贴图”模式，贴到屏幕后再关闭的贴图会列在这里，可点击贴回或单条删除。</source>
+        <translation>In Closed pins mode, pins closed after being placed on screen appear here to restore or remove individually.</translation>
+    </message>
+    <message>
+        <source>完成截图或关闭贴图后会按恢复顺序列在这里，点击即可贴回屏幕，不必盲按快捷键。</source>
+        <translation>Completed captures and closed pins appear here in recall order — click any card to pin it back without cycling blindly.</translation>
+    </message>
+    <message>
+        <source>前往截图设置</source>
+        <translation>Open capture settings</translation>
+    </message>
+    <message>
+        <source>截图历史</source>
+        <translation>Screenshots</translation>
+    </message>
+    <message>
+        <source>在搜索框里打开截图历史（支持按图中文字搜索）</source>
+        <translation>Open screenshot history in the launcher (supports OCR text search)</translation>
+    </message>
+    <message>
+        <source>录屏文件夹</source>
+        <translation>Recordings</translation>
+    </message>
+    <message>
+        <source>打开录屏保存文件夹查看或删除录屏</source>
+        <translation>Open the recordings folder to view or delete recordings</translation>
+    </message>
+    <message>
+        <source>截图文件夹</source>
+        <translation>Save folder</translation>
+    </message>
+    <message>
+        <source>打开截图保存文件夹查看或删除已保存的截图</source>
+        <translation>Open the screenshot save folder to view or delete saved images</translation>
+    </message>
+    <message>
+        <source>Enter 贴回 · Delete 删除</source>
+        <translation>Enter pin · Del delete</translation>
     </message>
 </context>
 <context>
@@ -3250,30 +4086,6 @@ The unfinished recording is kept at: %1</translation>
         <translation>Save as PDF</translation>
     </message>
     <message>
-        <source>PNG 图片</source>
-        <translation>PNG image</translation>
-    </message>
-    <message>
-        <source>PDF 文档</source>
-        <translation>PDF document</translation>
-    </message>
-    <message>
-        <source>JPEG 图片</source>
-        <translation>JPEG image</translation>
-    </message>
-    <message>
-        <source>BMP 图片</source>
-        <translation>BMP image</translation>
-    </message>
-    <message>
-        <source>TIFF 图片</source>
-        <translation>TIFF image</translation>
-    </message>
-    <message>
-        <source>找不到“屏幕截图”文件夹</source>
-        <translation>The Screenshots folder was not found</translation>
-    </message>
-    <message>
         <source>无法保存到 %1</source>
         <translation>Could not save to %1</translation>
     </message>
@@ -3334,8 +4146,20 @@ The unfinished recording is kept at: %1</translation>
         <translation>Back to the current screen</translation>
     </message>
     <message>
+        <source>无法保存到 %1（目录不存在）</source>
+        <translation>Could not save to %1 (folder does not exist)</translation>
+    </message>
+    <message>
         <source>截图已保存，但 HDR 图片没能保存到 %1</source>
         <translation>The screenshot was saved, but the HDR picture could not be saved to %1</translation>
+    </message>
+    <message>
+        <source>拖边框改好选区，再按 %1 重新开始长截图</source>
+        <translation>Drag the edges to change the area, then press %1 to start the long screenshot again</translation>
+    </message>
+    <message>
+        <source>拖边框改好选区，再点工具条上的“长截图”重新开始</source>
+        <translation>Drag the edges to change the area, then click Long screenshot on the toolbar to start again</translation>
     </message>
 </context>
 <context>
@@ -3427,6 +4251,10 @@ The unfinished recording is kept at: %1</translation>
         <translation>Hang on clothesline</translation>
     </message>
     <message>
+        <source>显示光标</source>
+        <translation>Show cursor</translation>
+    </message>
+    <message>
         <source>关闭贴图</source>
         <translation>Close the pin</translation>
     </message>
@@ -3441,10 +4269,6 @@ The unfinished recording is kept at: %1</translation>
     <message>
         <source>复制全部文字</source>
         <translation>Copy all text</translation>
-    </message>
-    <message>
-        <source>复制为表格</source>
-        <translation>Copy as table</translation>
     </message>
     <message>
         <source>识别公式</source>
@@ -3514,12 +4338,44 @@ The unfinished recording is kept at: %1</translation>
         <source>录屏</source>
         <translation>Record</translation>
     </message>
+    <message>
+        <source>加入拼图</source>
+        <translation>Add to collage</translation>
+    </message>
 </context>
 <context>
     <name>ws::capture::CaptureOcr</name>
     <message>
         <source>没有图片可以识别。</source>
         <translation>There is no picture to read.</translation>
+    </message>
+    <message>
+        <source>韩文</source>
+        <translation>Korean</translation>
+    </message>
+    <message>
+        <source>俄文等</source>
+        <translation>Cyrillic</translation>
+    </message>
+    <message>
+        <source>拉丁字母</source>
+        <translation>Latin</translation>
+    </message>
+    <message>
+        <source>泰文</source>
+        <translation>Thai</translation>
+    </message>
+    <message>
+        <source>希腊文</source>
+        <translation>Greek</translation>
+    </message>
+    <message>
+        <source>天城文</source>
+        <translation>Devanagari</translation>
+    </message>
+    <message>
+        <source>阿拉伯文等</source>
+        <translation>Arabic</translation>
     </message>
     <message>
         <source>识别失败：%1</source>
@@ -3657,28 +4513,28 @@ click here to cancel</translation>
 <context>
     <name>ws::capture::LongCapture</name>
     <message>
-        <source>正在自动滚动，移动鼠标可暂停。Ctrl+C 复制，Enter 完成，Esc 取消</source>
-        <translation>Auto-scrolling (move mouse to pause). Ctrl+C copies, Enter finishes, Esc cancels</translation>
+        <source>正在自动滚动，移动鼠标可暂停。Ctrl+C 复制，Enter 编辑（可裁剪、打码），Esc 取消</source>
+        <translation>Auto-scrolling (move mouse to pause). Ctrl+C copies, Enter edits (crop, redact), Esc cancels</translation>
     </message>
     <message>
-        <source>在区域内向左或向右滚动（Shift+滚轮），滚完按 Ctrl+C 复制，Enter 完成</source>
-        <translation>Scroll left or right in the region (Shift+wheel). Ctrl+C copies, Enter finishes</translation>
+        <source>在区域内左右滚动（Shift+滚轮），滚完按 Ctrl+C 复制，Enter 编辑（可裁剪、打码）</source>
+        <translation>Scroll left or right in the region (Shift+wheel). Ctrl+C copies, Enter edits (crop, redact)</translation>
     </message>
     <message>
-        <source>在区域内向上或向下滚动，滚完按 Ctrl+C 复制，Enter 完成，Esc 取消</source>
-        <translation>Scroll up or down in the region. Ctrl+C copies, Enter finishes, Esc cancels</translation>
+        <source>在区域内上下滚动，滚完按 Ctrl+C 复制，Enter 编辑（可裁剪、打码），Esc 取消</source>
+        <translation>Scroll up or down in the region. Ctrl+C copies, Enter edits (crop, redact), Esc cancels</translation>
     </message>
     <message>
-        <source>已暂停：把鼠标移回要滚动的区域继续，或点“完成”</source>
-        <translation>Paused: move the mouse back over the region to resume, or click “Done”</translation>
+        <source>已暂停：把鼠标移回要滚动的区域继续，截够了就点“编辑”或“复制”</source>
+        <translation>Paused: move the mouse back over the region to resume, or click “Edit” or “Copy” when you have enough</translation>
     </message>
     <message>
-        <source>这个程序以管理员身份运行，请手动滚动，滚完点“完成”</source>
-        <translation>This program runs as administrator: scroll it yourself, then click “Done”</translation>
+        <source>这个程序以管理员身份运行，请手动滚动，滚完点“编辑”或“复制”</source>
+        <translation>This program runs as administrator: scroll it yourself, then click “Edit” or “Copy”</translation>
     </message>
     <message>
-        <source>这个程序以管理员身份运行，请手动滚动，滚完点“完成”。要自动滚动：以管理员身份运行 Win顺，再到“设置 › 插件”确认截图插件</source>
-        <translation>This program runs as administrator: scroll it yourself, then click “Done”. To auto-scroll, run WinShun as administrator and confirm Screenshot in Settings › Plugins</translation>
+        <source>这个程序以管理员身份运行，请手动滚动，滚完点“编辑”或“复制”。要自动滚动：以管理员身份运行 Win顺，再到“设置 › 插件”确认截图插件</source>
+        <translation>This program runs as administrator: scroll it yourself, then click “Edit” or “Copy”. To auto-scroll, run WinShun as administrator and confirm Screenshot in Settings › Plugins</translation>
     </message>
     <message>
         <source>自动滚动不起作用，请自己滚动</source>
@@ -3693,20 +4549,40 @@ click here to cancel</translation>
         <translation>No new frame for 5 seconds</translation>
     </message>
     <message>
-        <source>已到图像或存储上限。点“完成”保留已截取的部分，或按 Esc 取消</source>
-        <translation>Image or storage limit reached. Choose Done to keep the captured portion, or press Esc to cancel.</translation>
+        <source>已到图像或存储上限。点“编辑”或“复制”保留已截取的部分，或按 Esc 取消</source>
+        <translation>Image or storage limit reached. Choose Edit or Copy to keep the captured portion, or press Esc to cancel.</translation>
     </message>
     <message>
         <source>无法生成长截图。请检查可用内存和系统临时文件夹的剩余空间</source>
         <translation>Could not create the scrolling screenshot. Check available memory and free space in your system&apos;s temporary folder.</translation>
     </message>
-    <message>
-        <source>诊断信息已复制</source>
-        <translation>Diagnostics copied</translation>
-    </message>
 </context>
 <context>
     <name>ws::capture::PictureWrite</name>
+    <message>
+        <source>PNG 图片</source>
+        <translation>PNG image</translation>
+    </message>
+    <message>
+        <source>PDF 文档</source>
+        <translation>PDF document</translation>
+    </message>
+    <message>
+        <source>JPEG 图片</source>
+        <translation>JPEG image</translation>
+    </message>
+    <message>
+        <source>WebP 图片（文件小）</source>
+        <translation>WebP image (small file)</translation>
+    </message>
+    <message>
+        <source>BMP 图片</source>
+        <translation>BMP image</translation>
+    </message>
+    <message>
+        <source>TIFF 图片</source>
+        <translation>TIFF image</translation>
+    </message>
     <message>
         <source>无法保存到 %1（文件只读或没有写入权限）</source>
         <translation>Could not save to %1 (file is read-only or permission denied)</translation>
@@ -3718,6 +4594,14 @@ click here to cancel</translation>
     <message>
         <source>无法保存到 %1（磁盘空间不足）</source>
         <translation>Could not save to %1 (not enough disk space)</translation>
+    </message>
+    <message>
+        <source>无法保存为 JPEG：JPEG 图片最长 65535 像素，这张有 %1 像素。请存成 PNG 或 PDF</source>
+        <translation>Could not save as JPEG: a JPEG image can be at most 65535 pixels long, and this one is %1. Save it as PNG or PDF</translation>
+    </message>
+    <message>
+        <source>无法保存为 WebP：WebP 图片最长 16383 像素，这张有 %1 像素。请存成 PNG 或 PDF</source>
+        <translation>Could not save as WebP: a WebP image can be at most 16383 pixels long, and this one is %1. Save it as PNG or PDF</translation>
     </message>
     <message>
         <source>无法保存到 %1</source>
@@ -3786,6 +4670,14 @@ click here to cancel</translation>
         <translation>Zoom / opacity</translation>
     </message>
     <message>
+        <source>Alt+滚轮</source>
+        <translation>Alt+wheel</translation>
+    </message>
+    <message>
+        <source>滚动浏览</source>
+        <translation>Scroll</translation>
+    </message>
+    <message>
         <source>截图设置里可关闭</source>
         <translation>Turn off in the capture settings</translation>
     </message>
@@ -3805,12 +4697,76 @@ click here to cancel</translation>
         <translation>Show the translation</translation>
     </message>
     <message>
-        <source>复制译文</source>
-        <translation>Copy the translation</translation>
+        <source>复制此段译文</source>
+        <translation>Copy this block&apos;s translation</translation>
+    </message>
+    <message>
+        <source>复制全部译文</source>
+        <translation>Copy all translations</translation>
+    </message>
+    <message>
+        <source>重新翻译</source>
+        <translation>Translate again</translation>
+    </message>
+    <message>
+        <source>已复制此段译文</source>
+        <translation>Block translation copied</translation>
+    </message>
+    <message>
+        <source>已复制全部译文</source>
+        <translation>All translations copied</translation>
+    </message>
+    <message>
+        <source>自动（中⇄英，日/韩→中）</source>
+        <translation>Auto (ZH⇄EN, JA/KO→ZH)</translation>
+    </message>
+    <message>
+        <source>中文</source>
+        <translation>Chinese</translation>
+    </message>
+    <message>
+        <source>英文</source>
+        <translation>English</translation>
+    </message>
+    <message>
+        <source>日文</source>
+        <translation>Japanese</translation>
+    </message>
+    <message>
+        <source>韩文</source>
+        <translation>Korean</translation>
+    </message>
+    <message>
+        <source>法文</source>
+        <translation>French</translation>
+    </message>
+    <message>
+        <source>德文</source>
+        <translation>German</translation>
+    </message>
+    <message>
+        <source>西班牙文</source>
+        <translation>Spanish</translation>
+    </message>
+    <message>
+        <source>俄文</source>
+        <translation>Russian</translation>
     </message>
     <message>
         <source>关闭其他</source>
         <translation>Close the others</translation>
+    </message>
+    <message>
+        <source>隐藏</source>
+        <translation>Hide</translation>
+    </message>
+    <message>
+        <source>隐藏其他</source>
+        <translation>Hide the others</translation>
+    </message>
+    <message>
+        <source>显示隐藏的贴图（%1）</source>
+        <translation>Show hidden pins (%1)</translation>
     </message>
     <message>
         <source>展开</source>
@@ -3977,24 +4933,24 @@ click here to cancel</translation>
         <translation>Border and shadow</translation>
     </message>
     <message>
+        <source>透明度</source>
+        <translation>Opacity</translation>
+    </message>
+    <message>
+        <source>透明度 %1%</source>
+        <translation>Opacity %1%</translation>
+    </message>
+    <message>
+        <source>按住 Ctrl 滚动滚轮可微调</source>
+        <translation>Hold Ctrl and scroll to fine-tune</translation>
+    </message>
+    <message>
         <source>关闭</source>
         <translation>Close</translation>
     </message>
     <message>
         <source>关闭全部贴图</source>
         <translation>Close all pins</translation>
-    </message>
-    <message>
-        <source>JPEG 图片</source>
-        <translation>JPEG image</translation>
-    </message>
-    <message>
-        <source>BMP 图片</source>
-        <translation>BMP image</translation>
-    </message>
-    <message>
-        <source>TIFF 图片</source>
-        <translation>TIFF image</translation>
     </message>
     <message>
         <source>另存为</source>
@@ -4005,20 +4961,16 @@ click here to cancel</translation>
         <translation>Save as PDF</translation>
     </message>
     <message>
-        <source>PDF 文档</source>
-        <translation>PDF document</translation>
-    </message>
-    <message>
-        <source>PNG 图片</source>
-        <translation>PNG picture</translation>
-    </message>
-    <message>
         <source>编辑</source>
         <translation>Edit</translation>
     </message>
     <message>
         <source>识别文字（安装增强识别…）</source>
         <translation>Recognize text (install enhanced recognition…)</translation>
+    </message>
+    <message>
+        <source>加入拼图</source>
+        <translation>Add to collage</translation>
     </message>
 </context>
 <context>
@@ -4066,6 +5018,10 @@ click here to cancel</translation>
     <message>
         <source>编辑后不再是透明底</source>
         <translation>No longer see-through after editing</translation>
+    </message>
+    <message>
+        <source>Alt+滚轮 滚动 · PgUp/PgDn 翻页</source>
+        <translation>Alt+wheel to scroll · PgUp/PgDn to page</translation>
     </message>
 </context>
 <context>
@@ -4251,20 +5207,56 @@ Original video kept at: %2</translation>
         <translation>Captured and pinned at once</translation>
     </message>
     <message>
+        <source>正在识别文字…</source>
+        <translation>Reading text…</translation>
+    </message>
+    <message>
+        <source>正在翻译 %1/%2…</source>
+        <translation>Translating %1/%2…</translation>
+    </message>
+    <message>
+        <source>图片里没有找到文字</source>
+        <translation>No text found in the picture</translation>
+    </message>
+    <message>
+        <source>重试</source>
+        <translation>Retry</translation>
+    </message>
+    <message>
+        <source>翻译插件已关闭</source>
+        <translation>Translate plugin is turned off</translation>
+    </message>
+    <message>
+        <source>未安装翻译插件</source>
+        <translation>Translate plugin is not installed</translation>
+    </message>
+    <message>
+        <source>打开翻译插件…</source>
+        <translation>Enable Translate…</translation>
+    </message>
+    <message>
+        <source>安装翻译插件…</source>
+        <translation>Install Translate…</translation>
+    </message>
+    <message>
+        <source>请先设置翻译服务</source>
+        <translation>Set up a translation service first</translation>
+    </message>
+    <message>
+        <source>设置翻译服务…</source>
+        <translation>Set up…</translation>
+    </message>
+    <message>
+        <source>翻译失败</source>
+        <translation>Translation failed</translation>
+    </message>
+    <message>
         <source>选好它，接着标注或调整</source>
         <translation>Selected for you, to annotate or adjust</translation>
     </message>
     <message>
         <source>正在翻译…</source>
         <translation>Translating…</translation>
-    </message>
-    <message>
-        <source>没有找到文字</source>
-        <translation>No text found</translation>
-    </message>
-    <message>
-        <source>Tab 看原文</source>
-        <translation>Tab shows the original</translation>
     </message>
     <message>
         <source>“%1” 已被其他程序或系统占用，请换一个。</source>
@@ -4467,6 +5459,14 @@ Original video kept at: %2</translation>
         <translation>Could not save the screenshot</translation>
     </message>
     <message>
+        <source>截图没能自动保存</source>
+        <translation>Could not auto-save screenshot</translation>
+    </message>
+    <message>
+        <source>%1。请检查截图设置里的保存文件夹权限或磁盘空间；如仍异常，请在“设置 › 常规 › 诊断日志”导出 WinShun-diagnostics.zip 发给开发者。</source>
+        <translation>%1. Check permissions and free disk space for the screenshot save folder in settings; if the problem persists, export WinShun-diagnostics.zip under Settings › General › Diagnostic logs and send it to the developer.</translation>
+    </message>
+    <message>
         <source>没能保存到原文件</source>
         <translation>Could not save to original file</translation>
     </message>
@@ -4477,6 +5477,10 @@ Original video kept at: %2</translation>
     <message>
         <source>已保存为 PDF</source>
         <translation>Saved as PDF</translation>
+    </message>
+    <message>
+        <source>图片太长，%1 存不下，存成了 PNG。点击打开所在文件夹</source>
+        <translation>The picture is too long for %1, so it is a PNG. Click to open its folder</translation>
     </message>
     <message>
         <source>点击打开所在文件夹</source>
@@ -4527,10 +5531,6 @@ Original video kept at: %2</translation>
         <translation>Could not copy as a file</translation>
     </message>
     <message>
-        <source>Tab 看原文 · %1 原文和译文</source>
-        <translation>Tab: original · %1: words and translation</translation>
-    </message>
-    <message>
         <source>图片没能写到磁盘，或剪贴板正被别的程序占用</source>
         <translation>The picture could not be written to disk, or another program is using the clipboard</translation>
     </message>
@@ -4541,6 +5541,22 @@ Original video kept at: %2</translation>
     <message>
         <source>历史截图已全部贴在屏幕上。</source>
         <translation>All screenshots in history are already pinned on screen.</translation>
+    </message>
+    <message>
+        <source>历史贴图已全部贴在屏幕上。</source>
+        <translation>All pins in history are already on screen.</translation>
+    </message>
+    <message>
+        <source>还没有可找回的历史贴图。请先贴一张图。</source>
+        <translation>There are no closed pins in history to restore yet. Pin something first.</translation>
+    </message>
+    <message>
+        <source>历史记录已关闭，无法找回历史贴图。请先在设置里开启历史记录。</source>
+        <translation>Pin history is off, so closed pins cannot be restored. Turn on pin history in settings first.</translation>
+    </message>
+    <message>
+        <source>剪贴板里没有可用图片，也没有最近截图。请先复制图片，或截一张。</source>
+        <translation>There is no picture on the clipboard and no recent screenshot. Copy a picture, or take a screenshot, first.</translation>
     </message>
     <message>
         <source>剪贴板里没有可用图片或文字，也没有最近截图。请先复制，或截一张。</source>
@@ -4631,6 +5647,18 @@ Original video kept at: %2</translation>
         <translation>Hide all pins</translation>
     </message>
     <message>
+        <source>显示隐藏的贴图（%1）</source>
+        <translation>Show hidden pins (%1)</translation>
+    </message>
+    <message>
+        <source>贴图已隐藏</source>
+        <translation>Pin hidden</translation>
+    </message>
+    <message>
+        <source>要找回来：右键点托盘图标，在“截图 › 贴图”里选“显示全部贴图”</source>
+        <translation>To bring it back, right-click the tray icon and choose Screenshot › Pins › Show all pins</translation>
+    </message>
+    <message>
         <source>全部置顶</source>
         <translation>All on top</translation>
     </message>
@@ -4649,6 +5677,14 @@ Original video kept at: %2</translation>
     <message>
         <source>优先贴剪贴板图片、复制的图片文件或文字，否则贴回最近截图</source>
         <translation>Pin a clipboard image, copied image file, or text; otherwise restore the last capture</translation>
+    </message>
+    <message>
+        <source>优先贴剪贴板图片或复制的图片文件（不贴文字），否则贴回历史截图</source>
+        <translation>Pin a clipboard image or copied image file (ignoring text); otherwise restore from history</translation>
+    </message>
+    <message>
+        <source>按历史顺序找回之前贴过并被关闭的贴图，不读取剪贴板</source>
+        <translation>Recall pins that were pinned and then closed in history order without reading the clipboard</translation>
     </message>
     <message>
         <source>结束演示</source>
@@ -4719,6 +5755,179 @@ Original video kept at: %2</translation>
         <comment>tray submenu</comment>
         <translation>Pins</translation>
     </message>
+    <message>
+        <source>没能打开编辑窗口</source>
+        <translation>Could not open the editing window</translation>
+    </message>
+    <message>
+        <source>拼图</source>
+        <translation>Collage</translation>
+    </message>
+    <message>
+        <source>没能打开拼图窗口。</source>
+        <translation>Could not open the collage window.</translation>
+    </message>
+    <message numerus="yes">
+        <source>有 %n 个文件不是能读出来的图片，没有加进来</source>
+        <translation>
+            <numerusform>%n file is not a picture that can be read and was not added</numerusform>
+            <numerusform>%n files are not pictures that can be read and were not added</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>剪贴板里是文字，不是图片</source>
+        <translation>The clipboard holds text, not a picture</translation>
+    </message>
+    <message>
+        <source>剪贴板正被别的程序占用，请稍后再试</source>
+        <translation>Another program is using the clipboard; try again in a moment</translation>
+    </message>
+    <message>
+        <source>剪贴板里的图片读不出来，请重新复制</source>
+        <translation>The picture on the clipboard cannot be read; copy it again</translation>
+    </message>
+    <message>
+        <source>剪贴板里没有图片</source>
+        <translation>There is no picture on the clipboard</translation>
+    </message>
+    <message>
+        <source>历史贴图</source>
+        <translation>Pin history</translation>
+    </message>
+    <message>
+        <source>直观查看、恢复或删除历史贴图</source>
+        <translation>Browse, restore, or delete recallable pins</translation>
+    </message>
+    <message>
+        <source>截图历史</source>
+        <translation>Screenshot history</translation>
+    </message>
+    <message>
+        <source>在搜索框列出截过的图，支持按图中文字查找与删除</source>
+        <translation>List past screenshots in the launcher with OCR search and deletion</translation>
+    </message>
+    <message>
+        <source>打开录屏文件夹</source>
+        <translation>Open recordings folder</translation>
+    </message>
+    <message>
+        <source>查看或管理录屏保存的 MP4 / GIF 文件</source>
+        <translation>View or manage saved MP4 / GIF recordings</translation>
+    </message>
+    <message>
+        <source>打开截图文件夹</source>
+        <translation>Open screenshots folder</translation>
+    </message>
+    <message>
+        <source>查看或管理自动保存和手动保存的截图</source>
+        <translation>View or manage saved screenshots</translation>
+    </message>
+    <message>
+        <source>历史贴图…</source>
+        <translation>Pin history…</translation>
+    </message>
+    <message>
+        <source>没能打开历史贴图窗口。</source>
+        <translation>Could not open the Pin history window.</translation>
+    </message>
+    <message>
+        <source>已定位到屏幕上的贴图</source>
+        <translation>Focused pin on screen</translation>
+    </message>
+    <message>
+        <source>已贴回屏幕</source>
+        <translation>Pinned back to screen</translation>
+    </message>
+    <message>
+        <source>这条历史记录已无法读取</source>
+        <translation>This history item could no longer be read</translation>
+    </message>
+    <message>
+        <source>已复制文字</source>
+        <translation>Text copied</translation>
+    </message>
+    <message>
+        <source>已复制图片</source>
+        <translation>Image copied</translation>
+    </message>
+    <message>
+        <source>已清空历史贴图</source>
+        <translation>Pin history cleared</translation>
+    </message>
+    <message>
+        <source>录屏文件夹</source>
+        <translation>Recordings folder</translation>
+    </message>
+    <message>
+        <source>截图文件夹</source>
+        <translation>Screenshots folder</translation>
+    </message>
+    <message>
+        <source>无法创建或访问文件夹“%1”，请检查路径是否存在及是否有写入权限。</source>
+        <translation>Could not create or access folder &quot;%1&quot;. Check that the path exists and is writable.</translation>
+    </message>
+    <message>
+        <source>没能打开文件夹“%1”，请检查路径是否存在或稍后重试。</source>
+        <translation>Could not open folder &quot;%1&quot;. Check that the path exists or try again.</translation>
+    </message>
+</context>
+<context>
+    <name>ws::captureplugin::CaptureCollage</name>
+    <message>
+        <source>%1 × %2</source>
+        <translation>%1 × %2</translation>
+    </message>
+    <message>
+        <source>只能拖入电脑上的图片文件</source>
+        <translation>Only picture files on this computer can be dropped here</translation>
+    </message>
+    <message>
+        <source>太长了，拼不出来：去掉几张或换个方向</source>
+        <translation>Too long to make: remove a few or change the direction</translation>
+    </message>
+    <message>
+        <source>内存不够，拼不出这么大的图，去掉几张再试</source>
+        <translation>Not enough memory for a picture this large; remove a few and try again</translation>
+    </message>
+    <message>
+        <source>已复制</source>
+        <translation>Copied</translation>
+    </message>
+</context>
+<context>
+    <name>ws::captureplugin::CapturePinHistory</name>
+    <message>
+        <source>%1 × %2</source>
+        <translation>%1 × %2</translation>
+    </message>
+    <message>
+        <source>刚刚</source>
+        <translation>Just now</translation>
+    </message>
+    <message>
+        <source>%1 分钟前</source>
+        <translation>%1 min ago</translation>
+    </message>
+    <message>
+        <source>按截图时间</source>
+        <translation>By capture time</translation>
+    </message>
+    <message>
+        <source>最近关闭优先</source>
+        <translation>Recently closed</translation>
+    </message>
+    <message>
+        <source>%1 项 · %2</source>
+        <translation>%1 items · %2</translation>
+    </message>
+    <message>
+        <source>%1 项</source>
+        <translation>%1 items</translation>
+    </message>
+    <message>
+        <source>已贴回屏幕</source>
+        <translation>Pinned back to screen</translation>
+    </message>
 </context>
 <context>
     <name>ws::captureplugin::CaptureSettings</name>
@@ -4782,6 +5991,10 @@ Original video kept at: %2</translation>
         <source>和“%1”的快捷键相同，请换一个。</source>
         <translation>Same as the “%1” shortcut. Please choose another.</translation>
     </message>
+    <message>
+        <source>打开历史贴图</source>
+        <translation>Open pin history</translation>
+    </message>
 </context>
 <context>
     <name>ws::captureplugin::LineHost</name>
@@ -4828,6 +6041,10 @@ Original video kept at: %2</translation>
     <message>
         <source>全部取下（固定的留下）</source>
         <translation>Take all down (kept ones stay)</translation>
+    </message>
+    <message>
+        <source>加入拼图</source>
+        <translation>Add to collage</translation>
     </message>
 </context>
 <context>

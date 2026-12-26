@@ -67,6 +67,106 @@ private slots:
         QVERIFY(!history.nextToRestore(isOpen).has_value());
     }
 
+    void pinsOnlyRecallsClosedPinsAndEvictsUnpinnedFirst()
+    {
+        PinHistory history;
+        history.setLimit(10);
+        history.setPinsOnly(true);
+
+        // Raw captures that were never pinned are ignored in pins-only mode.
+        const quint64 rawShot = history.record({.image = solidImage({16, 16}, Qt::red), .createdMs = 100});
+        QCOMPARE(rawShot, 0ULL);
+        QCOMPARE(history.count(), 0);
+
+        // A screenshot pinned during capture, a picture pinned from the clipboard,
+        // and a text card explicitly pinned by the user all count once closed.
+        const quint64 shotPin = history.record({.image = solidImage({16, 16}, Qt::red), .origin = {10, 10},
+            .pinned = true, .createdMs = 200});
+        const quint64 clipboardPin = history.record({.image = solidImage({16, 16}, Qt::green), .origin = {20, 20},
+            .screenshot = false, .pinned = true, .createdMs = 300});
+        const quint64 textPin = history.record({.image = solidImage({16, 16}, Qt::blue), .origin = {30, 30},
+            .screenshot = false, .pinned = true, .copiedText = u"pinned note"_s, .createdMs = 400});
+        QVERIFY(shotPin != 0);
+        QVERIFY(clipboardPin != 0);
+        QVERIFY(textPin != 0);
+        QCOMPARE(history.count(), 3);
+        QCOMPARE(history.pinCount(), 3);
+
+        // Pins still open on screen (closedMs == 0) are not eligible for recall yet.
+        const auto noneOpen = [](quint64) { return false; };
+        QVERIFY(!history.nextToRestore(noneOpen).has_value());
+
+        history.markClosed(shotPin, 500);
+        history.markClosed(clipboardPin, 600);
+        history.markClosed(textPin, 700);
+        const auto first = history.nextToRestore(noneOpen);
+        QVERIFY(first.has_value());
+        QCOMPARE(first->id, textPin);
+        QCOMPARE(first->copiedText, u"pinned note"_s);
+
+        const auto openText = [textPin](quint64 id) { return id == textPin; };
+        const auto second = history.nextToRestore(openText);
+        QVERIFY(second.has_value());
+        QCOMPARE(second->id, clipboardPin);
+        QVERIFY(!second->screenshot);
+
+        const auto openTwo = [textPin, clipboardPin](quint64 id) { return id == textPin || id == clipboardPin; };
+        const auto third = history.nextToRestore(openTwo);
+        QVERIFY(third.has_value());
+        QCOMPARE(third->id, shotPin);
+
+        const auto allOpen = [&](quint64 id) { return id == shotPin || id == clipboardPin || id == textPin; };
+        QVERIFY(!history.nextToRestore(allOpen).has_value());
+
+        // Switching pinsOnly on preserves existing entries, skips unpinned captures,
+        // and evicts unpinned captures before actual pins under count or byte pressure.
+        PinHistory full;
+        full.setLimit(2);
+        const quint64 raw1 = full.record({.png = QByteArray(500, '1'), .screenshot = true, .createdMs = 500});
+        const quint64 raw2 = full.record({.png = QByteArray(500, '2'), .screenshot = true, .createdMs = 600});
+        QCOMPARE(full.count(), 2);
+        QCOMPARE(full.pinCount(), 0);
+
+        full.setPinsOnly(true);
+        QVERIFY(full.pinsOnly());
+        QCOMPARE(full.count(), 2);
+        QVERIFY(!full.nextToRestore(noneOpen).has_value());
+
+        // An older closed pin must evict raw1 rather than itself.
+        const quint64 oldPin = full.record({
+            .png = QByteArray(500, 'p'),
+            .screenshot = false,
+            .pinned = true,
+            .createdMs = 100,
+            .closedMs = 150,
+        });
+        QVERIFY(oldPin != 0);
+        QVERIFY(full.find(oldPin) != nullptr);
+        QVERIFY(full.find(raw1) == nullptr);
+        QVERIFY(full.find(raw2) != nullptr);
+        QCOMPARE(full.pinCount(), 1);
+        QCOMPARE(full.nextToRestore(noneOpen)->id, oldPin);
+
+        // Byte-budget pruning also evicts remaining unpinned entries before pins.
+        full.setMaxBytes(600);
+        QVERIFY(full.find(oldPin) != nullptr);
+        QVERIFY(full.find(raw2) == nullptr);
+        QCOMPARE(full.count(), 1);
+
+        // A raw capture later restored onto screen (in another mode) is immediately
+        // recognized as pinned via markPinned(), and becomes recallable once closed.
+        PinHistory restored;
+        restored.setLimit(5);
+        const quint64 wasRaw = restored.record({.image = solidImage({8, 8}, Qt::cyan), .createdMs = 100});
+        QCOMPARE(restored.pinCount(), 0);
+        restored.markPinned(wasRaw);
+        restored.setPinsOnly(true);
+        QCOMPARE(restored.pinCount(), 1);
+        QVERIFY(!restored.nextToRestore(noneOpen).has_value()); // still open on screen
+        restored.markClosed(wasRaw, 200);
+        QCOMPARE(restored.nextToRestore(noneOpen)->id, wasRaw);
+    }
+
     void recentClosedVsCreatedOrder()
     {
         PinHistory history;
@@ -281,6 +381,109 @@ private slots:
         QCOMPARE(spanRendered->image.size(), QSize(40, 30));
         QCOMPARE(spanRendered->image.pixelColor(5, 5), QColor(0xDD, 0x22, 0x22));
         QCOMPARE(spanRendered->image.pixelColor(35, 5), QColor(0x22, 0x44, 0xDD));
+    }
+
+    void orderedListRemoveAndImageSizePreservedAcrossEncoding()
+    {
+        PinHistory history;
+        history.setLimit(10);
+        history.setOrder(PinHistoryOrder::RecentClosed);
+
+        const QImage imgA = solidImage({320, 180}, Qt::red);
+        const QImage imgB = solidImage({640, 480}, Qt::green);
+        const QImage imgC = solidImage({800, 600}, Qt::blue);
+        const quint64 a = history.record({.image = imgA, .pinned = true, .createdMs = 100});
+        const quint64 b = history.record({.png = PinHistory::encodePng(imgB), .pinned = false, .createdMs = 200});
+        const quint64 c = history.record({.image = imgC, .pinned = true, .createdMs = 300});
+
+        // Dimensions are preserved both before and after background PNG encoding.
+        QCOMPARE(history.find(a)->imageSize, QSize(320, 180));
+        QCOMPARE(history.find(b)->imageSize, QSize(640, 480));
+        history.setEncodedPng(a, history.generationOf(a), PinHistory::encodePng(imgA));
+        QVERIFY(history.find(a)->image.isNull());
+        QCOMPARE(history.find(a)->imageSize, QSize(320, 180));
+
+        // Closing A later pushes it ahead of C and B under RecentClosed.
+        history.markClosed(a, 500);
+        const auto ordered = history.ordered();
+        QCOMPARE(ordered.size(), std::size_t {3});
+        QCOMPARE(ordered[0]->id, a);
+        QCOMPARE(ordered[1]->id, c);
+        QCOMPARE(ordered[2]->id, b);
+
+        // pinsOnly hides unpinned raw captures from ordered() too.
+        history.setPinsOnly(true);
+        const auto pinnedOnly = history.ordered();
+        QCOMPARE(pinnedOnly.size(), std::size_t {2});
+        QCOMPARE(pinnedOnly[0]->id, a);
+        QCOMPARE(pinnedOnly[1]->id, c);
+
+        // Removing an entry drops it from both ordered() and nextToRestore().
+        history.setPinsOnly(false);
+        QVERIFY(!history.remove(99999));
+        QVERIFY(history.remove(a));
+        QVERIFY(!history.remove(a));
+        QCOMPARE(history.count(), 2);
+        QVERIFY(history.find(a) == nullptr);
+        const auto next = history.nextToRestore([](quint64) { return false; });
+        QVERIFY(next.has_value());
+        QCOMPARE(next->id, c);
+    }
+
+    void captureHistorySummaryRemoveAndClear()
+    {
+        QTemporaryDir temp;
+        QVERIFY(temp.isValid());
+        const QString folder = temp.filePath(u"capture-history"_s);
+
+        CaptureHistory history;
+        history.setFolder(folder);
+        history.setLimit(10);
+
+        HistoryShot s1;
+        s1.id = u"1700000001000"_s;
+        s1.screens.push_back({QRect(0, 0, 120, 90), 1.0, solidImage({120, 90}, Qt::white)});
+        s1.screen = 0;
+        s1.selection = QRect(10, 15, 64, 48);
+        history.add(std::move(s1));
+
+        HistoryShot s2;
+        s2.id = u"1700000002000"_s;
+        s2.screens.push_back({QRect(0, 0, 160, 120), 1.0, solidImage({160, 120}, Qt::black)});
+        s2.screen = 0;
+        s2.selection = QRect(20, 20, 80, 50);
+        s2.document = QByteArray("{\"items\":[]}");
+        history.add(std::move(s2));
+        history.flush();
+
+        QCOMPARE(history.ids(), QStringList({u"1700000002000"_s, u"1700000001000"_s}));
+
+        const auto sum1 = CaptureHistory::readSummary(folder, u"1700000001000"_s);
+        QVERIFY(sum1.has_value());
+        QCOMPARE(sum1->selectionSize, QSize(64, 48));
+        QCOMPARE(sum1->createdMs, 1700000001000LL);
+        QVERIFY(!sum1->annotated);
+
+        const auto sum2 = CaptureHistory::readSummary(folder, u"1700000002000"_s);
+        QVERIFY(sum2.has_value());
+        QCOMPARE(sum2->selectionSize, QSize(80, 50));
+        QVERIFY(sum2->annotated);
+
+        // Unsafe / traversal ids are rejected without touching anything outside.
+        QVERIFY(!history.remove(u"../escape"_s));
+        QVERIFY(!history.remove(u"1700000002000/sub"_s));
+        QVERIFY(!history.remove(u"not-digits"_s));
+        QCOMPARE(history.ids().size(), 2);
+
+        // Removing a single valid id deletes only that shot.
+        QVERIFY(history.remove(u"1700000002000"_s));
+        QCOMPARE(history.ids(), QStringList({u"1700000001000"_s}));
+        QVERIFY(!QDir(folder).exists(u"1700000002000"_s));
+
+        // clear() removes all remaining shots while keeping history enabled.
+        history.clear();
+        QVERIFY(history.ids().isEmpty());
+        QVERIFY(history.enabled());
     }
 };
 

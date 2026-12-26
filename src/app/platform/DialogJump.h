@@ -54,6 +54,8 @@ public:
         // The dialog went to the file manager's folder by itself (setAutoJump), from
         // `from` (empty: no folder on disk). Called on another thread.
         std::function<void(HWND dialog, std::wstring from)> autoJumped;
+        // A Tessoa picker refused the bar's destination. Called on the worker thread.
+        std::function<void(HWND dialog, std::wstring path)> copyPickerPath;
         // Whether the index service can navigate an elevated (higher-integrity)
         // dialog for us (ServiceDialogNav, GitHub #104).
         std::function<bool()> elevatedNavAvailable;
@@ -61,6 +63,10 @@ public:
         // (folder only: never a file name, never Open). May be called on the
         // worker thread; it returns at once (the request runs in the service).
         std::function<void(HWND dialog, std::wstring folder)> navigateElevated;
+        // Whether `window` belongs to a companion whose HWND is dynamic
+        // (DialogBar's preview window, a COM preview handler popup, or an
+        // external previewer like QuickLook/Seer; GitHub #836).
+        std::function<bool(HWND window)> ownsCompanion;
     };
 
     explicit DialogJump(Callbacks callbacks);
@@ -85,7 +91,12 @@ public:
     // from the bar or over the dialog): while one is in front, the dialog
     // still counts as in front.
     void setCompanions(std::vector<HWND> windows) { m_companions = std::move(windows); }
-    bool isCompanion(HWND window) const { return std::find(m_companions.begin(), m_companions.end(), window) != m_companions.end(); }
+    bool isCompanion(HWND window) const
+    {
+        return window
+            && (std::find(m_companions.begin(), m_companions.end(), window) != m_companions.end()
+                || (m_callbacks.ownsCompanion && m_callbacks.ownsCompanion(window)));
+    }
     HWND dialog() const { return m_dialog; }
 
     // Ctrl+G was pressed: to the folder shown in the file manager window

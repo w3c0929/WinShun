@@ -56,6 +56,8 @@ qt_add_executable(WinShun WIN32
     probes/PreviewWaiting.cpp
     probes/ClipScrollBench.cpp probes/ClipScrollBench.h
     probes/ArchivePreviewProbe.cpp probes/ArchivePreviewProbe.h
+    probes/PdfPreviewProbe.cpp probes/PdfPreviewProbe.h
+    probes/AudioPreviewProbe.cpp probes/AudioPreviewProbe.h
     probes/ContentPaneProbe.cpp probes/ContentPaneProbe.h
     probes/ForegroundMemoryProbe.cpp probes/ForegroundMemoryProbe.h
     probes/ForegroundUseProbe.cpp probes/ForegroundUseProbe.h
@@ -174,8 +176,9 @@ qt_add_executable(WinShun WIN32
     platform/Shell.cpp platform/Shell.h platform/ShellDialogs.cpp
     platform/ShellContextMenu.cpp platform/ShellContextMenu.h
     platform/ShellMenu.cpp platform/ShellMenu.h
-    platform/ShortcutCapture.cpp platform/ShortcutCapture.h
+    platform/ShortcutCapture.cpp platform/ShortcutCapture.h platform/ShortcutCaptureAside.cpp
     platform/SiteIcons.cpp platform/SiteIcons.h
+    platform/ReadAhead.cpp platform/ReadAhead.h
     platform/RegistryWatch.cpp platform/RegistryWatch.h
     platform/SettingBroadcast.cpp platform/SettingBroadcast.h
     platform/TypeToSearch.cpp platform/TypeToSearch.h
@@ -196,6 +199,7 @@ qt_add_executable(WinShun WIN32
 
 set(qml_files
     qml/Main.qml
+    qml/AppTile.qml
     qml/AppsGrid.qml
     qml/TrayGrid.qml
     qml/SearchKeys.qml
@@ -205,6 +209,9 @@ set(qml_files
     qml/UiSizeToast.qml
     qml/WindowEdge.qml
     qml/SearchBar.qml
+    qml/SeasonalFieldMascot.qml
+    qml/SeasonalOrnament.qml
+    qml/SeasonalPrompt.qml
     qml/ScopeTabs.qml
     qml/ScopeTabSub.qml
     qml/ScopeTabPluginSub.qml
@@ -272,11 +279,17 @@ set(qml_files
     qml/SoftShadow.qml
     qml/PreviewWindow.qml
     qml/PreviewBody.qml
+    qml/MarkdownOutlineButton.qml
+    qml/PdfPreview.qml
+    qml/PdfTextButton.qml
+    qml/PdfThumbnailsButton.qml
     qml/VideoPreview.qml
     qml/HoverTip.qml
     qml/HoverTipBody.qml
     qml/HoverTipWindow.qml
     qml/InfoDot.qml
+    qml/FolderRows.qml
+    qml/NewestFoldersRow.qml
     qml/ShortcutTip.qml
     qml/Shortcuts.qml
     qml/SearchSyntax.qml
@@ -307,6 +320,7 @@ set(qml_files
     qml/DonateMoveDialog.qml
     qml/DonateSideKey.qml
     qml/NewWorkDialog.qml
+    qml/FadingLook.qml
     qml/WorkShortcuts.qml
     qml/SettingsSection.qml
     qml/SettingsSectionLead.qml
@@ -356,6 +370,7 @@ set(qml_files
     qml/AiCommandLineSection.qml
     qml/AiPrivacySection.qml
     qml/UserAppsSection.qml
+    qml/FileManagerCommandField.qml
     qml/PluginsSection.qml
     qml/OcrPackageRow.qml
     qml/OcrModelRow.qml
@@ -382,6 +397,7 @@ set(qml_files
     qml/PasteFileCard.qml
     qml/ScreenshotConfirm.qml
     qml/SettingsConfirm.qml
+    qml/SettingsNoResults.qml
     qml/SettingsNotice.qml
     qml/PointerNote.qml
 )
@@ -416,6 +432,7 @@ set(gleaning_images
     ${PROJECT_SOURCE_DIR}/resources/gleaning/avatar.png
     ${PROJECT_SOURCE_DIR}/resources/gleaning/winshun.png
     ${PROJECT_SOURCE_DIR}/resources/gleaning/macshun.png
+    ${PROJECT_SOURCE_DIR}/resources/gleaning/calip.png
     ${PROJECT_SOURCE_DIR}/resources/gleaning/postcard.png
     ${PROJECT_SOURCE_DIR}/resources/gleaning/ghxi.png
     ${PROJECT_SOURCE_DIR}/resources/gleaning/qq-group.svg
@@ -470,9 +487,13 @@ qt_add_qml_module(WinShun
         KeyPresser.cpp KeyPresser.h
         FilePreview.cpp FilePreview.h
         ArchiveRows.cpp ArchiveRows.h # the tree in the preview of an archive (#739)
+        PdfPageModel.cpp PdfPageModel.h # a PDF's pages in the preview (#813): where they are
+        PdfPageRenderer.cpp PdfPageRenderer.h # ... and their pictures
         MarkdownPreview.cpp MarkdownPreview.h
         QuickLook.cpp QuickLook.h # 空格预览 over File Explorer and the desktop
-        VideoView.cpp VideoView.h # a video in the preview, by Windows' media engine
+        VideoView.cpp VideoView.h # a video in the preview, by Windows' media engine (or winshun.media fallback)
+        MediaProbe.cpp MediaProbe.h # lightweight MP4/hvcC/LPCM/WAV header probe for codec hints & diagnostics
+        MediaDecoderClient.cpp MediaDecoderClient.h # isolated Job Object IPC client for WinShunMediaDecode.exe
         LineHighlighter.cpp LineHighlighter.h
         TextLineSpacing.cpp TextLineSpacing.h # a TextEdit's lines spaced as a Text's lineHeight
         ReadingStyle.cpp ReadingStyle.h # a plugin's 使用说明 and 更新内容 laid out for reading
@@ -508,7 +529,8 @@ qt_add_qml_module(WinShun
         FolderSizes.cpp FolderSizes.h
         PanelColumns.cpp PanelColumns.h
         SettingsCommand.h
-        SettingsEditor.cpp SettingsEditorAi.cpp SettingsEditor.h
+        SettingsEditor.cpp SettingsEditorAi.cpp SettingsEditorFolders.cpp SettingsEditor.h
+        ReceivedFolders.cpp ReceivedFolders.h # where chat programs keep the files somebody sent
         Diagnostics.cpp Diagnostics.h
         DisplayDiagnostics.cpp DisplayDiagnostics.h # how Win顺 draws, for display problems (GitHub #70)
         platform/DisplaySetup.cpp platform/DisplaySetup.h # monitors, graphics switches, display events (#325)
@@ -525,17 +547,18 @@ qt_add_qml_module(WinShun
         Backup.cpp Backup.h BackupFiles.cpp BackupFiles.h BackupSecrets.cpp BackupSecrets.h
         SettingsSync.cpp SettingsSync.h SettingsSyncFiles.cpp SettingsSyncFiles.h # 多台电脑同步
         ClipBackupFiles.cpp ClipBackupFiles.h
+        WarmMotto.cpp WarmMotto.h # onboarding rail's warm gradient greeting and gleam
         WindowFrame.cpp WindowFrame.h
         WindowPlacer.cpp WindowPlacer.h # moved and sized in one go; resized, off the screen until drawn so (GitHub #414)
         PopupReveal.cpp PopupReveal.h # menus and tips seen once drawn, drawn ahead (prewarm)
 )
 
-# Chinese source strings with embedded English and Russian catalogs.
+# Chinese source strings with embedded English, Russian and Traditional Chinese catalogs.
 # After changing UI text: cmake --build --preset release --target update_translations,
-# then translate the new entries in the .ts file (Qt Linguist or by hand).
+# translate the new entries in en/ru .ts files, then run `python tools/sync_zh_tw.py`.
 # The screenshot's words are the plugin's (src/capture-plugin/i18n/capture_en.ts).
 qt_add_lupdate(WinShun
-    TS_FILES i18n/winshun_en.ts i18n/winshun_ru.ts
+    TS_FILES i18n/winshun_en.ts i18n/winshun_ru.ts i18n/winshun_zh_TW.ts
     SOURCES
         ../switches-plugin/platform/SwitchAudio.h ../switches-plugin/platform/SwitchAudio.cpp
         ../switches-plugin/platform/SwitchExplorer.h ../switches-plugin/platform/SwitchExplorer.cpp
@@ -557,12 +580,84 @@ set_source_files_properties("${PROJECT_SOURCE_DIR}/resources/ocr/package.json" P
 qt_add_resources(WinShun "ocr_component"
     PREFIX /components
     FILES "${PROJECT_SOURCE_DIR}/resources/ocr/package.json")
+set_source_files_properties(
+    "${PROJECT_SOURCE_DIR}/resources/seasonal/logo-christmas.png"
+    PROPERTIES QT_RESOURCE_ALIAS logo-christmas.png)
+set_source_files_properties(
+    "${PROJECT_SOURCE_DIR}/resources/seasonal/logo-spring.png"
+    PROPERTIES QT_RESOURCE_ALIAS logo-spring.png)
+set_source_files_properties(
+    "${PROJECT_SOURCE_DIR}/resources/seasonal/mascot-christmas.png"
+    PROPERTIES QT_RESOURCE_ALIAS mascot-christmas.png)
+set_source_files_properties(
+    "${PROJECT_SOURCE_DIR}/resources/seasonal/mascot-spring.png"
+    PROPERTIES QT_RESOURCE_ALIAS mascot-spring.png)
+set_source_files_properties(
+    "${PROJECT_SOURCE_DIR}/resources/seasonal/ornament-christmas.png"
+    PROPERTIES QT_RESOURCE_ALIAS ornament-christmas.png)
+set_source_files_properties(
+    "${PROJECT_SOURCE_DIR}/resources/seasonal/ornament-spring.png"
+    PROPERTIES QT_RESOURCE_ALIAS ornament-spring.png)
+set_source_files_properties(
+    "${PROJECT_SOURCE_DIR}/resources/seasonal/ribbon-christmas.png"
+    PROPERTIES QT_RESOURCE_ALIAS ribbon-christmas.png)
+set_source_files_properties(
+    "${PROJECT_SOURCE_DIR}/resources/seasonal/ribbon-spring.png"
+    PROPERTIES QT_RESOURCE_ALIAS ribbon-spring.png)
+set_source_files_properties(
+    "${PROJECT_SOURCE_DIR}/resources/seasonal/bg-christmas-light-tr.png"
+    PROPERTIES QT_RESOURCE_ALIAS bg-christmas-light-tr.png)
+set_source_files_properties(
+    "${PROJECT_SOURCE_DIR}/resources/seasonal/bg-christmas-light-bl.png"
+    PROPERTIES QT_RESOURCE_ALIAS bg-christmas-light-bl.png)
+set_source_files_properties(
+    "${PROJECT_SOURCE_DIR}/resources/seasonal/bg-christmas-dark-tl.png"
+    PROPERTIES QT_RESOURCE_ALIAS bg-christmas-dark-tl.png)
+set_source_files_properties(
+    "${PROJECT_SOURCE_DIR}/resources/seasonal/bg-christmas-dark-tr.png"
+    PROPERTIES QT_RESOURCE_ALIAS bg-christmas-dark-tr.png)
+set_source_files_properties(
+    "${PROJECT_SOURCE_DIR}/resources/seasonal/bg-christmas-dark-bl.png"
+    PROPERTIES QT_RESOURCE_ALIAS bg-christmas-dark-bl.png)
+set_source_files_properties(
+    "${PROJECT_SOURCE_DIR}/resources/seasonal/bg-christmas-dark-br.png"
+    PROPERTIES QT_RESOURCE_ALIAS bg-christmas-dark-br.png)
+set_source_files_properties(
+    "${PROJECT_SOURCE_DIR}/resources/seasonal/bg-spring-light-tr.png"
+    PROPERTIES QT_RESOURCE_ALIAS bg-spring-light-tr.png)
+set_source_files_properties(
+    "${PROJECT_SOURCE_DIR}/resources/seasonal/bg-spring-light-bl.png"
+    PROPERTIES QT_RESOURCE_ALIAS bg-spring-light-bl.png)
+set_source_files_properties(
+    "${PROJECT_SOURCE_DIR}/resources/seasonal/bg-spring-dark-tr.png"
+    PROPERTIES QT_RESOURCE_ALIAS bg-spring-dark-tr.png)
+set_source_files_properties(
+    "${PROJECT_SOURCE_DIR}/resources/seasonal/bg-spring-dark-bl.png"
+    PROPERTIES QT_RESOURCE_ALIAS bg-spring-dark-bl.png)
 qt_add_resources(WinShun "branding"
     PREFIX /branding
     BASE "${PROJECT_SOURCE_DIR}/resources"
     FILES "${PROJECT_SOURCE_DIR}/resources/logo.svg"
           "${PROJECT_SOURCE_DIR}/resources/onboarding-rail-light.svg"
-          "${PROJECT_SOURCE_DIR}/resources/onboarding-rail-dark.svg")
+          "${PROJECT_SOURCE_DIR}/resources/onboarding-rail-dark.svg"
+          "${PROJECT_SOURCE_DIR}/resources/seasonal/logo-christmas.png"
+          "${PROJECT_SOURCE_DIR}/resources/seasonal/logo-spring.png"
+          "${PROJECT_SOURCE_DIR}/resources/seasonal/mascot-christmas.png"
+          "${PROJECT_SOURCE_DIR}/resources/seasonal/mascot-spring.png"
+          "${PROJECT_SOURCE_DIR}/resources/seasonal/ornament-christmas.png"
+          "${PROJECT_SOURCE_DIR}/resources/seasonal/ornament-spring.png"
+          "${PROJECT_SOURCE_DIR}/resources/seasonal/ribbon-christmas.png"
+          "${PROJECT_SOURCE_DIR}/resources/seasonal/ribbon-spring.png"
+          "${PROJECT_SOURCE_DIR}/resources/seasonal/bg-christmas-light-tr.png"
+          "${PROJECT_SOURCE_DIR}/resources/seasonal/bg-christmas-light-bl.png"
+          "${PROJECT_SOURCE_DIR}/resources/seasonal/bg-christmas-dark-tl.png"
+          "${PROJECT_SOURCE_DIR}/resources/seasonal/bg-christmas-dark-tr.png"
+          "${PROJECT_SOURCE_DIR}/resources/seasonal/bg-christmas-dark-bl.png"
+          "${PROJECT_SOURCE_DIR}/resources/seasonal/bg-christmas-dark-br.png"
+          "${PROJECT_SOURCE_DIR}/resources/seasonal/bg-spring-light-tr.png"
+          "${PROJECT_SOURCE_DIR}/resources/seasonal/bg-spring-light-bl.png"
+          "${PROJECT_SOURCE_DIR}/resources/seasonal/bg-spring-dark-tr.png"
+          "${PROJECT_SOURCE_DIR}/resources/seasonal/bg-spring-dark-bl.png")
 # The icons: Phosphor Icons 2.1.2 (MIT), Regular and Fill (see Phosphor.h).
 qt_add_resources(WinShun "phosphor"
     PREFIX /fonts
@@ -572,7 +667,7 @@ qt_add_resources(WinShun "phosphor"
 
 # IDI_ICON1 is also the icon of its windows (Qt) and of the tray (MessageWindow); 复制提示音: CopySound.
 winshun_version_info(WinShun "Win顺" DATA COPYSOUND WAVE sounds/copy.wav)
-target_include_directories(WinShun PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_include_directories(WinShun PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${PROJECT_SOURCE_DIR}/src/plugins-common)
 # The QML compiler makes SettingsWindow.qml one C++ file with more sections
 # than an object file holds by default (C1128).
 if(MSVC)

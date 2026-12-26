@@ -16,6 +16,24 @@ namespace {
 // Matches CaptureHistory: fast zlib level 1 PNG compression.
 constexpr int kPngQuality = 80;
 
+// An entry the user actually pinned on screen and later closed.
+bool isClosedPin(const PinHistoryEntry& entry)
+{
+    return entry.pinned && entry.closedMs > 0;
+}
+
+QSize pngSize(const QByteArray& png)
+{
+    if (png.isEmpty())
+        return {};
+    QBuffer buffer;
+    buffer.setData(png);
+    if (!buffer.open(QIODevice::ReadOnly))
+        return {};
+    QImageReader reader(&buffer, "png");
+    return reader.size();
+}
+
 } // namespace
 
 PinHistoryOrder pinHistoryOrderFromName(const QString& name)
@@ -61,25 +79,32 @@ quint64 PinHistory::record(PinHistoryEntry entry)
 {
     if (!enabled() || (entry.image.isNull() && entry.png.isEmpty()))
         return 0;
+    if (m_pinsOnly && !entry.pinned)
+        return 0;
     if (entry.createdMs <= 0)
         entry.createdMs = QDateTime::currentMSecsSinceEpoch();
+    if (entry.imageSize.isEmpty())
+        entry.imageSize = !entry.image.isNull() ? entry.image.size() : pngSize(entry.png);
     if (!entry.captureHistoryId.isEmpty()) {
         for (PinHistoryEntry& existing : m_entries) {
             if (existing.captureHistoryId == entry.captureHistoryId) {
                 existing.image = std::move(entry.image);
                 existing.png = std::move(entry.png);
+                existing.imageSize = entry.imageSize;
                 existing.project = std::move(entry.project);
                 existing.origin = entry.origin;
                 existing.anchor = entry.anchor;
                 existing.fitted = entry.fitted;
                 existing.screenshot = entry.screenshot;
+                existing.pinned = existing.pinned || entry.pinned;
                 existing.sourcePath = std::move(entry.sourcePath);
                 existing.copiedText = std::move(entry.copiedText);
                 existing.clipboardOriginId = std::move(entry.clipboardOriginId);
                 if (entry.clipboardSeq != 0)
                     existing.clipboardSeq = entry.clipboardSeq;
                 existing.createdMs = entry.createdMs;
-                existing.closedMs = entry.closedMs;
+                if (entry.closedMs > 0)
+                    existing.closedMs = entry.closedMs;
                 ++existing.generation;
                 prune();
                 return existing.id;
@@ -94,15 +119,23 @@ quint64 PinHistory::record(PinHistoryEntry entry)
     return id;
 }
 
+void PinHistory::markPinned(quint64 id)
+{
+    if (PinHistoryEntry* entry = findMutable(id))
+        entry->pinned = true;
+}
+
 void PinHistory::markClosed(quint64 id, qint64 closedMs, const QImage& image, const QByteArray& project,
     std::optional<QPoint> origin, std::optional<QString> sourcePath)
 {
     PinHistoryEntry* entry = findMutable(id);
     if (!entry)
         return;
+    entry->pinned = true;
     entry->closedMs = closedMs > 0 ? closedMs : QDateTime::currentMSecsSinceEpoch();
     if (!image.isNull()) {
         entry->image = image;
+        entry->imageSize = image.size();
         entry->png.clear();
         ++entry->generation;
     }
@@ -124,6 +157,7 @@ quint64 PinHistory::updateImage(quint64 id, const QImage& image, const QByteArra
     if (!entry || image.isNull())
         return 0;
     entry->image = image;
+    entry->imageSize = image.size();
     entry->png.clear();
     entry->project = project;
     const quint64 gen = ++entry->generation;
@@ -149,12 +183,49 @@ quint64 PinHistory::generationOf(quint64 id) const
     return entry ? entry->generation : 0;
 }
 
+int PinHistory::pinCount() const
+{
+    return static_cast<int>(std::ranges::count_if(m_entries, [](const PinHistoryEntry& entry) { return entry.pinned; }));
+}
+
+bool PinHistory::remove(quint64 id)
+{
+    if (id == 0)
+        return false;
+    const auto it = std::ranges::find(m_entries, id, &PinHistoryEntry::id);
+    if (it == m_entries.end())
+        return false;
+    m_entries.erase(it);
+    return true;
+}
+
+std::vector<const PinHistoryEntry*> PinHistory::ordered() const
+{
+    std::vector<const PinHistoryEntry*> list;
+    if (!enabled())
+        return list;
+    list.reserve(m_entries.size());
+    for (const PinHistoryEntry& entry : m_entries) {
+        if (m_pinsOnly && !entry.pinned)
+            continue;
+        list.push_back(&entry);
+    }
+    std::ranges::sort(list, [this](const PinHistoryEntry* a, const PinHistoryEntry* b) {
+        const qint64 ka = sortKey(*a);
+        const qint64 kb = sortKey(*b);
+        return ka != kb ? ka > kb : a->id > b->id;
+    });
+    return list;
+}
+
 std::optional<PinHistoryEntry> PinHistory::nextToRestore(const std::function<bool(quint64)>& isOpen) const
 {
     if (!enabled() || m_entries.empty())
         return std::nullopt;
     const PinHistoryEntry* best = nullptr;
     for (const PinHistoryEntry& entry : m_entries) {
+        if (m_pinsOnly && !isClosedPin(entry))
+            continue;
         if (isOpen && isOpen(entry.id))
             continue;
         if (!best) {
@@ -233,6 +304,10 @@ void PinHistory::prune()
     if (!overCount && (!checkBytes || used <= m_maxBytes))
         return;
     std::ranges::sort(m_entries, [this](const PinHistoryEntry& a, const PinHistoryEntry& b) {
+        // In pins-only mode, evict unpinned raw captures before entries that were
+        // actually pinned, so old captures cannot crowd out history pins.
+        if (m_pinsOnly && a.pinned != b.pinned)
+            return a.pinned;
         const qint64 ka = sortKey(a);
         const qint64 kb = sortKey(b);
         return ka != kb ? ka > kb : a.id > b.id;

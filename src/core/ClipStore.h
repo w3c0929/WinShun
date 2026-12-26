@@ -39,8 +39,9 @@ ClipKind kindOfText(const QString& text);
 
 // What of a text copied a moment ago the search box takes as its words when
 // it opens (GitHub #171): the text without the space around it, if it is
-// one line of at most kSearchFillLength characters; else nothing (a
-// paragraph is not something to search for).
+// one line of at most kSearchFillLength characters, or a web address of any
+// length a browser takes (a shop's or a search page's link runs past 200
+// with its query); else nothing (a paragraph is not something to search for).
 constexpr qsizetype kSearchFillLength = 200;
 QString searchFillOf(const QString& copied);
 
@@ -276,6 +277,9 @@ struct ClipFilter {
     // newest taken first (by `created`, not by when last pasted); the words
     // are looked for in what was read in them (ocr). Overrides the rest.
     bool screenshots = false;
+    // Content-type filter (All / Text / Links / Images / Files) that composes
+    // orthogonally with any scope (All or Group).
+    Category type = Category::All;
 };
 
 // Finds the words of a query in entries: as written (ignoring case), and
@@ -289,12 +293,17 @@ public:
     explicit ClipMatcher(const QString& query, std::span<const Clip> history = {});
 
     bool empty() const { return m_terms.isEmpty() && m_sourceTerms.isEmpty(); }
+    // Whether at least one content keyword is present (not just "@source").
+    bool hasTerms() const { return !m_terms.isEmpty(); }
     // Whether a program is being named ("@", "@wx"): the ones to choose from
     // are shown then (clipSources, GitHub #598).
     bool namesSource() const { return m_namesSource; }
     // Whether the program so named may be this one; any, when none is.
     bool matchesSource(QStringView source) const;
-    bool matches(const Clip& clip) const;
+    // Without linkTitles, not by a link's page's title (ClipStore::setLinkTitles).
+    bool matches(const Clip& clip, bool linkTitles = true) const;
+    // Whether any content keyword matches the entry's user-written note.
+    bool matchesNote(const Clip& clip) const;
     // Where the words occur in `text` (start, length), at most one each.
     QList<std::pair<qsizetype, qsizetype>> spans(QStringView text) const;
 
@@ -385,10 +394,19 @@ public:
     const ClipGroup* group(qint64 id) const;
     int groupSize(qint64 id) const;
 
+    // Metadata reported when add() merges a copy into an existing entry instead
+    // of inserting a new one (for privacy-safe diagnostics; holds no content).
+    struct AddDeduplicated {
+        qint64 previousUsed = 0; // timestamp before this copy updated it
+        qint64 group = 0;        // ClipStore::kPinned or custom group id (0 = none)
+        bool masked = false;
+        bool hasNote = false;
+    };
+
     // A new entry, or the same content copied again: that entry moves to the
     // top (and keeps its group), unless the capture is `initial` (see also
     // setKeepsDuplicates). Returns its id, 0 if it could not be saved.
-    qint64 add(const ClipCapture& capture, qint64 now);
+    qint64 add(const ClipCapture& capture, qint64 now, std::optional<AddDeduplicated>* deduplicated = nullptr);
     // Pasted from the history: `pasted` is set, and the entry goes to the top
     // (unless keepsPlaceOnPaste).
     void touch(qint64 id, qint64 now);
@@ -426,6 +444,14 @@ public:
     // longer than linkpage's lengths; both empty takes them away. False if
     // there is no such entry or it is not a link.
     bool setPage(qint64 id, const QString& title, const QString& summary);
+    // Whether links go by those pages (Settings::clipboardLinkTitles). Off:
+    // pageTitle and pageSummary are empty and find() does not look there
+    // (GitHub #804); what is known, also what a browser copied with the
+    // address, stays with its entry for when it is on again.
+    void setLinkTitles(bool on) { m_linkTitles = on; }
+    bool linkTitles() const { return m_linkTitles; }
+    QString pageTitle(const Clip& link) const { return m_linkTitles ? link.title : QString(); }
+    QString pageSummary(const Clip& link) const { return m_linkTitles ? link.summary : QString(); }
     // The entry's own text replaced by what the user made of it (GitHub
     // #267): text, a link or paths, whole in memory. It is then what its
     // words say (kindOfText), its formatted versions are gone (they would
@@ -507,10 +533,17 @@ public:
     void setJudged(bool judged) { m_judged = judged; }
     bool judged() const { return m_judged; }
 
+    // Maximum number of matching "固定" entries promoted to the top of search
+    // results when pinnedFirst is off (GitHub #781): keeps pinned hits instant
+    // without pushing recent copies off the first page on broad queries.
+    static constexpr int kSearchPinnedPromoted = 3;
+
     // Indexes into clips() of the entries to list: newest first; a group's
-    // in their order (and "固定"'s first with pinnedFirst); screenshots by
-    // when they were taken.
-    std::vector<int> find(const ClipFilter& filter) const;
+    // in their order (and "固定"'s first with pinnedFirst, or up to
+    // kSearchPinnedPromoted matching "固定" entries first during keyword search);
+    // screenshots by when they were taken. When `pinnedLeading` is non-null,
+    // receives how many leading rows are promoted "固定" entries.
+    std::vector<int> find(const ClipFilter& filter, int* pinnedLeading = nullptr) const;
     // The first nine of All, independent of a window's search or category.
     // Stable entry id (not a model row), or 0 when that slot is empty.
     qint64 quickPasteEntry(int number, bool pinnedFirst) const;
@@ -521,6 +554,14 @@ private:
     void prune(qint64 now);
     void dropRows(const std::vector<qint64>& ids); // and their pictures and projects
     void moveToFront(std::size_t index);
+    // Where an entry is in m_clips (m_clips.size() if it is not there), and
+    // the entry to change. A history of tens of thousands looked up entry by
+    // entry held the whole program for seconds (官网反馈 dcc3b147): the places
+    // are kept by id, made again on the first look-up after reshaped() (an
+    // entry came, went or moved), and every answer is checked against m_clips.
+    std::size_t placeOf(qint64 id) const;
+    Clip* entry(qint64 id);
+    void reshaped() { m_placesKnown = false; }
     void saved(qint64 id, bool ok); // from the writer
     QString imagePath(qint64 id, ClipImageFormat format) const;
     void removeImageFiles(qint64 id) const; // also after an entry left memory
@@ -535,7 +576,10 @@ private:
     bool m_keepsPlace = false;
     bool m_keepsDuplicates = false;
     bool m_maskSecrets = false;
+    bool m_linkTitles = true;
     std::vector<Clip> m_clips;
+    mutable QHash<qint64, std::size_t> m_places; // id -> index in m_clips (placeOf)
+    mutable bool m_placesKnown = false;
     std::vector<ClipGroup> m_groups;
     qint64 m_nextId = 1; // ids are never used twice (a removed entry's picture stays for undo)
     QSet<qint64> m_picturesPending;

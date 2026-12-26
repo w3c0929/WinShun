@@ -1,5 +1,6 @@
 #include "Favorites.h"
 #include "FileIconProvider.h"
+#include "ShellDisplayName.h"
 #include "ShellPixels.h"
 #include "SiteIconImage.h"
 #include "ThumbnailHost.h"
@@ -239,12 +240,33 @@ private slots:
             QCOMPARE(image.size(), QSize(32, 32));
             keys.emplace_back(url, image.cacheKey());
         }
-        // The ordinary launcher's working set still fits, preserving its
-        // cache hits while large gallery icons have a separate byte cost.
+        // The ordinary launcher's working set fits: an icon counts for what it holds.
         for (const auto& [url, key] : keys)
             QCOMPARE(load(provider, url).cacheKey(), key);
     }
 
+    // Counted by what the pictures hold, 4 KB each here: the idle trim of a
+    // few MB leaves a launcher's icons alone, a smaller one the latest of them.
+    void trimCacheKeepsTheLatestIcons()
+    {
+        FileIconProvider provider;
+        std::vector<std::pair<QString, qint64>> keys;
+        for (int i = 0; i < 256; ++i) {
+            const QString url
+                = FileIconProvider::pluginIconUrl({}, u"color:#%1"_s.arg(i, 6, 16, QLatin1Char('0')), false);
+            const QImage image = load(provider, url);
+            QCOMPARE(image.sizeInBytes(), 4096);
+            keys.emplace_back(url, image.cacheKey());
+        }
+        const auto kept = [&](int i) { return load(provider, keys[std::size_t(i)].first).cacheKey() == keys[std::size_t(i)].second; };
+        FileIconProvider::trimCache(4LL * 1024 * 1024);
+        for (int i = 0; i < 256; ++i)
+            QVERIFY(kept(i));
+        FileIconProvider::trimCache(64 * 4096);
+        for (int i = 255; i >= 192; --i)
+            QVERIFY(kept(i));
+        QVERIFY(!kept(0) && !kept(191));
+    }
     void resolvesProgramsWithoutRunningThem()
     {
         const QString cmd = QStandardPaths::findExecutable(u"cmd.exe"_s);
@@ -502,6 +524,170 @@ Item {
         QCOMPARE(waiting.load(), 1); // nothing waited for it
         release = true;
         QTRY_COMPARE(waiting.load(), 0); // it ends on its own, with no one to tell
+    }
+
+    // GitHub #780: desktop.ini IconResource extraction (system DLL positive index &
+    // negative resource ID, custom .dll left unlocked for rebuild/delete, custom .ico,
+    // and clean fallback to the default folder icon on missing/invalid specs).
+    void desktopIniFolderIcons()
+    {
+        FileIconProvider provider;
+        const QImage defaultFolder = load(provider, FileIconProvider::iconUrl({}, true), 32);
+        QVERIFY(!defaultFolder.isNull());
+        QCOMPARE(FileIconProvider::folderIconUrl({}), u"image://fileicon/folder"_s);
+
+        const QString system32
+            = QDir::toNativeSeparators(qEnvironmentVariable("SystemRoot", u"C:\\Windows"_s)) + u"\\System32\\"_s;
+        const QString imageres = system32 + u"imageres.dll"_s;
+        QVERIFY2(QFile::exists(imageres), qPrintable(imageres));
+
+        // 1. System DLL positive 0-based index (issue #780 example: imageres.dll,187)
+        const QImage byIndex = load(provider, FileIconProvider::folderIconUrl(imageres + u",187"_s), 32);
+        QCOMPARE(byIndex.size(), QSize(32, 32));
+        QVERIFY(byIndex != defaultFolder);
+
+        // 2. System DLL negative resource ID (Downloads folder icon: imageres.dll,-184) at 48 px (150% DPI)
+        const QImage byResId = load(provider, FileIconProvider::folderIconUrl(imageres + u",-184"_s), 48);
+        QCOMPARE(byResId.size(), QSize(48, 48));
+        QVERIFY(byResId != load(provider, FileIconProvider::iconUrl({}, true), 48));
+
+        QTemporaryDir temp;
+        QVERIFY(temp.isValid());
+        const QString tempRoot = QDir::toNativeSeparators(temp.path());
+
+        // 3. Custom PE DLL copy: icon extracted read-only and DLL stays completely unlocked.
+        const QString notepad = system32 + u"notepad.exe"_s;
+        QVERIFY(QFile::exists(notepad));
+        const QString customDll = tempRoot + u"\\custom_res.dll"_s;
+        QVERIFY(QFile::copy(notepad, customDll));
+        const QImage fromDll = load(provider, FileIconProvider::folderIconUrl(customDll + u",0"_s), 32);
+        QCOMPARE(fromDll.size(), QSize(32, 32));
+        QVERIFY(fromDll != defaultFolder);
+        // Opening with exclusive write access (dwShareMode = 0) proves no handle or mapping remains open.
+        const HANDLE exclusive = ::CreateFileW(customDll.toStdWString().c_str(), GENERIC_WRITE, 0, nullptr,
+            OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+        QVERIFY2(exclusive != INVALID_HANDLE_VALUE, "custom DLL must not stay locked after icon extraction");
+        ::CloseHandle(exclusive);
+        QVERIFY(QFile::remove(customDll));
+
+        // 4. Custom .ico file referenced via folder's desktop.ini (end-to-end shellname -> FileIconProvider).
+        const QString folderPath = tempRoot + u"\\red_folder"_s;
+        QVERIFY(QDir().mkpath(folderPath));
+        const auto clearAttr = qScopeGuard(
+            [&] { ::SetFileAttributesW(folderPath.toStdWString().c_str(), FILE_ATTRIBUTE_DIRECTORY); });
+        const QString icoPath = folderPath + u"\\red.ico"_s;
+        {
+            QImage red(32, 32, QImage::Format_ARGB32);
+            red.fill(QColor(220, 30, 30));
+            QByteArray png;
+            QBuffer buf(&png);
+            QVERIFY(buf.open(QIODevice::WriteOnly) && red.save(&buf, "PNG"));
+            QByteArray ico;
+            const auto le16 = [&](quint16 v) {
+                ico.append(static_cast<char>(v & 0xFF));
+                ico.append(static_cast<char>((v >> 8) & 0xFF));
+            };
+            const auto le32 = [&](quint32 v) {
+                ico.append(static_cast<char>(v & 0xFF));
+                ico.append(static_cast<char>((v >> 8) & 0xFF));
+                ico.append(static_cast<char>((v >> 16) & 0xFF));
+                ico.append(static_cast<char>((v >> 24) & 0xFF));
+            };
+            // ICONDIR (6 bytes) + ICONDIRENTRY (16 bytes) + PNG payload
+            le16(0);
+            le16(1);
+            le16(1);
+            ico.append(static_cast<char>(32));
+            ico.append(static_cast<char>(32));
+            ico.append(static_cast<char>(0));
+            ico.append(static_cast<char>(0));
+            le16(1);
+            le16(32);
+            le32(static_cast<quint32>(png.size()));
+            le32(22);
+            ico.append(png);
+            QFile f(icoPath);
+            QVERIFY(f.open(QIODevice::WriteOnly) && f.write(ico) == ico.size());
+        }
+        {
+            QFile ini(folderPath + u"\\desktop.ini"_s);
+            QVERIFY(ini.open(QIODevice::WriteOnly));
+            ini.write("[.ShellClassInfo]\r\nIconResource=.\\red.ico,0\r\n");
+        }
+        QVERIFY(::SetFileAttributesW(folderPath.toStdWString().c_str(), FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_READONLY));
+
+        const QString resolvedSpec = shellname::folderIcon(folderPath);
+        QCOMPARE(resolvedSpec.compare(icoPath + u",0"_s, Qt::CaseInsensitive), 0);
+        const QImage fromIco = load(provider, FileIconProvider::folderIconUrl(resolvedSpec), 32);
+        QCOMPARE(fromIco.size(), QSize(32, 32));
+        const QColor center = fromIco.pixelColor(16, 16);
+        QVERIFY2(center.red() > 180 && center.green() < 80 && center.blue() < 80, qPrintable(center.name()));
+        QVERIFY(QFile::remove(icoPath)); // unlocked immediately after extraction
+
+        // 5. Missing file, out-of-range DLL index, and UNC spec fall back to the default folder icon.
+        QTest::ignoreMessage(QtWarningMsg, QRegularExpression(u"^Icons: Windows has no picture for folder.*"_s));
+        QCOMPARE(load(provider, FileIconProvider::folderIconUrl(tempRoot + u"\\gone.ico,0"_s), 32), defaultFolder);
+        QTest::ignoreMessage(QtWarningMsg, QRegularExpression(u"^Icons: Windows has no picture for folder.*"_s));
+        QCOMPARE(load(provider, FileIconProvider::folderIconUrl(imageres + u",99999"_s), 32), defaultFolder);
+        QTest::ignoreMessage(QtWarningMsg, QRegularExpression(u"^Icons: Windows has no picture for folder.*"_s));
+        QCOMPARE(load(provider, FileIconProvider::folderIconUrl(u"\\\\nas\\share\\a.ico,0"_s), 32), defaultFolder);
+    }
+
+    // GitHub #862: QCoreApplication::applicationFilePath() and other Qt paths use
+    // forward slashes, which Windows shell APIs reject (falling back to the generic
+    // .exe icon in clipboard history and to Control Panel in Win顺's own places).
+    void forwardSlashPathsUseTheirOwnIcons()
+    {
+        const QString system32
+            = QDir::toNativeSeparators(qEnvironmentVariable("SystemRoot", u"C:\\Windows"_s)) + u"\\System32\\"_s;
+        const QString nativeExe = system32 + u"notepad.exe"_s;
+        const QString slashExe = QDir::fromNativeSeparators(nativeExe);
+        QVERIFY2(QFile::exists(nativeExe), qPrintable(nativeExe));
+        QVERIFY(slashExe.contains(u'/') && !slashExe.contains(u'\\'));
+
+        QTest::failOnWarning(QRegularExpression(u"Icons: Windows has no picture.*"_s));
+        FileIconProvider provider;
+        const QImage expected = FileIconProvider::fileIcon(nativeExe, 32);
+        const QImage genericExe = load(provider, FileIconProvider::pluginIconUrl({}, u"ext:exe"_s, false), 32);
+        const QImage controlPanel
+            = load(provider, FileIconProvider::placeIconUrl(u"shell:::{26EE0668-A00A-44D7-9371-BEB064C98683}"_s), 32);
+        QVERIFY(!expected.isNull() && !genericExe.isNull() && !controlPanel.isNull());
+        QVERIFY(expected != genericExe);
+        QVERIFY(expected != controlPanel);
+
+        // iconUrl normalizes separators (and recognizes forward-slash UNC paths as remote).
+        QCOMPARE(FileIconProvider::iconUrl(slashExe, false), FileIconProvider::iconUrl(nativeExe, false));
+        QCOMPARE(load(provider, FileIconProvider::iconUrl(slashExe, false), 32), expected);
+        QVERIFY(FileIconProvider::iconUrl(u"//nas/share/tool.exe"_s, false).startsWith(u"image://fileicon/ext/"_s));
+
+        // Even a raw "file/" URL encoded with forward slashes (e.g. an existing clipboard entry) resolves cleanly.
+        const QString rawSlashId = u"file/"_s
+            + QString::fromLatin1(slashExe.toUtf8().toBase64(QByteArray::Base64UrlEncoding | QByteArray::OmitTrailingEquals));
+        QCOMPARE(provider.image(rawSlashId, QSize(32, 32)), expected);
+
+        // placeIconUrl with a forward-slash executable or module path (Win顺's own places).
+        QCOMPARE(load(provider, FileIconProvider::placeIconUrl(slashExe), 32), expected);
+        const QString imageresNative = system32 + u"imageres.dll,-100"_s;
+        const QString imageresSlash = QDir::fromNativeSeparators(imageresNative);
+        QCOMPARE(load(provider, FileIconProvider::placeIconUrl(imageresSlash), 32),
+            load(provider, FileIconProvider::placeIconUrl(imageresNative), 32));
+
+        // largeImage and thumbnail with forward-slash paths.
+        const QImage largeExpected = FileIconProvider::largeImage(nativeExe, 48, true);
+        QVERIFY(!largeExpected.isNull());
+        QCOMPARE(FileIconProvider::largeImage(slashExe, 48, true), largeExpected);
+
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        QImage picture(96, 64, QImage::Format_RGB32);
+        picture.fill(QColor(30, 140, 220));
+        const QString pngSlash = QDir::fromNativeSeparators(dir.filePath(u"shot.png"_s));
+        QVERIFY(pngSlash.contains(u'/'));
+        QVERIFY(picture.save(pngSlash, "PNG"));
+        const QImage thumbDirect = FileIconProvider::thumbnail(pngSlash, 48, false);
+        QVERIFY(!thumbDirect.isNull());
+        const QImage thumbByUrl = load(provider, FileIconProvider::thumbnailUrl(pngSlash), 48);
+        QVERIFY(!thumbByUrl.isNull());
     }
 };
 

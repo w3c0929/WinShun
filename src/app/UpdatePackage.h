@@ -38,6 +38,17 @@ Kind installKind(const QString& appDir, bool portable);
 // that did not happen. Cut to a length a notice can show.
 QString setupBlockedBy(const QByteArray& log);
 
+// What the last portable update run in update.log failed on (GitHub #858):
+// stage ("wait-exit", "backup", "swap", "start", "startup", "startup-timeout"),
+// Windows error / exit code when logged, and an elevated holder exe name if any.
+// Empty when the last run succeeded or the log has no portable update run.
+struct PortableFailure {
+    QString stage;
+    unsigned long error = 0;
+    QString holder;
+};
+std::optional<PortableFailure> portableUpdateFailure(const QByteArray& log);
+
 // Where an update's downloads, the helper's copy and the logs go. A portable
 // copy keeps them with itself, in "data\Updates" (GitHub #484: nothing of it
 // on the system drive; the swap leaves "data" alone, so the helper still runs
@@ -101,7 +112,16 @@ bool folderWritable(const QString& folder);
 
 // The fixed file version of an executable ("0.15.0.0"); empty when it has
 // none or it could not be read (`error`: Windows' reason then, else 0).
-QString fileVersion(const QString& path, unsigned long* error = nullptr);
+// When `wait` > 0, transient antivirus holds (transientHold) are waited out
+// until `wait` has passed or `cancel` is set.
+QString fileVersion(const QString& path, unsigned long* error = nullptr,
+    std::chrono::milliseconds wait = std::chrono::milliseconds(0),
+    const std::atomic<bool>* cancel = nullptr);
+
+// Prepares the staging folder for a portable update (GitHub #858): removes a
+// leftover folder without following reparse points, or picks a fresh sibling
+// ("<preferred>-<pid>...") when the preferred path is locked or a link.
+QString prepareStageFolder(const QString& preferred);
 
 // A file just written (a download, an unpacked program) is read by the
 // security software for a moment, which can keep it from being opened

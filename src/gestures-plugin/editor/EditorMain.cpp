@@ -215,8 +215,9 @@ extern "C" __declspec(dllexport) int winshunGesturesEditorMain(const wchar_t* ho
         qputenv("WS_LOCALE", locale.toUtf8());
         ws::pluginwindow::applyLook(look);
         ws::uiLanguage::apply(translator, u"gestures"_s, locale);
-        const bool chinese = locale == u"zh";
-        QGuiApplication::setApplicationDisplayName(chinese ? u"Win顺"_s : u"WinShun"_s);
+        const bool chinese = ws::uiLanguage::isChinese(locale);
+        QGuiApplication::setApplicationDisplayName(
+            locale == u"zh_TW" ? u"Win順"_s : chinese ? u"Win顺"_s : u"WinShun"_s);
         editor.setChinese(chinese);
         engine.retranslate();
         if (window && !preview)
@@ -231,9 +232,13 @@ extern "C" __declspec(dllexport) int winshunGesturesEditorMain(const wchar_t* ho
         // --buttons x1 (or right,middle): other trigger buttons enabled than the sample's.
         if (const QString buttons = option(u"--buttons"_s); !buttons.isEmpty())
             editor.applyState({{u"buttons"_s, buttons}}, false);
-        // --on barOnly (or paused): that switch on.
-        if (const QString on = option(u"--on"_s); !on.isEmpty())
-            editor.applyState({{on, true}}, false);
+        // --on barOnly (or altDrag,altResize): those switches on.
+        if (const QString on = option(u"--on"_s); !on.isEmpty()) {
+            QJsonObject flags;
+            for (const QString& key : on.split(u',', Qt::SkipEmptyParts))
+                flags.insert(key.trimmed(), true);
+            editor.applyState(flags, false);
+        }
     }
 
     ws::WindowFrame frame(!preview);
@@ -261,13 +266,17 @@ extern "C" __declspec(dllexport) int winshunGesturesEditorMain(const wchar_t* ho
         editor.setWindow(window);
         return true;
     };
-    // On the screen with the pointer, in its middle.
+    // On the screen with the pointer, in its middle. Closed maximized, it opens
+    // so again, over the size it had before: all Qt has then is the maximized one.
+    QSize normal;
     const auto place = [&] {
+        if (!window->windowStates().testFlag(Qt::WindowMaximized))
+            normal = window->size();
         QScreen* screen = QGuiApplication::screenAt(QCursor::pos());
         if (!screen)
             screen = QGuiApplication::primaryScreen();
         const QRect area = screen->availableGeometry();
-        const QSize size = window->size().boundedTo(area.size() - QSize(32, 32)).expandedTo(window->minimumSize());
+        const QSize size = normal.boundedTo(area.size() - QSize(32, 32)).expandedTo(window->minimumSize());
         window->setScreen(screen);
         window->setGeometry(QRect(area.center() - QPoint(size.width() / 2, size.height() / 2), size));
     };
@@ -276,9 +285,7 @@ extern "C" __declspec(dllexport) int winshunGesturesEditorMain(const wchar_t* ho
             return false;
         if (!window->isVisible())
             place();
-        if (window->windowStates().testFlag(Qt::WindowMinimized))
-            window->showNormal();
-        window->show();
+        ws::win::showInItsState(window);
         window->raise();
         window->requestActivate();
         ::SetForegroundWindow(reinterpret_cast<HWND>(window->winId()));
@@ -296,7 +303,7 @@ extern "C" __declspec(dllexport) int winshunGesturesEditorMain(const wchar_t* ho
                 if (selftest) {
                     say(u"selftest: state trail=%1 hints=%2 fullScreen=%3 paused=%4 buttons=%5 excluded=%6 rules=%7"_s.arg(editor.trail())
                             .arg(editor.hints()).arg(editor.fullScreen()).arg(editor.paused()).arg(editor.buttons().join(u','), editor.excluded().join(u','),
-                                QString::fromStdString(gestures::rulesJson(editor.rules()->saved()))));
+                                QString::fromStdString(gestures::rulesJson(editor.rules()->saved(), editor.appGroups()))));
                 }
             } else if (type == u"appearance") {
                 applyAppearance(message.value(u"appearance"_s).toObject());
@@ -395,7 +402,7 @@ extern "C" __declspec(dllexport) int winshunGesturesEditorMain(const wchar_t* ho
             else
                 QMetaObject::invokeMethod(window, "previewChoose", Q_ARG(QString, then.section(u':', 0, 0)), Q_ARG(QString, then.section(u':', 1)));
             settle(window, 3);
-            say(u"rules now: %1"_s.arg(QString::fromStdString(gestures::rulesJson(editor.rules()->saved()))));
+            say(u"rules now: %1"_s.arg(QString::fromStdString(gestures::rulesJson(editor.rules()->saved(), editor.appGroups()))));
         }
         // --key Ctrl+Shift+T: that key pressed in the window (a recording picker takes it).
         if (const QString keys = option(u"--key"_s); !keys.isEmpty()) {
@@ -405,7 +412,7 @@ extern "C" __declspec(dllexport) int winshunGesturesEditorMain(const wchar_t* ho
             QKeyEvent release(QEvent::KeyRelease, combination.key(), combination.keyboardModifiers());
             QCoreApplication::sendEvent(window, &release);
             settle(window, 2);
-            say(u"rules now: %1"_s.arg(QString::fromStdString(gestures::rulesJson(editor.rules()->saved()))));
+            say(u"rules now: %1"_s.arg(QString::fromStdString(gestures::rulesJson(editor.rules()->saved(), editor.appGroups()))));
         }
         // --click <objectName>: a click on the first such item.
         if (const QString click = option(u"--click"_s); !click.isEmpty()) {
@@ -430,7 +437,7 @@ extern "C" __declspec(dllexport) int winshunGesturesEditorMain(const wchar_t* ho
                     QCoreApplication::sendEvent(window, &enter);
                 }
                 settle(window, 2);
-                say(u"rules now: %1"_s.arg(QString::fromStdString(gestures::rulesJson(editor.rules()->saved()))));
+                say(u"rules now: %1"_s.arg(QString::fromStdString(gestures::rulesJson(editor.rules()->saved(), editor.appGroups()))));
             } else {
                 say(u"no item named pickerNameInput"_s);
             }
@@ -470,7 +477,7 @@ extern "C" __declspec(dllexport) int winshunGesturesEditorMain(const wchar_t* ho
                 window->grabWindow().save(path + u".drag.png"_s, "PNG");
                 sendMouse(window, QEvent::MouseButtonRelease, to, Qt::LeftButton, Qt::NoButton);
                 settle(window, 3);
-                say(u"rules now: %1"_s.arg(QString::fromStdString(gestures::rulesJson(editor.rules()->saved()))));
+                say(u"rules now: %1"_s.arg(QString::fromStdString(gestures::rulesJson(editor.rules()->saved(), editor.appGroups()))));
             } else {
                 say(u"no item named %1"_s.arg(drag));
             }

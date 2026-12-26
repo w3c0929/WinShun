@@ -28,6 +28,7 @@
 #include "SettingsEditor.h"
 #include "SystemCatalog.h"
 #include "Unc.h"
+#include "WindowFrame.h"
 #include "WinShunUri.h"
 #include "platform/Credentials.h"
 #include "platform/DialogJump.h"
@@ -38,6 +39,7 @@
 #include "platform/Foreground.h"
 #include "platform/Http.h"
 #include "platform/IdleTrim.h"
+#include "platform/IniStore.h"
 #include "platform/Integrity.h"
 #include "platform/KeyListener.h"
 #include "platform/MessageWindow.h"
@@ -310,6 +312,22 @@ QString copyOnlyHint(ServiceDialogNav::Reach reach)
 
 } // namespace
 
+void App::dropDialogBar()
+{
+    if (!m_dialogBar)
+        return;
+    if (m_dialogPreview) {
+        m_dialogPreview->close();
+        delete m_dialogPreview->window();
+    }
+    delete m_barWindow;
+    m_dialogBar.reset();
+    m_dialogPreview.reset();
+    m_dialogPreviewFrame.reset();
+    tellTypingDialog();
+    updateCompanions();
+}
+
 void App::applyDialogs()
 {
     if (m_settings.dialogBar && !m_dialogBar) {
@@ -349,6 +367,22 @@ void App::applyDialogs()
                     m_dialogJump->go(dialog, std::move(path), destination);
             });
         m_dialogBar->setStateFile(Settings::dataDir() + u"\\state.ini"_s);
+        m_dialogPreview = std::make_unique<FilePreview>(u"dialogpreview"_s, false);
+        m_dialogPreview->setWindowFactory([this] { return createDialogPreviewWindow(); });
+        m_dialogPreview->setBuiltInOnly(m_settings.previewWith == u"builtin");
+        m_dialogPreview->setDark(isDarkMode());
+        m_dialogPreview->setTextExtensions(m_settings.contentExtensions);
+        m_dialogPreview->setEnlarged(ini::Store::of(statePath()).value(u"DialogBar/PreviewEnlarged"_s).toBool());
+        connect(m_dialogPreview.get(), &FilePreview::enlargedChanged, this, [this] {
+            if (m_dialogPreview)
+                ini::Store::of(statePath()).setValue(u"DialogBar/PreviewEnlarged"_s, m_dialogPreview->enlarged());
+        });
+        connect(m_dialogPreview.get(), &FilePreview::openRequested, this, [this](const QString& path) {
+            if (m_dialogPreview)
+                m_dialogPreview->close();
+            shell::open(path);
+        });
+        m_dialogBar->setPreview(m_dialogPreview.get());
         connect(m_dialogBar.get(), &DialogBar::excludeAppRequested, this, &App::excludeFromDialogBar);
         connect(m_dialogBar.get(), &DialogBar::typingDialogChanged, this, &App::tellTypingDialog);
         connect(m_dialogBar.get(), &DialogBar::hoverRequested, this, [this](bool on) {
@@ -382,15 +416,13 @@ void App::applyDialogs()
                 m_settingsEditor->setHistoryCount(
                     static_cast<int>(m_history->items().size()) + m_launcher->queryHistoryCount());
         });
-    } else if (!m_settings.dialogBar && m_dialogBar) {
-        delete m_barWindow;
-        m_dialogBar.reset();
-        tellTypingDialog();
-        updateCompanions();
+    } else if (!m_settings.dialogBar) {
+        dropDialogBar();
     }
     if (m_dialogBar) {
         m_dialogBar->setRecordHistory(m_settings.recordHistory);
         m_dialogBar->setFuzzyMode(m_settings.fuzzyMode);
+        m_dialogBar->setPreferredFolders(m_settings.preferredFolders);
         m_dialogBar->setApps(m_apps.get());
         m_dialogBar->setExcludedFiles(m_settings.excludedTypes, m_settings.excludedFileNames);
         m_dialogBar->setKinds(m_settings.namedFileTypes(), m_settings.folderKeyword, m_settings.quickFilters);
@@ -402,6 +434,8 @@ void App::applyDialogs()
         m_dialogBar->setSuggestionSources({m_settings.dialogBarSuggestOpen, m_settings.dialogBarSuggestClipboard,
             m_settings.dialogBarSuggestFavorites, m_settings.dialogBarSuggestRecent});
         m_dialogBar->setResultOptions(m_settings.showModified, m_settings.thumbnails, m_settings.numberKeys);
+        m_dialogBar->setPreviewHotkey(m_settings.previewHotkey);
+        m_dialogBar->setPreviewFollowsPointer(m_settings.previewFollowsPointer);
         m_dialogBar->setSearchLogo(m_settings.searchLogo);
         m_dialogBar->setNumberHints(m_settings.numberHints);
         m_dialogBar->setLetterJump(m_settings.letterJump, m_settings.letterJumpKey, m_settings.letterJumpKeys);
@@ -440,19 +474,25 @@ void App::applyDialogs()
         };
         callbacks.dialogChanged = [this](HWND dialog) {
             // An elevated dialog just came up: re-probe so the bar knows at
-            // once whether it can jump or must fall back to copy.
-            if (dialog && m_serviceNav && integrity::higherThanOurs(dialog)) {
+            // once whether it can jump or must fall back to copy. Tessoa's
+            // picker cannot be driven by the service helper at all, so never
+            // suggest installing the service for it; handle it via tessoaPickerFront.
+            const bool tessoaPicker = dialog && filedialog::isTessoaPicker(dialog);
+            const bool elevated = dialog && integrity::higherThanOurs(dialog);
+            if (dialog && m_serviceNav && elevated && !tessoaPicker) {
                 m_serviceNav->refresh();
                 // Once that answer has come: a word if nothing can take it anywhere (GitHub #216).
                 QTimer::singleShot(1500ms, this, [this, dialog] { adminDialogFront(dialog); });
             }
-            if (dialog && filedialog::isTessoaPicker(dialog))
+            if (tessoaPicker && (filedialog::kind(dialog) != filedialog::Kind::Tessoa || elevated))
                 tessoaPickerFront(dialog);
             if (m_dialogBar && (!dialog || m_barWindow || createBarWindow())) {
                 if (dialog)
                     barComing();
                 m_dialogBar->setDialog(dialog);
             }
+            if (dialog && m_typing)
+                m_typing->checkFront();
         };
         callbacks.dialogMoved = [this] {
             if (m_dialogBar)
@@ -475,10 +515,20 @@ void App::applyDialogs()
                     m_dialogBar->setOrigin(dialog, from);
             }, Qt::QueuedConnection);
         };
+        callbacks.copyPickerPath = [this](HWND dialog, std::wstring path) {
+            QMetaObject::invokeMethod(this, [this, dialog, path = QString::fromStdWString(path)] {
+                if (m_dialogBar && ::GetForegroundWindow() == dialog && filedialog::kind(dialog) == filedialog::Kind::Tessoa)
+                    m_dialogBar->copyPathFallback(dialog, path);
+            }, Qt::QueuedConnection);
+        };
         callbacks.elevatedNavAvailable = [this] { return m_serviceNav && m_serviceNav->available(); };
         callbacks.navigateElevated = [this](HWND dialog, std::wstring folder) { // may be the worker thread
             if (m_serviceNav)
                 m_serviceNav->navigate(dialog, std::move(folder), {}, {});
+        };
+        callbacks.ownsCompanion = [this](HWND window) {
+            return (m_dialogPreview && m_dialogPreview->owns(window))
+                || (m_quickLook && m_quickLook->preview() && m_quickLook->preview()->owns(window));
         };
         m_dialogJump = std::make_unique<DialogJump>(std::move(callbacks));
         updateCompanions();
@@ -531,7 +581,7 @@ bool App::createBarWindow()
     // Its list opens and changes length with the rows: on Windows 10 every
     // such resize flashed black for a frame, as the box typed open in a
     // folder did (GitHub #234), until the window had alpha as well.
-    prepareBackdrop(window);
+    win::keepAlpha(window);
     window->create();
     styleWindow(window);
     win::setDarkFrame(window, isDarkMode());
@@ -551,6 +601,8 @@ bool App::createBarWindow()
     connect(window, &QWindow::activeChanged, this, &App::updateNumberKeys);
     m_barWindow = window;
     m_dialogBar->setWindow(window);
+    if (m_dialogPreview)
+        m_dialogPreview->setLauncherWindow(window);
     win::attachIdleGraphics(window, 3s, 60s, [this] {
         if (m_qml)
             m_qml->collectGarbage();

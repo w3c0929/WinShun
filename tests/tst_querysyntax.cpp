@@ -1,7 +1,13 @@
 #include "NameSearch.h"
 #include "Query.h"
 #include "AppCatalog.h"
+#include "IndexService.h"
+#include "SearchEngine.h"
 
+#include <QDir>
+#include <QFile>
+#include <QSignalSpy>
+#include <QTemporaryDir>
 #include <QTest>
 #include <algorithm>
 
@@ -353,6 +359,98 @@ private slots:
         QCOMPARE(suffix.words, u"测试"_s);
         QCOMPARE(suffix.types, (QList<int>{0, 1}));
         QVERIFY(!splitFileTypeQuery(u":pic,unknown 测试"_s, types, u"folder").type);
+    }
+
+    // #786 #22 & #23: quoted literals bypass filter/negation/wildcard/path syntax,
+    // and anchored tokens after "D:\ " split cleanly instead of joining to the folder.
+    void quotedLiteralsAndDriveSyntaxSplit()
+    {
+        const auto extLit = parseQuery(u"\"ext:pdf\""_s);
+        QVERIFY(extLit.extensions.empty());
+        QCOMPARE(extLit.terms.size(), std::size_t(1));
+        QCOMPARE(extLit.terms[0].text, std::string("ext:pdf"));
+
+        const auto negLit = parseQuery(u"\"!draft\""_s);
+        QCOMPARE(negLit.terms.size(), std::size_t(1));
+        QVERIFY(!negLit.terms[0].negated);
+        QCOMPARE(negLit.terms[0].text, std::string("!draft"));
+
+        const auto wildLit = parseQuery(u"\"a*b\""_s);
+        QCOMPARE(wildLit.terms.size(), std::size_t(1));
+        QVERIFY(!wildLit.terms[0].wildcard);
+        QCOMPARE(wildLit.terms[0].text, std::string("a*b"));
+
+        const auto sizeLit = parseQuery(u"\"size:>10mb\""_s);
+        QVERIFY(!sizeLit.filter.bySize());
+        QCOMPARE(sizeLit.terms.size(), std::size_t(1));
+        QCOMPARE(sizeLit.terms[0].text, std::string("size:>10mb"));
+
+        const auto dmLit = parseQuery(u"\"dm:today\""_s);
+        QVERIFY(!dmLit.filter.byTime());
+        QCOMPARE(dmLit.terms.size(), std::size_t(1));
+        QCOMPARE(dmLit.terms[0].text, std::string("dm:today"));
+
+        // Drive prefix followed by filter or anchor token.
+        const auto driveExt = parseQuery(u"D:\\ ext:pdf"_s);
+        QCOMPARE(driveExt.extensions, std::vector<std::string> {"pdf"});
+        QCOMPARE(driveExt.terms.size(), std::size_t(1));
+        QCOMPARE(driveExt.terms[0].ancestors, std::vector<std::string> {"d:"});
+
+        const auto drivePrefix = parseQuery(u"D:\\ ^foo"_s);
+        QCOMPARE(drivePrefix.terms.size(), std::size_t(2));
+        QVERIFY(NameMatcher(drivePrefix).matchPath(u"D:\\sub\\foobar.txt"_s, false) >= 0);
+        QVERIFY(NameMatcher(drivePrefix).matchPath(u"D:\\sub\\barfoo.txt"_s, false) < 0);
+
+        const auto driveSuffix = parseQuery(u"D:\\ .md$"_s);
+        QCOMPARE(driveSuffix.terms.size(), std::size_t(2));
+        QVERIFY(NameMatcher(driveSuffix).matchPath(u"D:\\sub\\readme.md"_s, false) >= 0);
+        QVERIFY(NameMatcher(driveSuffix).matchPath(u"D:\\sub\\readme.md.bak"_s, false) < 0);
+    }
+
+    // #786 #26: empty-query recent list must not filter out folders whose names
+    // match file-only excludedTypes (e.g. "project.bak") or excludedFileNames ("~$*").
+    void recentFoldersBypassFileExclusions()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString folderBak = QDir::toNativeSeparators(dir.filePath(u"project.bak"_s));
+        const QString folderTilde = QDir::toNativeSeparators(dir.filePath(u"~$backup"_s));
+        const QString fileBak = QDir::toNativeSeparators(dir.filePath(u"notes.bak"_s));
+        const QString fileTilde = QDir::toNativeSeparators(dir.filePath(u"~$doc.docx"_s));
+        const QString fileKeep = QDir::toNativeSeparators(dir.filePath(u"keep.txt"_s));
+        QVERIFY(QDir().mkpath(folderBak));
+        QVERIFY(QDir().mkpath(folderTilde));
+        for (const QString& file : {fileBak, fileTilde, fileKeep}) {
+            QFile f(file);
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write("x");
+        }
+
+        IndexService index(dir.filePath(u"index"_s), IndexService::Options {});
+        SearchEngine engine(&index);
+        QSignalSpy spy(&engine, &SearchEngine::resultsReady);
+        SearchEngine::Request req;
+        req.scope = Scope::All;
+        req.startList = StartList::Opened;
+        req.apps = false;
+        req.places = false;
+        req.favoritesOnStart = false;
+        req.recentItems = 10;
+        req.excludedTypes = {u"bak"_s};
+        req.excludedFileNames = {u"~$*"_s};
+        req.history = {folderBak, folderTilde, fileBak, fileTilde, fileKeep};
+        engine.submit(req);
+        QVERIFY(spy.wait(5000));
+
+        const auto results = spy.first().at(1).value<SearchResults>();
+        QStringList returned;
+        for (const SearchResult& r : results)
+            returned.push_back(QDir::toNativeSeparators(r.path));
+        QVERIFY2(returned.contains(folderBak, Qt::CaseInsensitive), qPrintable(returned.join(u", "_s)));
+        QVERIFY2(returned.contains(folderTilde, Qt::CaseInsensitive), qPrintable(returned.join(u", "_s)));
+        QVERIFY2(returned.contains(fileKeep, Qt::CaseInsensitive), qPrintable(returned.join(u", "_s)));
+        QVERIFY2(!returned.contains(fileBak, Qt::CaseInsensitive), qPrintable(returned.join(u", "_s)));
+        QVERIFY2(!returned.contains(fileTilde, Qt::CaseInsensitive), qPrintable(returned.join(u", "_s)));
     }
 };
 

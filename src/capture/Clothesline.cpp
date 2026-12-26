@@ -1,5 +1,6 @@
 #include "Clothesline.h"
 
+#include "../core/HeldFile.h"
 #include "Geometry.h"
 
 #include <QDateTime>
@@ -67,7 +68,7 @@ QSize windowPixels(QSize monitor, double scale)
     return {int(std::lround(width * scale)), int(std::lround(height * scale))};
 }
 
-QList<double> centres(int count, double width)
+QList<double> centres(int count, double width, std::optional<double> near)
 {
     QList<double> result;
     if (count <= 0)
@@ -76,7 +77,10 @@ QList<double> centres(int count, double width)
     const double card = kThumbWidth + 2 * kInset;
     const double room = std::max(0.0, width - 2 * kSideMargin - card);
     const double step = count > 1 ? std::min(double(kPitch), room / (count - 1)) : 0;
-    const double first = width / 2 - step * (count - 1) / 2;
+    const double span = step * (count - 1);
+    const double lowest = kSideMargin + card / 2;
+    const double highest = std::max(lowest, width - lowest - span);
+    const double first = near && room > 0 ? std::clamp(*near - span / 2, lowest, highest) : width / 2 - span / 2;
     for (int i = 0; i < count; ++i)
         result.append(first + step * i);
     return result;
@@ -194,7 +198,7 @@ bool EdgeWatch::feed(const Sample& sample)
         m_anchor = sample.pos;
         return false;
     }
-    if (sample.ms - m_since < kRestMs)
+    if (sample.ms - m_since < sample.rest)
         return false;
     m_since = -1;
     return true;
@@ -208,11 +212,71 @@ void EdgeWatch::reset()
 
 QRect restBand(const QRect& monitor, double scale, bool open)
 {
+    const int width = monitor.width() / 3;
+    const int aside = (monitor.width() - width) / 2;
+    return edgeBand(monitor, scale, open).adjusted(aside, 0, aside + width - monitor.width(), 0);
+}
+
+QRect edgeBand(const QRect& monitor, double scale, bool open)
+{
     if (monitor.isEmpty())
         return {};
-    const int width = monitor.width() / 3;
     const int depth = open ? std::max(2, int(std::lround(6 * scale))) : std::max(1, int(std::lround(2 * scale)));
-    return {monitor.x() + (monitor.width() - width) / 2, monitor.y(), width, depth};
+    return {monitor.x(), monitor.y(), monitor.width(), depth};
+}
+
+QRect hangerRect(QPoint from, const QRect& monitor, double scale)
+{
+    const int size = int(std::lround(kHangerSize * scale));
+    const int margin = int(std::lround(kHangerMargin * scale));
+    const int left = monitor.left() + margin;
+    const int right = std::max(left, monitor.right() + 1 - margin - size);
+    return {std::clamp(from.x() - size / 2, left, right), monitor.top() + int(std::lround(kHangerTop * scale)), size, size};
+}
+
+void HangerWatch::show(QPoint from, const QRect& hanger, const QRect& monitor, double scale, qint64 ms)
+{
+    const int round = int(std::lround(4 * scale));
+    const int margin = int(std::lround(kHangerMargin * scale));
+    m_target = hanger.adjusted(-round, -round, round, round);
+    // In a corner the pointer comes straight down along the monitor's side, past the hanger.
+    if (hanger.left() - monitor.left() <= margin)
+        m_target.setLeft(monitor.left());
+    if (monitor.right() - hanger.right() <= margin)
+        m_target.setRight(monitor.right());
+    const int reach = int(std::lround(kReach * scale));
+    m_way = m_target.united(QRect(QPoint(from.x() - reach, monitor.top()), QPoint(from.x() + reach, hanger.bottom())));
+    m_shownAt = ms;
+    m_onSince = -1;
+    m_awaySince = -1;
+}
+
+HangerWatch::Now HangerWatch::feed(QPoint pos, bool button, qint64 ms)
+{
+    if (!showing())
+        return Now::Gone;
+    const auto over = [this](Now what) {
+        reset();
+        return what;
+    };
+    if (button) // something there was clicked, or is being dragged
+        return over(Now::Gone);
+    if (m_target.contains(pos)) {
+        m_awaySince = -1;
+        if (m_onSince < 0)
+            m_onSince = ms;
+        return ms - m_onSince >= kOnMs ? over(Now::Down) : Now::Stay;
+    }
+    m_onSince = -1;
+    if (ms - m_shownAt >= kShownMs)
+        return over(Now::Gone);
+    if (m_way.contains(pos)) {
+        m_awaySince = -1;
+        return Now::Stay;
+    }
+    if (m_awaySince < 0)
+        m_awaySince = ms;
+    return ms - m_awaySince >= kAwayMs ? over(Now::Gone) : Now::Stay;
 }
 
 bool AwayWatch::feed(bool inside, bool busy, qint64 ms)
@@ -280,16 +344,32 @@ Store::Store(QString folder)
 {
 }
 
-void Store::load()
+bool Store::load()
 {
     m_items.clear();
     m_next = 1;
-    QFile file(QDir(m_folder).filePath(QLatin1StringView(kIndex)));
-    if (!file.open(QIODevice::ReadOnly))
-        return;
-    const QJsonObject root = QJsonDocument::fromJson(file.readAll()).object();
-    file.close();
     const QDir dir(m_folder);
+    const QString indexPath = dir.filePath(QLatin1StringView(kIndex));
+    m_held = fileHeld(QDir::toNativeSeparators(indexPath).toStdWString(), std::chrono::seconds(1));
+    if (m_held)
+        return false;
+    QFile file(indexPath);
+    if (!file.open(QIODevice::ReadOnly))
+        return true;
+    const QByteArray bytes = file.readAll();
+    file.close();
+    if (bytes.trimmed().isEmpty())
+        return true;
+    QJsonParseError parseError {};
+    const QJsonDocument doc = QJsonDocument::fromJson(bytes, &parseError);
+    if (parseError.error != QJsonParseError::NoError || !doc.isObject()) {
+        const QString backup = dir.filePath(u"index.corrupt-%1.json"_s.arg(QDateTime::currentMSecsSinceEpoch()));
+        QFile::copy(indexPath, backup);
+        qWarning().noquote() << u"Clothesline: corrupt %1 (%2), backed up to %3"_s
+                                    .arg(indexPath, parseError.errorString(), backup);
+        return true;
+    }
+    const QJsonObject root = doc.object();
     bool changed = false;
     for (const QJsonValue& value : root.value(u"items"_s).toArray()) {
         const QJsonObject o = value.toObject();
@@ -333,6 +413,7 @@ void Store::load()
     }
     if (changed)
         save();
+    return true;
 }
 
 const Item* Store::find(quint64 id) const
@@ -377,6 +458,72 @@ void Store::discard(const Item& item)
     m_reserved.removeAll(item.file);
     if (!find(item.id))
         removeFiles(item);
+}
+
+std::optional<Replacement> Store::prepareReplace(quint64 id, QSize size, bool project)
+{
+    const Item* existing = find(id);
+    if (!existing || size.isEmpty())
+        return std::nullopt;
+    const QDir dir(m_folder);
+    const auto freshPath = [&](const QString& prefix, const QString& ext) {
+        QString path;
+        do {
+            path = dir.filePath(u"%1-%2-%3.%4"_s.arg(prefix).arg(id).arg(m_next++).arg(ext));
+        } while (QFileInfo::exists(path) || m_reserved.contains(path, Qt::CaseInsensitive)
+            || path.compare(existing->thumb, Qt::CaseInsensitive) == 0
+            || path.compare(existing->project, Qt::CaseInsensitive) == 0);
+        m_reserved.append(path);
+        return path;
+    };
+    Replacement replacement;
+    replacement.id = id;
+    replacement.file = existing->file;
+    replacement.thumb = freshPath(u"thumb"_s, u"png"_s);
+    if (project)
+        replacement.project = freshPath(u"project"_s, u"wsedit"_s);
+    replacement.size = size;
+    return replacement;
+}
+
+bool Store::applyReplace(const Replacement& replacement)
+{
+    m_reserved.removeAll(replacement.thumb);
+    if (!replacement.project.isEmpty())
+        m_reserved.removeAll(replacement.project);
+    const auto it = std::ranges::find(m_items, replacement.id, &Item::id);
+    if (it == m_items.end() || replacement.size.isEmpty())
+        return false;
+    const QString oldThumb = it->thumb;
+    const QString oldProject = it->project;
+    it->size = replacement.size;
+    it->thumb = replacement.thumb;
+    it->project = replacement.project;
+    save();
+    if (!oldThumb.isEmpty() && oldThumb.compare(it->thumb, Qt::CaseInsensitive) != 0)
+        removeOwn(oldThumb);
+    if (!oldProject.isEmpty() && oldProject.compare(it->project, Qt::CaseInsensitive) != 0)
+        removeOwn(oldProject);
+    return true;
+}
+
+void Store::discardReplace(const Replacement& replacement)
+{
+    m_reserved.removeAll(replacement.thumb);
+    if (!replacement.project.isEmpty())
+        m_reserved.removeAll(replacement.project);
+    const auto inUse = [&](const QString& path) {
+        if (path.isEmpty())
+            return true;
+        return std::ranges::any_of(m_items, [&](const Item& item) {
+            return item.thumb.compare(path, Qt::CaseInsensitive) == 0
+                || item.project.compare(path, Qt::CaseInsensitive) == 0;
+        });
+    };
+    if (!inUse(replacement.thumb))
+        removeOwn(replacement.thumb);
+    if (!inUse(replacement.project))
+        removeOwn(replacement.project);
 }
 
 bool Store::remove(quint64 id)
@@ -487,6 +634,8 @@ bool Store::removeOwn(const QString& path) const
 
 void Store::save() const
 {
+    if (m_held)
+        return;
     QDir().mkpath(m_folder);
     QJsonArray items;
     for (const Item& item : m_items) {

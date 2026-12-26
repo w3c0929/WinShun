@@ -15,7 +15,6 @@
 
 #include "winshun.h"
 
-#include "CrashNote.h"
 #include "FocusWatch.h"
 #include "IdleTrim.h"
 #include "Matcher.h"
@@ -39,7 +38,7 @@ constexpr const char* kInfoIcon = "ph:info";
 
 std::string defaultExcluded()
 {
-    return "Everything.exe;TOTALCMD.EXE;TOTALCMD64.EXE;dopus.exe";
+    return "Everything.exe;TOTALCMD.EXE;TOTALCMD64.EXE;dopus.exe;Ditto.exe";
 }
 
 constexpr const char* tr(winfind::Lang lang, const char* zh, const char* en, const char* ru) noexcept
@@ -152,12 +151,21 @@ protected:
                 break;
             }
 
-            std::string sub = tr(lang,
-                "扫描按钮、标签页、列表项、开关与输入框",
-                "Scan buttons, tabs, list items, toggles & inputs",
-                "Кнопки, вкладки, списки, переключатели и поля");
-            if (!hk.empty()) {
-                sub += lang == winfind::Lang::Zh ? (" · 快捷键 " + hk) : (" · " + hk);
+            const bool targetElevated = winfind::FocusWatch::isHigherIntegrity(target.pid);
+            std::string sub;
+            if (targetElevated) {
+                sub = tr(lang,
+                    "此窗口以管理员身份运行 · 需以管理员身份运行 Win顺",
+                    "This window runs as administrator · Run WinShun as administrator",
+                    "Окно запущено от имени администратора · Запустите WinShun от имени администратора");
+            } else {
+                sub = tr(lang,
+                    "扫描按钮、标签页、列表项、开关与输入框",
+                    "Scan buttons, tabs, list items, toggles & inputs",
+                    "Кнопки, вкладки, списки, переключатели и поля");
+                if (!hk.empty()) {
+                    sub += lang == winfind::Lang::Zh ? (" · 快捷键 " + hk) : (" · " + hk);
+                }
             }
 
             Item search("search", std::move(itemTitle), std::move(sub));
@@ -336,8 +344,6 @@ private:
 
 int main()
 {
-    wsplugin::crashnote::install();
-    wsplugin::crashnote::guardThread();
     WindowFind plugin;
     return plugin.serve();
 }

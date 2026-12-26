@@ -77,6 +77,9 @@ Item {
         readonly property bool newer: dialog.updater.available
         readonly property string stage: dialog.updater.installStage // "" when nothing is under way
         readonly property bool cancellable: stage === "downloading"
+        readonly property bool skippablePlugins: stage === "plugins"
+        readonly property bool pluginDownloading: newer && stage === "plugins"
+            && dialog.updater.pluginCount > 0 && dialog.updater.packageMB > 0
         readonly property bool failed: newer && stage === "" && dialog.updater.installProblem.length > 0
 
         anchors.centerIn: parent
@@ -149,7 +152,13 @@ Item {
                             : card.newer && card.stage === "downloading" ? qsTr("正在下载… %1 / %2 MB")
                                 .arg(dialog.updater.downloadedMB.toFixed(1)).arg(dialog.updater.packageMB.toFixed(1))
                             : card.newer && card.stage === "verifying" ? qsTr("正在校验安装包…")
-                            : card.newer && card.stage === "plugins" ? qsTr("正在下载插件的新版本，好了就安装，插件和 Win顺 一起换上…")
+                            : card.newer && card.pluginDownloading ? qsTr("正在下载插件（%1 / %2）… %3 / %4 MB")
+                                .arg(dialog.updater.pluginIndex).arg(dialog.updater.pluginCount)
+                                .arg(dialog.updater.downloadedMB.toFixed(1)).arg(dialog.updater.packageMB.toFixed(1))
+                            : card.newer && card.stage === "plugins" && dialog.updater.pluginCount > 0
+                                ? qsTr("正在下载插件的新版本（%1 / %2），好了就安装，插件和 Win顺 一起换上…")
+                                    .arg(dialog.updater.pluginIndex).arg(dialog.updater.pluginCount)
+                            : card.newer && card.stage === "plugins" ? qsTr("正在检查插件更新，好了就安装，插件和 Win顺 一起换上…")
                             : card.newer && card.stage === "installing" ? (dialog.updater.scoop
                                 ? qsTr("Win顺 马上关闭，Scoop 在新打开的窗口里更新，完成后自动重新打开。")
                                 : dialog.updater.portable
@@ -173,9 +182,11 @@ Item {
                     }
                 }
 
-                Item { // three dots pulsing while checking
+                Item { // three dots pulsing while checking or waiting without a progress bar
                     id: busy
+                    objectName: "updateBusy"
                     visible: dialog.updater.checking
+                        || (card.newer && card.stage !== "" && card.stage !== "downloading" && !card.pluginDownloading)
                     anchors.verticalCenter: parent.verticalCenter
                     width: 30
                     height: 8
@@ -227,7 +238,8 @@ Item {
             }
 
             Rectangle { // how much is downloaded
-                visible: card.newer && card.stage === "downloading"
+                objectName: "updateProgress"
+                visible: card.newer && (card.stage === "downloading" || card.pluginDownloading)
                 width: parent.width
                 height: 4
                 radius: Theme.progressRadius
@@ -362,13 +374,18 @@ Item {
                         objectName: "updateLater"
                         dpr: dialog.dpr
                         role: "dialog"
-                        visible: !dialog.updater.checking && (card.stage === "" || card.cancellable)
+                        visible: !dialog.updater.checking && (card.stage === "" || card.cancellable || card.skippablePlugins)
                                  && (card.newer || dialog.updater.problem.length > 0)
                         text: card.cancellable ? qsTr("取消")
+                            : card.skippablePlugins ? qsTr("先安装 Win顺")
                             : card.newer ? qsTr("以后再说") : qsTr("打开下载页")
                         onClicked: {
                             if (card.cancellable) {
                                 dialog.updater.cancelInstall()
+                                return
+                            }
+                            if (card.skippablePlugins) {
+                                dialog.updater.skipPluginsWait()
                                 return
                             }
                             if (!card.newer)
@@ -383,9 +400,12 @@ Item {
                         role: "dialog"
                         highlighted: true
                         enabled: !card.newer || card.stage === ""
-                        glyph: card.newer && dialog.updater.scoop && !dialog.updater.scoopRuns ? ""
-                            : card.newer ? "" : "" // Download
-                        text: card.newer ? (dialog.updater.scoop
+                        glyph: card.newer && card.stage === "" && !(dialog.updater.scoop && !dialog.updater.scoopRuns) ? "" : "" // Download
+                        text: card.newer ? (card.stage === "downloading" ? qsTr("正在下载…")
+                                : card.stage === "verifying" ? qsTr("正在校验…")
+                                : card.stage === "plugins" ? qsTr("等待插件…")
+                                : card.stage === "installing" ? qsTr("正在安装…")
+                                : dialog.updater.scoop
                                 ? (dialog.updater.scoopRuns ? qsTr("用 Scoop 更新") : dialog.copied ? qsTr("已复制") : qsTr("复制命令"))
                                 : card.failed ? qsTr("重试")
                                 : dialog.updater.portable ? qsTr("下载并更新") : qsTr("下载并安装"))

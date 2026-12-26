@@ -548,6 +548,8 @@ void Launcher::onPluginResults(std::uint64_t queryId, const QString& pluginId, c
         ws::ParsedQuery gate;
         gate.conditions = ws::parseConditions(quickConditions());
         const ws::NameMatcher quick(gate);
+        const QStringList extensions = fileExtensions();
+        const bool filterByExt = !extensions.isEmpty() && !listsEveryFile(extensions);
         filtered.removeIf([&](const plugin::Item& item) {
             if (!gate.conditions.empty() && item.open.kind == plugin::Open::Kind::Path
                 && quick.matchPath(QDir::toNativeSeparators(item.open.target), false, item.modified,
@@ -571,10 +573,14 @@ void Launcher::onPluginResults(std::uint64_t queryId, const QString& pluginId, c
                     && !path.startsWith(folder.endsWith(u'\\') ? folder : folder + u'\\', Qt::CaseInsensitive))
                     return true;
             }
-            const QStringList extensions = fileExtensions();
-            const QString extension = QFileInfo(item.title).suffix().toLower();
-            return !extensions.isEmpty() && !listsEveryFile(extensions) && !extension.isEmpty()
-                && !extensions.contains(extension, Qt::CaseInsensitive);
+            if (filterByExt) {
+                if (item.open.kind != plugin::Open::Kind::Path)
+                    return true;
+                const QString extension = QFileInfo(item.open.target).suffix();
+                if (extension.isEmpty() || !extensions.contains(extension, Qt::CaseInsensitive))
+                    return true;
+            }
+            return false;
         });
     }
     m_merge->results(queryId, pluginId, commandId, filtered, partial, replace);
@@ -784,15 +790,15 @@ void Launcher::performPlugin(const SearchResult& result, Action action)
             flash(tr("已复制，可在资源管理器中粘贴"));
             return;
         }
-        copyText(text);
+        copyText(text, p.secret);
         flash(tr("已复制"));
         return;
     case CopyPath:
-        copyText(file.isEmpty() ? text : file);
+        copyText(file.isEmpty() ? text : file, p.secret);
         flash(file.isEmpty() ? tr("已复制") : tr("已复制路径"));
         return;
     case CopyText:
-        copyText(text);
+        copyText(text, p.secret);
         flash(tr("已复制文字"));
         return;
     case Reveal:
@@ -804,7 +810,7 @@ void Launcher::performPlugin(const SearchResult& result, Action action)
         }
         break;
     case CopyName:
-        copyText(result.name);
+        copyText(result.name, p.secret);
         flash(tr("已复制名称"));
         return;
     case RunAsAdmin:
@@ -978,7 +984,7 @@ void Launcher::applyEffects(const QString& pluginId, const QList<ws::plugin::Eff
                 emit unseenNotice(pluginName(pluginId), e.text); // a favorite chosen in the folder menu
             break;
         case plugin::Effect::Kind::Copy:
-            copyText(e.text);
+            copyText(e.text, e.secret);
             break;
         case plugin::Effect::Kind::Open:
             if (e.open.kind == plugin::Open::Kind::Url

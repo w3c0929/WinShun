@@ -1,6 +1,7 @@
 #include "SystemTheme.h"
 
 #include "Phosphor.h"
+#include "SeasonalTheme.h"
 #include "UiSize.h"
 #include "platform/WindowEffects.h"
 
@@ -8,10 +9,9 @@
 #include <QFont>
 #include <QFontMetricsF>
 #include <QGuiApplication>
-#include <QJSEngine>
 #include <QOperatingSystemVersion>
 #include <QPalette>
-#include <QQmlEngine>
+#include <QPointer>
 #include <QStyleHints>
 #include <QTimer>
 
@@ -24,39 +24,41 @@ using namespace Qt::StringLiterals;
 
 namespace ws {
 
+AppearanceHub::AppearanceHub()
+    : QObject(qApp)
+{
+    connect(QGuiApplication::styleHints(), &QStyleHints::colorSchemeChanged, this, &AppearanceHub::changed);
+    qApp->installEventFilter(this); // accent colour changes arrive as a palette change
+    qApp->installNativeEventFilter(this); // transparency effects, high contrast: WM_SETTINGCHANGE
+}
+
+AppearanceHub* AppearanceHub::instance()
+{
+    static QPointer<AppearanceHub> hub; // goes with the application
+    if (!hub && qApp)
+        hub = new AppearanceHub;
+    return hub;
+}
+
 SystemTheme::SystemTheme(QObject* parent)
     : QObject(parent)
     , m_iconFont(iconFontName())
 {
-    connect(QGuiApplication::styleHints(), &QStyleHints::colorSchemeChanged, this, &SystemTheme::changed);
-    if (qApp) {
-        qApp->installEventFilter(this); // accent colour changes arrive as a palette change
-        qApp->installNativeEventFilter(this); // transparency effects, high contrast: WM_SETTINGCHANGE
+    if (AppearanceHub* hub = AppearanceHub::instance()) {
+        connect(hub, &AppearanceHub::changed, this, &SystemTheme::changed);
+        connect(hub, &AppearanceHub::uiSizeChanged, this, &SystemTheme::uiSizeChanged);
     }
-    s_instance = this;
 }
 
-SystemTheme::~SystemTheme()
+namespace {
+
+void tellChanged()
 {
-    if (qApp) {
-        qApp->removeEventFilter(this);
-        qApp->removeNativeEventFilter(this);
-    }
-    if (s_instance == this)
-        s_instance = nullptr;
+    if (AppearanceHub* hub = AppearanceHub::instance())
+        emit hub->changed();
 }
 
-SystemTheme* SystemTheme::create(QQmlEngine*, QJSEngine*)
-{
-    if (!s_instance) {
-        auto* shared = new SystemTheme(qApp);
-        QJSEngine::setObjectOwnership(shared, QJSEngine::CppOwnership);
-        s_instance = shared;
-    } else {
-        QJSEngine::setObjectOwnership(s_instance.data(), QJSEngine::CppOwnership);
-    }
-    return s_instance.data();
-}
+} // namespace
 
 QString SystemTheme::iconFontName()
 {
@@ -143,8 +145,8 @@ bool SystemTheme::nativeWindowBorder() const
 
 void SystemTheme::setRoundedCorners(bool on)
 {
-    if (win::setRoundedCorners(on) && s_instance)
-        emit s_instance->changed();
+    if (win::setRoundedCorners(on))
+        tellChanged();
 }
 
 void SystemTheme::setSearchShadow(const QString& shadow)
@@ -155,8 +157,7 @@ void SystemTheme::setSearchShadow(const QString& shadow)
     if (s_searchShadow == value)
         return;
     s_searchShadow = value;
-    if (s_instance)
-        emit s_instance->changed();
+    tellChanged();
 }
 
 bool SystemTheme::searchNativeBorder() const
@@ -169,8 +170,7 @@ void SystemTheme::setHoverTips(bool on)
     if (s_hoverTips == on)
         return;
     s_hoverTips = on;
-    if (s_instance)
-        emit s_instance->changed();
+    tellChanged();
 }
 
 void SystemTheme::setHoverTipKinds(bool interfaceTips, bool actionTips, bool pathTips)
@@ -180,8 +180,7 @@ void SystemTheme::setHoverTipKinds(bool interfaceTips, bool actionTips, bool pat
     s_hoverTipsInterface = interfaceTips;
     s_hoverTipsActions = actionTips;
     s_hoverTipsPaths = pathTips;
-    if (s_instance)
-        emit s_instance->changed();
+    tellChanged();
 }
 
 void SystemTheme::setBackdropOn(bool on)
@@ -189,8 +188,7 @@ void SystemTheme::setBackdropOn(bool on)
     if (s_backdropOn == on)
         return;
     s_backdropOn = on;
-    if (s_instance)
-        emit s_instance->changed();
+    tellChanged();
 }
 
 int SystemTheme::headerHeight()
@@ -205,17 +203,19 @@ void SystemTheme::setGlassAppearance(int transparency, int clarity)
     if (s_glassTransparency == transparency && s_glassClarity == clarity) return;
     s_glassTransparency = transparency;
     s_glassClarity = clarity;
-    if (s_instance) emit s_instance->changed();
+    tellChanged();
 }
 
 QMetaObject::Connection SystemTheme::onAppearanceChanged(QObject* context, std::function<void()> slot)
 {
-    return s_instance ? QObject::connect(s_instance, &SystemTheme::changed, context, std::move(slot)) : QMetaObject::Connection{};
+    AppearanceHub* hub = AppearanceHub::instance();
+    return hub ? QObject::connect(hub, &AppearanceHub::changed, context, std::move(slot)) : QMetaObject::Connection();
 }
 
 QMetaObject::Connection SystemTheme::onUiSizeChanged(QObject* context, std::function<void()> slot)
 {
-    return s_instance ? QObject::connect(s_instance, &SystemTheme::uiSizeChanged, context, std::move(slot)) : QMetaObject::Connection{};
+    AppearanceHub* hub = AppearanceHub::instance();
+    return hub ? QObject::connect(hub, &AppearanceHub::uiSizeChanged, context, std::move(slot)) : QMetaObject::Connection();
 }
 
 void SystemTheme::setUiStyle(const QString& style)
@@ -224,9 +224,60 @@ void SystemTheme::setUiStyle(const QString& style)
     if (s_uiStyle == known)
         return;
     s_uiStyle = known;
-    win::setBackdropMaterial(known == u"liquid" ? win::BackdropMaterial::Acrylic : win::BackdropMaterial::Mica);
-    if (s_instance)
-        emit s_instance->changed();
+    applyMaterial();
+    tellChanged();
+}
+
+void SystemTheme::setLookBackdrop(bool on)
+{
+    if (s_lookBackdrop == on)
+        return;
+    s_lookBackdrop = on;
+    if (on || !qApp)
+        applyMaterial();
+    else // once the opaque look is drawn: the windows are see-through until then, and would show the desktop
+        QTimer::singleShot(500, qApp, &SystemTheme::applyMaterial);
+}
+
+void SystemTheme::applyMaterial()
+{
+    win::setBackdropMaterial(!s_lookBackdrop ? win::BackdropMaterial::None
+            : s_uiStyle == u"liquid"         ? win::BackdropMaterial::Acrylic
+                                             : win::BackdropMaterial::Mica);
+}
+
+void SystemTheme::setSeasonalMode(const QString& mode)
+{
+    const QString known = seasonal::normalizeMode(mode);
+    const QString cal = (known == u"christmas" || known == u"spring")
+        ? known
+        : seasonal::holidayForDate(QDate::currentDate());
+    const QString holiday = seasonal::activeHoliday(known);
+    if (s_seasonalMode == known && s_seasonalHoliday == holiday && s_seasonalCalendarHoliday == cal)
+        return;
+    s_seasonalMode = known;
+    s_seasonalHoliday = holiday;
+    s_seasonalCalendarHoliday = cal;
+    tellChanged();
+}
+
+void SystemTheme::setSeasonalFullTheme(bool on)
+{
+    if (s_seasonalFullTheme == on)
+        return;
+    s_seasonalFullTheme = on;
+    tellChanged();
+}
+
+void SystemTheme::refreshSeasonalDate()
+{
+    const QString cal = seasonal::holidayForDate(QDate::currentDate());
+    const QString holiday = s_seasonalMode == u"auto" ? cal : s_seasonalHoliday;
+    if (s_seasonalCalendarHoliday == cal && s_seasonalHoliday == holiday)
+        return;
+    s_seasonalCalendarHoliday = cal;
+    s_seasonalHoliday = holiday;
+    tellChanged();
 }
 
 namespace {
@@ -298,12 +349,20 @@ void SystemTheme::setUiSize(const QString& size)
     if (s_uiSize == size)
         return;
     s_uiSize = size;
-    if (s_instance)
-        emit s_instance->uiSizeChanged();
+    if (AppearanceHub* hub = AppearanceHub::instance())
+        emit hub->uiSizeChanged();
+}
+
+void SystemTheme::setDarkForPreview(bool dark)
+{
+    s_previewDark = dark;
+    tellChanged();
 }
 
 bool SystemTheme::dark() const
 {
+    if (s_previewDark)
+        return *s_previewDark;
     return QGuiApplication::styleHints()->colorScheme() == Qt::ColorScheme::Dark;
 }
 
@@ -372,14 +431,14 @@ bool SystemTheme::energySaver() const
     return win::energySaverOn();
 }
 
-bool SystemTheme::eventFilter(QObject* watched, QEvent* event)
+bool AppearanceHub::eventFilter(QObject* watched, QEvent* event)
 {
     if (watched == qApp && event->type() == QEvent::ApplicationPaletteChange)
         emit changed();
     return QObject::eventFilter(watched, event);
 }
 
-bool SystemTheme::nativeEventFilter(const QByteArray& eventType, void* message, qintptr*)
+bool AppearanceHub::nativeEventFilter(const QByteArray& eventType, void* message, qintptr*)
 {
     // Sent to every top-level window when the colour settings change, or the
     // power state (energy saver on or off).

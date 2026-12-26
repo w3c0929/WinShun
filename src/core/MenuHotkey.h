@@ -46,6 +46,19 @@ private:
     int m_ask = 0; // 0: none of ours on its way
 };
 
+// A hotkey modifier still down after its chord, with no key activity behind
+// it: a remapper's synthetic release was lost, or a hook took it. A hand on
+// the key auto-repeats (the first repeat comes well inside 900 ms) and keeps
+// the system's last input fresh; a stuck one gets no input at all. Let go of
+// it once `quiet` (no input) has lasted kQuietMs and sinceChordMs has passed
+// kSettleMs.
+inline bool leftOver(long long sinceChordMs, unsigned long quietMs) noexcept
+{
+    constexpr long long kSettleMs = 900;
+    constexpr unsigned long kQuietMs = 800;
+    return sinceChordMs >= kSettleMs && quietMs >= kQuietMs;
+}
+
 struct Point {
     int x = 0;
     int y = 0;

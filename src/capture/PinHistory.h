@@ -28,11 +28,13 @@ struct PinHistoryEntry {
     quint64 generation = 1; // incremented whenever pixels change; drops stale background PNG encodings
     QImage image; // cleared once encoded to `png`
     QByteArray png;
+    QSize imageSize; // physical pixels, kept even after `image` is freed to PNG
     QByteArray project; // editable annotations (.wsedit), empty if none
     QPoint origin; // physical, virtual desktop (where it was captured or closed)
     QPoint anchor; // physical anchor for pinFitted()
     bool fitted = false;
     bool screenshot = true;
+    bool pinned = false; // true once the entry is, or was, a pin on screen
     QString sourcePath; // original writable image file path (#427), if any
     QString copiedText; // copied-text pin payload (#388), if any
     QString captureHistoryId; // on-disk CaptureHistory id, for deduplication
@@ -65,13 +67,27 @@ public:
     void setOrder(PinHistoryOrder order) { m_order = order; }
     PinHistoryOrder order() const { return m_order; }
 
+    void setPinsOnly(bool on) { m_pinsOnly = on; }
+    bool pinsOnly() const { return m_pinsOnly; }
+
     int count() const { return static_cast<int>(m_entries.size()); }
+    int pinCount() const; // entries that are or were pins on screen (unpinned captures excluded)
     bool empty() const { return m_entries.empty(); }
+    bool remove(quint64 id);
     void clear() { m_entries.clear(); }
+
+    // Entries visible under the current mode (respecting pinsOnly), sorted in exact
+    // recall order (same key and tie-break as nextToRestore).
+    std::vector<const PinHistoryEntry*> ordered() const;
 
     // Records a new entry and returns its assigned id (0 when disabled or empty image/png).
     // Deduplicates by non-empty captureHistoryId (updating the existing entry instead).
+    // While pinsOnly is on, unpinned captures are not recorded.
     quint64 record(PinHistoryEntry entry);
+
+    // Marks an existing entry as having been pinned on screen (e.g. when a raw
+    // capture is restored onto the screen in another mode).
+    void markPinned(quint64 id);
 
     // Records that a pin closed: stamps `closedMs`, optionally refreshes its
     // edited/transformed image, project, origin and sourcePath.
@@ -90,7 +106,9 @@ public:
     quint64 generationOf(quint64 id) const;
 
     // Picks the next entry not currently open on screen according to `m_order`.
-    // Returns nullopt when disabled, empty, or every remembered entry is already open.
+    // With pinsOnly, only entries that were actually pinned and then closed are
+    // eligible (including pictures and text cards explicitly pinned by the user);
+    // unpinned captures are skipped. Returns nullopt when disabled, empty, or nothing eligible is closed.
     std::optional<PinHistoryEntry> nextToRestore(const std::function<bool(quint64)>& isOpen) const;
 
     // Lookup helpers for deduplication against on-disk CaptureHistory and clipboard state.
@@ -113,6 +131,7 @@ private:
     int m_limit = kDefaultLimit;
     std::size_t m_maxBytes = kDefaultMaxBytes;
     PinHistoryOrder m_order = PinHistoryOrder::RecentClosed;
+    bool m_pinsOnly = false;
     quint64 m_nextId = 1;
     std::vector<PinHistoryEntry> m_entries;
 };

@@ -2,6 +2,8 @@
 
 #include <windows.h>
 
+#include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -29,6 +31,7 @@ enum class Kind {
     Folder,
     Legacy, // the Windows XP style, still shown for GetOpenFileName with a hook or template
     Browse, // "浏览文件夹": SHBrowseForFolder's tree (VBA macros, Shell.Application.BrowseForFolder)
+    Tessoa, // Tessoa 0.33.1+ (API 3) replacement Open / Save picker (class tessoa.picker)
 };
 
 // What a result from the dialog search bar should do.
@@ -49,19 +52,13 @@ bool byRule(HWND hwnd);
 // itself. kind() says Folder for these.
 bool hasFolderBox(HWND hwnd);
 
-// Pulse's replacement picker can also be hosted in the calling process.
-// Its address can be changed at the same integrity level.
+// Pulse's replacement picker can live in pulse.exe (including an elevated
+// remote host for admin apps) or in the calling process. Same-integrity
+// pickers are driven here; elevated ones go through DialogNav (the service).
 bool isPulsePicker(HWND hwnd);
 
-// Tessoa's own Open and Save window, shown in place of Windows' once Tessoa
-// takes them over (its 接管打开 / 另存为窗口, 0.31 and later): a window of
-// tessoa.exe owned by one of the calling program's. Tessoa draws all of it
-// itself (no controls, no UI Automation), and its interface for other
-// programs leaves it out: the query pipe has no folder for it and
-// --in-tab=<it> opens a tab in Tessoa's main window instead (0.32.0,
-// docs/dialog-compatibility.md). So it is no kind() and cannot be driven:
-// DialogJump and DialogBar only name it, and offer to copy paths for it.
-// Quick, for any thread.
+// Tessoa's own Open and Save window. Includes the older, copy-only ones
+// (no dedicated window class; not Kind::Tessoa). No pipe I/O on this path.
 bool isTessoaPicker(HWND hwnd);
 
 // Could the window be a WPS Office file dialog: a Qt window of one of its
@@ -75,7 +72,7 @@ Kind probe(HWND hwnd);
 // The folder the dialog shows, as its address bar names it; empty for a
 // place that is no folder on disk (This PC, a library), in the Windows XP
 // style and SHBrowseForFolder's, which have no address bar, and in WPS Office's, whose crumbs UI
-// Automation does not tell right.
+// Automation does not tell right. For Tessoa this waits on a pipe: worker only.
 std::wstring currentFolder(HWND dialog);
 
 // The file type chosen in an Open dialog, as its list shows it: "Text
@@ -118,5 +115,36 @@ bool revealFile(HWND dialog, const std::wstring& path);
 // style (AutoCAD's too) whose button says 打开 / Open, not 保存 / Save.
 // `kind` is kind(dialog).
 bool opensFiles(HWND dialog, Kind kind);
+
+// The file or folder currently selected in a standard Windows Open/Save
+// dialog's Shell view (GitHub #845).
+struct SelectedItem {
+    std::wstring path; // on disk; empty for virtual items (This PC, inside a zip)
+    std::wstring name; // display name shown in the dialog's file list
+    bool folder = false;
+    bool singleColumn = false; // Details / Content view (Left / Right step Up / Down)
+};
+
+// Reads the selected item from a standard Windows Open/Save dialog's Shell
+// view via UI Automation and resolves its full path on disk (including hidden
+// extensions and localized known-folder breadcrumbs). Caches the UIA view and
+// last resolved item so polling does no disk I/O while selection is unchanged.
+// For one thread in an STA/MTA COM apartment; call clear() on that thread.
+class SelectionReader {
+public:
+    SelectionReader();
+    ~SelectionReader();
+    SelectionReader(const SelectionReader&) = delete;
+    SelectionReader& operator=(const SelectionReader&) = delete;
+
+    std::optional<SelectedItem> read(HWND dialog, HWND view);
+    void clear();
+    bool unanswered() const noexcept { return m_unanswered; }
+
+private:
+    struct Impl;
+    std::unique_ptr<Impl> m_impl;
+    bool m_unanswered = false;
+};
 
 } // namespace ws::filedialog

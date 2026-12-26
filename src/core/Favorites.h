@@ -168,6 +168,12 @@ qsizetype typedFavoriteKeyword(const FavoriteList& favorites, QStringView text);
 // words are passed as one Windows argument.
 qsizetype typedCommandKeyword(const FavoriteList& favorites, QStringView text);
 QString commandWords(const Favorite& favorite, QStringView text);
+// A folder favorite's keyword followed by whitespace ("dev " or "dev login")
+// scopes the search directly to that folder (GitHub #867). Leading whitespace
+// is ignored; trailing whitespace after the keyword is preserved so "dev "
+// lists the folder while "dev" alone keeps the folder row at #1 to open it.
+qsizetype typedFolderKeyword(const FavoriteList& favorites, QStringView text);
+QString folderKeywordWords(const Favorite& favorite, QStringView text);
 QString commandArguments(QStringView arguments, QStringView words);
 // Bounded PNG bytes from a command's saved icon; empty for an invalid icon.
 QByteArray favoriteIconPng(QStringView icon);
@@ -313,8 +319,10 @@ public:
     // All of it, and all of it replaced, for settings sync (多台电脑同步).
     FavoritesFile contents() const { return {m_items, m_order, m_groups}; }
     void replaceAll(const FavoritesFile& file);
-    // A newer Win顺's file, shown as none and left alone.
-    bool readOnly() const noexcept { return m_readOnly; }
+    // A newer Win顺's file, or one held by another program (HeldFile.h; read
+    // again soon): shown as none and left alone.
+    bool readOnly() const noexcept { return m_readOnly || m_held; }
+    bool held() const noexcept { return m_held; }
     // load() could not read the file and set it aside: what is listed since
     // is not what its user had, and no one removed the rest.
     bool lostFile() const noexcept { return m_lostFile; }
@@ -333,6 +341,7 @@ private:
     FavoriteGroupList m_groups;
     FavoritesOrder m_order;
     bool m_readOnly = false; // a newer Win顺's file
+    bool m_held = false; // see readOnly()
     bool m_lostFile = false; // see lostFile()
 };
 

@@ -1,6 +1,7 @@
 #include "FakeFileDialog.h"
 #include "FakeCustomFileDialog.h"
 #include "FakePathBoxDialog.h"
+#include "FakePulsePickerDialog.h"
 #include "platform/FileDialog.h"
 #include "platform/BlenderFileDialog.h"
 #include "Win32Util.h"
@@ -20,7 +21,9 @@
 #include <QUuid>
 
 #include <windows.h>
+#include <knownfolders.h>
 #include <shellapi.h>
+#include <shlobj.h>
 #include <shobjidl.h>
 #include <uiautomation.h>
 #include <wrl/client.h>
@@ -76,17 +79,18 @@ struct FixtureWindow {
 // window "owner" names (a handle, "0" for none, or "self" for one of its
 // own, as Tessoa's settings windows are). It prints its handle, then waits
 // for its standard input to close.
-int pickerFixture(std::string_view owner)
+int pickerFixture(std::string_view owner, bool dedicatedClass)
 {
     registerClass(L"Window Class");
+    registerClass(L"tessoa.picker");
     HWND parent = nullptr;
     if (owner == "self")
         parent = ::CreateWindowExW(0, L"Window Class", L"Tessoa", WS_OVERLAPPED, 0, 0, 200, 100,
             nullptr, nullptr, ::GetModuleHandleW(nullptr), nullptr);
     else
         parent = reinterpret_cast<HWND>(static_cast<quintptr>(std::strtoull(owner.data(), nullptr, 10)));
-    const HWND window = ::CreateWindowExW(0, L"Window Class", L"另存为", WS_POPUP | WS_CAPTION | WS_SYSMENU,
-        0, 0, 400, 300, parent, nullptr, ::GetModuleHandleW(nullptr), nullptr);
+    const HWND window = ::CreateWindowExW(0, dedicatedClass ? L"tessoa.picker" : L"Window Class", L"另存为",
+        WS_POPUP | WS_CAPTION | WS_SYSMENU, 0, 0, 400, 300, parent, nullptr, ::GetModuleHandleW(nullptr), nullptr);
     if (!window)
         return 1;
     std::printf("%llu\n", static_cast<unsigned long long>(reinterpret_cast<quintptr>(window)));
@@ -102,12 +106,14 @@ int pickerFixture(std::string_view owner)
 struct PickerFixture {
     QProcess process;
     HWND window = nullptr;
-    PickerFixture(const QString& program, const QString& owner)
+    PickerFixture(const QString& program, const QString& owner, bool dedicatedClass = false)
     {
-        process.start(program, {QStringLiteral("--tessoa-picker-fixture"), owner});
+        process.start(program, {QStringLiteral("--tessoa-picker-fixture"), owner, QString::number(dedicatedClass)});
         if (!process.waitForStarted(5000))
             return;
-        for (QElapsedTimer waited; !process.canReadLine() && waited.elapsed() < 5000;)
+        QElapsedTimer waited;
+        waited.start();
+        while (!process.canReadLine() && waited.elapsed() < 5000)
             process.waitForReadyRead(100);
         window = reinterpret_cast<HWND>(static_cast<quintptr>(process.readLine().trimmed().toULongLong()));
     }
@@ -181,6 +187,29 @@ int saveFixture(const QStringList& args)
     if (SUCCEEDED(result) && SUCCEEDED(dialog->GetResult(&saved)))
         std::puts(QJsonDocument(QJsonObject {{QStringLiteral("saved"), itemPath(saved.Get())}})
                       .toJson(QJsonDocument::Compact).constData());
+    return 0;
+}
+
+int openSelectionFixture(const QStringList& args)
+{
+    if (FAILED(::CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED)))
+        return 1;
+    const auto uninit = qScopeGuard([] { ::CoUninitialize(); });
+    Microsoft::WRL::ComPtr<IFileOpenDialog> dialog;
+    Microsoft::WRL::ComPtr<IShellItem> folder;
+    if (FAILED(::CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&dialog)))
+        || FAILED(::SHCreateItemFromParsingName(reinterpret_cast<LPCWSTR>(args[2].utf16()), nullptr, IID_PPV_ARGS(&folder))))
+        return 2;
+    GUID client {};
+    ::CoCreateGuid(&client);
+    dialog->SetClientGuid(client);
+    const auto clear = qScopeGuard([&] { dialog->ClearClientData(); });
+    FILEOPENDIALOGOPTIONS options {};
+    dialog->GetOptions(&options);
+    dialog->SetOptions(options | FOS_DONTADDTORECENT | FOS_NOCHANGEDIR | FOS_ALLOWMULTISELECT);
+    dialog->SetTitle(reinterpret_cast<LPCWSTR>(args[3].utf16()));
+    dialog->SetFolder(folder.Get());
+    dialog->Show(nullptr);
     return 0;
 }
 
@@ -473,9 +502,10 @@ private slots:
         QVERIFY(!dialog.accepted());
     }
 
-    // Tessoa's own Open and Save window (its 接管打开 / 另存为窗口): a window
-    // of tessoa.exe owned by one of the calling program's. It is named, never
-    // driven: no kind(), so nothing is typed into it.
+    // Tessoa's own Open and Save window: API 3 (0.33.1+) uses dedicated class
+    // tessoa.picker (Kind::Tessoa); older versions share "Window Class" with a
+    // cross-process owner (Kind::None, copy-only). Win32 dialog helpers never
+    // type into or accept either one directly.
     void tessoaPicker()
     {
         QTemporaryDir folder;
@@ -486,6 +516,23 @@ private slots:
         const Window caller(L"WsPickerCaller");
         QVERIFY(caller.handle);
         const QString callerHandle = QString::number(reinterpret_cast<quintptr>(caller.handle));
+        for (const auto& owner : {callerHandle, QStringLiteral("0")}) {
+            PickerFixture picker(tessoa, owner, true);
+            QVERIFY(picker.window);
+            QVERIFY(fd::isTessoaPicker(picker.window));
+            QCOMPARE(fd::kind(picker.window), Kind::Tessoa);
+            QVERIFY(!fd::opensFiles(picker.window, fd::kind(picker.window)));
+            QVERIFY(!fd::goTo(picker.window, QDir::tempPath().toStdWString()));
+            QVERIFY(!fd::revealFile(picker.window, (QDir::tempPath() + QStringLiteral("\\unused.txt")).toStdWString()));
+            QVERIFY(!fd::setFileName(picker.window, L"unused.txt"));
+            QVERIFY(!fd::accept(picker.window)); // selecting a search result must not confirm Open or Save
+        }
+        {
+            PickerFixture other(QCoreApplication::applicationFilePath(), callerHandle, true);
+            QVERIFY(other.window);
+            QVERIFY(!fd::isTessoaPicker(other.window)); // the class alone does not identify Tessoa
+            QCOMPARE(fd::kind(other.window), Kind::None);
+        }
         {
             PickerFixture picker(tessoa, callerHandle);
             QVERIFY(picker.window);
@@ -695,15 +742,288 @@ private slots:
         }
     }
 
+    // Known folders (Desktop, Documents...) often appear in the breadcrumb bar
+    // by their localized display name ("地址: 桌面") without a drive letter.
+    void knownFolderAddress()
+    {
+        // Query Desktop / This PC display names on a helper thread that owns its own COM apartment,
+        // leaving the test thread without COM initialized so fd::currentFolder() must initialize it itself.
+        std::wstring display;
+        std::wstring expected;
+        std::wstring pcDisplay;
+        bool gotDesktop = false;
+        std::thread([&] {
+            const HRESULT com = ::CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+            const auto uninit = qScopeGuard([com] {
+                if (SUCCEEDED(com))
+                    ::CoUninitialize();
+            });
+            PIDLIST_ABSOLUTE pidl = nullptr;
+            PWSTR name = nullptr;
+            PWSTR path = nullptr;
+            if (SUCCEEDED(::SHGetKnownFolderIDList(FOLDERID_Desktop, KF_FLAG_DEFAULT, nullptr, &pidl)) && pidl) {
+                const auto freePidl = qScopeGuard([&] { ::ILFree(pidl); });
+                if (SUCCEEDED(::SHGetNameFromIDList(pidl, SIGDN_NORMALDISPLAY, &name)) && name) {
+                    display = name;
+                    ::CoTaskMemFree(name);
+                }
+            }
+            if (SUCCEEDED(::SHGetKnownFolderPath(FOLDERID_Desktop, KF_FLAG_DEFAULT, nullptr, &path)) && path) {
+                expected = path;
+                ::CoTaskMemFree(path);
+            }
+            gotDesktop = !display.empty() && !expected.empty();
+
+            PIDLIST_ABSOLUTE pcPidl = nullptr;
+            PWSTR pcName = nullptr;
+            if (SUCCEEDED(::SHGetKnownFolderIDList(FOLDERID_ComputerFolder, KF_FLAG_DEFAULT, nullptr, &pcPidl)) && pcPidl) {
+                const auto freePc = qScopeGuard([&] { ::ILFree(pcPidl); });
+                if (SUCCEEDED(::SHGetNameFromIDList(pcPidl, SIGDN_NORMALDISPLAY, &pcName)) && pcName) {
+                    pcDisplay = pcName;
+                    ::CoTaskMemFree(pcName);
+                }
+            }
+        }).join();
+        QVERIFY(gotDesktop);
+
+        fakedialog::OpenDialog desktopDialog(display);
+        QVERIFY(desktopDialog.valid());
+        const QString want = QDir::toNativeSeparators(QString::fromStdWString(expected)).toLower();
+        QCOMPARE(QString::fromStdWString(fd::currentFolder(desktopDialog.handle())).toLower(), want);
+
+        // Non-filesystem places ("此电脑" / "This PC") still return empty.
+        if (!pcDisplay.empty()) {
+            fakedialog::OpenDialog pcDialog(pcDisplay);
+            QVERIFY(pcDialog.valid());
+            QCOMPARE(fd::currentFolder(pcDialog.handle()), std::wstring());
+        }
+    }
+
+    // GitHub #845: reading the selected file or folder from real Windows Open
+    // and Save dialogs (IFileOpenDialog / IFileSaveDialog) for Space preview.
+    void selectionInOpenAndSaveDialogs()
+    {
+        QTemporaryDir fixture;
+        QVERIFY(fixture.isValid());
+        const QString dir = QDir::toNativeSeparators(fixture.path());
+        const QString mdPath = QDir::toNativeSeparators(fixture.filePath(QStringLiteral("alpha-notes.md")));
+        const QString txtPath = QDir::toNativeSeparators(fixture.filePath(QStringLiteral("beta-summary.txt")));
+        const QString subPath = QDir::toNativeSeparators(fixture.filePath(QStringLiteral("project-docs")));
+        {
+            QFile md(mdPath);
+            QVERIFY(md.open(QIODevice::WriteOnly));
+            md.write("# Notes\n");
+            QFile txt(txtPath);
+            QVERIFY(txt.open(QIODevice::WriteOnly));
+            txt.write("Summary\n");
+            QVERIFY(QDir().mkdir(subPath));
+        }
+
+        const HRESULT com = ::CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+        const auto uninit = qScopeGuard([&] { if (SUCCEEDED(com)) ::CoUninitialize(); });
+        Microsoft::WRL::ComPtr<IUIAutomation> uia;
+        QVERIFY(SUCCEEDED(::CoCreateInstance(__uuidof(CUIAutomation8), nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&uia)))
+            || SUCCEEDED(::CoCreateInstance(__uuidof(CUIAutomation), nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&uia))));
+
+        const auto selectInDialog = [&](HWND dialog, const QString& path) -> bool {
+            SHFILEINFOW info {};
+            if (!::SHGetFileInfoW(reinterpret_cast<LPCWSTR>(path.utf16()), 0, &info, sizeof(info), SHGFI_DISPLAYNAME))
+                return false;
+            HWND defView = nullptr;
+            ::EnumChildWindows(dialog, [](HWND child, LPARAM data) -> BOOL {
+                wchar_t cls[32] {};
+                if (::GetClassNameW(child, cls, 32) > 0 && std::wcscmp(cls, L"SHELLDLL_DefView") == 0 && ::IsWindowVisible(child)) {
+                    *reinterpret_cast<HWND*>(data) = child;
+                    return FALSE;
+                }
+                return TRUE;
+            }, reinterpret_cast<LPARAM>(&defView));
+            if (!defView)
+                return false;
+            Microsoft::WRL::ComPtr<IUIAutomationElement> root, list, item;
+            if (FAILED(uia->ElementFromHandle(defView, &root)) || !root)
+                return false;
+            VARIANT avail {};
+            avail.vt = VT_BOOL;
+            avail.boolVal = VARIANT_TRUE;
+            Microsoft::WRL::ComPtr<IUIAutomationCondition> cond;
+            Microsoft::WRL::ComPtr<IUIAutomationItemContainerPattern> container;
+            if (FAILED(uia->CreatePropertyCondition(UIA_IsItemContainerPatternAvailablePropertyId, avail, &cond))
+                || FAILED(root->FindFirst(TreeScope_Subtree, cond.Get(), &list)) || !list
+                || FAILED(list->GetCurrentPatternAs(UIA_ItemContainerPatternId, IID_PPV_ARGS(&container))) || !container)
+                return false;
+            VARIANT name {};
+            name.vt = VT_BSTR;
+            name.bstrVal = ::SysAllocString(info.szDisplayName);
+            const auto clear = qScopeGuard([&] { ::VariantClear(&name); });
+            if (!name.bstrVal || FAILED(container->FindItemByProperty(nullptr, UIA_NamePropertyId, name, &item)) || !item)
+                return false;
+            Microsoft::WRL::ComPtr<IUIAutomationSelectionItemPattern> pick;
+            return SUCCEEDED(item->GetCurrentPatternAs(UIA_SelectionItemPatternId, IID_PPV_ARGS(&pick))) && pick
+                && SUCCEEDED(pick->Select());
+        };
+
+        const auto findView = [](HWND dialog) -> HWND {
+            HWND view = nullptr;
+            ::EnumChildWindows(dialog, [](HWND child, LPARAM data) -> BOOL {
+                wchar_t cls[32] {};
+                if (::GetClassNameW(child, cls, 32) > 0 && std::wcscmp(cls, L"SHELLDLL_DefView") == 0 && ::IsWindowVisible(child)) {
+                    HWND items = ::FindWindowExW(child, nullptr, L"DirectUIHWND", nullptr);
+                    if (!items)
+                        items = ::FindWindowExW(child, nullptr, L"SysListView32", nullptr);
+                    if (items) {
+                        *reinterpret_cast<HWND*>(data) = items;
+                        return FALSE;
+                    }
+                }
+                return TRUE;
+            }, reinterpret_cast<LPARAM>(&view));
+            return view;
+        };
+
+        // 1. Real IFileOpenDialog: empty selection -> file -> folder -> another file.
+        {
+            const QString title = QUuid::createUuid().toString();
+            QProcess child;
+            child.start(QCoreApplication::applicationFilePath(),
+                {QStringLiteral("--open-selection-fixture"), dir, title});
+            QVERIFY(child.waitForStarted());
+            HWND window = nullptr;
+            const auto stop = qScopeGuard([&] {
+                if (child.state() == QProcess::NotRunning)
+                    return;
+                DWORD owner = 0;
+                if (window && ::GetWindowThreadProcessId(window, &owner) && owner == DWORD(child.processId()))
+                    ::PostMessageW(window, WM_CLOSE, 0, 0);
+                if (!child.waitForFinished(2000)) {
+                    child.kill();
+                    child.waitForFinished();
+                }
+            });
+            QTRY_VERIFY_WITH_TIMEOUT((window = ::FindWindowW(L"#32770", reinterpret_cast<LPCWSTR>(title.utf16()))) != nullptr
+                    && ::IsWindowVisible(window) && fd::kind(window) == Kind::Open,
+                6000);
+            focusFixture(window);
+            QVERIFY(fd::waitForFront(window));
+            QVERIFY(fd::waitForLocation(window));
+            HWND view = nullptr;
+            QTRY_VERIFY_WITH_TIMEOUT((view = findView(window)) != nullptr, 3000);
+
+            fd::SelectionReader reader;
+            QVERIFY(!reader.read(window, view).has_value());
+            QVERIFY(!reader.unanswered());
+
+            QTRY_VERIFY_WITH_TIMEOUT(selectInDialog(window, mdPath), 3000);
+            std::optional<fd::SelectedItem> got;
+            QTRY_VERIFY_WITH_TIMEOUT((got = reader.read(window, view)).has_value()
+                    && QString::fromStdWString(got->path).compare(mdPath, Qt::CaseInsensitive) == 0,
+                3000);
+            QVERIFY(!got->folder);
+            QVERIFY(!got->name.empty());
+
+            QTRY_VERIFY_WITH_TIMEOUT(selectInDialog(window, subPath), 3000);
+            QTRY_VERIFY_WITH_TIMEOUT((got = reader.read(window, view)).has_value()
+                    && QString::fromStdWString(got->path).compare(subPath, Qt::CaseInsensitive) == 0,
+                3000);
+            QVERIFY(got->folder);
+
+            QTRY_VERIFY_WITH_TIMEOUT(selectInDialog(window, txtPath), 3000);
+            QTRY_VERIFY_WITH_TIMEOUT((got = reader.read(window, view)).has_value()
+                    && QString::fromStdWString(got->path).compare(txtPath, Qt::CaseInsensitive) == 0,
+                3000);
+            QVERIFY(!got->folder);
+        }
+
+        // 2. Real IFileSaveDialog (filtered to *.txt): selects beta-summary.txt.
+        {
+            const QString title = QUuid::createUuid().toString();
+            QProcess child;
+            child.start(QCoreApplication::applicationFilePath(),
+                {QStringLiteral("--keep-name-fixture"), dir, title, QStringLiteral("draft.txt")});
+            QVERIFY(child.waitForStarted());
+            HWND window = nullptr;
+            const auto stop = qScopeGuard([&] {
+                if (child.state() == QProcess::NotRunning)
+                    return;
+                DWORD owner = 0;
+                if (window && ::GetWindowThreadProcessId(window, &owner) && owner == DWORD(child.processId()))
+                    ::PostMessageW(window, WM_CLOSE, 0, 0);
+                if (!child.waitForFinished(2000)) {
+                    child.kill();
+                    child.waitForFinished();
+                }
+            });
+            QTRY_VERIFY_WITH_TIMEOUT((window = ::FindWindowW(L"#32770", reinterpret_cast<LPCWSTR>(title.utf16()))) != nullptr
+                    && ::IsWindowVisible(window) && fd::kind(window) == Kind::Save,
+                6000);
+            focusFixture(window);
+            QVERIFY(fd::waitForFront(window));
+            QVERIFY(fd::waitForLocation(window));
+            HWND view = nullptr;
+            QTRY_VERIFY_WITH_TIMEOUT((view = findView(window)) != nullptr, 3000);
+
+            fd::SelectionReader reader;
+            QTRY_VERIFY_WITH_TIMEOUT(selectInDialog(window, txtPath), 3000);
+            std::optional<fd::SelectedItem> got;
+            QTRY_VERIFY_WITH_TIMEOUT((got = reader.read(window, view)).has_value()
+                    && QString::fromStdWString(got->path).compare(txtPath, Qt::CaseInsensitive) == 0,
+                3000);
+            QVERIFY(!got->folder);
+        }
+    }
+
+    void pulsePickerResilience_data()
+    {
+        QTest::addColumn<bool>("stealFocus");
+        QTest::addColumn<unsigned>("asyncHideMs");
+        QTest::newRow("startup focus race") << true << 0u;
+        QTest::newRow("async address hide") << false << 30u;
+    }
+
+    void pulsePickerResilience()
+    {
+        QFETCH(bool, stealFocus);
+        QFETCH(unsigned, asyncHideMs);
+        QTemporaryDir root;
+        QVERIFY(root.isValid());
+        const QString target = QDir::toNativeSeparators(root.filePath(QStringLiteral("目标 文件夹")));
+        QVERIFY(QDir().mkdir(target));
+
+        fakepulse::PickerDialog dialog(fakepulse::Options {
+            .draft = L"1224-01.pdf",
+            .stealFocusOnFirstSetText = stealFocus,
+            .asyncHideMs = asyncHideMs,
+        });
+        QVERIFY(dialog.valid());
+        QVERIFY(fd::isPulsePicker(dialog.handle()));
+        QCOMPARE(fd::kind(dialog.handle()), Kind::Folder);
+        focusFixture(dialog.handle());
+        if (::GetForegroundWindow() != dialog.handle())
+            QSKIP("could not bring synthetic Pulse picker to the foreground");
+
+        auto going = std::async(std::launch::async,
+            [&] { return fd::goTo(dialog.handle(), target.toStdWString()); });
+        while (going.wait_for(0ms) != std::future_status::ready)
+            QTest::qWait(5);
+        QVERIFY(going.get());
+        QCOMPARE(dialog.entered().size(), std::size_t(1));
+        QCOMPARE(QString::fromStdWString(dialog.entered().front()), target + QLatin1Char('\\'));
+        QCOMPARE(dialog.nameAccepted(), 0);
+        QCOMPARE(QString::fromStdWString(dialog.fileName()), QStringLiteral("1224-01.pdf"));
+        QVERIFY(!::IsWindowVisible(dialog.addressEdit()));
+    }
+
 };
 
 int main(int argc, char** argv)
 {
-    if (argc == 3 && std::string_view(argv[1]) == "--tessoa-picker-fixture")
-        return pickerFixture(argv[2]);
+    if (argc == 4 && std::string_view(argv[1]) == "--tessoa-picker-fixture")
+        return pickerFixture(argv[2], std::string_view(argv[3]) == "1");
     QCoreApplication app(argc, argv);
     if (argc == 5 && std::string_view(argv[1]) == "--keep-name-fixture")
         return saveFixture(app.arguments());
+    if (argc == 4 && std::string_view(argv[1]) == "--open-selection-fixture")
+        return openSelectionFixture(app.arguments());
     TestFileDialog test;
     return QTest::qExec(&test, argc, argv);
 }

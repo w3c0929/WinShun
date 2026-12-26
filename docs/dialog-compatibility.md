@@ -135,13 +135,22 @@ Bandizip 7.36 实测（本机已装；7-Zip、WinRAR 本机没有，也没有为
 
 Win顺 可以从 Pulse 主窗口读取当前目录（[#41](https://github.com/LingCore/WinShun/issues/41)），也可以把 Pulse 接管后的文件窗口跳到文件夹（[#528](https://github.com/LingCore/WinShun/issues/528)）。后者按 `PulseFolderPickerWindow` 和地址、文件名、搜索三个原生编辑框识别。接管时窗口可能属于调用程序，所以不用进程名和窗口标题猜测。
 
-`Ctrl+G`、自动跳转和对话框旁的文件夹搜索共用这条路径。Win顺 用 Pulse 的 F4 打开地址输入框，校验目标是目录、目标窗口在前台，以及焦点和文本都在地址框上，再向该控件发回车。打开和保存仍由用户确认。Win顺 需与该窗口同权限，索引服务的助手不处理这种窗口。
+`Ctrl+G`、自动跳转和对话框旁的文件夹搜索共用这条路径（界面端 `platform/FileDialog` 与提权助手 `core/DialogNav` 共用 `core/PulsePickerDialog.h`）。Win顺 用 Pulse 的 F4 打开地址输入框，校验目标是目录、目标窗口在前台且无覆盖确认弹窗，以及焦点和文本都在地址框上，再向该控件发回车（窗口刚弹出时 Pulse 自身的初始设焦若在回车前抢走焦点，安全复核后重试一次，并短暂等待地址框隐藏）。打开和保存仍由用户确认。Pulse 接管管理员权限程序的对话框（`admin_auto`）同样会弹出 `PulseFolderPickerWindow`：`DialogJump` 不再按权限过滤它，装有索引服务时由服务助手经同一地址框协议跳转（`putFileName` 不碰文件名框），未装服务时搜索框降级为复制路径。
 
-实测使用 [Pulse 1.0.62](https://github.com/jimmgreen/pulse/releases/tag/v1.0.62) 的真实选择器。设置 `WINSHUN_TEST_PULSE_EXE` 为支持 `--picker-live` 的 Pulse 程序后，运行 `tst_filedialog.exe pulseDialog`，可验证打开和另存为都能转到带空格、中文和扩展名的目录，窗口保持打开，另存为的文件名草稿得以保留。
+实测使用 [Pulse 1.0.62](https://github.com/jimmgreen/pulse/releases/tag/v1.0.62) 的真实选择器。设置 `WINSHUN_TEST_PULSE_EXE` 为支持 `--picker-live` 的 Pulse 程序后，运行 `tst_filedialog.exe pulseDialog`，可验证打开和另存为都能转到带空格、中文和扩展名的目录，窗口保持打开，另存为的文件名草稿得以保留。`tst_dialognav` 与 `tst_filedialog` 另以 `FakePulsePickerDialog.h` 替身窗口覆盖分类、跳转、启动抢焦重试、异步隐藏、覆盖弹窗/禁用拒跳与不碰文件名框（本机未实跑提权 Pulse `admin_auto`）。
 
 另以生产 `DialogJump` 在独立进程注册真实 `Ctrl+G`，验证两种窗口都能跳到资源管理器正在显示的目录。隔离的 Win顺 主程序也验证了对话框搜索框的跳转。测试通过 Pulse 的原生入口打开选择器，未在系统上启用 Pulse 接管。
 
 ## Tessoa 自己的打开、另存为窗口（2026-11-24）
+
+Tessoa 0.33.1 起支持在接管的窗口里用 `Ctrl+G`、自动跳转和搜索框。Win顺 通过 Tessoa 的[启动器接口](https://github.com/Tessoa/Listary.FileAppPlugin.Tessoa/blob/main/docs/launcher-integration.zh-CN.md)区分两种窗口：
+
+- 主窗口提供文件夹：`query-tabs` 按窗口列出当前标签（`c`）、其他分屏（`v`）和后台标签（`b`）的目录；当前页为虚拟位置（无 `c` 行）时，后台标签标记为 `manualOnly`，只参与建议与 `Ctrl+G`，不触发自动跳转或“以后自动转到…”提示。旧版不支持 `query-tabs` 时退回 `query-cwd`。
+- `tessoa.exe` 的 `tessoa.picker` 窗口只接收跳转，不参与推荐。发送前检查运行中进程的 `query-tabs` 回答为 `api 3` 或更高、同权限且仍在前台，再把 `--in-tab=<对话框句柄>` 与 `--open-window=<文件夹>` 或 `--reveal-window=<文件>` 一起传给 `tessoa.exe`；转发子进程必须以退出码 0 退出（超时或非零均视为失败并退回复制路径，绝不去掉 `--in-tab` 重试，以免误开主窗口）。跳目录及对文件的“转到所在文件夹（保留文件名）”均用 `--open-window` 保留另存为文件名，选文件用 `--reveal-window` 定位，打开或保存仍由用户确认。
+- 管理员权限的 `tessoa.picker` 服务助手同样不接管，保留只复制路径，且不弹“安装索引服务可跳转”的误导提示。
+- 验证现状：`tst_filedialog` 与 `tst_shelllaunch` 用独立 `tessoa.exe` 替身进程覆盖 `tessoa.picker` 识别、API 1/2/3、前台校验、退出码/超时拒判与命令行参数；**尚缺真实 Tessoa 0.33.1+ 接管窗口的完整实机联调**。
+
+### 旧版兼容（Tessoa 0.32.0）
 
 用户反馈：文件管理器用 Tessoa，WPS、CAD 另存为能自动转到 Tessoa 当前的文件夹；微信另存为弹出的却是 Tessoa 自己的窗口（下面有“改用系统窗口”），停在上次保存的文件夹，点“改用系统窗口”后才转过去。
 
@@ -150,10 +159,10 @@ Win顺 可以从 Pulse 主窗口读取当前目录（[#41](https://github.com/Li
 Tessoa 0.32.0 实测（本机临时装上并打开接管，测完关掉、核对注册表已还原）：
 
 - 窗口属于 tessoa.exe，类名 `Window Class`（winit），标题是调用方给的对话框标题，owner 是调用方的窗口（跨进程）。全部自绘：没有子控件，也没有 UI Automation。
-- Tessoa 给其他程序的[接口](https://github.com/Tessoa/Listary.FileAppPlugin.Tessoa/blob/main/docs/launcher-integration.zh-CN.md)不包括这个窗口：查询管道 `query-cwd` 对它回空，`query-tabs` 只回 `api 2`；`--open-window=<文件夹> --in-tab=<这个窗口>` 退出码为 0，文件夹却开在 Tessoa 主窗口的新标签里，这个窗口不动。
+- 这一版的接口不包括这个窗口：查询管道 `query-cwd` 对它回空，`query-tabs` 只回 `api 2`；`--open-window=<文件夹> --in-tab=<这个窗口>` 退出码为 0，文件夹却开在 Tessoa 主窗口的新标签里，这个窗口不动。
 - 它的文件名框不接受文件夹（提示“文件名与现有文件夹重名”），接受文件的完整路径；它的地址栏（点路径条，输入，回车）能转到文件夹。
 
-所以这个窗口 Win顺 转不过去，是 Tessoa 一侧的限制。Win顺 的做法（`filedialog::isTessoaPicker`：tessoa.exe 的顶层窗口，owner 在别的进程；不属于任何 `kind`）：
+对这类旧版窗口，Win顺 保留原来的处理（`filedialog::isTessoaPicker`：tessoa.exe 的顶层窗口，owner 在别的进程；不属于任何 `kind`）：
 
 - 不注册 `Ctrl+G`（按键留给 Tessoa），不自动转，管理员窗口的助手也不试。
 - 窗口下的搜索框照常出现，只复制路径。提示语：“Tessoa 的窗口不能自动跳转：搜索后复制路径，或点‘改用系统窗口’”；复制后改为“路径已复制：文件夹粘贴到 Tessoa 的地址栏，文件粘贴到文件名框”。

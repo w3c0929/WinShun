@@ -35,6 +35,96 @@ namespace ws {
 
 using namespace launcherparts;
 
+namespace {
+
+bool defaultDescending(SortKey key) noexcept
+{
+    return key == SortKey::Size || key == SortKey::Modified || key == SortKey::Created;
+}
+
+QString formatPanelSort(SortOrder order)
+{
+    const auto keyName = [](SortKey key) -> QStringView {
+        switch (key) {
+        case SortKey::Rank: return u"rank";
+        case SortKey::Name: return u"name";
+        case SortKey::Path: return u"path";
+        case SortKey::Size: return u"size";
+        case SortKey::Modified: return u"modified";
+        case SortKey::Type: return u"type";
+        case SortKey::Created: return u"created";
+        case SortKey::Folder: return u"folder";
+        case SortKey::Source: return u"source";
+        }
+        return u"rank";
+    };
+    if (order.key == SortKey::Rank)
+        return u"rank"_s;
+    return keyName(order.key).toString() + (order.descending ? u":desc"_s : u":asc"_s);
+}
+
+std::optional<SortOrder> parsePanelSort(QStringView text)
+{
+    const QString trimmed = text.trimmed().toString().toLower();
+    if (trimmed.isEmpty())
+        return std::nullopt;
+    const QString keyPart = trimmed.section(u':', 0, 0);
+    const QString dirPart = trimmed.section(u':', 1, 1);
+    std::optional<SortKey> key;
+    if (keyPart == u"rank") key = SortKey::Rank;
+    else if (keyPart == u"name") key = SortKey::Name;
+    else if (keyPart == u"path") key = SortKey::Path;
+    else if (keyPart == u"size") key = SortKey::Size;
+    else if (keyPart == u"modified") key = SortKey::Modified;
+    else if (keyPart == u"type") key = SortKey::Type;
+    else if (keyPart == u"created") key = SortKey::Created;
+    else if (keyPart == u"folder") key = SortKey::Folder;
+    else if (keyPart == u"source") key = SortKey::Source;
+    if (!key)
+        return std::nullopt;
+    if (*key == SortKey::Rank)
+        return SortOrder {SortKey::Rank, false};
+    bool descending = defaultDescending(*key);
+    if (dirPart == u"desc")
+        descending = true;
+    else if (dirPart == u"asc")
+        descending = false;
+    else if (!dirPart.isEmpty())
+        return std::nullopt;
+    return SortOrder {*key, descending};
+}
+
+} // namespace
+
+void Launcher::loadPanelSort(const QString& settingsFile)
+{
+    m_panelSortFile = settingsFile;
+    if (settingsFile.isEmpty()) {
+        m_savedPanelSort.reset();
+        return;
+    }
+    ini::flush(settingsFile, std::chrono::seconds(3));
+    const QString saved = QSettings(settingsFile, QSettings::IniFormat).value(u"Panel/Sort"_s).toString();
+    m_savedPanelSort = parsePanelSort(saved);
+    if (m_panel && m_savedPanelSort && !m_filterSort && m_panelSort != *m_savedPanelSort) {
+        m_panelSort = *m_savedPanelSort;
+        emit panelSortChanged();
+    }
+}
+
+void Launcher::savePanelSort() const
+{
+    if (m_panelSortFile.isEmpty())
+        return;
+    const QString value = m_savedPanelSort ? formatPanelSort(*m_savedPanelSort) : QString();
+    ini::write(m_panelSortFile, [value](QSettings& s) {
+        if (value.isEmpty())
+            s.remove(u"Panel/Sort"_s);
+        else
+            s.setValue(u"Panel/Sort"_s, value);
+    });
+}
+
 // ---- the search panel -------------------------------------------------------------
 
 void Launcher::setPanel(bool on)
@@ -46,7 +136,7 @@ void Launcher::setPanel(bool on)
     const QString previewPath = m_panelPreviewOpen || (m_preview && m_preview->isOpen())
         ? m_results.pathAt(m_currentRow) : QString();
     if (on) {
-        m_panelSort = columnOrder(sort());
+        m_panelSort = m_filterSort ? columnOrder(*m_filterSort) : m_savedPanelSort.value_or(columnOrder(sort()));
         emit panelSortChanged();
     }
     m_panel = on;
@@ -199,7 +289,15 @@ void Launcher::setPinHintsTold(int told)
         ini::Store::of(m_stateFile).setValue(u"Hints/PinAfterOpen"_s, told);
 }
 
-// A file opened from here, and here again within the minute with the same
+void Launcher::leftToLook()
+{
+    if (m_pinned)
+        return;
+    m_lookedAt.start();
+    m_lookedQuery = m_query;
+}
+
+// A file opened from here, or the folder it is in, and here again within the minute with the same
 // words still typed: going through the results one after another, the box
 // closing each time. That is what pinning is for, and Ctrl+T is not found by
 // itself; said in the footer, kPinHints times at most, never once it was pinned.
@@ -297,7 +395,7 @@ void Launcher::followFilterSort()
     // after, unless a column was clicked meanwhile.
     if (wanted) {
         if (!was) // the panel's own, or the one it would open with
-            m_panelSortBeforeFilter = m_panel ? m_panelSort : columnOrder(m_sort);
+            m_panelSortBeforeFilter = m_panel ? m_panelSort : m_savedPanelSort.value_or(columnOrder(m_sort));
         m_panelSort = columnOrder(*wanted);
     } else if (was && m_panelSort == columnOrder(*was)) {
         m_panelSort = m_panelSortBeforeFilter;
@@ -338,6 +436,8 @@ void Launcher::toggleQuickFilter(int index)
     const QString name = m_quickFilters[index].name;
     if (!m_quickFiltersOn.removeOne(name))
         m_quickFiltersOn.append(name);
+    m_chosenPath.clear();
+    m_results.setStartPath({});
     emit filtersChanged();
     followFilterSort();
     if (m_panel)
@@ -522,19 +622,32 @@ QJsonObject Launcher::pluginFilters() const
     return result;
 }
 
-void Launcher::sortShownPanel(const QString& currentPath)
+bool Launcher::sortShownPanel(const QString& currentPath, bool keepRow)
 {
-    if (!m_panel || m_panelSort.key == SortKey::Rank || m_results.count() < 2)
-        return;
-    const SearchResult* current = m_results.at(m_currentRow);
-    const QString kept = currentPath.isEmpty() && current ? current->path : currentPath;
+    if (!m_panel || m_scope == Apps || m_panelSort.key == SortKey::Rank || m_results.count() < 2)
+        return false;
+    const auto less = [&](const SearchResult& a, const SearchResult& b) { return resultColumnLess(a, b, m_panelSort); };
+    bool alreadySorted = true;
+    for (int i = 1; i < m_results.count(); ++i) {
+        if (less(*m_results.at(i), *m_results.at(i - 1))) {
+            alreadySorted = false;
+            break;
+        }
+    }
+    if (alreadySorted)
+        return false;
+    const SearchResult* current = keepRow ? m_results.at(m_currentRow) : nullptr;
+    const QString kept = keepRow ? (currentPath.isEmpty() && current ? current->path : currentPath) : QString();
     SearchResults rows;
+    rows.reserve(m_results.count());
     for (int i = 0; i < m_results.count(); ++i)
         rows.push_back(*m_results.at(i));
-    std::stable_sort(rows.begin(), rows.end(), [&](const auto& a, const auto& b) { return resultColumnLess(a, b, m_panelSort); });
-    m_results.assign(std::move(rows), ws::parseQuery(searchText(), regexTerms()).highlights);
-    if (!kept.isEmpty())
+    std::stable_sort(rows.begin(), rows.end(), less);
+    const ParsedQuery parsed = ws::parseQuery(searchText(), regexTerms());
+    m_results.assign(std::move(rows), parsed.highlights, parsed.fuzzyHighlights);
+    if (keepRow && !kept.isEmpty())
         emit panelRowRestored(m_results.indexOf(kept));
+    return true;
 }
 
 void Launcher::setDateChoice(int choice)
@@ -543,6 +656,8 @@ void Launcher::setDateChoice(int choice)
     if (choice == m_dateChoice)
         return;
     m_dateChoice = choice;
+    m_chosenPath.clear();
+    m_results.setStartPath({});
     emit filtersChanged();
     if (m_panel)
         search();
@@ -555,6 +670,8 @@ void Launcher::setDateRange(const QString& from, const QString& to)
     m_dateFrom = from;
     m_dateTo = to;
     m_dateChoice = 5;
+    m_chosenPath.clear();
+    m_results.setStartPath({});
     emit filtersChanged();
     if (m_panel)
         search();
@@ -566,6 +683,8 @@ void Launcher::setSizeChoice(int choice)
     if (choice == m_sizeChoice)
         return;
     m_sizeChoice = choice;
+    m_chosenPath.clear();
+    m_results.setStartPath({});
     emit filtersChanged();
     if (m_panel)
         search();
@@ -578,6 +697,8 @@ void Launcher::setSizeRange(const QString& minMb, const QString& maxMb)
     m_sizeMin = minMb;
     m_sizeMax = maxMb;
     m_sizeChoice = 5;
+    m_chosenPath.clear();
+    m_results.setStartPath({});
     emit filtersChanged();
     if (m_panel)
         search();
@@ -591,6 +712,8 @@ void Launcher::setNameFilter(const QString& starts, const QString& ends, const Q
     m_nameEnds = ends;
     m_nameLacks = lacks;
     m_nameCondition = nameCondition(starts, ends, lacks);
+    m_chosenPath.clear();
+    m_results.setStartPath({});
     emit filtersChanged();
     if (m_panel)
         search();
@@ -612,6 +735,8 @@ void Launcher::setFolderFilter(const QString& path)
     if (folder == m_folderFilter)
         return;
     m_folderFilter = folder;
+    m_chosenPath.clear();
+    m_results.setStartPath({});
     emit filtersChanged();
     if (m_panel)
         search();
@@ -647,6 +772,8 @@ void Launcher::clearFilters()
     m_folderFilter.clear();
     m_quickFiltersOn.clear();
     clearNameFilter();
+    m_chosenPath.clear();
+    m_results.setStartPath({});
     emit filtersChanged();
     if (m_panel)
         search();
@@ -657,10 +784,15 @@ void Launcher::sortBy(int key)
     const auto sortKey = static_cast<SortKey>(std::clamp(key, 0, 8));
     SortOrder order;
     if (sortKey == m_panelSort.key && sortKey != SortKey::Rank) {
-        order = {sortKey, !m_panelSort.descending};
+        // Three-state cycle: column's natural direction -> reversed -> back to
+        // default ranking so a user can always return to Best Match by mouse (GitHub #841).
+        if (m_panelSort.descending == defaultDescending(sortKey))
+            order = {sortKey, !m_panelSort.descending};
+        else
+            order = {SortKey::Rank, false};
     } else {
         // Names and paths up (a to z); sizes and times down (the largest, the newest first).
-        order = {sortKey, sortKey == SortKey::Size || sortKey == SortKey::Modified || sortKey == SortKey::Created};
+        order = {sortKey, defaultDescending(sortKey)};
     }
     setPanelSort(order);
 }
@@ -674,19 +806,55 @@ int Launcher::panelSortChoice() const
     return -1;
 }
 
+bool Launcher::panelSortCustom() const
+{
+    return m_savedPanelSort.has_value() || m_panelSort != columnOrder(sort());
+}
+
 void Launcher::choosePanelSort(int sort)
 {
     setPanelSort(columnOrder(static_cast<Sort>(std::clamp(sort, int(BestMatch), int(MostOpened)))));
 }
 
-void Launcher::setPanelSort(SortOrder order)
+void Launcher::resetPanelSort()
 {
-    if (order == m_panelSort)
+    const bool hadSaved = m_savedPanelSort.has_value();
+    m_savedPanelSort.reset();
+    if (hadSaved)
+        savePanelSort();
+    const SortOrder target = columnOrder(sort());
+    if (target == m_panelSort) {
+        if (hadSaved)
+            emit panelSortChanged();
+        return;
+    }
+    setPanelSort(target, false);
+}
+
+void Launcher::setPanelSort(SortOrder order, bool persist)
+{
+    const bool changed = order != m_panelSort;
+    if (persist) {
+        const std::optional<SortOrder> nextSaved = !m_filterSort && order == columnOrder(sort())
+            ? std::nullopt : std::optional<SortOrder>(order);
+        if (nextSaved != m_savedPanelSort) {
+            m_savedPanelSort = nextSaved;
+            savePanelSort();
+            if (!changed)
+                emit panelSortChanged();
+        }
+    }
+    if (!changed)
         return;
     m_panelSort = order;
+    // User chose a new sort: start at the top of that order, not a stale row (GitHub #841).
+    m_chosenPath.clear();
+    m_results.setStartPath({});
     emit panelSortChanged();
-    if (m_keyword)
-        sortShownPanel();
+    if (m_keyword) {
+        sortShownPanel({}, false);
+        emit resultsReplaced();
+    }
     if (m_panel && m_window && m_window->isVisible() && !m_keyword)
         search();
 }

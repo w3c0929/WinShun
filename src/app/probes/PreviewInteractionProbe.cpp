@@ -368,7 +368,7 @@ bool checkPreviewInteractions(QQmlEngine* engine, const QDir& output)
         QuickLook quickLook(profile.filePath(u"quicklook-state.ini"_s));
         FilePreview* look = quickLook.preview();
         look->setBuiltInOnly(true);
-        engine->addImageProvider(u"quicklook"_s, look->imageProvider());
+        look->addImageProviders(engine);
         WindowFrame lookFrame(false);
         QQmlComponent lookComponent(engine, u"WinShun"_s, u"PreviewWindow"_s);
         std::unique_ptr<QObject> lookRoot(lookComponent.createWithInitialProperties({
@@ -439,8 +439,11 @@ bool checkPreviewInteractions(QQmlEngine* engine, const QDir& output)
             check(written.open(QIODevice::WriteOnly)
                     && written.write("# 发版清单\n\n周五前做完这几件事。安装**只要一行命令**，细节见[使用说明](https://example.com)，"
                                      "配置在 `WinShun.ini` 里。\n\n<img src=\"https://img.shields.io/badge/x-y-green\">\n\n"
+                                     "## 安装步骤\n\n"
                                      "- 更新界面截图\n- 写发布说明\n\n"
                                      "| 安装包 | 适合 |\n| --- | --- |\n| 安装版 | 大多数人 |\n| 便携版 | 解压即用 |\n\n"
+                                     "### 代码示例\n\n"
+                                     "```cpp\n// 示例：语法高亮\nint main() {\n    return 0;\n}\n```\n\n"
                                      "```sh\nwinget install LingCore.WinShun\n```\n") > 0,
                 u"a Markdown file to preview"_s);
             written.close();
@@ -449,16 +452,44 @@ bool checkPreviewInteractions(QQmlEngine* engine, const QDir& output)
                 wait(20);
             wait(150);
             // A window the whole page fits in (the steps above left it small).
-            lookWindow->resize(660, 440);
+            lookWindow->resize(680, 460);
             wait(150);
             auto* page = named(lookWindow->contentItem(), u"previewMarkdownText");
             auto* copyAll = named(lookWindow->contentItem(), u"previewCopyAll");
+            auto* outline = named(lookWindow->contentItem(), u"previewMarkdownOutline");
+            auto* outlineToggle = named(lookWindow->contentItem(), u"previewMarkdownOutlineToggle");
             check(look->markdownRendered() && page && page->isVisible(), u"#691: a .md is laid out"_s);
+            check(outline && outline->isVisible() && outlineToggle && outlineToggle->isVisible(),
+                u"#843: Markdown outline sidebar and toggle show on wide windows"_s);
             check(look->hasText() && copyAll && copyAll->isVisible(), u"#755: copy-all button is shown for Markdown"_s);
             check(look->allText().contains(u"# 发版清单") && look->allText().contains(u"winget install LingCore.WinShun"),
                 u"#755: allText returns the full Markdown source"_s);
             check(!look->markdownText().contains(u"shields.io"), u"#691: no picture from the internet"_s);
             check(lookWindow->grabWindow().save(output.filePath(u"markdown.png"_s)), u"markdown screenshot"_s);
+            // Jump to the 3rd heading ("代码示例") so syntax-highlighted code blocks are visible and verified (#843).
+            if (auto* list = named(lookWindow->contentItem(), u"previewMarkdown")) {
+                QMetaObject::invokeMethod(list, "positionViewAtIndex", Q_ARG(int, look->markdownBlockCount() - 1),
+                    Q_ARG(int, 2)); // ListView.End
+                wait(100);
+                check(lookWindow->grabWindow().save(output.filePath(u"markdown-code.png"_s)), u"markdown code screenshot"_s);
+                QMetaObject::invokeMethod(list, "positionViewAtBeginning");
+                wait(60);
+            }
+            // Narrowest window auto-hides the outline rail so content stays readable (#843).
+            lookWindow->resize(360, 280);
+            wait(100);
+            check(outline && !outline->isVisible(), u"#843: Markdown outline auto-hides at narrowest width"_s);
+            check(lookWindow->grabWindow().save(output.filePath(u"markdown-narrow.png"_s)), u"markdown narrow screenshot"_s);
+            lookWindow->resize(680, 460);
+            wait(100);
+            if (outlineToggle) {
+                QMetaObject::invokeMethod(outlineToggle, "clicked");
+                wait(80);
+                check(outline && !outline->isVisible(), u"#843: outline toggle hides sidebar"_s);
+                QMetaObject::invokeMethod(outlineToggle, "clicked");
+                wait(80);
+                check(outline && outline->isVisible(), u"#843: outline toggle restores sidebar"_s);
+            }
             if (page) {
                 check(look->selectAll(), u"#755: selectAll succeeds on rendered Markdown"_s);
                 wait(50);
@@ -496,6 +527,82 @@ bool checkPreviewInteractions(QQmlEngine* engine, const QDir& output)
                 u"#755: plain text preview shows copy-all button"_s);
             check(look->selectAll() && look->selectedText() == expectedBody && look->allText() == expectedBody,
                 u"#755: selectAll and allText include off-screen lines of long txt"_s);
+            // GitHub #795: scroll / page text preview without taking focus.
+            auto* textView = named(lookWindow->contentItem(), u"previewTextLines");
+            check(look->canScroll() && textView, u"#795: long txt preview is scrollable"_s);
+            if (textView) {
+                const qreal y0 = textView->property("contentY").toReal();
+                check(look->scroll(FilePreview::PageDown), u"#795: PageDown on txt"_s);
+                wait(40);
+                const qreal y1 = textView->property("contentY").toReal();
+                check(y1 > y0 + 40, u"#795: PageDown moved txt contentY"_s);
+                check(look->scroll(FilePreview::Bottom), u"#795: Bottom on txt"_s);
+                wait(40);
+                const qreal yEnd = textView->property("contentY").toReal();
+                check(yEnd >= y1, u"#795: Bottom reached end of txt"_s);
+                check(look->scroll(FilePreview::Top), u"#795: Top on txt"_s);
+                wait(40);
+                check(std::abs(textView->property("contentY").toReal() - y0) < 2, u"#795: Top returned txt to start"_s);
+            }
+            quickLook.close();
+
+            // GitHub #795: zoom and pan picture preview with Ctrl++ / Ctrl+- / Ctrl+0 and Ctrl+scroll.
+            const QString picPath = QDir::toNativeSeparators(profile.filePath(u"图.png"_s));
+            QImage sample(1200, 900, QImage::Format_RGB32);
+            sample.fill(QColor(0x3a, 0x6b, 0x9c));
+            check(sample.save(picPath), u"#795: write sample png"_s);
+            look->show({.path = picPath, .name = u"图.png"_s});
+            for (int i = 0; i < 100 && (look->reading() || !lookWindow->isVisible()); ++i)
+                wait(20);
+            wait(120);
+            auto* picFlick = named(lookWindow->contentItem(), u"previewPictureFlick");
+            check(look->canZoom() && look->canScroll() && picFlick, u"#795: picture preview supports zoom and scroll"_s);
+            if (picFlick) {
+                const qreal fit = picFlick->property("scale").toReal();
+                quickLook.key(spacepreview::Act::Zoom, nullptr, nullptr, spacepreview::kVkOemPlus);
+                quickLook.key(spacepreview::Act::Zoom, nullptr, nullptr, spacepreview::kVkOemPlus);
+                wait(40);
+                const qreal zoomedIn = picFlick->property("scale").toReal();
+                check(zoomedIn > fit * 1.2, u"#795: Ctrl++ zoomed picture in"_s);
+                quickLook.key(spacepreview::Act::Zoom, nullptr, nullptr, spacepreview::kVkOemMinus);
+                wait(40);
+                const qreal zoomedOut = picFlick->property("scale").toReal();
+                check(zoomedOut < zoomedIn && zoomedOut > fit * 1.05, u"#795: Ctrl+- zoomed picture out"_s);
+                quickLook.key(spacepreview::Act::Zoom, nullptr, nullptr, '0');
+                wait(40);
+                check(picFlick->property("zoom").toReal() == 0.0, u"#795: Ctrl+0 reset picture zoom to fitted"_s);
+            }
+            quickLook.close();
+
+            // Long screenshot preview: opens readable at width fit (not a skinny strip) and scrolls immediately.
+            const QString longPath = QDir::toNativeSeparators(profile.filePath(u"长截图.png"_s));
+            QImage tall(800, 6000, QImage::Format_RGB32);
+            tall.fill(QColor(0xF6, 0xF7, 0xF9));
+            for (int y = 0; y < tall.height(); y += 80) {
+                for (int x = 32; x < tall.width() - 32; ++x)
+                    tall.setPixel(x, y, qRgb(0x2B, 0x5B, 0x84));
+            }
+            check(tall.save(longPath), u"long preview: write tall png"_s);
+            look->show({.path = longPath, .name = u"长截图.png"_s});
+            for (int i = 0; i < 100 && (look->reading() || !lookWindow->isVisible()); ++i)
+                wait(20);
+            wait(120);
+            auto* longFlick = named(lookWindow->contentItem(), u"previewPictureFlick");
+            check(longFlick && longFlick->property("longPicture").toBool(), u"long preview: recognized as long picture"_s);
+            if (longFlick) {
+                check(longFlick->property("scale").toReal() >= 0.5, u"long preview: opens readable at short-side fit"_s);
+                check(longFlick->property("contentHeight").toReal() > longFlick->property("height").toReal(),
+                    u"long preview: overflows vertically for immediate scrolling"_s);
+                quickLook.key(spacepreview::Act::Scroll, nullptr, nullptr, VK_NEXT);
+                wait(40);
+                check(longFlick->property("contentY").toReal() > 0.0, u"long preview: Ctrl+PageDown scrolls without zooming first"_s);
+                quickLook.key(spacepreview::Act::Scroll, nullptr, nullptr, VK_HOME);
+                wait(40);
+                check(longFlick->property("contentY").toReal() == 0.0, u"long preview: Ctrl+Home returns to top"_s);
+                lookWindow->resize(lookWindow->minimumSize());
+                wait(60);
+                check(lookWindow->grabWindow().save(output.filePath(u"long-preview-narrow.png"_s)), u"long preview narrow screenshot"_s);
+            }
             quickLook.close();
         }
 
@@ -582,9 +689,18 @@ bool checkPreviewInteractions(QQmlEngine* engine, const QDir& output)
         look->openFile();
         check(opened == QStringList {onDrive}, u"打开 too, got: "_s + opened.join(u'|'));
         QDir(profile.path()).mkpath(u"in there/folder"_s);
+        QFile nestedFile(profile.filePath(u"in there/folder/notes.txt"_s));
+        if (nestedFile.open(QIODevice::WriteOnly)) {
+            nestedFile.write("sample");
+            nestedFile.close();
+        }
         read({.path = QString(QChar(letter)) + u":\\in there"_s, .name = u"in there"_s});
-        check(look->kind() == FilePreview::Facts && !look->facts().isEmpty(),
-            u"a folder there, got: "_s + look->message());
+        check(look->kind() == FilePreview::Archive && look->archiveRows()->rowCount() > 0,
+            u"a folder there shows its directory tree, got: "_s + look->message());
+        lookWindow->resize(640, 380);
+        wait(100);
+        lookWindow->grabWindow().save(output.filePath(u"folder-tree.png"_s));
+        picture(u"folder-tree-narrow.png"_s);
 
         // A letter Windows keeps no share for: said what can be said.
         drives.mappedDrive = [](std::wstring_view) { return std::wstring(); };

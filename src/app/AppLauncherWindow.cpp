@@ -19,8 +19,10 @@
 #include "MovedPlugins.h"
 #include "Placement.h"
 #include "SavedFile.h"
+#include "SeasonalTheme.h"
 #include "Secrets.h"
 #include "ShortcutAgain.h"
+#include "SystemTheme.h"
 #include "TextField.h"
 #include "TriggerJournal.h"
 #include "UpdatePackage.h"
@@ -517,6 +519,14 @@ void App::showLauncher(const QString& asked, const std::optional<taskbar::Spot>&
         return;
     m_pendingSettings.reset();
     m_launcher->setOpenedByShortcut(false, false); // toggleLauncher says it when a shortcut did
+    SystemTheme::refreshSeasonalDate();
+    {
+        const QString holiday = SystemTheme::seasonalHoliday();
+        const QString key = seasonal::holidayKey(holiday);
+        const bool shouldPrompt = !inBox && !holiday.isEmpty() && !key.isEmpty()
+            && !m_settings.seasonalFullTheme && m_settings.seasonalPrompted != key;
+        m_launcher->setSeasonalPromptPending(shouldPrompt);
+    }
     reconcileScreenScale("launcher");
     // Opened for nothing in particular just after a copy (GitHub #171): the
     // copy is what is searched, selected so that typing replaces it.
@@ -560,6 +570,23 @@ void App::showLauncher(const QString& asked, const std::optional<taskbar::Spot>&
     if (front)
         ::GetWindowThreadProcessId(front, &frontPid);
     const bool externalFront = front && frontPid != ::GetCurrentProcessId();
+    // Optional: when opened by shortcut or double-tap from a file manager
+    // window, remember it so opening a folder or Ctrl+Enter revealing a single
+    // item navigates that window's current tab in place.
+    if (m_settings.openInOriginTab && externalFront && !avoid && !inBox && !spot && asked.isEmpty()) {
+        const HWND frame = folderview::frameOf(front);
+        const HWND cloverTab = filemanager::cloverShownTab(frame);
+        const HWND target = cloverTab ? cloverTab : frame;
+        const folderview::Hit hit = target ? folderview::classifyWindow(target) : folderview::Hit {};
+        DWORD targetPid = 0;
+        if (hit.surface == folderview::Surface::Explorer && !hit.hosted
+            && ::GetWindowThreadProcessId(target, &targetPid) && targetPid) {
+            m_typingOrigin = {target, hit.tab ? hit.tab : target, TypingIn::Explorer, {}, filemanager::Kind::Explorer, targetPid};
+        } else if (const std::optional<filemanager::Kind> manager = frame ? filemanager::kindOf(frame) : std::nullopt;
+            manager && *manager != filemanager::Kind::Custom && ::GetWindowThreadProcessId(frame, &targetPid) && targetPid) {
+            m_typingOrigin = {frame, frame, TypingIn::Explorer, {}, *manager, targetPid};
+        }
+    }
     if (!launcherShown()) { // what a screenshot of the history pastes into (jt, Enter)
         if (front != reinterpret_cast<HWND>(m_window->winId()))
             m_launcherTarget = front;

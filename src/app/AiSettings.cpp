@@ -314,6 +314,8 @@ std::vector<Entry> buildCatalog()
                 {u"pulse"_s, u"Pulse, an open-source file manager"_s, "Pulse"},
                 {u"onecommander"_s, u"OneCommander"_s, "OneCommander"},
                 {u"arke"_s, u"Arke, an open-source file manager"_s, "Arke"},
+                {u"rustyfiles"_s, u"Rustyfiles, an open-source file manager"_s, "Rustyfiles"},
+                {u"tessoa"_s, u"Tessoa, a file manager with file application API 1 or later"_s, "Tessoa"},
                 {u"custom"_s, u"a program with the user's own command lines"_s, QT_TRANSLATE_NOOP("AiSettings", "其他（自定义）")}}));
         e.check = [](const State& s, const QString& value, const Env& env) -> QString {
             if (value == u"custom" && s.settings.fileManagerOpenCommand.isEmpty())
@@ -329,6 +331,9 @@ std::vector<Entry> buildCatalog()
     add(readOnlyText({"Launcher/FileManagerRevealCommand", QT_TRANSLATE_NOOP("AiSettings", "其他文件管理器：显示所在位置的命令"), "files_and_dialogs", 1,
                          "The command line that shows a file selected in its folder with the 'custom' file manager. AI can read it and not change it."},
         &Settings::fileManagerRevealCommand));
+    add(boolean({"Launcher/OpenInOriginTab", QT_TRANSLATE_NOOP("AiSettings", "从文件管理器呼出时在原标签页打开"), "files_and_dialogs", 1,
+                    "When WinShun is opened by shortcut or double-tap from a file manager window, opening a folder or revealing a single item (Ctrl+Enter) navigates that window's current tab in place instead of opening in the default file manager."},
+        &Settings::openInOriginTab));
     add(boolean({"Launcher/ExplorerMenu", QT_TRANSLATE_NOOP("AiSettings", "资源管理器右键“用 Win顺 搜索此处”"), "files_and_dialogs", 1,
                     "Adds 用 Win顺 搜索此处 to the right-click menu of folders in File Explorer."},
         &Settings::explorerMenu));
@@ -639,7 +644,7 @@ std::vector<Entry> buildCatalog()
             &Settings::hoverTipsPaths));
         e.rowTitle = QT_TRANSLATE_NOOP("AiSettings", "显示哪些悬停提示");
     }
-    add(boolean({"Appearance/RememberWindowSize", QT_TRANSLATE_NOOP("AiSettings", "记住窗口大小"), "appearance", -1,
+    add(boolean({"Appearance/RememberWindowSize", QT_TRANSLATE_NOOP("AiSettings", "记住辅助窗口大小"), "appearance", -1,
                     "true: the settings window, the screenshot plugin's settings and picture text search open at the size their user last "
                     "dragged them to, maximized if they were left so, the next run too. false: each run they open at their default size "
                     "(a size dragged out lasts while it runs) and what was saved is forgotten. "
@@ -662,7 +667,7 @@ std::vector<Entry> buildCatalog()
         &Settings::transparency,
         {{u"on"_s, u"on"_s, QT_TRANSLATE_NOOP("AiSettings", "开")}, {u"off"_s, u"off"_s, QT_TRANSLATE_NOOP("AiSettings", "关")}}));
     add(choice({"Appearance/Corners", QT_TRANSLATE_NOOP("AiSettings", "圆角"), "appearance", -1,
-                   "Round corners (Windows 11's look) or square ones (Windows 10's)."},
+                   "Round corners (Windows 11's look; on Windows 10 only buttons, inputs and cards are rounded because window frames stay square) or square ones."},
         &Settings::corners,
         {{u"round"_s, u"round corners"_s, QT_TRANSLATE_NOOP("AiSettings", "圆角")},
             {u"square"_s, u"square corners"_s, QT_TRANSLATE_NOOP("AiSettings", "直角")}}));
@@ -673,6 +678,14 @@ std::vector<Entry> buildCatalog()
             {u"brand"_s, u"Win顺's brand colours"_s, QT_TRANSLATE_NOOP("AiSettings", "品牌色彩")},
             {u"tactile"_s, u"raised keys, light depth"_s, QT_TRANSLATE_NOOP("AiSettings", "轻拟物质感")},
             {u"liquid"_s, u"liquid glass, Acrylic backdrop, clear highlights"_s, QT_TRANSLATE_NOOP("AiSettings", "液态玻璃")}}));
+    add(choice({"Appearance/SeasonalTheme", QT_TRANSLATE_NOOP("AiSettings", "节日装饰"), "appearance", -1,
+                   "Subtle Christmas and Spring Festival search-bar mascot and festive logo overlays; auto enables them during holiday windows only."},
+        &Settings::seasonalTheme,
+        {{u"auto"_s, u"automatic during Christmas and Spring Festival"_s, QT_TRANSLATE_NOOP("AiSettings", "自动")},
+            {u"off"_s, u"never show seasonal decorations"_s, QT_TRANSLATE_NOOP("AiSettings", "关闭")}}));
+    add(boolean({"Appearance/SeasonalFullTheme", QT_TRANSLATE_NOOP("AiSettings", "完整节日主题"), "appearance", -1,
+                    "Switch the full window palette to the warm Christmas or Spring Festival theme during active holiday windows, restoring the normal style afterward."},
+        &Settings::seasonalFullTheme));
     add(integer({"Appearance/GlassTransparency", QT_TRANSLATE_NOOP("AiSettings", "透明程度"), "appearance", -1,
                     "Liquid glass transparency of the whole window, search row and status bar included. 50 is the theme default; higher reveals more background. Requires transparency on."},
         &Settings::glassTransparency, 0, 100));
@@ -695,6 +708,7 @@ std::vector<Entry> buildCatalog()
         &Settings::language,
         {{u"system"_s, u"the language Windows is shown in"_s, QT_TRANSLATE_NOOP("AiSettings", "跟随系统")},
             {u"zh"_s, u"Simplified Chinese"_s, "简体中文"},
+            {u"zh_TW"_s, u"Traditional Chinese (Taiwan)"_s, "繁體中文"},
             {u"en"_s, u"English"_s, "English"},
             {u"ru"_s, u"Russian"_s, "Русский"}}));
 
@@ -791,6 +805,9 @@ std::vector<Entry> buildCatalog()
     add(list({"Results/PreferredTypes", QT_TRANSLATE_NOOP("AiSettings", "优先显示的文件类型"), "results", 0,
                  "File extensions (without dot, like exe) listed before others that match about as well; the first among those named just what was typed."},
         &Settings::preferredTypes, ListKind::Extensions));
+    add(list({"Results/PreferredFolders", QT_TRANSLATE_NOOP("AiSettings", "优先显示的文件夹"), "results", 0,
+                 "Folders (full paths like D:\\Work, subfolders included) whose files and folders are listed before those found elsewhere, when ordered best match first. Only a name that is exactly what was typed goes before them."},
+        &Settings::preferredFolders, ListKind::Folders));
     add(choice({"Results/StartList", QT_TRANSLATE_NOOP("AiSettings", "不输入时显示"), "results", 1,
                    "What the search box lists while nothing is typed."},
         &Settings::startList,
@@ -798,6 +815,9 @@ std::vector<Entry> buildCatalog()
             {u"modified"_s, u"the files written last"_s, QT_TRANSLATE_NOOP("AiSettings", "最近修改")},
             {u"none"_s, u"no recent items (favorites follow their own setting)"_s,
                 QT_TRANSLATE_NOOP("AiSettings", "不显示最近项目")}}));
+    add(list({"Results/NewestFolders", QT_TRANSLATE_NOOP("AiSettings", "最近修改只看这些文件夹"), "results", 1,
+                 "With StartList modified: folders (full paths like D:\\Work, subfolders included) whose files alone are listed. Empty: files from anywhere."},
+        &Settings::newestFolders, ListKind::Folders));
     add(integer({"Results/RecentItems", QT_TRANSLATE_NOOP("AiSettings", "最近打开的数量"), "results", 1,
                     "How many recently opened items are listed before typing."},
         &Settings::recentItems, 1, 200));
@@ -816,10 +836,10 @@ std::vector<Entry> buildCatalog()
     add(integer({"Results/FavoriteTileLines", QT_TRANSLATE_NOOP("AiSettings", "收藏图标最多显示行数"), "results", 1,
                     "With the favorites as icons, how many lines of them show at once; the rest scroll by the wheel. Fewer where the screen has no room."},
         &Settings::favoriteTileLines, 1, 10));
-    add(boolean({"Results/DoubleClickToOpen", QT_TRANSLATE_NOOP("AiSettings", "双击打开结果"), "results", 1,
+    add(boolean({"Results/DoubleClickToOpen", QT_TRANSLATE_NOOP("AiSettings", "双击打开结果"), "results", 2,
                     "A click on a result only selects it; a double click (or Enter) opens it. Off: a click opens it."},
         &Settings::doubleClickToOpen));
-    add(boolean({"Results/ClickPreviews", QT_TRANSLATE_NOOP("AiSettings", "单击预览"), "results", 1,
+    add(boolean({"Results/ClickPreviews", QT_TRANSLATE_NOOP("AiSettings", "单击预览"), "results", 2,
                     "With Results/DoubleClickToOpen on: a click on a result also shows its preview (as a middle click does); a double click or Enter still opens it."},
         &Settings::clickPreviews));
     add(boolean({"Results/DefaultSystemMenu", QT_TRANSLATE_NOOP("AiSettings", "默认使用系统右键菜单"), "results", 1,
@@ -963,14 +983,17 @@ std::vector<Entry> buildCatalog()
     add(boolean({"Launcher/ReopenWhereLeft", QT_TRANSLATE_NOOP("AiSettings", "回到上次的位置"), "results", 2,
                     "When the search box opens again with the same words, the row it was left on is selected and the list is as far down as it was, instead of starting on the first row."},
         &Settings::reopenWhereLeft));
-    add(boolean({"Launcher/KeepPinned", QT_TRANSLATE_NOOP("AiSettings", "一直钉住搜索框"), "results", 2,
+    add(boolean({"Launcher/KeepPinned", QT_TRANSLATE_NOOP("AiSettings", "钉住搜索框"), "results", 2,
                     "The search box is pinned from the start, as after Ctrl+T: it stays up when a result is opened or another window is clicked, and closes on Esc. Ctrl+T still unpins it until WinShun starts again."},
         &Settings::keepPinned));
+    add(boolean({"Launcher/PinnedCloses", QT_TRANSLATE_NOOP("AiSettings", "打开后收起"), "results", 2,
+                    "Only with Launcher/KeepPinned on: another window clicked still leaves the search box where it is, but it closes once something is opened from it. In the settings window this is the third choice of 钉住搜索框, 打开后收起."},
+        &Settings::pinnedCloses));
     add(boolean({"Launcher/PinnedOnTop", QT_TRANSLATE_NOOP("AiSettings", "钉住时在最前"), "results", 2,
                     "Pinned (Ctrl+T), the search box stays over every other window, except what is opened from it (a file, a program), which comes up in front. Off: another window clicked covers it like any window, and the shortcut brings it back to the front."},
         &Settings::pinnedOnTop));
     add(boolean({"Launcher/EnglishOnOpen", QT_TRANSLATE_NOOP("AiSettings", "打开时切换为英文输入"), "results", 2,
-                    "Each time the search box opens, a Chinese input method there goes into its English mode, so letters and pinyin initials go straight into the search. Switching back in the box is kept for that opening; on closing it is put back as it was."},
+                    "Each time the search box opens, a Chinese input method there goes into its English mode, so letters and pinyin initials go straight into the search. Switching back in the box is kept for that opening; on closing it is put back as it was. A few input methods ignore the switch; pinyin typed in Chinese mode is searched while it is still being composed, so it is not needed for that."},
         &Settings::englishOnOpen));
     add(integer({"Launcher/ClipboardFill", QT_TRANSLATE_NOOP("AiSettings", "打开时填入刚复制的文字"), "results", 2,
                     "Seconds: one line of text copied in another program at most that long before the search box is opened "
@@ -1080,6 +1103,9 @@ std::vector<Entry> buildCatalog()
     add(recording({"Clipboard/Images", QT_TRANSLATE_NOOP("AiSettings", "记录图片"), "clipboard", 0,
                     "The clipboard history keeps copied pictures too (independent of Win顺 screenshots when the screenshot plugin is on). Turning it on starts recording them, so that asks the user."},
         &Settings::clipboardImages));
+    add(recording({"Clipboard/PrivateWindows", QT_TRANSLATE_NOOP("AiSettings", "记录浏览器无痕窗口里的复制"), "clipboard", 0,
+                    "The clipboard history keeps what is copied in a browser's private window too (InPrivate, incognito; not Firefox's, whose private copies cannot be told from passwords). Passwords copied from the browser's password manager or a password program stay out. Turning it on starts recording them, so that asks the user."},
+        &Settings::clipboardPrivateWindows));
     add(boolean({"Clipboard/CopySound", QT_TRANSLATE_NOOP("AiSettings", "复制提示音"), "clipboard", 0,
                     "A soft sound as something is copied and taken into the clipboard history, so the user hears that the copy worked. Windows' system sounds volume sets how loud."},
         &Settings::clipboardCopySound));
@@ -1124,10 +1150,11 @@ std::vector<Entry> buildCatalog()
     add(boolean({"Clipboard/PreviewRestore", QT_TRANSLATE_NOOP("AiSettings", "剪贴板再次打开时恢复预览"), "clipboard", 0,
                     "A side preview left open when the clipboard window closes opens again with it next time; off: it closes with the window."},
         &Settings::clipboardPreviewRestore));
-    add(boolean({"Clipboard/LinkTitles", QT_TRANSLATE_NOOP("AiSettings", "预览链接时读取网页标题"), "clipboard", 0,
+    add(boolean({"Clipboard/LinkTitles", QT_TRANSLATE_NOOP("AiSettings", "链接显示网页标题"), "clipboard", 0,
                     "Looking at a copied link's preview in the clipboard history asks that address for its page and shows the page's "
-                    "title and description; the link's row then lists the title. Nothing is asked for when a link is copied. "
-                    "Off: no page is asked for; titles already known stay."},
+                    "title and description; the link's row then lists the title and the address. Nothing is asked for when a link is copied. "
+                    "Off: no page is asked for, and links are listed, previewed and searched by their address alone, also those whose "
+                    "title is known already or came with the copy (Edge)."},
         &Settings::clipboardLinkTitles));
     add(boolean({"Clipboard/MaskSecrets", QT_TRANSLATE_NOOP("AiSettings", "自动遮住密钥和令牌"), "clipboard", 0,
                     "A text copied that holds an API key or a token (sk-…, ghp_…, AKIA…, a JWT, a private key, NAME_KEY=value) is "
@@ -1221,6 +1248,10 @@ std::vector<Entry> buildCatalog()
                     "Into a program run as administrator, the index service presses the paste keys (Windows drops the "
                     "ones Win顺 sends there). Off: the entry is only copied and the user presses Ctrl+V. Needs the index service."},
         &Settings::clipboardPasteElevated));
+    add(list({"Clipboard/ShiftInsertApps", QT_TRANSLATE_NOOP("AiSettings", "用 Shift+Insert 粘贴的程序"), "clipboard", 1,
+                 "Extra program files (like motty.exe) where clipboard paste sends Shift+Insert instead of Ctrl+V. "
+                 "Common terminals (Xshell, MobaXterm/MoTTY, PuTTY, mintty, KiTTY, SecureCRT) already use Shift+Insert automatically."},
+        &Settings::clipboardShiftInsertApps, ListKind::Programs));
     add(choice({"Clipboard/NumberKeys", QT_TRANSLATE_NOOP("AiSettings", "面板内数字键粘贴"), "clipboard", 1,
                    "Which modifier with 1…9 pastes the nth row while the clipboard panel is open."},
         &Settings::clipboardNumberKeys,
@@ -1688,8 +1719,8 @@ QString applyChange(const Entry& e, State& s, const Change& c, const Env& env)
     case Type::Choice: {
         if (!v.isString())
             return u"Must be one of: %1."_s.arg(allowedChoices(e));
-        const QString given = v.toString().trimmed().toLower();
-        const auto it = std::ranges::find_if(e.choices, [&](const Choice& ch) { return ch.value == given; });
+        const QString given = v.toString().trimmed();
+        const auto it = std::ranges::find_if(e.choices, [&](const Choice& ch) { return ch.value.compare(given, Qt::CaseInsensitive) == 0; });
         if (it == e.choices.end())
             return u"'%1' is not one of: %2."_s.arg(v.toString(), allowedChoices(e));
         if (e.check) {

@@ -168,9 +168,9 @@ void checkFileGallery(Launcher& launcher, IndexService& index, SystemCatalog& pl
     WindowFrame previewFrame(false);
     std::unique_ptr<QObject> previewObject;
     const QString previewState = temporary.filePath(u"preview-state.ini"_s); // SavedWindowSize: this run's only
-    engine->addImageProvider(u"preview"_s, filePreview.imageProvider());
+    filePreview.addImageProviders(engine);
     auto& panelPreview = *launcher.contentPane()->filePreview();
-    engine->addImageProvider(u"panepreview"_s, panelPreview.imageProvider());
+    panelPreview.addImageProviders(engine);
     filePreview.setBuiltInOnly(true);
     filePreview.setLauncherWindow(window);
     filePreview.setWindowFactory([&]() -> QQuickWindow* {
@@ -1168,7 +1168,7 @@ void checkLauncherFilters(QQuickWindow* window, QQmlEngine* qmlEngine, const QDi
         QStringList filesCopied;
         QStringList textsCopied;
         launcher.setFileCopier([&](const QStringList& files) { filesCopied.append(files); });
-        launcher.setTextCopier([&](const QString& text) { textsCopied.append(text); });
+        launcher.setTextCopier([&](const QString& text, bool) { textsCopied.append(text); });
         const auto pluginRow = [](const QString& name, const QString& copy, const QString& file) {
             auto row = std::make_shared<PluginRow>();
             row->pluginId = u"test.ocr"_s;
@@ -1848,6 +1848,7 @@ void checkLauncherFilters(QQuickWindow* window, QQmlEngine* qmlEngine, const QDi
     // resizing, moving and sorting. Its column preferences use only this
     // temporary profile, never the running user's INI file.
     launcher.panelColumns()->load(temporary.filePath(u"panel.ini"_s));
+    launcher.loadPanelSort(temporary.filePath(u"panel.ini"_s));
     launcher.panelColumns()->reset();
     launcher.setPanel(true);
     launcher.chooseFileType(-1);

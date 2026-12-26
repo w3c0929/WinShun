@@ -1,5 +1,7 @@
 #include "PictureWrite.h"
 
+#include "SavePrefs.h"
+
 #include <QCoreApplication>
 #include <QDateTime>
 #include <QDir>
@@ -12,6 +14,7 @@
 #include <QUuid>
 
 #include <miniz.h>
+#include <webp/encode.h>
 
 #include <windows.h>
 #include <objbase.h>
@@ -22,6 +25,7 @@
 #include <array>
 #include <climits>
 #include <cstdint>
+#include <future>
 #include <vector>
 
 using namespace Qt::StringLiterals;
@@ -31,7 +35,7 @@ namespace ws::capture {
 
 namespace {
 
-enum class Format { Png, Jpeg, Bmp, Tiff };
+enum class Format { Png, Jpeg, Bmp, Tiff, Webp };
 
 // Standard 96 DPI screen pixels to PDF user-space points (72 pt = 1 inch).
 constexpr double kPdfPointsPerPixel = 72.0 / 96.0;
@@ -40,7 +44,7 @@ constexpr double kPdfPointsPerPixel = 72.0 / 96.0;
 // splitting extreme stitched captures cleanly across multiple pages.
 constexpr int kMaxPdfPagePixels = 16000;
 
-constexpr std::array<std::pair<QStringView, Format>, 9> kWritableFormats {{
+constexpr std::array<std::pair<QStringView, Format>, 10> kWritableFormats {{
     {u"png", Format::Png},
     {u"jpg", Format::Jpeg},
     {u"jpeg", Format::Jpeg},
@@ -50,6 +54,7 @@ constexpr std::array<std::pair<QStringView, Format>, 9> kWritableFormats {{
     {u"dib", Format::Bmp},
     {u"tif", Format::Tiff},
     {u"tiff", Format::Tiff},
+    {u"webp", Format::Webp},
 }};
 
 QStringView extensionOf(QStringView path)
@@ -157,14 +162,44 @@ void extractRgbRow(const QImage& image, int sliceX, int y, int sliceW, std::vect
     }
 }
 
-bool encodePdf(const QImage& image, const QString& filePath)
+DWORD fileErrorCode(const QFile& file, DWORD winErr) noexcept
+{
+    if (winErr != 0)
+        return winErr;
+    switch (file.error()) {
+    case QFileDevice::PermissionsError:
+        return ERROR_ACCESS_DENIED;
+    case QFileDevice::ResourceError:
+        return ERROR_DISK_FULL;
+    default:
+        return 0;
+    }
+}
+
+DWORD hresultWinError(HRESULT hr) noexcept
+{
+    if (hr == E_ACCESSDENIED)
+        return ERROR_ACCESS_DENIED;
+    if (hr == STG_E_MEDIUMFULL)
+        return ERROR_DISK_FULL;
+    if (HRESULT_FACILITY(hr) == FACILITY_WIN32)
+        return HRESULT_CODE(hr);
+    return 0;
+}
+
+bool encodePdf(const QImage& image, const QString& filePath, DWORD* winError)
 {
     if (image.isNull() || image.width() <= 0 || image.height() <= 0)
         return false;
 
     QFile out(filePath);
-    if (!out.open(QIODevice::WriteOnly | QIODevice::Truncate))
+    auto fail = [&]() {
+        if (winError)
+            *winError = fileErrorCode(out, ::GetLastError());
         return false;
+    };
+    if (!out.open(QIODevice::WriteOnly | QIODevice::Truncate))
+        return fail();
 
     std::vector<QRect> slices;
     for (int y = 0; y < image.height(); y += kMaxPdfPagePixels) {
@@ -329,9 +364,12 @@ bool encodePdf(const QImage& image, const QString& filePath)
     const QByteArray trailer = "trailer\n<< /Size " + QByteArray::number(totalObjects)
         + " /Root 1 0 R /Info 3 0 R >>\nstartxref\n" + QByteArray::number(xrefOffset) + "\n%%EOF\n";
     if (!writeAll(out, trailer) || !out.flush())
-        return false;
+        return fail();
+    const bool ok = out.error() == QFileDevice::NoError;
+    if (!ok)
+        fail();
     out.close();
-    return out.error() == QFileDevice::NoError;
+    return ok;
 }
 
 QImage flattenOpaque(const QImage& image)
@@ -346,38 +384,100 @@ QImage flattenOpaque(const QImage& image)
     return flat;
 }
 
-bool encodeWithWic(const QImage& image, const QString& filePath, Format format)
+// `image` as a WebP file's bytes; empty: it could not be made.
+QByteArray webpBytes(const QImage& image, bool lossless)
 {
+    WebPConfig config;
+    WebPPicture picture;
+    if (!WebPConfigInit(&config) || !WebPPictureInit(&picture))
+        return {};
+    config.thread_level = 1;
+    if (lossless) {
+        config.lossless = 1;
+        config.quality = 20; // the effort: more takes twice as long for a tenth less
+        config.method = 2;
+    } else {
+        config.quality = 90;
+        config.use_sharp_yuv = 1; // coloured words keep their edges
+    }
+    picture.use_argb = 1;
+    picture.width = image.width();
+    picture.height = image.height();
+    QByteArray bytes;
+    picture.custom_ptr = &bytes;
+    picture.writer = [](const uint8_t* data, size_t size, const WebPPicture* to) {
+        static_cast<QByteArray*>(to->custom_ptr)->append(reinterpret_cast<const char*>(data), static_cast<qsizetype>(size));
+        return 1;
+    };
+    const auto release = qScopeGuard([&] { WebPPictureFree(&picture); });
+    const int stride = static_cast<int>(image.bytesPerLine());
+    const bool taken = image.hasAlphaChannel() ? WebPPictureImportBGRA(&picture, image.constBits(), stride)
+                                               : WebPPictureImportBGRX(&picture, image.constBits(), stride);
+    return taken && WebPEncode(&config, &picture) ? bytes : QByteArray();
+}
+
+// Windows, words and drawings are smallest kept exactly as they are; a photo,
+// a film or a game that way is ten times the size of one that looks the same.
+bool encodeWebp(const QImage& image, const QString& filePath, DWORD* winError)
+{
+    static_assert(kLongestWebp == WEBP_MAX_DIMENSION);
+    constexpr qsizetype kExactAtMost = 4; // times the size of the other
+    const QImage pixels = image.convertToFormat(image.hasAlphaChannel() ? QImage::Format_ARGB32 : QImage::Format_RGB32);
+    if (pixels.isNull())
+        return false;
+    auto other = std::async(std::launch::async, [&pixels] { return webpBytes(pixels, false); });
+    QByteArray bytes = webpBytes(pixels, true);
+    if (const QByteArray close = other.get(); !close.isEmpty() && (bytes.isEmpty() || bytes.size() / kExactAtMost > close.size()))
+        bytes = close;
+    if (bytes.isEmpty()) {
+        *winError = ERROR_NOT_ENOUGH_MEMORY; // its sides were looked at before
+        return false;
+    }
+    QFile out(filePath);
+    if (out.open(QIODevice::WriteOnly | QIODevice::Truncate) && writeAll(out, bytes) && out.flush())
+        return true;
+    *winError = fileErrorCode(out, ::GetLastError());
+    return false;
+}
+
+bool encodeWithWic(const QImage& image, const QString& filePath, Format format, DWORD* winError)
+{
+    const auto failHr = [&](HRESULT hr) {
+        if (winError)
+            *winError = hresultWinError(hr);
+        return false;
+    };
     const HRESULT com = ::CoInitializeEx(nullptr, COINIT_MULTITHREADED | COINIT_DISABLE_OLE1DDE);
     const auto uninit = qScopeGuard([com] {
         if (SUCCEEDED(com))
             ::CoUninitialize();
     });
     if (FAILED(com) && com != RPC_E_CHANGED_MODE)
-        return false;
+        return failHr(com);
 
     ComPtr<IWICImagingFactory> wic;
-    if (FAILED(::CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&wic))))
-        return false;
+    HRESULT hr = ::CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&wic));
+    if (FAILED(hr))
+        return failHr(hr);
 
     const std::wstring native = QDir::toNativeSeparators(filePath).toStdWString();
     ComPtr<IWICStream> stream;
-    if (FAILED(wic->CreateStream(&stream)) || FAILED(stream->InitializeFromFilename(native.c_str(), GENERIC_WRITE)))
-        return false;
+    if (FAILED(hr = wic->CreateStream(&stream)) || FAILED(hr = stream->InitializeFromFilename(native.c_str(), GENERIC_WRITE)))
+        return failHr(hr);
 
     const GUID container = format == Format::Jpeg ? GUID_ContainerFormatJpeg
         : format == Format::Bmp                   ? GUID_ContainerFormatBmp
         : format == Format::Tiff                  ? GUID_ContainerFormatTiff
                                                   : GUID_ContainerFormatPng;
     ComPtr<IWICBitmapEncoder> encoder;
-    if (FAILED(wic->CreateEncoder(container, nullptr, &encoder))
-        || FAILED(encoder->Initialize(stream.Get(), WICBitmapEncoderNoCache)))
-        return false;
+    if (FAILED(hr = wic->CreateEncoder(container, nullptr, &encoder))
+        || FAILED(hr = encoder->Initialize(stream.Get(), WICBitmapEncoderNoCache)))
+        return failHr(hr);
 
     ComPtr<IWICBitmapFrameEncode> frame;
     ComPtr<IPropertyBag2> props;
-    if (FAILED(encoder->CreateNewFrame(&frame, &props)))
-        return false;
+    if (FAILED(hr = encoder->CreateNewFrame(&frame, &props)))
+        return failHr(hr);
 
     if (format == Format::Jpeg && props) {
         PROPBAG2 option {};
@@ -390,8 +490,8 @@ bool encodeWithWic(const QImage& image, const QString& filePath, Format format)
         ::VariantClear(&value);
     }
 
-    if (FAILED(frame->Initialize(props.Get())))
-        return false;
+    if (FAILED(hr = frame->Initialize(props.Get())))
+        return failHr(hr);
 
     const bool keepAlpha = (format == Format::Png || format == Format::Tiff) && image.hasAlphaChannel();
     QImage pixels;
@@ -409,30 +509,32 @@ bool encodeWithWic(const QImage& image, const QString& filePath, Format format)
 
     const UINT w = static_cast<UINT>(pixels.width());
     const UINT h = static_cast<UINT>(pixels.height());
-    if (FAILED(frame->SetSize(w, h)))
-        return false;
+    if (FAILED(hr = frame->SetSize(w, h)))
+        return failHr(hr);
 
     WICPixelFormatGUID targetFormat = sourceFormat;
-    if (FAILED(frame->SetPixelFormat(&targetFormat)))
-        return false;
+    if (FAILED(hr = frame->SetPixelFormat(&targetFormat)))
+        return failHr(hr);
 
     if (targetFormat == sourceFormat) {
-        if (FAILED(frame->WritePixels(h, static_cast<UINT>(pixels.bytesPerLine()),
+        if (FAILED(hr = frame->WritePixels(h, static_cast<UINT>(pixels.bytesPerLine()),
                 static_cast<UINT>(pixels.sizeInBytes()), const_cast<BYTE*>(pixels.constBits()))))
-            return false;
+            return failHr(hr);
     } else {
         ComPtr<IWICBitmap> bitmap;
         ComPtr<IWICFormatConverter> converter;
-        if (FAILED(wic->CreateBitmapFromMemory(w, h, sourceFormat, static_cast<UINT>(pixels.bytesPerLine()),
+        if (FAILED(hr = wic->CreateBitmapFromMemory(w, h, sourceFormat, static_cast<UINT>(pixels.bytesPerLine()),
                 static_cast<UINT>(pixels.sizeInBytes()), const_cast<BYTE*>(pixels.constBits()), &bitmap))
-            || FAILED(wic->CreateFormatConverter(&converter))
-            || FAILED(converter->Initialize(bitmap.Get(), targetFormat, WICBitmapDitherTypeNone, nullptr, 0,
+            || FAILED(hr = wic->CreateFormatConverter(&converter))
+            || FAILED(hr = converter->Initialize(bitmap.Get(), targetFormat, WICBitmapDitherTypeNone, nullptr, 0,
                 WICBitmapPaletteTypeMedianCut))
-            || FAILED(frame->WriteSource(converter.Get(), nullptr)))
-            return false;
+            || FAILED(hr = frame->WriteSource(converter.Get(), nullptr)))
+            return failHr(hr);
     }
 
-    return SUCCEEDED(frame->Commit()) && SUCCEEDED(encoder->Commit());
+    if (FAILED(hr = frame->Commit()) || FAILED(hr = encoder->Commit()))
+        return failHr(hr);
+    return true;
 }
 
 bool isInsideDirectory(const QString& path, const QString& dir)
@@ -502,7 +604,8 @@ bool writeClipboardImageFile(const QString& path, const QImage& image)
 
 bool isWritableImageExtension(QStringView path)
 {
-    return formatForPath(path).has_value();
+    const auto format = formatForPath(path);
+    return format && *format != Format::Webp;
 }
 
 bool isPdfExtension(QStringView path)
@@ -546,6 +649,15 @@ QString writeImageFile(const QImage& image, const QString& targetPath)
 
     const bool pdf = isPdfExtension(nativeTarget);
     const Format format = formatForPath(nativeTarget).value_or(Format::Png);
+    // JPEG's sides are 16 bits: a long screenshot runs past them.
+    if (!pdf && format == Format::Jpeg && std::max(image.width(), image.height()) > kLongestJpeg)
+        return QCoreApplication::translate("ws::capture::PictureWrite",
+            "无法保存为 JPEG：JPEG 图片最长 65535 像素，这张有 %1 像素。请存成 PNG 或 PDF")
+            .arg(std::max(image.width(), image.height()));
+    if (!pdf && format == Format::Webp && std::max(image.width(), image.height()) > kLongestWebp)
+        return QCoreApplication::translate("ws::capture::PictureWrite",
+            "无法保存为 WebP：WebP 图片最长 16383 像素，这张有 %1 像素。请存成 PNG 或 PDF")
+            .arg(std::max(image.width(), image.height()));
     const QString ext = info.suffix().isEmpty() ? u"png"_s : info.suffix();
     const QString tempPath = QDir::toNativeSeparators(
         dir.filePath(u".winshun-save-%1.%2"_s.arg(QUuid::createUuid().toString(QUuid::WithoutBraces), ext)));
@@ -553,23 +665,28 @@ QString writeImageFile(const QImage& image, const QString& targetPath)
     auto removeTemp = qScopeGuard([&] { QFile::remove(tempPath); });
 
     bool encoded = false;
+    DWORD encodeErr = 0;
     if (pdf) {
-        encoded = encodePdf(image, tempPath);
+        encoded = encodePdf(image, tempPath, &encodeErr);
     } else if (format == Format::Png) {
         QFile out(tempPath);
         if (out.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
             QImageWriter writer(&out, "png");
-            encoded = writer.write(image) && out.flush();
+            encoded = writer.write(image) && out.flush() && out.error() == QFileDevice::NoError;
+            if (!encoded)
+                encodeErr = fileErrorCode(out, ::GetLastError());
             out.close();
+        } else {
+            encodeErr = fileErrorCode(out, ::GetLastError());
         }
+    } else if (format == Format::Webp) {
+        encoded = encodeWebp(image, tempPath, &encodeErr);
     } else {
-        encoded = encodeWithWic(image, tempPath, format);
+        encoded = encodeWithWic(image, tempPath, format, &encodeErr);
     }
 
-    if (!encoded) {
-        const DWORD err = ::GetLastError();
-        return winErrorMessage(nativeTarget, err);
-    }
+    if (!encoded)
+        return winErrorMessage(nativeTarget, encodeErr ? encodeErr : ::GetLastError());
 
     const std::wstring wTemp = tempPath.toStdWString();
     const std::wstring wTarget = nativeTarget.toStdWString();

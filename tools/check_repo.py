@@ -109,6 +109,7 @@ COLOUR_FILES = {
     "src/app/qml/DonateCard.qml": "a pixel drawing",
     "src/app/qml/DonateDialog.qml": "a pixel drawing",
     "src/app/qml/HealthPage.qml": "the chart's series",
+    "src/app/qml/PdfPreview.qml": "the paper a document is shown on",
     "src/app/qml/PreviewBody.qml": "the paper a document is shown on",
     "src/app/qml/ThemeCard.qml": "pictures of the other themes",
     "src/capture-plugin/qml/AnnotateObjects.qml": "marks over any picture",
@@ -503,6 +504,45 @@ def colours_come_from_the_theme(repo):
 
 
 @rule
+def theme_names_exist(repo):
+    """every Theme.<name> in QML is one of Theme.qml's: QML takes another as undefined, a size of 0, and says so only at run time"""
+    if not repo.has("src/app/qml/Theme.qml"):
+        return
+    known = set(re.findall(r"\b(?:property\s+[\w<>.]+|function)\s+(\w+)", without_comments(repo.text("src/app/qml/Theme.qml"))))
+    for f in repo.under("src/", ".qml"):
+        code = without_comments(repo.text(f))
+        for m in re.finditer(r"\bTheme\.([a-z]\w*)", code):
+            if m[1] not in known:
+                yield f, line_of(code, m.start()), f"Theme.qml has no {m[1]}; one that only the styles have is Theme.tok(\"{m[1]}\", <what the others get>)"
+
+
+# What Qt 6.12's events have for QML (plugins.qmltypes) under the name this code gives them all.
+EVENT_MEMBERS = set("accepted angleDelta button buttons count device inverted isAutoRepeat key matches modifiers nativeScanCode phase pixelDelta"
+                    " point points position source text wasHeld x y".split())
+
+
+@rule
+def key_event_names_exist(repo):
+    """every event.<name> in QML is one Qt's events have there: another (C++'s nativeVirtualKey) is undefined, and says nothing"""
+    for f in repo.under("src/", ".qml"):
+        code = without_comments(repo.text(f))
+        for m in re.finditer(r"\bevent\.([A-Za-z]\w*)", code):
+            if m[1] not in EVENT_MEMBERS:
+                yield f, line_of(code, m.start()), f"a QML event has no {m[1]}"
+
+
+@rule
+def views_outlive_no_text(repo):
+    """no view kept of a text that is gone at the line's end: std::wstring_view host = unc::host(path.toStdWString())"""
+    made = r"\.(?:toStdWString|toStdString|toStdU16String|toUtf8|toLatin1|toLocal8Bit|LanguageTag)\(\)"
+    for ending in (".cpp", ".h"):
+        for f in repo.under("src/", ending):
+            code = without_comments(repo.text(f))
+            for m in re.finditer(r"\b(?:\w*string_view|QStringView|QByteArrayView)\s+(\w+)\s*[=({][^;{}]*?" + made, code):
+                yield f, line_of(code, m.start(1)), f"{m[1]} looks at a text that no longer exists: keep the text in a variable first"
+
+
+@rule
 def qml_processes_collect_at_once(repo):
     """a program with a QML engine calls qmlruntime::prepare() before it (Qt's incremental collector crashes when idle, #490)"""
     for f in repo.under("src/", ".cpp"):
@@ -511,6 +551,26 @@ def qml_processes_collect_at_once(repo):
         code = without_comments(repo.text(f))
         if re.search(r"\bQ(Gui)?Application\s+\w+\(", code) and re.search(r"QQml\w*Engine|QQuick(View|Window)", code) and "qmlruntime::prepare" not in code:
             yield f, 1, "call ws::qmlruntime::prepare() (QmlRuntime.h) before the engine is made"
+
+
+@rule
+def small_canvases_hold_no_graphics_device(repo):
+    """a Direct2D canvas in ordinary memory (a DC or WIC render target) is drawn by the processor, not on a Direct3D device of its own"""
+    for f in repo.under("src/", ".cpp", ".h"):
+        code = without_comments(repo.text(f))
+        if not re.search(r"\bCreate(?:DC|WicBitmap)RenderTarget\s*\(", code):
+            continue
+        for m in re.finditer(r"\bRenderTargetProperties\s*\((?!\s*D2D1_RENDER_TARGET_TYPE_SOFTWARE\b)", code):
+            yield f, line_of(code, m.start()), "D2D1_RENDER_TARGET_TYPE_SOFTWARE: faster for a picture fetched back each frame, and a device costs memory, threads and 65 wake-ups a second while idle"
+
+
+@rule
+def begin_move_is_checked(repo):
+    """every beginMoveRows / beginMoveColumns checks its bool result: Qt pushes nothing on false, so an unchecked endMove* pops garbage and crashes"""
+    for f in repo.under("src/", ".cpp", ".h"):
+        code = without_comments(repo.text(f))
+        for m in re.finditer(r"(?:^|[;{}])\s*(?:\w+(?:::\w+)*\s*(?:\.|->)\s*)?(beginMove(?:Rows|Columns))\s*\(", code, re.MULTILINE):
+            yield f, line_of(code, m.start(1)), f"check the bool returned by {m[1]}() before modifying data and calling endMove*()"
 
 
 def check(repo) -> list[str]:

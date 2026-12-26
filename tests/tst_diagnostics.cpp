@@ -4,6 +4,7 @@
 #include "Log.h"
 #include "RepeatFilter.h"
 #include "Wtf8.h"
+#include "platform/CpuBusy.h"
 
 #include <QDir>
 #include <QElapsedTimer>
@@ -233,6 +234,29 @@ private slots:
         files = unpack(second.path);
         QCOMPARE(QJsonDocument::fromJson(files[u"summary.json"_s]).object().value(u"run"_s).toInt(), 2);
         QCOMPARE(QDir(log.folder()).entryList({u"*.zip"_s}, QDir::Files).size(), 1);
+    }
+
+    // GitHub #858: update.log and setup.log go into the diagnostics bundle,
+    // bounded to 256 KB each, while installers/helpers beside them stay out.
+    void exportIncludesUpdateLogsBounded()
+    {
+        QTemporaryDir dir;
+        const QString data = dir.filePath(u"data"_s);
+        const QString updates = dir.filePath(u"Updates"_s);
+        diagnostics::Log log(data + u"/diagnostics"_s);
+        write(updates + u"/update.log"_s, QByteArray(300 * 1024, 'u') + "portable update tail");
+        write(updates + u"/setup.log"_s, "setup log line");
+        write(updates + u"/WinShunUpdate.exe"_s, "DO_NOT_PACK_BINARY");
+        const auto exported = diagnostics::exportArchive(log, data, {}, {}, updates);
+        QVERIFY2(exported.error.isEmpty(), qPrintable(exported.error));
+        const auto files = unpack(exported.path);
+        QVERIFY(files.contains(u"app/update.log"_s));
+        QCOMPARE(files[u"app/update.log"_s].size(), 256 * 1024);
+        QVERIFY(files[u"app/update.log"_s].endsWith("portable update tail"));
+        QCOMPARE(files[u"app/setup.log"_s], QByteArray("setup log line"));
+        QVERIFY(!files.contains(u"app/WinShunUpdate.exe"_s));
+        for (const auto& bytes : files)
+            QVERIFY(!bytes.contains("DO_NOT_PACK_BINARY"));
     }
     // GitHub #203: what this copy runs with, as UIPI weighs it, for the
     // summary and the journal's "front-refused".
@@ -506,6 +530,95 @@ private slots:
         filter.check(u"a"_s, QtWarningMsg, start);
         QVERIFY(filter.check(u"never seen fatal"_s, QtFatalMsg, start + 8ms).write);
         QVERIFY(filter.check(u"never seen fatal 2"_s, QtFatalMsg, start + 9ms).write);
+    }
+
+    void writeWindowDetectsWriteAmplificationNotNormalIndexing()
+    {
+        using W = CpuBusyWatch::WriteWindow;
+        constexpr std::uint64_t kMB = 1ULL << 20;
+        constexpr std::uint64_t kLogBytes = 512 * kMB;
+        constexpr std::uint64_t kUnconditional = 2048 * kMB;
+
+        // Rolling 10-minute window prunes samples older than the window.
+        W win(600'000);
+        win.push(0, 100 * kMB, 10 * kMB);
+        win.push(300'000, 400 * kMB, 20 * kMB);
+        win.push(600'000, 700 * kMB, 30 * kMB);
+        auto d = win.delta();
+        QCOMPARE(d.ms, qint64(600'000));
+        QCOMPARE(d.writeBytes, 600 * kMB);
+        QCOMPARE(d.readBytes, 20 * kMB);
+        QVERIFY(W::isWriteStorm(d.writeBytes, d.readBytes, kLogBytes, kUnconditional));
+
+        // 5 minutes later, the t=0 sample drops out: remaining delta is 300 MB (below 512 MB).
+        win.push(900'000, 700 * kMB, 30 * kMB);
+        d = win.delta();
+        QCOMPARE(d.writeBytes, 300 * kMB);
+        QVERIFY(!W::isWriteStorm(d.writeBytes, d.readBytes, kLogBytes, kUnconditional));
+
+        // Legitimate first-time content indexing reads far more than it writes: never flagged.
+        QVERIFY(!W::isWriteStorm(600 * kMB, 10'000 * kMB, kLogBytes, kUnconditional));
+        // Legitimate backup (1:1 read:write below unconditional ceiling): never flagged.
+        QVERIFY(!W::isWriteStorm(1500 * kMB, 1500 * kMB, kLogBytes, kUnconditional));
+        // Runaway write amplification (Write >= 4x Read): flagged immediately.
+        QVERIFY(W::isWriteStorm(512 * kMB, 128 * kMB, kLogBytes, kUnconditional));
+        QVERIFY(!W::isWriteStorm(512 * kMB, 129 * kMB, kLogBytes, kUnconditional));
+        // Unconditional cap (>= 2 GB in 10 min) always flags.
+        QVERIFY(W::isWriteStorm(kUnconditional, kUnconditional, kLogBytes, kUnconditional));
+
+        // Backward clock jump resets safely without underflow.
+        win.push(100, 50 * kMB, 5 * kMB);
+        QCOMPARE(win.delta().writeBytes, std::uint64_t(0));
+    }
+
+    void storageSummaryCountsCategoriesWithoutPaths()
+    {
+        QTemporaryDir root;
+        QVERIFY(root.isValid());
+        const QString appDir = root.filePath(u"WinShun"_s);
+        const QString dataDir = appDir + u"/data"_s;
+        const auto put = [](const QString& path, int size) {
+            write(path, QByteArray(size, 'x'));
+        };
+        put(appDir + u"/WinShun.exe"_s, 1000);
+        put(dataDir + u"/index.bin"_s, 200);
+        put(dataDir + u"/scope.json"_s, 50);
+        put(dataDir + u"/content/1.grams"_s, 300);
+        put(dataDir + u"/content/2.texts"_s, 400);
+        put(dataDir + u"/clipboard/clipboard.db"_s, 150);
+        put(dataDir + u"/clipboard/images/1.png"_s, 250);
+        put(dataDir + u"/components/ppocr-v6-ort1.30.0-x64/onnxruntime.dll"_s, 500);
+        put(dataDir + u"/plugins/winshun.capture/WinShunCapture.exe"_s, 600);
+        put(dataDir + u"/plugins/winshun.capture.data/capture.ini"_s, 75);
+        put(dataDir + u"/plugins/winshun.localmodel.data/model.gguf"_s, 2'000'000);
+        put(dataDir + u"/Updates/setup.log"_s, 90);
+        put(dataDir + u"/backups/WinShun-2026-01-01-000000.zip"_s, 120);
+        put(dataDir + u"/diagnostics/events.jsonl"_s, 80);
+        put(dataDir + u"/plugins.log"_s, 40);
+
+        const QJsonObject summary = diagnostics::storageSummary(appDir, dataDir, dataDir, true, u"portable"_s);
+        QCOMPARE(summary.value(u"install_kind"_s).toString(), u"portable"_s);
+        QCOMPARE(summary.value(u"portable"_s).toBool(), true);
+        QCOMPARE(summary.value(u"index_in_data"_s).toBool(), true);
+        // Portable data\ must not be double-counted into app_bytes.
+        QCOMPARE(summary.value(u"app_bytes"_s).toInteger(), qint64(1000));
+        QCOMPARE(summary.value(u"index_bytes"_s).toInteger(), qint64(200 + 50 + 300 + 400));
+        QCOMPARE(summary.value(u"content_bytes"_s).toInteger(), qint64(300 + 400));
+        QCOMPARE(summary.value(u"clipboard_bytes"_s).toInteger(), qint64(400));
+        QCOMPARE(summary.value(u"components_bytes"_s).toInteger(), qint64(500));
+        QCOMPARE(summary.value(u"plugins_bytes"_s).toInteger(), qint64(600 + 75 + 2'000'000));
+        QCOMPARE(summary.value(u"updates_bytes"_s).toInteger(), qint64(90));
+        QCOMPARE(summary.value(u"backups_bytes"_s).toInteger(), qint64(120));
+        QCOMPARE(summary.value(u"logs_bytes"_s).toInteger(), qint64(120));
+        QCOMPARE(summary.value(u"data_bytes"_s).toInteger(),
+            qint64(200 + 50 + 300 + 400 + 150 + 250 + 500 + 600 + 75 + 2'000'000 + 90 + 120 + 80 + 40));
+        // Only plugins >= 1 MB appear in plugin_bytes to keep summary.json compact.
+        const QJsonObject byPlugin = summary.value(u"plugin_bytes"_s).toObject();
+        QCOMPARE(byPlugin.value(u"winshun.localmodel"_s).toInteger(), qint64(2'000'000));
+        QVERIFY(!byPlugin.contains(u"winshun.capture"_s));
+        // Privacy: no absolute paths in serialized JSON.
+        const QByteArray text = QJsonDocument(summary).toJson(QJsonDocument::Compact);
+        QVERIFY(!text.contains(root.path().toUtf8()));
     }
 };
 QTEST_GUILESS_MAIN(DiagnosticsTest)

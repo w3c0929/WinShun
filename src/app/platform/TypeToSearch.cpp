@@ -43,10 +43,15 @@ constexpr UINT kPassedMessage = WM_APP + 3; // to the hook's thread: the keys ty
 constexpr UINT kLookAgainMessage = WM_APP + 4; // to the hook's thread: the front changed while keys wait for it
 constexpr UINT kHandOverMessage = WM_APP + 5; // to the hook's thread (handOver)
 constexpr UINT kDialogMessage = WM_APP + 6; // to the hook's thread (setDialog)
+constexpr UINT kCheckFrontMessage = WM_APP + 7; // to the hook's thread (checkFront)
 constexpr UINT kToUnicodeKeepState = 0x4; // ToUnicodeEx: leave the dead key state alone (Windows 10 1607)
 // Keys for the launcher wait while Win顺 is not in front (GitHub #66): how often
 // to look again, besides at each foreground event.
 constexpr UINT kFrontPollMs = 20;
+// Re-check GetForegroundWindow() right after our own foreground window hides
+// or starts minimizing so a waiting-behind window (#648) is hooked immediately
+// even if it comes forward with no EVENT_SYSTEM_FOREGROUND.
+constexpr UINT kOwnFrontCheckMs = 50;
 
 bool held(int vk)
 {
@@ -303,7 +308,32 @@ TypeToSearch::TypeToSearch(Surfaces surfaces, Callbacks callbacks)
                 }
             } else if (msg.hwnd == nullptr && msg.message == kDialogMessage)
                 foregroundChanged(::GetForegroundWindow(), nullptr);
-            else if (msg.hwnd == nullptr && msg.message == kPassedMessage)
+            else if (msg.hwnd == nullptr && msg.message == kCheckFrontMessage)
+                lookAtFront();
+            else if (msg.hwnd == nullptr && msg.message == WM_TIMER && m_ownFrontCheckTimer && msg.wParam == m_ownFrontCheckTimer) {
+                ::KillTimer(nullptr, m_ownFrontCheckTimer);
+                m_ownFrontCheckTimer = 0;
+                lookAtFront();
+                // While clicking back to another window (e.g. Arke), GetForegroundWindow()
+                // can briefly be null while the mouse button is held down (#856); recheck
+                // a couple more times until another window takes the front.
+                if (m_frontOurs && ::GetForegroundWindow() != m_front && m_ownFrontCheckAttempts < 2) {
+                    ++m_ownFrontCheckAttempts;
+                    m_ownFrontCheckTimer = ::SetTimer(nullptr, 0, m_ownFrontCheckAttempts == 1 ? 150 : 350, nullptr);
+                }
+            } else if (msg.hwnd == nullptr && msg.message == WM_TIMER && m_dialogCheckTimer && msg.wParam == m_dialogCheckTimer) {
+                ::KillTimer(nullptr, m_dialogCheckTimer);
+                m_dialogCheckTimer = 0;
+                if (m_front && ::GetForegroundWindow() == m_front) {
+                    if (folderview::isShellFileDialog(m_front)) {
+                        m_dialogCheckAttempts = 0;
+                        foregroundChanged(m_front, nullptr);
+                    } else if (m_dialogCheckAttempts < 2) {
+                        ++m_dialogCheckAttempts;
+                        m_dialogCheckTimer = ::SetTimer(nullptr, 0, m_dialogCheckAttempts == 1 ? 800 : 1500, nullptr);
+                    }
+                }
+            } else if (msg.hwnd == nullptr && msg.message == kPassedMessage)
                 apply(m_hold.passed(front(), ::GetTickCount()));
             else if (msg.hwnd == nullptr && msg.message == kHandOverMessage)
                 handOverHeld();
@@ -322,6 +352,8 @@ TypeToSearch::TypeToSearch(Surfaces surfaces, Callbacks callbacks)
         const searchtyping::Hold::Step last = m_hold.stop();
         setHooked(false);
         watchFocusProcess(0);
+        watchOwnFront(false);
+        stopDialogCheck();
         if (!last.send.empty())
             sendStrokes(last.send, false);
         m_rawInputAside.reset();
@@ -342,6 +374,12 @@ void TypeToSearch::setDialog(HWND dialog) noexcept
 {
     if (m_dialogGiven.exchange(dialog) != dialog)
         ::PostThreadMessageW(m_threadId.load(), kDialogMessage, 0, 0);
+}
+
+void TypeToSearch::checkFront() noexcept
+{
+    if (const DWORD thread = m_threadId.load())
+        ::PostThreadMessageW(thread, kCheckFrontMessage, 0, 0);
 }
 
 void TypeToSearch::deliver(bool ready)
@@ -388,6 +426,7 @@ LRESULT CALLBACK TypeToSearch::keyboardProc(int code, WPARAM wParam, LPARAM lPar
 {
     if (code != HC_ACTION || !t_typing)
         return ::CallNextHookEx(nullptr, code, wParam, lParam);
+    t_typing->m_hookEvents.fetch_add(1, std::memory_order_relaxed);
     const KBDLLHOOKSTRUCT event = *reinterpret_cast<const KBDLLHOOKSTRUCT*>(lParam);
     if (t_typing->handleKey(wParam, event))
         return 1; // seen by nobody else
@@ -434,6 +473,51 @@ void TypeToSearch::watchFocusProcess(DWORD process)
             process, 0, WINEVENT_OUTOFCONTEXT);
 }
 
+void CALLBACK TypeToSearch::ownFrontProc(HWINEVENTHOOK, DWORD event, HWND hwnd, LONG idObject, LONG idChild, DWORD, DWORD)
+{
+    if (!t_typing || !t_typing->m_frontOurs || hwnd != t_typing->m_front)
+        return;
+    if (event == EVENT_OBJECT_HIDE && (idObject != OBJID_WINDOW || idChild != CHILDID_SELF))
+        return;
+    t_typing->lookAtFront();
+    if (t_typing->m_frontOurs && !t_typing->m_ownFrontCheckTimer) {
+        t_typing->m_ownFrontCheckAttempts = 0;
+        t_typing->m_ownFrontCheckTimer = ::SetTimer(nullptr, 0, kOwnFrontCheckMs, nullptr);
+    }
+}
+
+void TypeToSearch::watchOwnFront(bool on)
+{
+    if (on == (m_ownHideHook != nullptr))
+        return;
+    if (on) {
+        const DWORD pid = ::GetCurrentProcessId();
+        m_ownHideHook = ::SetWinEventHook(EVENT_OBJECT_HIDE, EVENT_OBJECT_HIDE, nullptr,
+            &TypeToSearch::ownFrontProc, pid, 0, WINEVENT_OUTOFCONTEXT);
+        m_ownMinHook = ::SetWinEventHook(EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MINIMIZESTART, nullptr,
+            &TypeToSearch::ownFrontProc, pid, 0, WINEVENT_OUTOFCONTEXT);
+    } else {
+        if (m_ownHideHook)
+            ::UnhookWinEvent(std::exchange(m_ownHideHook, nullptr));
+        if (m_ownMinHook)
+            ::UnhookWinEvent(std::exchange(m_ownMinHook, nullptr));
+        if (m_ownFrontCheckTimer) {
+            ::KillTimer(nullptr, m_ownFrontCheckTimer);
+            m_ownFrontCheckTimer = 0;
+        }
+        m_ownFrontCheckAttempts = 0;
+    }
+}
+
+void TypeToSearch::stopDialogCheck()
+{
+    if (m_dialogCheckTimer) {
+        ::KillTimer(nullptr, m_dialogCheckTimer);
+        m_dialogCheckTimer = 0;
+    }
+    m_dialogCheckAttempts = 0;
+}
+
 // Told by its classes alone; whether it runs with more rights than Win顺
 // (Windows would show the hook none of its keys) is asked here, as the front
 // changes, not at every key.
@@ -442,7 +526,8 @@ TypeToSearch::Place TypeToSearch::placeOf(HWND window) const
     if (!window)
         return Place::None;
     const auto reachable = [window](Place place) { return integrity::higherThanOurs(window) ? Place::None : place; };
-    if (m_surfaces.dialog && window == m_dialogGiven.load())
+    if ((m_surfaces.dialog && window == m_dialogGiven.load())
+        || (m_surfaces.preview && folderview::isShellFileDialog(window)))
         return reachable(Place::Dialog);
     if ((m_surfaces.explorer || m_surfaces.pasteFile || m_surfaces.preview)
         && folderview::classifyWindow(window).surface == folderview::Surface::Explorer)
@@ -508,6 +593,7 @@ HWND TypeToSearch::openedBehind(HWND front) const
 
 void TypeToSearch::foregroundChanged(HWND window, HWND named)
 {
+    stopDialogCheck();
     const HWND left = std::exchange(m_front, window);
     m_startInFront = m_surfaces.startMenu && isStartMenu(window);
     if (!m_startInFront)
@@ -542,12 +628,34 @@ void TypeToSearch::foregroundChanged(HWND window, HWND named)
     DWORD process = 0;
     if (window)
         ::GetWindowThreadProcessId(window, &process);
+    m_frontOurs = process != 0 && process == ::GetCurrentProcessId();
+    m_diagFrontOurs.store(m_frontOurs, std::memory_order_relaxed);
+    m_diagExplorerFront.store(m_explorer != nullptr, std::memory_order_relaxed);
+    m_diagOpusFront.store(m_opus != nullptr, std::memory_order_relaxed);
+    m_diagPaneFront.store(m_paneWindow != nullptr, std::memory_order_relaxed);
+    m_diagDesktopFront.store(m_desktop != nullptr, std::memory_order_relaxed);
+    m_diagDialogFront.store(m_dialog != nullptr, std::memory_order_relaxed);
+    m_diagBehind.store(m_behind != nullptr, std::memory_order_relaxed);
+    // Standard Open/Save dialogs can create DUIViewWndClassName / SHELLDLL_DefView
+    // after EVENT_SYSTEM_FOREGROUND (docs/pitfalls/input-dialogs-and-explorer.md).
+    // Recheck briefly so Space preview works even when DialogBar/DialogJump are off.
+    if (m_surfaces.preview && !m_frontOurs && place == Place::None && window) {
+        wchar_t cls[16] {};
+        if (::GetClassNameW(window, cls, static_cast<int>(std::size(cls))) > 0
+            && std::wstring_view(cls) == L"#32770" && !integrity::higherThanOurs(window)) {
+            m_dialogCheckTimer = ::SetTimer(nullptr, 0, 350, nullptr);
+        }
+    }
     // Focus events while OneCommander, Arke or a desktop-attached organizer is in front
     // (counted from its popups too: rename and search fields).
     if (m_paneWindow || (m_desktop && m_desktopAttached))
         watchFocusProcess(process);
     else if (!process || process != m_focusProcess)
         watchFocusProcess(0);
+    // Always watch our own foreground window hide/minimize so the hook re-arms
+    // even if Explorer returns to the front without an EVENT_SYSTEM_FOREGROUND
+    // and m_behind was null (#831).
+    watchOwnFront(m_frontOurs);
     setHooked(wantsHook());
     // Keys waiting for Win顺 to come to the front: maybe now. Looked at from
     // the loop, as the timer's are, not from here: the event can come while
@@ -560,7 +668,8 @@ void TypeToSearch::foregroundChanged(HWND window, HWND named)
 
 bool TypeToSearch::wantsHook() const
 {
-    return m_startInFront || m_explorer || m_opus || m_paneWindow || m_desktop || m_dialog || m_behind || m_hold.holding();
+    const bool watched = m_startInFront || m_explorer || m_opus || m_paneWindow || m_desktop || m_dialog;
+    return searchtyping::wantsHook(m_hold.holding(), m_frontOurs, watched, m_behind != nullptr);
 }
 
 void TypeToSearch::setHooked(bool hooked)
@@ -569,9 +678,11 @@ void TypeToSearch::setHooked(bool hooked)
         return;
     if (hooked) {
         m_hook = ::SetWindowsHookExW(WH_KEYBOARD_LL, &TypeToSearch::keyboardProc, ::GetModuleHandleW(nullptr), 0);
+        m_hooked.store(m_hook != nullptr, std::memory_order_release);
     } else {
         ::UnhookWindowsHookEx(m_hook);
         m_hook = nullptr;
+        m_hooked.store(false, std::memory_order_release);
         // Nothing is seen go by now: a Caps Lock let go of while unhooked
         // would never be seen coming up, and would keep every key a chord.
         m_capsLockHeld = false;
@@ -640,7 +751,11 @@ bool TypeToSearch::dialogFocused(HWND& view) const
     if (!m_dialog || ::GetForegroundWindow() != m_dialog
         || !::GetGUIThreadInfo(::GetWindowThreadProcessId(m_dialog, nullptr), &info) || !info.hwndFocus)
         return false;
-    const bool itemsView = folderview::inShellView(info.hwndFocus) && ::GetAncestor(info.hwndFocus, GA_ROOT) == m_dialog;
+    wchar_t cls[64] {};
+    const bool textInput = ::GetClassNameW(info.hwndFocus, cls, static_cast<int>(std::size(cls))) > 0
+        && searchtyping::isTextInputClass(cls);
+    const bool itemsView = !textInput && folderview::inShellView(info.hwndFocus)
+        && ::GetAncestor(info.hwndFocus, GA_ROOT) == m_dialog;
     if (searchtyping::focusOf(static_cast<unsigned>(info.flags), itemsView) != searchtyping::Focus::ItemsView)
         return false;
     view = info.hwndFocus;
@@ -739,6 +854,8 @@ bool TypeToSearch::handlePreviewKey(UINT vk, bool press)
             root = m_explorer;
         else if (opusFocused(tab))
             root = m_opus;
+        else if (dialogFocused(tab))
+            root = m_dialog;
         else if (!m_desktopAttached && desktopFocus(focus) == folderview::DesktopFocus::Shell)
             root = m_desktop;
     }
@@ -753,6 +870,8 @@ bool TypeToSearch::handlePreviewKey(UINT vk, bool press)
         now.hasText = (state & kPreviewHasText) != 0;
         now.holdsFile = (state & kPreviewHoldsFile) != 0;
         now.singleColumn = (state & kPreviewSingleColumn) != 0;
+        now.canScroll = (state & kPreviewCanScroll) != 0;
+        now.canZoom = (state & kPreviewCanZoom) != 0;
     }
     const spacepreview::Decision decision = m_previewKeys.key(vk, press, now, ::GetTickCount());
     if (decision.act != spacepreview::Act::None) {
@@ -763,6 +882,64 @@ bool TypeToSearch::handlePreviewKey(UINT vk, bool press)
             m_previewState = 0;
         if (m_callbacks.preview)
             m_callbacks.preview(decision.act, root, tab, vk);
+    } else if (vk == VK_SPACE && press && m_callbacks.previewIgnored && !m_startInFront
+        && (m_explorer || m_opus || m_dialog || (m_desktop && !m_desktopAttached))) {
+        const unsigned routed = m_routed.load();
+        const spacepreview::IgnoreReason reason = m_previewKeys.lastIgnore();
+        const char* why = "unknown";
+        std::uint32_t bit = 1u << 7;
+        if (reason == spacepreview::IgnoreReason::NotFiles) {
+            if (routed != 0) {
+                why = "routed";
+                bit = 1u << 0;
+            } else {
+                why = "focus-not-items";
+                bit = 1u << 1;
+            }
+        } else if (reason == spacepreview::IgnoreReason::Modifiers) {
+            why = "modifiers";
+            bit = 1u << 2;
+        } else if (reason == spacepreview::IgnoreReason::Dragging) {
+            why = "dragging";
+            bit = 1u << 3;
+        } else if (reason == spacepreview::IgnoreReason::OthersRunning) {
+            why = "others-running";
+            bit = 1u << 4;
+        } else if (reason == spacepreview::IgnoreReason::TypingCooldown) {
+            why = "typing-cooldown";
+            bit = 1u << 5;
+        } else if (reason == spacepreview::IgnoreReason::AlreadyTaken) {
+            why = "already-taken";
+            bit = 1u << 6;
+        }
+        if ((m_reportedIgnoreMask & bit) == 0) {
+            m_reportedIgnoreMask |= bit;
+            Callbacks::PreviewIgnored info;
+            info.why = why;
+            info.surface = m_explorer ? "explorer" : m_opus ? "opus" : m_dialog ? "dialog" : "desktop";
+            info.routed = routed;
+            info.showing = now.showing;
+            info.modifiers = (held(VK_CONTROL) ? 1u : 0u) | (held(VK_SHIFT) ? 2u : 0u) | (held(VK_MENU) ? 4u : 0u)
+                | ((held(VK_LWIN) || held(VK_RWIN)) ? 8u : 0u) | (m_capsLockHeld ? 16u : 0u)
+                | (held(VK_LBUTTON) ? 32u : 0u) | (held(VK_RBUTTON) ? 64u : 0u) | (held(VK_MBUTTON) ? 128u : 0u);
+            if (reason == spacepreview::IgnoreReason::NotFiles && routed == 0) {
+                const HWND watchedRoot = m_explorer ? m_explorer : m_opus ? m_opus : m_dialog ? m_dialog : m_desktop;
+                info.sameRoot = ::GetForegroundWindow() == watchedRoot;
+                GUITHREADINFO gui {sizeof gui};
+                if (watchedRoot && ::GetGUIThreadInfo(::GetWindowThreadProcessId(watchedRoot, nullptr), &gui)) {
+                    info.guiFlags = static_cast<unsigned>(gui.flags);
+                    wchar_t cls[64] {};
+                    if (gui.hwndFocus && ::GetClassNameW(gui.hwndFocus, cls, static_cast<int>(std::size(cls))) > 0)
+                        info.focusClass = cls;
+                    if (const HWND parent = gui.hwndFocus ? ::GetParent(gui.hwndFocus) : nullptr) {
+                        cls[0] = L'\0';
+                        if (::GetClassNameW(parent, cls, static_cast<int>(std::size(cls))) > 0)
+                            info.parentClass = cls;
+                    }
+                }
+            }
+            m_callbacks.previewIgnored(std::move(info));
+        }
     }
     return decision.take;
 }
@@ -901,7 +1078,8 @@ bool TypeToSearch::startsHold(UINT vk, bool press)
         }
         source = m_desktop;
         desktop = true;
-    } else if (m_dialog && ::GetForegroundWindow() == m_dialog) {
+    } else if (m_surfaces.dialog && m_dialog && m_dialog == m_dialogGiven.load()
+        && ::GetForegroundWindow() == m_dialog) {
         // As in an Explorer folder: the keys that would jump to a name in its
         // file list.
         if (!searchtyping::explorerStarts(vk, press, combination, searchtyping::Focus::ItemsView, false))
@@ -1056,6 +1234,7 @@ void TypeToSearch::endHolding()
     m_timer = 0;
     ::KillTimer(nullptr, m_frontTimer);
     m_frontTimer = 0;
+    lookAtFront(); // pick up Win顺 in front before deciding whether the hook stays (#770)
     setHooked(wantsHook()); // the launcher is in front: gone
     m_rawInputAside.reset(); // after the hook went, if it did: both with the launcher in front blind every hook
 }

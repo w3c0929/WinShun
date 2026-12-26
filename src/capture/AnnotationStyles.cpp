@@ -36,7 +36,8 @@ constexpr int kMaxLogical = 500;
 struct Fields {
     bool color = true;
     bool width = false;
-    bool fill = false;
+    bool opacity = false; // Arrow, Line, Pen
+    bool fill = false; // and the soft fill's opacity
     bool lineStyle = false; // Rect, Ellipse, Line, Arrow
     bool cornerRadius = false; // Rect, and the Marker's rectangle
     bool size = false;
@@ -69,10 +70,12 @@ Fields fieldsOf(Kind kind)
     case Kind::Arrow:
     case Kind::Line:
         f.width = true;
+        f.opacity = true;
         f.lineStyle = true;
         break;
     case Kind::Pen:
         f.width = true;
+        f.opacity = true;
         break;
     case Kind::Marker:
         f.width = true;
@@ -100,6 +103,16 @@ Fields fieldsOf(Kind kind)
         break;
     }
     return f;
+}
+
+// A whole percentage the panel can set; anything else leaves `out` as it is.
+void readPercent(const QJsonValue& value, int& out)
+{
+    if (!value.isDouble())
+        return;
+    const double d = value.toDouble();
+    if (std::isfinite(d) && d == std::floor(d) && d >= 10 && d <= 100)
+        out = int(d);
 }
 
 void readSize(const QJsonValue& value, int& out)
@@ -155,6 +168,16 @@ QList<int> markerOpacities()
     return {40, 60, 80, 100};
 }
 
+QList<int> opacityPresets()
+{
+    return {100, 80, 60, 40};
+}
+
+QList<int> fillOpacityPresets()
+{
+    return {20, 40, 60, 80};
+}
+
 QList<int> cornerRadiusPresets()
 {
     return {0, 6, 12, 20};
@@ -178,6 +201,21 @@ QList<int> sizePresets(Kind kind)
 QList<int> strokePresets()
 {
     return {1, 2, 3};
+}
+
+QList<int> tileOpacityPresets()
+{
+    return {15, 30, 50, 80};
+}
+
+QList<int> tileAnglePresets()
+{
+    return {0, 30, 45};
+}
+
+QList<int> tileGapPresets()
+{
+    return {30, 60, 120, 200};
 }
 
 QList<int> brushWidths()
@@ -224,6 +262,40 @@ void StyleMemory::reset(Kind kind)
     m_tools[std::size_t(kind)] = defaults(kind);
 }
 
+Style StyleMemory::watermarkStyle(qreal dpr) const
+{
+    Style s;
+    s.color = m_watermark.color;
+    s.fontPx = toImagePx(m_watermark.size, dpr);
+    s.bold = m_watermark.bold;
+    s.tiled = true;
+    s.tileOpacity = m_watermark.opacity;
+    s.tileAngle = m_watermark.angle;
+    s.tileGap = toImagePx(m_watermark.gap, dpr);
+    return s;
+}
+
+void StyleMemory::rememberWatermark(const Style& style, qreal dpr)
+{
+    m_watermark.color = style.color | 0xff000000u;
+    m_watermark.size = std::min(kMaxLogical, toLogicalPx(style.fontPx, dpr));
+    m_watermark.bold = style.bold;
+    m_watermark.opacity = std::clamp(style.tileOpacity, 10, 100);
+    m_watermark.angle = std::clamp(style.tileAngle, -90, 90);
+    m_watermark.gap = std::clamp(toLogicalPx(style.tileGap, dpr), kMinTileGap, kMaxTileGap);
+}
+
+void StyleMemory::setWatermarkWords(const QString& words)
+{
+    if (!words.trimmed().isEmpty() && words.size() <= kMaxWatermarkWords)
+        m_watermark.words = words;
+}
+
+void StyleMemory::resetWatermark()
+{
+    m_watermark = Watermark {.words = m_watermark.words};
+}
+
 NumberFormat StyleMemory::numberFormat() const
 {
     return m_tools[std::size_t(Kind::Number)].format;
@@ -250,6 +322,16 @@ StyleMemory StyleMemory::fromJson(const QString& json)
     const QJsonValue version = root.value(u"version"_s);
     if (!version.isUndefined() && version.toInt(0) != 1)
         return memory;
+    if (const QJsonObject o = root.value(u"watermark"_s).toObject(); !o.isEmpty()) {
+        Watermark& w = memory.m_watermark;
+        w.color = parseColor(o.value(u"color"_s).toString()).value_or(w.color);
+        readSize(o.value(u"size"_s), w.size);
+        w.bold = o.value(u"bold"_s).toBool(w.bold);
+        readPercent(o.value(u"opacity"_s), w.opacity);
+        w.angle = std::clamp(o.value(u"angle"_s).toInt(w.angle), -90, 90);
+        w.gap = std::clamp(o.value(u"gap"_s).toInt(w.gap), kMinTileGap, kMaxTileGap);
+        memory.setWatermarkWords(o.value(u"words"_s).toString());
+    }
     for (auto it = root.constBegin(); it != root.constEnd(); ++it) {
         const std::optional<Kind> kind = kindFromName(it.key());
         if (!kind || !it.value().isObject())
@@ -257,8 +339,10 @@ StyleMemory StyleMemory::fromJson(const QString& json)
         const QJsonObject o = it.value().toObject();
         Tool& t = memory.m_tools[std::size_t(*kind)];
         const Fields f = fieldsOf(*kind);
-        if (isLine(*kind))
-            t.lineMode = lineModeFromName(o.value(u"lineMode"_s).toString()).value_or(LineMode::Straight);
+        if (isLine(*kind)) {
+            const LineMode mode = lineModeFromName(o.value(u"lineMode"_s).toString()).value_or(LineMode::Straight);
+            t.lineMode = mode == LineMode::Spline ? LineMode::Bezier : mode;
+        }
         if (f.lineStyle)
             t.lineStyle = lineStyleFromName(o.value(u"lineStyle"_s).toString()).value_or(LineStyle::Solid);
         if (f.cornerRadius) {
@@ -271,16 +355,15 @@ StyleMemory StyleMemory::fromJson(const QString& json)
         }
         if (*kind == Kind::Marker)
             t.markerMode = markerModeFromName(o.value(u"markerMode"_s).toString()).value_or(MarkerMode::Freehand);
-        if (f.markerOpacity) {
-            const QJsonValue op = o.value(u"markerOpacity"_s);
-            if (op.isDouble()) {
-                const double d = op.toDouble();
-                if (std::isfinite(d) && d == std::floor(d) && d >= 10 && d <= 100)
-                    t.markerOpacity = int(d);
-            }
-        }
-        if (*kind == Kind::Arrow)
+        if (f.markerOpacity)
+            readPercent(o.value(u"markerOpacity"_s), t.markerOpacity);
+        if (f.opacity)
+            readPercent(o.value(u"opacity"_s), t.opacity);
+        if (*kind == Kind::Arrow) {
             t.hollowArrow = o.value(u"hollowArrow"_s).toBool();
+            t.taperedArrow = o.value(u"taperedArrow"_s).toBool();
+            t.doubleArrow = !t.taperedArrow && o.value(u"doubleArrow"_s).toBool();
+        }
         if (*kind == Kind::Line)
             t.endBars = o.value(u"endBars"_s).toBool();
         if (f.color) {
@@ -292,6 +375,7 @@ StyleMemory StyleMemory::fromJson(const QString& json)
         if (f.fill) {
             if (const auto fill = fillFromName(o.value(u"fill"_s).toString()))
                 t.fill = *fill;
+            readPercent(o.value(u"fillOpacity"_s), t.fillOpacity);
         }
         if (f.size)
             readSize(o.value(u"size"_s), t.size);
@@ -329,12 +413,7 @@ StyleMemory StyleMemory::fromJson(const QString& json)
         if (f.spotlight) {
             if (const auto shape = spotlightShapeFromName(o.value(u"spotlightShape"_s).toString()))
                 t.spotlightShape = *shape;
-            const QJsonValue op = o.value(u"spotlightOpacity"_s);
-            if (op.isDouble()) {
-                const double d = op.toDouble();
-                if (std::isfinite(d) && d == std::floor(d) && d >= 10 && d <= 100)
-                    t.spotlightOpacity = int(d);
-            }
+            readPercent(o.value(u"spotlightOpacity"_s), t.spotlightOpacity);
         }
     }
     return memory;
@@ -359,6 +438,10 @@ QString StyleMemory::toJson() const
             o[u"cornerRadius"_s] = t.cornerRadius;
         if (kind == Kind::Arrow && t.hollowArrow)
             o[u"hollowArrow"_s] = true;
+        if (kind == Kind::Arrow && t.taperedArrow)
+            o[u"taperedArrow"_s] = true;
+        if (kind == Kind::Arrow && t.doubleArrow)
+            o[u"doubleArrow"_s] = true;
         if (kind == Kind::Line && t.endBars)
             o[u"endBars"_s] = true;
         if (kind == Kind::Marker && t.markerMode != MarkerMode::Freehand)
@@ -369,8 +452,12 @@ QString StyleMemory::toJson() const
             o[u"color"_s] = colorHex(t.color);
         if (f.width)
             o[u"width"_s] = t.width;
+        if (f.opacity && t.opacity != 100)
+            o[u"opacity"_s] = t.opacity;
         if (f.fill)
             o[u"fill"_s] = fillName(t.fill);
+        if (f.fill && t.fillOpacity != 20)
+            o[u"fillOpacity"_s] = t.fillOpacity;
         if (f.size)
             o[u"size"_s] = t.size;
         if (f.bold)
@@ -397,6 +484,10 @@ QString StyleMemory::toJson() const
         }
         root[kindName(kind)] = o;
     }
+    if (const Watermark& w = m_watermark; !(w == Watermark {})) {
+        root[u"watermark"_s] = QJsonObject {{u"color"_s, colorHex(w.color)}, {u"size"_s, w.size}, {u"bold"_s, w.bold},
+            {u"opacity"_s, w.opacity}, {u"angle"_s, w.angle}, {u"gap"_s, w.gap}, {u"words"_s, w.words}};
+    }
     return QString::fromUtf8(QJsonDocument(root).toJson(QJsonDocument::Compact));
 }
 
@@ -411,8 +502,11 @@ Style StyleMemory::forTool(Kind kind, qreal dpr) const
         s.lineStyle = t.lineStyle;
     if (f.cornerRadius)
         s.cornerRadius = t.cornerRadius > 0 ? std::min(kMaxCornerRadius, toImagePx(t.cornerRadius, dpr)) : 0;
-    if (kind == Kind::Arrow)
+    if (kind == Kind::Arrow) {
         s.hollowArrow = t.hollowArrow;
+        s.taperedArrow = t.taperedArrow;
+        s.doubleArrow = t.doubleArrow;
+    }
     if (kind == Kind::Line)
         s.endBars = t.endBars;
     if (kind == Kind::Marker)
@@ -423,8 +517,12 @@ Style StyleMemory::forTool(Kind kind, qreal dpr) const
         s.color = t.color;
     if (f.width)
         s.width = toImagePx(t.width, dpr); // a box redaction is given Style's width when it is made
-    if (f.fill)
+    if (f.opacity)
+        s.opacity = std::clamp(t.opacity, 10, 100);
+    if (f.fill) {
         s.fill = t.fill;
+        s.fillOpacity = std::clamp(t.fillOpacity, 10, 100);
+    }
     if (f.size)
         s.fontPx = toImagePx(t.size, dpr);
     if (f.bold)
@@ -453,13 +551,16 @@ void StyleMemory::remember(Kind kind, const Style& style, qreal dpr)
     Tool& t = m_tools[std::size_t(kind)];
     const Fields f = fieldsOf(kind);
     if (isLine(kind))
-        t.lineMode = style.lineMode;
+        t.lineMode = style.lineMode == LineMode::Spline ? LineMode::Bezier : style.lineMode;
     if (f.lineStyle)
         t.lineStyle = style.lineStyle;
     if (f.cornerRadius)
         t.cornerRadius = style.cornerRadius > 0 ? std::min(64, toLogicalPx(style.cornerRadius, dpr)) : 0;
-    if (kind == Kind::Arrow)
+    if (kind == Kind::Arrow) {
         t.hollowArrow = style.hollowArrow;
+        t.taperedArrow = style.taperedArrow;
+        t.doubleArrow = style.doubleArrow;
+    }
     if (kind == Kind::Line)
         t.endBars = style.endBars;
     if (kind == Kind::Marker)
@@ -470,8 +571,12 @@ void StyleMemory::remember(Kind kind, const Style& style, qreal dpr)
         t.color = style.color | 0xff000000u;
     if (f.width && (kind != Kind::Redact || style.shape == RedactShape::Brush))
         t.width = std::min(kMaxLogical, toLogicalPx(style.width, dpr));
-    if (f.fill)
+    if (f.opacity)
+        t.opacity = std::clamp(style.opacity, 10, 100);
+    if (f.fill) {
         t.fill = style.fill;
+        t.fillOpacity = std::clamp(style.fillOpacity, 10, 100);
+    }
     if (f.size)
         t.size = std::min(kMaxLogical, toLogicalPx(style.fontPx, dpr));
     if (f.bold)

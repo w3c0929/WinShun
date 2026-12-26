@@ -1,6 +1,5 @@
 #include "FocusWatch.h"
 
-#include "ThreadNote.h"
 #include "Matcher.h"
 
 #include <algorithm>
@@ -152,6 +151,13 @@ bool FocusWatch::ownProcessElevated()
     return ownIntegrityLevel() >= SECURITY_MANDATORY_HIGH_RID;
 }
 
+bool FocusWatch::isHigherIntegrity(DWORD pid)
+{
+    if (!pid || pid == ::GetCurrentProcessId())
+        return false;
+    return higherIntegrityThanOurs(pid);
+}
+
 FocusWatch::FocusWatch(OnListTyped onTyped, OnBufferedKey onBuffered)
     : m_onTyped(std::move(onTyped))
     , m_onBuffered(std::move(onBuffered))
@@ -159,7 +165,6 @@ FocusWatch::FocusWatch(OnListTyped onTyped, OnBufferedKey onBuffered)
     std::promise<void> ready;
     auto fut = ready.get_future();
     m_thread = std::thread([this, &ready] {
-        winfind::threadnote::guardThread();
         try {
             t_watch = this;
             MSG msg;

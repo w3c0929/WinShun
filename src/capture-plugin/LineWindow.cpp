@@ -108,7 +108,9 @@ void blurAlpha(QImage& image, int radius)
     }
 }
 
-void drawIcon(QPainter& painter, const QString& name, const QRectF& box, const QColor& color)
+} // namespace
+
+void LineWindow::drawIcon(QPainter& painter, const QString& name, const QRectF& box, const QColor& color)
 {
     const std::optional<phosphor::Icon> icon = phosphor::forName(name);
     if (!icon)
@@ -119,8 +121,6 @@ void drawIcon(QPainter& painter, const QString& name, const QRectF& box, const Q
     painter.setPen(color);
     painter.drawText(box, Qt::AlignCenter | Qt::TextDontClip, icon->text);
 }
-
-} // namespace
 
 LineWindow::LineWindow(Hooks hooks, QObject* parent)
     : QObject(parent)
@@ -323,7 +323,14 @@ void LineWindow::setCards(const QList<Card>& cards, quint64 fresh)
         const auto old = std::ranges::find(m_cards, card.id, [](const Hung& hung) { return hung.card.id; });
         Hung hung;
         if (old != m_cards.end()) {
+            const bool changed = old->card.thumb != card.thumb || old->card.picture != card.picture;
             hung = std::move(*old);
+            if (changed) {
+                hung.thumb = {};
+                hung.asked = {};
+            }
+            if (card.id == fresh && hung.arrivedAt < 0)
+                hung.nudgedAt = now;
         } else {
             hung.x = -1; // placed by layout, not moved there
             if (card.id == fresh)
@@ -349,7 +356,15 @@ QList<double> LineWindow::places() const
 {
     return !m_places.isEmpty() && m_places.size() == qsizetype(m_cards.size())
         ? m_places
-        : line::centres(int(m_cards.size()), m_rect.width() / m_scale);
+        : line::centres(int(m_cards.size()), m_rect.width() / m_scale, m_near ? std::optional(*m_near / m_scale) : std::nullopt);
+}
+
+void LineWindow::setNear(std::optional<int> x)
+{
+    if (std::exchange(m_near, x) == x)
+        return;
+    m_places.clear();
+    layout(visible());
 }
 
 double LineWindow::shownX(const Hung& hung, qint64 now) const
@@ -397,11 +412,11 @@ void LineWindow::askThumbs()
             } catch (...) {
                 image = {};
             }
-            QMetaObject::invokeMethod(qApp, [self, id, want, image = std::move(image)] {
+            QMetaObject::invokeMethod(qApp, [self, id, file, want, image = std::move(image)] {
                 if (!self)
                     return;
                 const auto hung = std::ranges::find(self->m_cards, id, [](const Hung& h) { return h.card.id; });
-                if (hung == self->m_cards.end() || hung->asked != want)
+                if (hung == self->m_cards.end() || hung->asked != want || hung->card.thumb != file)
                     return;
                 hung->thumb = image;
                 if (self->visible())

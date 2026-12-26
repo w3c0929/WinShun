@@ -60,7 +60,6 @@ constexpr double kOverlayLogical = 16; // the overlay scroll bar's strip on the 
 constexpr double kUserCursorMoveLogical = 24; // cursor travel indicating the user took back the mouse
 constexpr int kHotkeyBase = 0x5701;
 constexpr int kChunk = 3000; // characters of the diagnostics a log entry (entries are cut at 8 KB)
-constexpr auto kCopiedShown = 1500ms;
 const wchar_t* const kBorderClass = L"WinShunLongCaptureEdge";
 
 QRect toRect(const RECT& r)
@@ -115,6 +114,24 @@ LongCapture::Hint hintFromLadder(ScrollLadder::Hint h, bool fallbackAuto)
     return fallbackAuto ? LongCapture::Hint::Auto : LongCapture::Hint::Manual;
 }
 
+// What 截到这里 takes off, in the preview (device px): the preview is the
+// end it cuts, the frame's width (sideways: its height) scaled to the box.
+// The bar that stays at that end (`band` rows: a footer, a header) stays.
+QRect shadeOf(const QImage& preview, QSize region, bool horizontal, int past, int band, bool atStart)
+{
+    if (past <= 0 || preview.isNull() || region.isEmpty())
+        return {};
+    const QSize size = preview.size();
+    const double scale = horizontal ? double(size.height()) / region.height() : double(size.width()) / region.width();
+    const int length = horizontal ? size.width() : size.height();
+    const int from = std::min(length, qRound(band * scale)); // both counted from the end cut
+    const int to = std::min(length, std::max(from + 1, qRound((band + past) * scale)));
+    if (to <= from)
+        return {};
+    const int start = atStart ? from : length - to;
+    return horizontal ? QRect(start, 0, to - from, size.height()) : QRect(0, start, size.width(), to - from);
+}
+
 } // namespace
 
 // ---- the border: four layered strips just outside the region ----------------
@@ -153,11 +170,10 @@ public:
     // The window the temporary hotkeys go to.
     HWND keys() const { return m_strips[0]; }
 
-    // Round `region` (physical): 1 logical px of `edge`, then 1 px of half-white outside it.
-    void show(const QRect& region, const QRect& screen, double dpr, QColor edge)
+    // Round `region` (physical): `line` pixels of `edge`, then 1 px of half-white outside it.
+    void show(const QRect& region, const QRect& screen, int line, QColor edge)
     {
-        const int g = std::max(1, qRound(dpr));
-        const int t = g + 1;
+        const int t = line + 1;
         const auto strips = longCaptureBorder(region, screen, t);
         const uint32_t grey = 0xFF000000u | (uint32_t(edge.red()) << 16) | (uint32_t(edge.green()) << 8) | uint32_t(edge.blue());
         const uint32_t white = 0x99999999u; // premultiplied white at 0.6
@@ -242,6 +258,7 @@ private:
 // ---- what the engine thread and the GUI share ----------------------------------
 
 struct LongCapture::Run {
+    std::shared_ptr<Grabber> grabber;
     QRect region; // physical px, virtual desktop
     double dpr = 1;
     QString dump; // WINSHUN_SCROLL_DUMP: every frame stitched and what came of it, there
@@ -250,11 +267,13 @@ struct LongCapture::Run {
     std::atomic<int> speed {int(Speed::Normal)};
     std::atomic<bool> horizontal {false}; // the panel's 横向
     std::atomic<bool> turned {false}; // the panel turned it: the engine starts again
+    std::atomic<bool> cut {false}; // 截到这里
     std::mutex mutex; // guards diag, ownRects, ownRectsSeq
     ScrollDiagnostics diag;
     std::vector<QRect> ownRects; // visible screen rects of panel & preview
     quint64 ownRectsSeq = 0;
     Output output = Output::Edit; // GUI thread only, used once the worker has finished
+    bool reselect = false; // the same: cancelled by 改选区
 };
 
 struct LongCapture::Update {
@@ -264,23 +283,19 @@ struct LongCapture::Update {
     bool canAuto = true;
     bool horizontal = false;
     Hint hint = Hint::None;
+    int past = 0; // what 截到这里 would take off
+    int pastBand = 0; // the bar that stays at that end
+    bool pastAtStart = false;
     QImage preview; // null: as it was
 };
 
-LongCapture::LongCapture(QQmlEngine* engine, Grabber& grabber, Hooks hooks, QObject* parent)
+LongCapture::LongCapture(QQmlEngine* engine, Hooks hooks, QObject* parent)
     : QObject(parent)
     , m_engine(engine)
-    , m_grabber(grabber)
     , m_hooks(std::move(hooks))
 {
-    m_copiedTimer.setSingleShot(true);
-    m_copiedTimer.setInterval(kCopiedShown);
-    connect(&m_copiedTimer, &QTimer::timeout, this, [this] {
-        if (m_hint == Hint::Copied) {
-            m_hint = m_hintBefore;
-            emit changed();
-        }
-    });
+    m_panelTimer.setSingleShot(true);
+    connect(&m_panelTimer, &QTimer::timeout, this, &LongCapture::showPanel);
 }
 
 LongCapture::~LongCapture()
@@ -353,23 +368,28 @@ void LongCapture::setHorizontal(bool on)
 
 QString LongCapture::hint() const
 {
-    switch (m_hint) {
+    return hintText(m_hint, m_horizontal, integrity::processElevated());
+}
+
+QString LongCapture::hintText(Hint hint, bool horizontal, bool elevated)
+{
+    switch (hint) {
     case Hint::Auto:
-        return tr("正在自动滚动，移动鼠标可暂停。Ctrl+C 复制，Enter 完成，Esc 取消");
+        return tr("正在自动滚动，移动鼠标可暂停。Ctrl+C 复制，Enter 编辑（可裁剪、打码），Esc 取消");
     case Hint::Manual:
-        return m_horizontal ? tr("在区域内向左或向右滚动（Shift+滚轮），滚完按 Ctrl+C 复制，Enter 完成")
-                            : tr("在区域内向上或向下滚动，滚完按 Ctrl+C 复制，Enter 完成，Esc 取消");
+        return horizontal ? tr("在区域内左右滚动（Shift+滚轮），滚完按 Ctrl+C 复制，Enter 编辑（可裁剪、打码）")
+                          : tr("在区域内上下滚动，滚完按 Ctrl+C 复制，Enter 编辑（可裁剪、打码），Esc 取消");
     case Hint::MouseOutside:
-        return tr("已暂停：把鼠标移回要滚动的区域继续，或点“完成”");
+        return tr("已暂停：把鼠标移回要滚动的区域继续，截够了就点“编辑”或“复制”");
     case Hint::Elevated:
         // Not Enter: with an administrator's window in front, Windows gives
         // our hotkeys only with Ctrl, Alt, Shift or Win (tested 2026-10-22),
         // and the Enter goes to that program. Run with normal rights, the
         // plugin can be run as administrator with Win顺 (its `elevated`
         // permission, GitHub #517): said, with where.
-        if (integrity::processElevated())
-            return tr("这个程序以管理员身份运行，请手动滚动，滚完点“完成”");
-        return tr("这个程序以管理员身份运行，请手动滚动，滚完点“完成”。要自动滚动：以管理员身份运行 Win顺，"
+        if (elevated)
+            return tr("这个程序以管理员身份运行，请手动滚动，滚完点“编辑”或“复制”");
+        return tr("这个程序以管理员身份运行，请手动滚动，滚完点“编辑”或“复制”。要自动滚动：以管理员身份运行 Win顺，"
                   "再到“设置 › 插件”确认截图插件");
     case Hint::NothingWorks:
         return tr("自动滚动不起作用，请自己滚动");
@@ -378,9 +398,7 @@ QString LongCapture::hint() const
     case Hint::NoFrames:
         return tr("5 秒没有新画面");
     case Hint::AtLimit:
-        return tr("已到图像或存储上限。点“完成”保留已截取的部分，或按 Esc 取消");
-    case Hint::Copied:
-        return tr("诊断信息已复制");
+        return tr("已到图像或存储上限。点“编辑”或“复制”保留已截取的部分，或按 Esc 取消");
     case Hint::None:
         break;
     }
@@ -429,7 +447,7 @@ QQuickWindow* LongCapture::panel()
 // The panel, the preview and the border are left out of the frames while the
 // capture runs and they (or the two windows' shadows, where they have one:
 // panelShadowReach) lie over its region; otherwise they show in a screenshot
-// and to remote control. Running until ended(): after 完成 the engine still takes frames
+// and to remote control. Running until ended(): after 编辑 or 复制 the engine still takes frames
 // briefly, so a window hidden meanwhile keeps its setting until then.
 // After that the panel and the preview keep theirs, hidden: cleared on both
 // once both were hidden (the panel owns the preview), DWM left the preview's
@@ -549,7 +567,7 @@ void LongCapture::hotkeyPressed(int id)
         exportTo(Output::Copy);
         break;
     case LongCaptureKeyAction::Save:
-        exportTo(Output::Save);
+        exportTo(m_saveDirect ? Output::Save : Output::SaveAs);
         break;
     case LongCaptureKeyAction::Pin:
         exportTo(Output::Pin);
@@ -557,7 +575,7 @@ void LongCapture::hotkeyPressed(int id)
     }
 }
 
-void LongCapture::start(const QRect& wanted, HMONITOR monitor, double dpr)
+void LongCapture::start(const QRect& wanted, HMONITOR monitor, double dpr, std::shared_ptr<Grabber> grabber)
 {
     if (m_run)
         return;
@@ -576,6 +594,7 @@ void LongCapture::start(const QRect& wanted, HMONITOR monitor, double dpr)
     if (m_previewWindow)
         panelShadowReach(m_previewWindow);
     m_run = std::make_unique<Run>();
+    m_run->grabber = std::move(grabber);
     m_run->region = region;
     m_run->dpr = dpr;
     if (const QString dump = qEnvironmentVariable("WINSHUN_SCROLL_DUMP"); !dump.isEmpty())
@@ -596,13 +615,13 @@ void LongCapture::start(const QRect& wanted, HMONITOR monitor, double dpr)
 
     if (!m_border)
         m_border = std::make_unique<Border>(this);
-    m_border->show(region, toRect(info.rcMonitor), dpr, window->property("edgeColor").value<QColor>());
+    m_border->show(region, toRect(info.rcMonitor), selectionLine(dpr, m_lineWeight), window->property("edgeColor").value<QColor>());
     placePanel(region, monitor);
     // Shown once the engine has the first frame (showPanel), at the latest
     // after kPanelLateMs: that frame, the top of every result and the whole
     // of one that never scrolls, has nothing of ours in it, however the
     // system draws a window left out of pictures (GitHub #519: black).
-    QTimer::singleShot(kPanelLateMs, this, &LongCapture::showPanel);
+    m_panelTimer.start(kPanelLateMs);
     hotkeys(true);
     qInfo().noquote() << u"Long screenshot: %1x%2 at %3,%4, auto-scroll %5"_s.arg(region.width())
                              .arg(region.height())
@@ -626,6 +645,7 @@ void LongCapture::start(const QRect& wanted, HMONITOR monitor, double dpr)
 
 void LongCapture::showPanel()
 {
+    m_panelTimer.stop();
     if (!m_run || m_run->stop || !m_panel || m_panel->isVisible())
         return;
     m_panel->show();
@@ -645,11 +665,20 @@ void LongCapture::dumpPanel()
     }
 }
 
+void LongCapture::cutHere()
+{
+    if (!m_run || m_run->stop || m_past <= 0)
+        return;
+    qInfo().noquote() << u"Long screenshot: cut here, %1 px past the view"_s.arg(m_past);
+    m_run->cut = true;
+}
+
 void LongCapture::finish()
 {
     if (!m_run || m_run->stop)
         return;
     dumpPanel();
+    m_panelTimer.stop();
     m_run->stop = 1;
     // Gone at once; the engine ends its step and hands the picture over (ended()).
     hotkeys(false);
@@ -660,7 +689,7 @@ void LongCapture::finish()
 
 void LongCapture::exportTo(Output output)
 {
-    if (!m_run || m_run->stop || output < Output::Edit || output > Output::Pin)
+    if (!m_run || m_run->stop || output < Output::Edit || output > Output::SaveAs)
         return;
     m_run->output = output;
     finish();
@@ -671,6 +700,7 @@ void LongCapture::cancel()
     if (!m_run || m_run->stop)
         return;
     dumpPanel();
+    m_panelTimer.stop();
     m_run->stop = 2;
     hotkeys(false);
     m_border->hide();
@@ -678,22 +708,20 @@ void LongCapture::cancel()
         m_panel->hide();
 }
 
-void LongCapture::copyDiagnostics()
+void LongCapture::reselect()
+{
+    if (!m_run || m_run->stop)
+        return;
+    m_run->reselect = true;
+    cancel();
+}
+
+QString LongCapture::diagnostics() const
 {
     if (!m_run)
-        return;
-    QString text;
-    {
-        const std::lock_guard lock(m_run->mutex);
-        text = m_run->diag.text();
-    }
-    if (m_hooks.copyText)
-        m_hooks.copyText(text);
-    if (m_hint != Hint::Copied)
-        m_hintBefore = m_hint;
-    m_hint = Hint::Copied;
-    m_copiedTimer.start();
-    emit changed();
+        return {};
+    const std::lock_guard lock(m_run->mutex);
+    return m_run->diag.text();
 }
 
 void LongCapture::apply(const Update& u)
@@ -706,17 +734,16 @@ void LongCapture::apply(const Update& u)
     m_canAuto = u.canAuto;
     m_horizontal = u.horizontal; // as the engine has it: turned by the panel, or by how it was scrolled
     m_autoScroll = m_run->autoScroll; // the engine turns it off when lost or yielded
-    if (u.hint != (m_hint == Hint::Copied ? m_hintBefore : m_hint))
+    if (u.hint != m_hint)
         qInfo().noquote() << "Long screenshot:" << QMetaEnum::fromType<Hint>().valueToKey(int(u.hint));
-    if (m_hint == Hint::Copied)
-        m_hintBefore = u.hint;
-    else
-        m_hint = u.hint;
-    emit changed();
-    if (!u.preview.isNull()) {
+    m_hint = u.hint;
+    m_past = u.past;
+    if (!u.preview.isNull())
         m_preview = u.preview;
+    m_cutShade = shadeOf(m_preview, m_run->region.size(), m_horizontal, m_past, u.pastBand, u.pastAtStart);
+    emit changed();
+    if (!u.preview.isNull())
         emit previewChanged();
-    }
 }
 
 void LongCapture::wrapUp()
@@ -726,18 +753,16 @@ void LongCapture::wrapUp()
         m_border->hide();
     if (m_panel)
         m_panel->hide();
-    m_copiedTimer.stop();
+    m_panelTimer.stop();
     m_preview = QImage();
+    m_past = 0;
+    m_cutShade = QRect();
     emit previewChanged();
     // Both windows release their scene graphs after the idle interval.
     if (!m_run)
         return;
-    QString text;
-    {
-        const std::lock_guard lock(m_run->mutex);
-        text = m_run->diag.text();
-    }
-    // Into the diagnostics log too (the exported bundle has it), in parts under its 8 KB an entry.
+    const QString text = diagnostics();
+    // Into the diagnostics log (the exported bundle has it), in parts under its 8 KB an entry.
     const int parts = int((text.size() + kChunk - 1) / kChunk);
     for (int i = 0; i < parts; ++i)
         diagnostics::record(u"long-capture"_s, {{u"part"_s, i + 1}, {u"of"_s, parts}, {u"text"_s, text.mid(qsizetype(i) * kChunk, kChunk)}});
@@ -751,18 +776,21 @@ void LongCapture::ended(const QImage& picture, const QString& how)
         m_thread.join();
     dumpPanel(); // when it ended by itself
     const Output output = m_run->output;
-    const QPoint origin = m_run->region.topLeft();
+    const QRect region = m_run->region;
+    const bool reselect = m_run->reselect;
     wrapUp();
     m_run.reset();
     updateExclusion(); // the border's strips; the panel and the preview keep theirs, hidden
     qInfo().noquote() << u"Long screenshot: %1, %2x%3"_s.arg(how).arg(picture.width()).arg(picture.height());
     emit changed();
     if (!picture.isNull() && m_hooks.done)
-        m_hooks.done(picture, output, origin);
+        m_hooks.done(picture, output, region.topLeft());
     else if ((how == u"image allocation failed" || how == u"failed") && m_hooks.failed)
         m_hooks.failed(tr("无法生成长截图。请检查可用内存和系统临时文件夹的剩余空间"));
     if (m_hooks.ended)
         m_hooks.ended();
+    if (reselect && m_hooks.reselect)
+        m_hooks.reselect(region);
 }
 
 // ---- the engine thread ----------------------------------------------------------
@@ -788,12 +816,12 @@ void LongCapture::engine(Run& r)
         const int ignoreRight = qRound(kOverlayLogical * r.dpr);
         const int cursorMoveThreshold = std::max(16, qRound(kUserCursorMoveLogical * r.dpr));
         bool sideways = r.horizontal;
-        ScrollGrabber grabber(m_grabber, r.region, ignoreRight, sideways);
+        ScrollGrabber grabber(*r.grabber, r.region, ignoreRight, sideways);
         auto input = std::make_unique<ScrollInput>(r.region, sideways);
         const bool elevated = input->content() && integrity::higherThanOurs(input->content());
         const bool pageScrollWheel = ScrollInput::pageScrollWheel();
         quint64 ownRectsSeq = 0;
-        // Kept for the run: the panel hides at 完成, and the top quarter it
+        // Kept for the run: the panel hides at 编辑 or 复制, and the top quarter it
         // stood in (its shadow too) stays the first frame's
         // (ScrollStitcher::setCoveredTop).
         bool coveredTop = false;
@@ -883,6 +911,9 @@ void LongCapture::engine(Run& r)
             u.canAuto = !stitcher->full() && !elevated && autoEngine.canAutoScroll();
             u.horizontal = sideways;
             u.hint = told;
+            u.past = shown == Status::Behind ? stitcher->pastView() : 0;
+            u.pastAtStart = stitcher->previewAtStart();
+            u.pastBand = u.pastAtStart ? stitcher->fixedTop() : stitcher->fixedBottom();
             const qint64 now = clock.elapsed();
             if (stitcher->frames() != previewFrames && now - lastPreview >= kPreviewEveryMs) {
                 u.preview = stitcher->preview(currentPreviewBox());
@@ -890,7 +921,8 @@ void LongCapture::engine(Run& r)
                 lastPreview = now;
             }
             const bool same = everPosted && u.status == posted.status && u.height == posted.height && u.partial == posted.partial
-                && u.canAuto == posted.canAuto && u.horizontal == posted.horizontal && u.hint == posted.hint;
+                && u.canAuto == posted.canAuto && u.horizontal == posted.horizontal && u.hint == posted.hint
+                && u.past == posted.past && u.pastBand == posted.pastBand && u.pastAtStart == posted.pastAtStart;
             if (same && u.preview.isNull())
                 return;
             posted = u;
@@ -1043,7 +1075,7 @@ void LongCapture::engine(Run& r)
 
             qint64 lostSince = -1;
             bool watchdog = false;
-            bool atEnd = false; // auto-scroll's end, finished as 完成 is
+            bool atEnd = false; // auto-scroll's end, finished as 编辑 is
             std::optional<std::pair<ScrollMethod, int>> lastTransientScroll;
             for (;;) {
                 if (r.stop) {
@@ -1068,6 +1100,22 @@ void LongCapture::engine(Run& r)
                         autoActive = false;
                     }
                     told = elevated ? Hint::Elevated : (autoActive ? Hint::Auto : Hint::Manual);
+                    publish();
+                    continue;
+                }
+
+                // 截到这里: at the end now, the preview shows it at once.
+                if (r.cut.exchange(false)) {
+                    const bool atStart = stitcher->previewAtStart();
+                    if (const int gone = stitcher->cutAtView()) {
+                        log(u"cut here: %1 px off the %2"_s.arg(gone).arg(atStart ? u"start"_s : u"end"_s));
+                        shown = extended() ? Status::Stitching : Status::Waiting;
+                        behindTravel = 0;
+                        previewFrames = -1;
+                        lastPreview = clock.elapsed() - kPreviewEveryMs;
+                    } else {
+                        log(u"cut here: nothing past the view by then"_s);
+                    }
                     publish();
                     continue;
                 }
@@ -1241,7 +1289,7 @@ void LongCapture::engine(Run& r)
 
                 case ScrollAutoEngine::CommandKind::FinishAtEnd: {
                     input->releaseParkedCursor(true);
-                    // As 完成: the panel goes at once, and the frames after it
+                    // As 编辑: the panel goes at once, and the frames after it
                     // (drained below) give the end without it.
                     if (!atEnd) {
                         atEnd = true;

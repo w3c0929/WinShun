@@ -72,6 +72,8 @@ QString triggerScopeTitle(gestures::MouseButton button, bool chinese, bool disab
     return disabled ? Text::tr("%1（未启用）").arg(label) : label;
 }
 
+constexpr QLatin1StringView kGroupScopePrefix("group:");
+
 bool hasApp(const gestures::Rule& rule, const std::wstring& app)
 {
     return std::ranges::find(rule.apps, app) != rule.apps.end();
@@ -147,6 +149,7 @@ QString actionIcon(const gestures::Action& action)
         case gestures::Builtin::FindInWinShun: return u"ph:file-magnifying-glass"_s;
         case gestures::Builtin::Translate: return u"ph:translate"_s;
         case gestures::Builtin::QrCode: return u"ph:qr-code"_s;
+        case gestures::Builtin::ChineseAmount: return u"ph:currency-cny"_s;
         case gestures::Builtin::LeftClick: return u"ph:mouse-left-click"_s;
         case gestures::Builtin::RightClick: return u"ph:mouse-right-click"_s;
         case gestures::Builtin::MiddleClick: return u"ph:mouse-middle-click"_s;
@@ -171,6 +174,8 @@ QString actionIcon(const gestures::Action& action)
 
 QString builtinNote(gestures::Builtin builtin)
 {
+    if (builtin == gestures::Builtin::WebSearch)
+        return Text::tr("选中网址直接打开");
     if (gestures::takesSelection(builtin))
         return Text::tr("用选中的文字");
     if (gestures::asksFirst(builtin))
@@ -202,7 +207,7 @@ QHash<int, QByteArray> RulesModel::roleNames() const
         {SourceRowRole, "sourceRow"}, {OnRole, "on"}, {ArrowsRole, "arrows"}, {KeysRole, "keys"}, {DescriptionRole, "description"},
         {WhereRole, "where"}, {WhereTitleRole, "whereTitle"},
         {TriggerButtonRole, "triggerButton"}, {TriggerButtonTitleRole, "triggerButtonTitle"}, {TriggerButtonDisabledRole, "triggerButtonDisabled"},
-        {SelectionRole, "selection"}, {AppsRole, "apps"},
+        {SelectionRole, "selection"}, {AppsRole, "apps"}, {GroupRole, "group"},
         {KindRole, "kind"}, {ActionTitleRole, "actionTitle"}, {ActionNoteRole, "actionNote"}, {ActionIconRole, "actionIcon"},
         {ActionIdRole, "actionId"}, {ActionFlagsRole, "actionFlags"}, {ProvisionalRole, "provisional"}, {NameRole, "name"},
     };
@@ -248,17 +253,19 @@ QVariant RulesModel::data(const QModelIndex& index, int role) const
             apps << qstr(app);
         return apps;
     }
+    case GroupRole: return QString::fromStdString(rule.group);
     case KindRole: return kindName(action.kind);
     case ActionTitleRole: return qstr(gestures::actionTitle(action, m_chinese));
     case ActionNoteRole:
         if (takesWords)
             return key ? QString() : Text::tr("用选中的文字");
-        if (action.kind == gestures::Action::Kind::Builtin)
+        if (action.kind == gestures::Action::Kind::Builtin) {
             // 在起笔的地方: a corner or a side of the screen has no such place.
             if (gestures::info(action.builtin).category == gestures::Category::Mouse
                 && gestures::triggerKind(rule.on) != gestures::TriggerKind::Gesture && gestures::triggerKind(rule.on) != gestures::TriggerKind::Wheel)
                 return QString();
             return builtinNote(action.builtin);
+        }
         if (action.kind == gestures::Action::Kind::Run && (action.hidden || action.admin))
             return action.hidden && action.admin ? Text::tr("不显示窗口，管理员身份")
                 : action.hidden                  ? Text::tr("不显示窗口")
@@ -342,7 +349,8 @@ void RulesModel::move(int from, int to)
     const int count = static_cast<int>(m_rules.size());
     if (from < 0 || from >= count || to < 0 || to >= count || from == to)
         return;
-    beginMoveRows({}, from, from, {}, to > from ? to + 1 : to);
+    if (!beginMoveRows({}, from, from, {}, to > from ? to + 1 : to))
+        return;
     gestures::Rule rule = std::move(m_rules[static_cast<std::size_t>(from)]);
     m_rules.erase(m_rules.begin() + from);
     m_rules.insert(m_rules.begin() + to, std::move(rule));
@@ -583,16 +591,20 @@ bool RulesFilter::filterAcceptsRow(int sourceRow, const QModelIndex&) const
         return false;
     const gestures::Rule& rule = model->rules()[static_cast<std::size_t>(sourceRow)];
     const gestures::TriggerKind kind = gestures::triggerKind(rule.on);
+    const bool global = rule.apps.empty() && rule.group.empty();
     if (m_mode == 3)
-        return kind == gestures::TriggerKind::Key && rule.apps.empty();
+        return kind == gestures::TriggerKind::Key && global;
     if (m_mode == 4)
         return kind == gestures::TriggerKind::Bar;
     if (kind != gestures::TriggerKind::Gesture)
         return false;
     switch (m_mode) {
-    case 0: return !rule.selection && rule.apps.empty();
-    case 1: return rule.selection && rule.apps.empty();
-    default: return !m_app.isEmpty() && hasApp(rule, wstr(m_app));
+    case 0: return !rule.selection && global;
+    case 1: return rule.selection && global;
+    default:
+        if (m_app.startsWith(kGroupScopePrefix))
+            return rule.group == m_app.mid(kGroupScopePrefix.size()).toStdString();
+        return !m_app.isEmpty() && rule.group.empty() && hasApp(rule, wstr(m_app));
     }
 }
 

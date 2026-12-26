@@ -73,6 +73,15 @@ private slots:
     void aWideVIsRecordedAsDownAndUp()
     {
         PadReader reader;
+        QSignalSpy dprChanged(&reader, &PadReader::dprChanged);
+        reader.begin(0, 0, 1.5);
+        QCOMPARE(reader.dpr(), 1.5);
+        QCOMPARE(dprChanged.count(), 1);
+        reader.begin(0, 0, 1.0);
+        QCOMPARE(reader.dpr(), 1.0);
+        QCOMPARE(dprChanged.count(), 2);
+        reader.begin(0, 0, 1.0);
+        QCOMPARE(dprChanged.count(), 2);
         reader.begin(100, 100, 1);
         for (int i = 1; i <= 100; ++i)
             reader.add(100 + 3.4 * i, 100 + 4 * std::min(i, 100 - i));
@@ -259,6 +268,10 @@ private slots:
                 changed = !changed.toBool();
             else if (changed.typeId() == QMetaType::Int)
                 changed = changed.toInt() + 50; // a clamped one still moves: 5 -> 25, 150 -> 200
+            else if (changed.typeId() == QMetaType::QString && name == u"dragCombo"_s)
+                changed = u"ctrl+alt+left"_s;
+            else if (changed.typeId() == QMetaType::QString && name == u"resizeCombo"_s)
+                changed = u"ctrl+shift+right"_s;
             else
                 QFAIL(qPrintable(u"a writable property of an unknown kind: "_s + name));
 
@@ -302,8 +315,183 @@ private slots:
 
         // The properties this walks are the settings (a guard against walking nothing).
         QVERIFY2(tried.contains(u"cornersInExcluded"_s) && tried.contains(u"cornerDelay"_s) && tried.contains(u"trail"_s)
-                && tried.contains(u"hints"_s) && tried.contains(u"brightnessStep"_s),
+                && tried.contains(u"hints"_s) && tried.contains(u"brightnessStep"_s) && tried.contains(u"altDrag"_s)
+                && tried.contains(u"dragCombo"_s) && tried.contains(u"altResize"_s) && tried.contains(u"resizeCombo"_s),
             qPrintable(tried.join(u',')));
+    }
+
+    // GitHub #829: drag/resize combos normalize, reject unsafe strings, avoid colliding when both enabled.
+    void dragAndResizeCombosAvoidCollisionsAndValidate()
+    {
+        using ws::gestureseditor::GestureEditor;
+        GestureEditor editor;
+        editor.applyState({{u"rules"_s, QString()}, {u"buttons"_s, u"right"_s}, {u"exclude"_s, QString()},
+                              {u"altDrag"_s, false}, {u"dragCombo"_s, u"alt+middle"_s},
+                              {u"altResize"_s, false}, {u"resizeCombo"_s, u"alt+right"_s}},
+            true);
+        QCOMPARE(editor.dragCombo(), u"alt+middle"_s);
+        QCOMPARE(editor.resizeCombo(), u"alt+right"_s);
+
+        // Unsafe combos are ignored.
+        editor.setDragCombo(u"left"_s);
+        editor.setDragCombo(u"ctrl+left"_s);
+        editor.setDragCombo(u"win+left"_s);
+        QCOMPARE(editor.dragCombo(), u"alt+middle"_s);
+
+        // While altResize is off, altDrag can freely switch to alt+right; turning altResize on then auto-resolves.
+        editor.setAltDrag(true);
+        editor.setDragCombo(u"ALT + Right"_s);
+        QCOMPARE(editor.dragCombo(), u"alt+right"_s);
+        QJsonObject lastSaved;
+        connect(&editor, &GestureEditor::saveRequested, this, [&](const QJsonObject& values) { lastSaved = values; });
+        editor.setAltResize(true);
+        QVERIFY(editor.altResize());
+        QVERIFY(editor.resizeCombo() != editor.dragCombo());
+        QCOMPARE(lastSaved.value(u"altResize"_s).toBool(), true);
+        QCOMPARE(lastSaved.value(u"resizeCombo"_s).toString(), editor.resizeCombo());
+
+        // While both are on, attempting to set resizeCombo == dragCombo is rejected.
+        const QString before = editor.resizeCombo();
+        editor.setResizeCombo(editor.dragCombo());
+        QCOMPARE(editor.resizeCombo(), before);
+    }
+
+    void modifierWheelSlotsEditAndClear()
+    {
+        using ws::gestureseditor::GestureEditor;
+        GestureEditor editor;
+        editor.applyState({{u"rules"_s, QString()}, {u"buttons"_s, u"right"_s}, {u"exclude"_s, QString()}}, true);
+        QVERIFY(editor.modifierWheelSlots(QString()).isEmpty());
+
+        const QString trig = editor.wheelTrigger(true, true, false, true);
+        QCOMPARE(trig, u"ctrl+shift:wheel:up"_s);
+        editor.setSlot(trig, QString(), u"keys"_s, u"Ctrl+="_s);
+        const QVariantList global = editor.modifierWheelSlots(QString());
+        QCOMPARE(global.size(), 1);
+        QCOMPARE(global.first().toMap().value(u"trigger"_s).toString(), trig);
+        QCOMPARE(editor.slot(trig, QString()).value(u"kind"_s).toString(), u"keys"_s);
+
+        // Setting a global modifier wheel rule to "nothing" removes it instead of leaving an empty slot.
+        editor.setSlot(trig, QString(), u"nothing"_s, QString());
+        QVERIFY(editor.modifierWheelSlots(QString()).isEmpty());
+
+        // Per-app modifier wheel rules stay isolated from global rules and can be cleared.
+        const QString appTrig = editor.wheelTrigger(false, false, true, false);
+        QCOMPARE(appTrig, u"alt:wheel:down"_s);
+        editor.setSlot(appTrig, u"chrome.exe"_s, u"builtin"_s, u"volumedown"_s);
+        QVERIFY(editor.modifierWheelSlots(QString()).isEmpty());
+        QCOMPARE(editor.modifierWheelSlots(u"chrome.exe"_s).size(), 1);
+        QCOMPARE(editor.slot(appTrig, u"chrome.exe"_s).value(u"kind"_s).toString(), u"builtin"_s);
+        QCOMPARE(editor.slot(appTrig, u"chrome.exe"_s).value(u"id"_s).toString(), u"volumedown"_s);
+        editor.clearSlot(appTrig, u"chrome.exe"_s);
+        QVERIFY(editor.modifierWheelSlots(u"chrome.exe"_s).isEmpty());
+    }
+
+    // GitHub #826: creating/editing/removing program groups, filtering group
+    // rules separately from global/single-program rules, and round-tripping
+    // through saveRequested + applyState.
+    void programGroupsEditFilterAndPersist()
+    {
+        using ws::gestureseditor::GestureEditor;
+        using ws::gestureseditor::RulesFilter;
+        GestureEditor editor;
+        editor.applyState({{u"rules"_s, QString()}, {u"buttons"_s, u"right"_s}, {u"exclude"_s, QString()}}, true);
+        QJsonObject saved;
+        connect(&editor, &GestureEditor::saveRequested, this, [&](const QJsonObject& values) { saved = values; });
+
+        const QString scope = editor.addGroup(u"  浏览器  "_s);
+        QCOMPARE(scope, u"group:g1"_s);
+        QCOMPARE(editor.groups().size(), 1);
+        QCOMPARE(editor.groups().first().toMap().value(u"name"_s).toString(), u"浏览器"_s);
+
+        editor.addAppToGroup(u"g1"_s, u"Chrome; C:\\Apps\\CentBrowser.EXE"_s);
+        QCOMPARE(editor.groups().first().toMap().value(u"apps"_s).toStringList(),
+            (QStringList {u"chrome.exe"_s, u"centbrowser.exe"_s}));
+
+        // Add a group gesture and wheel rule.
+        const int groupRow = editor.addOrFind(u"UD"_s, 0, false, scope);
+        editor.setAction(groupRow, u"builtin"_s, u"refresh"_s, scope);
+        editor.setSlot(u"wheel:up"_s, scope, u"builtin"_s, u"prevtab"_s);
+        QCOMPARE(editor.groups().first().toMap().value(u"count"_s).toInt(), 2);
+
+        // Add a single-program override for centbrowser.exe and check groupRefs.
+        const QString cent = editor.addProgram(u"centbrowser.exe"_s);
+        QCOMPARE(cent, u"centbrowser.exe"_s);
+        const int appRow = editor.addOrFind(u"UD"_s, 0, false, cent);
+        editor.setAction(appRow, u"keys"_s, u"Ctrl+Shift+R"_s, cent);
+        QCOMPARE(editor.programs().size(), 1);
+        const QVariantList refs = editor.programs().first().toMap().value(u"groupRefs"_s).toList();
+        QCOMPARE(refs.size(), 1);
+        QCOMPARE(refs.first().toMap().value(u"scope"_s).toString(), scope);
+
+        // RulesFilter keeps global, group, and single-program views cleanly separated.
+        RulesFilter globalFilter;
+        globalFilter.setSourceModel(editor.rules());
+        globalFilter.setMode(0);
+        for (int i = 0; i < globalFilter.rowCount(); ++i)
+            QVERIFY(globalFilter.index(i, 0).data(globalFilter.roleNames().key("group")).toString().isEmpty());
+
+        RulesFilter groupFilter;
+        groupFilter.setSourceModel(editor.rules());
+        groupFilter.setMode(2);
+        groupFilter.setApp(scope);
+        QCOMPARE(groupFilter.rowCount(), 1);
+        QCOMPARE(groupFilter.index(0, 0).data(groupFilter.roleNames().key("on")).toString(), u"UD"_s);
+
+        RulesFilter appFilter;
+        appFilter.setSourceModel(editor.rules());
+        appFilter.setMode(2);
+        appFilter.setApp(cent);
+        QCOMPARE(appFilter.rowCount(), 1);
+        QCOMPARE(appFilter.index(0, 0).data(appFilter.roleNames().key("actionId")).toString(), u"Ctrl+Shift+R"_s);
+
+        // Rename, persist, and reload into a fresh GestureEditor.
+        QVERIFY(editor.renameGroup(u"g1"_s, u"常用浏览器"_s));
+        QTRY_VERIFY(saved.contains(u"rules"_s));
+
+        GestureEditor reloaded;
+        reloaded.applyState({{u"rules"_s, saved.value(u"rules"_s)}}, true);
+        QCOMPARE(reloaded.groups().size(), 1);
+        QCOMPARE(reloaded.groups().first().toMap().value(u"name"_s).toString(), u"常用浏览器"_s);
+        QCOMPARE(reloaded.groups().first().toMap().value(u"count"_s).toInt(), 2);
+        QCOMPARE(reloaded.slot(u"wheel:up"_s, scope).value(u"id"_s).toString(), u"prevtab"_s);
+
+        // Removing the group drops its rules without touching centbrowser.exe's own rule.
+        reloaded.removeGroup(u"g1"_s);
+        QVERIFY(reloaded.groups().isEmpty());
+        QCOMPARE(reloaded.programs().size(), 1);
+        QCOMPARE(reloaded.programs().first().toMap().value(u"count"_s).toInt(), 1);
+        QVERIFY(reloaded.programs().first().toMap().value(u"groupRefs"_s).toList().isEmpty());
+
+        // Restoring defaults clears groups as well.
+        editor.restoreDefaults();
+        QVERIFY(editor.groups().isEmpty());
+    }
+
+    void actionNoteShowsRunFlagsAndHidesMouseNoteOnCorners()
+    {
+        using ws::gestureseditor::RulesModel;
+        RulesModel model;
+        const auto addRule = [&](const char* on, gestures::Action action) {
+            gestures::Rule r;
+            r.on = on;
+            r.action = std::move(action);
+            return model.add(std::move(r), false);
+        };
+        const int hiddenRow = addRule("L", gestures::runAction(L"backup.bat", true, false));
+        const int adminRow = addRule("R", gestures::runAction(L"backup.bat", false, true));
+        const int bothRow = addRule("U", gestures::runAction(L"backup.bat", true, true));
+        const int gestureMouseRow = addRule("D", gestures::builtinAction(gestures::Builtin::LeftClick));
+        const int cornerMouseRow = addRule("corner:tl", gestures::builtinAction(gestures::Builtin::LeftClick));
+
+        const auto noteOf = [&](int row) {
+            return model.data(model.index(row), RulesModel::ActionNoteRole).toString();
+        };
+        QCOMPARE(noteOf(hiddenRow), u"不显示窗口"_s);
+        QCOMPARE(noteOf(adminRow), u"管理员身份"_s);
+        QCOMPARE(noteOf(bothRow), u"不显示窗口，管理员身份"_s);
+        QCOMPARE(noteOf(gestureMouseRow), u"在起笔的地方"_s);
+        QCOMPARE(noteOf(cornerMouseRow), QString());
     }
 };
 

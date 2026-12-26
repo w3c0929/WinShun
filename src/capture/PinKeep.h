@@ -29,6 +29,7 @@ struct State {
     double zoom = 1.0;
     double fitZoom = 1.0; // what 复位 goes back to
     double opacity = 1.0;
+    QPoint scroll; // viewport scroll offset in zoomed pixels, when scrollable
     bool topmost = true;
     bool clickThrough = false;
     bool framed = true;
@@ -83,7 +84,9 @@ public:
     // Whether a list is there at all: asked before anything of the pins is made.
     static bool present(const QString& folder);
     // What index.json names, less what has no picture any more; files of
-    // ours that it does not name (a write cut short) are taken away.
+    // ours that it does not name (a write cut short) are taken away. One
+    // held by another program (HeldFile.h): none this time, and neither the
+    // list nor the files are touched, for the next start.
     void load();
     const QList<Item>& items() const { return m_items; }
     const Item* find(quint64 id) const;
@@ -107,6 +110,7 @@ public:
     bool dirty() const { return m_dirty; }
 
 private:
+    bool m_held = false; // see load()
     void removeFiles(const Files& files) const;
     bool removeOwn(const QString& path) const;
 

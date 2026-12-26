@@ -8,6 +8,7 @@
 #include <QDebug>
 #include <QFontDatabase>
 #include <QFontInfo>
+#include <QFontMetrics>
 #include <QGuiApplication>
 #include <QHash>
 #include <QJsonArray>
@@ -34,8 +35,10 @@ QJsonObject loaded;
 // QFontDatabase::families(): that list has a family under one of its names or
 // the other, or not at all, by the font engine and by what was drawn so far
 // (GitHub #325: "LXGW WenKai", chosen from it, was not in it at the next
-// start, and the default font came back). No vertical ("@") faces, no bitmap
-// fonts (the FreeType engine draws outlines).
+// start, and the default font came back). Includes both TrueType outlines
+// (TRUETYPE_FONTTYPE) and PostScript/CFF OpenType (.otf, reported by GDI as
+// DEVICE_FONTTYPE with NTM_PS_OPENTYPE, GitHub #870). No vertical ("@") faces,
+// no bitmap or legacy stroke fonts (the FreeType engine draws outlines).
 QStringList installed(const QString& face = {})
 {
     LOGFONTW ask {};
@@ -47,10 +50,13 @@ QStringList installed(const QString& face = {})
     const HDC screen = ::GetDC(nullptr);
     ::EnumFontFamiliesExW(
         screen, &ask,
-        [](const LOGFONTW* font, const TEXTMETRICW*, DWORD type, LPARAM out) -> int {
+        [](const LOGFONTW* font, const TEXTMETRICW* metrics, DWORD type, LPARAM out) -> int {
+            const bool outline = (type & TRUETYPE_FONTTYPE)
+                || ((type & DEVICE_FONTTYPE) && metrics
+                    && (reinterpret_cast<const NEWTEXTMETRICW*>(metrics)->ntmFlags & NTM_PS_OPENTYPE));
             const QString name = QString::fromWCharArray(font->lfFaceName);
             auto& names = *reinterpret_cast<QStringList*>(out);
-            if ((type & TRUETYPE_FONTTYPE) && !name.startsWith(u'@') && !names.contains(name))
+            if (outline && !name.startsWith(u'@') && !names.contains(name))
                 names.append(name); // once, not for each of its scripts
             return 1;
         },
@@ -87,7 +93,7 @@ QStringList filesOf(const QString& listed)
         ComPtr<IDWriteFont> font;
         ComPtr<IDWriteFontFace> face;
         ComPtr<IDWriteFontFile> file;
-        UINT32 count = 1; // more than one file: no TrueType font
+        UINT32 count = 1; // more than one file: not a TrueType or OpenType file
         const void* key = nullptr;
         UINT32 keySize = 0;
         ComPtr<IDWriteFontFileLoader> loader;
@@ -230,31 +236,29 @@ Drawn drawnAs(const QString& listed)
 }
 }
 
-QJsonObject initialize()
+QJsonObject initialize(bool freeType)
 {
     if (defaultFont)
         return loaded;
     const QString folder = QCoreApplication::applicationDirPath() + u"/fonts/"_s;
     const QString file = u"AlibabaPuHuiTi-3-55-Regular.ttf"_s;
-    const bool ascii = std::all_of(folder.cbegin(), folder.cend(), [](QChar c) { return c.unicode() < 128; });
-    int id = -1;
-    if (ascii) {
-        id = QFontDatabase::addApplicationFont(folder + file);
-    } else {
-        // FreeType opens paths through the ANSI C runtime. Data also works
-        // when the portable program lives in a Chinese-named directory.
-        id = addFontFromFile(folder + file);
-    }
+    const int id = addInterfaceFont(folder + file, freeType);
     const auto bundled = QFontDatabase::applicationFontFamilies(id);
     defaultFont = bundled.isEmpty() ? QGuiApplication::font() : QFont(bundled.first());
     defaultFont->setHintingPreference(QFont::PreferVerticalHinting);
     if (bundled.isEmpty())
         qWarning("UI font: nothing loaded from %s, using the system font", qUtf8Printable(QDir::toNativeSeparators(folder)));
     QGuiApplication::setFont(*defaultFont);
-    loaded = {{u"by"_s, ascii ? u"file"_s : u"data"_s},
-        {u"files"_s, QJsonArray {QJsonObject {{u"file"_s, file}, {u"loaded"_s, id >= 0}}}},
+    loaded = {{u"files"_s, QJsonArray {QJsonObject {{u"file"_s, file}, {u"loaded"_s, id >= 0}}}},
         {u"family"_s, defaultFont->family()}};
     return loaded;
+}
+
+void listEveryFont()
+{
+    QFont font = *defaultFont;
+    font.setItalic(true);
+    static_cast<void>(QFontMetrics(font).height()); // has Qt look for the font
 }
 
 QStringList families()
@@ -296,6 +300,16 @@ QString resolvedFamily(const QString& family)
     initialize();
     const QString listed = listedFamily(family);
     return listed.isEmpty() ? defaultFont->family() : drawnAs(listed).family;
+}
+
+int resolvedWeight(const QString& family)
+{
+    initialize();
+    const QString listed = listedFamily(family);
+    if (listed.isEmpty())
+        return defaultFont->weight();
+    const int weight = drawnAs(listed).weight;
+    return weight > 0 ? weight : defaultFont->weight();
 }
 
 void apply(const QString& family)

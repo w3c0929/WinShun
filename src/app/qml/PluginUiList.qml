@@ -141,6 +141,7 @@ Item {
                 anchors.margins: Theme.edge(root.dpr) + 4
                 anchors.rightMargin: Theme.edge(root.dpr) + (listScroll.visible ? 10 : 4)
                 clip: true
+                reuseItems: true
                 spacing: 2
                 boundsBehavior: Flickable.StopAtBounds
                 activeFocusOnTab: true
@@ -311,6 +312,9 @@ Item {
                                     danger: Boolean(modelData && modelData.danger)
                                     text: modelData && modelData.text ? String(modelData.text) : ""
                                     glyph: modelData && modelData.icon ? String(modelData.icon) : ""
+                                    Accessible.role: Accessible.Button
+                                    Accessible.name: text.length > 0 ? text : modelData ? String(modelData.tooltip || "") : ""
+                                    Accessible.onPressAction: actionBtn.clicked()
                                     onClicked: {
                                         if (root.controlId.length > 0) {
                                             root.controller.listEvent(root.controlId, "itemAction",

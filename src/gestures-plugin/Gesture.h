@@ -145,7 +145,7 @@ enum class Builtin {
     // 窗口
     Close, Minimize, Maximize, Topmost, Desktop, TaskView, LastWindow, ExcludeProgram,
     // 文字
-    Copy, Cut, Paste, Undo, Redo, SelectAll, WebSearch, FindInWinShun, Translate, QrCode,
+    Copy, Cut, Paste, Undo, Redo, SelectAll, WebSearch, FindInWinShun, Translate, QrCode, ChineseAmount,
     // 鼠标 (GitHub #721): where the gesture began
     LeftClick, RightClick, MiddleClick, MouseBack, MouseForward, WheelUp, WheelDown, ScrollUp, ScrollDown,
     // Win顺
@@ -352,10 +352,11 @@ std::wstring gestureBadge(std::string_view on, bool chinese);
 struct ParsedWheel {
     MouseButton trigger = MouseButton::Any;
     bool up = true;
+    Modifiers modifiers = 0;
     bool operator==(const ParsedWheel&) const = default;
 };
 std::optional<ParsedWheel> parseWheelTrigger(std::string_view on);
-std::string formatWheelTrigger(MouseButton trigger, bool up);
+std::string formatWheelTrigger(MouseButton trigger, bool up, Modifiers modifiers = 0);
 
 // What sets a rule off ("on"): a gesture drawn or chorded ("DR", "cw", "m:U",
 // "D+l", "r:+l", "shift:DR"), the pointer pushed into a corner ("corner:tl" …) or rubbed
@@ -404,6 +405,15 @@ bool hotkeyOf(std::string_view on, unsigned* modifiers, unsigned* vk);
 // window (Alt menu bar / browser menu button, Win Start menu, Shift IME switch).
 bool shortcutNeedsMask(unsigned modifiers) noexcept;
 
+// A named group of programs (GitHub #826): rules targeting a group apply to
+// every program listed in it, with lower priority than a single-program rule.
+struct AppGroup {
+    std::string id; // non-empty unique identifier (e.g. "g1")
+    std::wstring name; // display name, cleaned with cleanName()
+    std::vector<std::wstring> apps; // file names, lower case, ".exe" added
+    bool operator==(const AppGroup&) const = default;
+};
+
 struct Rule {
     std::string on;
     // Only a gesture drawn: started in this corner of its screen (the
@@ -413,8 +423,11 @@ struct Rule {
     // window under the pointer (a shortcut: in the window in front).
     bool selection = false;
     // Only a gesture drawn, the wheel or a shortcut: in these programs (file
-    // names, lower case, ".exe" added); empty: in all of them.
+    // names, lower case, ".exe" added); empty: in all of them (unless `group` is set).
     std::vector<std::wstring> apps;
+    // Only a gesture drawn, the wheel or a shortcut: in this program group's id
+    // (AppGroup::id); mutually exclusive with `apps`.
+    std::string group;
     Action action;
     // Its own words for the hint, in place of the action's title ("上移段落"
     // for Ctrl+Up, GitHub #472): cleanName's; empty for none.
@@ -423,16 +436,20 @@ struct Rule {
     MouseButton triggerButton() const;
     // The keys a gesture is drawn with (none for the other triggers).
     Modifiers modifiers() const;
-    // More specific rules win: a program's over a specific trigger button's
-    // over the selection's over a corner's over the rest.
+    // More specific rules win: single program (32) > multi-program (16) >
+    // program group (8) > global (0), then trigger button (4) > selection (2) > corner (1).
     int specificity() const
     {
-        return (apps.empty() ? 0 : 8) + (triggerButton() == MouseButton::Any ? 0 : 4) + (selection ? 2 : 0)
+        const int scope = !apps.empty() ? (apps.size() == 1 ? 32 : 16) : (!group.empty() ? 8 : 0);
+        return scope + (triggerButton() == MouseButton::Any ? 0 : 4) + (selection ? 2 : 0)
             + (where == Zone::Anywhere ? 0 : 1);
     }
     // Whether two rules are for the same thing (the later one replaces the other).
     bool sameCase(const Rule& other) const;
 };
+
+// Whether `rule` applies in `program` (a global rule, a direct app match, or a matching group).
+bool ruleAppliesToProgram(const Rule& rule, std::wstring_view program, const std::vector<AppGroup>& groups = {});
 
 // A rule's name as kept: trimmed, on one line (breaks and tabs are spaces, one between words),
 // without control or invisible characters (zero width, direction marks), at
@@ -456,10 +473,11 @@ struct Context {
     Modifiers modifiers = 0;
 };
 
-// The rule for `on` in `context`, the most specific that holds (the first of
-// those equally specific); null when none. The keys of a gesture are those
-// in `on` and the context's.
-const Rule* match(const std::vector<Rule>& rules, std::string_view on, const Context& context);
+// The rule for `on` in `context`, the most specific that holds (for equally
+// specific group rules, the group appearing later in `groups` wins; otherwise
+// the first); null when none. The keys of a gesture are those in `on` and the context's.
+const Rule* match(const std::vector<Rule>& rules, std::string_view on, const Context& context,
+    const std::vector<AppGroup>& groups = {});
 // What a drawing is taken as: `gesture` as it reads (Recognizer::gesture);
 // when no rule holds for that and one does for `loose`, its long strokes
 // alone (Recognizer::loose), that one. Drawn carelessly, a gesture lands on
@@ -469,35 +487,47 @@ const Rule* match(const std::vector<Rule>& rules, std::string_view on, const Con
 // for who set one, and only that way of the four, and a wide V is ↓↑ only
 // for who set that.
 std::string settled(const std::vector<Rule>& rules, const std::string& gesture, const std::string& loose, const Context& context,
-    const std::string& shape = {});
+    const std::string& shape = {}, const std::vector<AppGroup>& groups = {});
 // Whether pressing `chord` right now (with `stroke` drawn so far while holding
 // `context.button`) could trigger an active (non-Nothing) rule (either plain
 // or with selected text).
-bool chordMatches(const std::vector<Rule>& rules, std::string_view stroke, MouseButton chord, const Context& context);
+bool chordMatches(const std::vector<Rule>& rules, std::string_view stroke, MouseButton chord, const Context& context,
+    const std::vector<AppGroup>& groups = {});
 // Whether a rule for words selected could hold for a gesture started with
 // `prefix` (directions so far; empty: any) in `program`: then it is worth
 // asking for the selection.
 bool selectionMatters(const std::vector<Rule>& rules, std::string_view prefix, std::wstring_view program,
-    MouseButton button = MouseButton::Any, Modifiers modifiers = 0);
+    MouseButton button = MouseButton::Any, Modifiers modifiers = 0, const std::vector<AppGroup>& groups = {});
 // Whether a gesture drawn with `modifiers` held and `button` (Any: any) could
 // do something in `program`: only then is a press with those keys taken
 // (else Shift + right click, Ctrl + right drag and the like stay the
 // program's).
-bool modifiersMatter(const std::vector<Rule>& rules, Modifiers modifiers, MouseButton button, std::wstring_view program);
+bool modifiersMatter(const std::vector<Rule>& rules, Modifiers modifiers, MouseButton button, std::wstring_view program,
+    const std::vector<AppGroup>& groups = {});
 // Whether any rule that does something is set off by this kind of trigger:
 // the corners and edges are watched only then.
 bool anyFor(const std::vector<Rule>& rules, TriggerKind kind);
 
+// Both the rules and program groups kept together in the setting "rules".
+struct RulesData {
+    std::vector<Rule> rules;
+    std::vector<AppGroup> groups;
+    bool operator==(const RulesData&) const = default;
+};
+
 // The rules kept in the setting "rules":
 // {"version": 2, "rules": [{"on": "DR", "do": "close"}, {"on": "cw", "where": "br", "do": "shutdown"},
 //  {"on": "D", "selection": true, "do": "copy"}, {"on": "L", "apps": ["photoshop.exe"], "keys": "Ctrl+Z"},
+//  {"on": "UD", "group": "g1", "do": "refresh"},
 //  {"on": "corner:tl", "open": "C:\\…"}, {"on": "edge:top", "type": "…"}, {"on": "R", "apps": [...]},
-//  {"on": "9", "run": "ipconfig /all"}, {"on": "3", "run": "backup.bat", "hidden": true, "admin": true}]}
+//  {"on": "9", "run": "ipconfig /all"}, {"on": "3", "run": "backup.bat", "hidden": true, "admin": true}],
+//  "groups": [{"id": "g1", "name": "浏览器", "apps": ["chrome.exe", "msedge.exe"]}]}
 // A rule may have a "name" ({"on": "ctrl:U", "keys": "Ctrl+Up", "name": "上移段落"}), shown by the hints.
 // A rule with no "do", "keys", "open", "type" or "run" does nothing. Rules that
-// do not read are left out.
-std::string rulesJson(const std::vector<Rule>& rules);
+// do not read (or reference an unknown group) are left out.
+std::string rulesJson(const std::vector<Rule>& rules, const std::vector<AppGroup>& groups = {});
 // Null when the text is not this JSON at all (then the defaults hold).
+std::optional<RulesData> parseRulesData(std::string_view json);
 std::optional<std::vector<Rule>> parseRules(std::string_view json);
 std::vector<Rule> defaultRules();
 
@@ -517,8 +547,40 @@ constexpr int clampCornerDwell(int ms) noexcept
     return ms < kMinCornerDwellMs ? kMinCornerDwellMs : ms > kMaxCornerDwellMs ? kMaxCornerDwellMs : ms;
 }
 
+// A constrained modifier + mouse button combination for moving or resizing a
+// window (GitHub #829). Bare buttons and Win are disallowed so normal clicks,
+// selections and Windows shortcuts are never hijacked.
+struct DragCombo {
+    Modifiers modifiers = kModAlt;
+    MouseButton button = MouseButton::Middle;
+    bool operator==(const DragCombo&) const = default;
+};
+
+inline constexpr DragCombo kDefaultMoveCombo {kModAlt, MouseButton::Middle};
+inline constexpr DragCombo kDefaultResizeCombo {kModAlt, MouseButton::Right};
+
+constexpr bool isAllowedDragModifiers(Modifiers mods) noexcept
+{
+    return mods == kModAlt || mods == (kModCtrl | kModAlt) || mods == (kModCtrl | kModShift) || mods == (kModAlt | kModShift);
+}
+
+constexpr bool isAllowedDragButton(MouseButton button) noexcept
+{
+    return button == MouseButton::Left || button == MouseButton::Middle || button == MouseButton::Right
+        || button == MouseButton::X1 || button == MouseButton::X2;
+}
+
+// "alt+middle", "ctrl+alt+left" (case-insensitive, spaces ignored) -> DragCombo;
+// null when invalid or outside the allowed modifier/button set.
+std::optional<DragCombo> parseDragCombo(std::string_view text);
+DragCombo parseDragComboOr(std::string_view text, DragCombo fallback);
+std::string formatDragCombo(DragCombo combo); // canonical "alt+middle", "ctrl+alt+left"
+// When `preferred == taken`, picks another mouse button with the same modifiers.
+DragCombo nonConflictingDragCombo(DragCombo preferred, DragCombo taken) noexcept;
+
 struct Settings {
     std::vector<Rule> rules;
+    std::vector<AppGroup> groups;
     std::vector<std::wstring> excluded; // programs whose windows keep trigger buttons
     // The corners and edges work in those programs too (they take nothing of
     // the program's: Photoshop's right button is its own, the volume at the
@@ -534,7 +596,10 @@ struct Settings {
     int brightnessStep = 5; // percent per BrightnessUp / BrightnessDown action (1..25)
     bool bar = false; // the bar of buttons by words just selected (划词工具条)
     bool barOnly = false;
-    bool altDrag = false; // Alt + the middle button moves the window under the pointer (WindowDrag)
+    bool altDrag = false; // modifier + mouse button moves the window under the pointer (WindowDrag)
+    DragCombo dragCombo = kDefaultMoveCombo; // Alt + middle by default (#717, #829)
+    bool altResize = false; // modifier + mouse button resizes the window under the pointer (#829)
+    DragCombo resizeCombo = kDefaultResizeCombo; // Alt + right by default (#829)
 };
 
 // Only the engine and the launcher's status list see this copy. Keep every
@@ -548,6 +613,7 @@ struct SessionResult {
     bool swallow = false; // hook should return 1
     bool startHoldTimer = false;
     bool stopHoldTimer = false;
+    bool longHold = false; // the hold timer started is the second, longer one (onHoldTimer())
     bool resetScreenWatches = false;
     bool watchScreen = false;
     bool cancelBefore = false; // cancel an earlier stale or gesturing session before proceeding
@@ -567,8 +633,9 @@ struct SessionResult {
 // release and repeat rockers), wheel gestures, and Esc / unmatched-left cancel.
 class GestureSession {
 public:
-    // Held: still past the hold time with a chord set for the button: it
-    // waits for the second button, and goes through once the pointer moves.
+    // Held: still past the hold time with a chord or the wheel set for the
+    // button: it waits for the second button, or a while for the wheel, and
+    // goes through once the pointer moves.
     enum class State { Idle, Pressed, Held, Gesturing, Wheeling, Rocked, Through, Canceled };
 
     State state() const { return m_state; }
@@ -599,6 +666,7 @@ private:
     int m_startDistance = 6;
     int m_wheelDelta = 0;
     bool m_chordsSet = false; // a chord is set for the button pressed, there: held still, it waits (State::Held)
+    bool m_wheelSet = false; // ... the wheel is: it waits too, though not for good (SessionResult::longHold)
     Recognizer m_recognizer;
 };
 
@@ -775,22 +843,25 @@ private:
     int m_where = -1;
 };
 
-// ---- Alt + middle button: the window under the pointer follows it ----
+// ---- modifier + mouse button: move or resize the window under the pointer ----
 
-// The setting "altDrag" (GitHub #717). The press is held back; once the
-// pointer has gone `startDistance` pixels the window goes with it until the
-// button is let go; let go before that, the click is sent on to the program.
+// The settings "altDrag" / "altResize" (GitHub #717, #829). The press is held
+// back; once the pointer has gone `startDistance` pixels the window follows
+// until the button is let go; let go before that, the click is sent on to the
+// program; canceled with Esc, moves are ignored and the release is swallowed.
 class WindowDrag {
 public:
-    enum class State { Idle, Pressed, Moving };
-    enum class Step { None, Begin, Move, End, Click };
+    enum class State { Idle, Pressed, Moving, Canceled };
+    enum class Step { None, Begin, Move, End, Click, Cancel };
 
     State state() const noexcept { return m_state; }
     void press(int x, int y, int startDistance) noexcept;
     // The pointer moved: Begin once it has gone far enough, Move from then on.
     Step move(int x, int y) noexcept;
-    // The middle button let go: End when the window was moving, else Click.
+    // The button let go: End when moving, Click before moving, Cancel after cancel().
     Step release() noexcept;
+    // Esc pressed while dragging: stop moving and swallow the eventual release.
+    void cancel() noexcept;
     // The release never came (a secure desktop came up) or another button was
     // pressed: the window stays where it is.
     void drop() noexcept { m_state = State::Idle; }
@@ -817,5 +888,33 @@ Grab grabAt(int x, int y, const Rect& window, int width, int height);
 // `height`: what it is by now may differ (crossed to a screen of another
 // DPI), and the same share of each side stays under the pointer.
 Rect draggedTo(const Grab& grab, int x, int y, int width, int height);
+
+// Which sides of a window a resize drag moves (bitmask, GitHub #829).
+using ResizeEdges = std::uint8_t;
+inline constexpr ResizeEdges kResizeLeft = 1;
+inline constexpr ResizeEdges kResizeRight = 2;
+inline constexpr ResizeEdges kResizeTop = 4;
+inline constexpr ResizeEdges kResizeBottom = 8;
+
+struct ResizeLimits {
+    int minWidth = 120;
+    int minHeight = 80;
+    int maxWidth = 0; // <= 0: unconstrained
+    int maxHeight = 0; // <= 0: unconstrained
+};
+
+struct ResizeGrab {
+    Rect origin; // window rect when the resize began (restored on Esc)
+    int downX = 0;
+    int downY = 0;
+    ResizeEdges edges = kResizeRight | kResizeBottom;
+};
+
+// 3x3 proportional hit-test inside `window`: outer thirds select their edges/corners;
+// the center cell defaults to bottom-right so small windows never have overlapping edges.
+ResizeEdges resizeEdgesAt(int x, int y, const Rect& window) noexcept;
+// New window rect as the pointer moves from (grab.downX, grab.downY) to (x, y),
+// clamping to `limits` while keeping the opposite anchor edges fixed.
+Rect resizedTo(const ResizeGrab& grab, int x, int y, const ResizeLimits& limits = {}) noexcept;
 
 } // namespace gestures

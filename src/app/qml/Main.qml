@@ -46,7 +46,7 @@ Window {
 
     readonly property bool folderMode: !panel && launcher.folderSearch
     // 应用 (GitHub #296): the rows are a grid of app icons (AppsGrid), there with nothing typed too.
-    readonly property bool appsMode: !panel && launcher.scope === Launcher.Apps
+    readonly property bool appsMode: !panel && launcher.rowsAreApps
     readonly property bool pureEmpty: launcher.pureSearch && !panel && !folderMode && !launcher.inTaskbarBox && !appsMode
                                       && launcher.query.trim().length === 0 && searchBar.composition.length === 0
     readonly property int rowHeight: folderMode ? 40 : Theme.rowHeight
@@ -266,8 +266,10 @@ Window {
             hintIndex = Math.min(hintIndex, hints.length - 1)
         } else {
             hintIndex = -1
-            if (view.count > 0)
+            if (view.count > 0) {
                 view.currentIndex = Math.min(rowsBeforeHints, view.count - 1)
+                revealCurrent()
+            }
         }
     }
     // Nothing is named as typed, and these rows are guesses: a note over them
@@ -336,8 +338,10 @@ Window {
     }
     function leaveHome() {
         homeIndex = -1
-        if (view.count > 0)
+        if (view.count > 0) {
             view.currentIndex = 0
+            revealCurrent()
+        }
     }
 
     // Nothing found: under the search box, or in the list area at full height.
@@ -533,7 +537,7 @@ Window {
         property: "height"
         // In a file list's corner the placement moves and sizes the window
         // in one step first (Placement.fitHeight, GitHub #234).
-        value: window.placement.fitHeight(layout.implicitHeight)
+        value: window.placement.fitHeight(layout.implicitHeight, typeStrip.moves)
         // Once the panel's minimumHeight has gone too: both follow `panel` in
         // no set order, and set while it still held, a box shorter than the
         // panel stayed 360 tall, empty under its footer.
@@ -601,25 +605,36 @@ Window {
 
     onClipboardBelowChanged: closeContextMenu()
 
+    function revealCurrent() {
+        if (isTileRow(view.currentIndex))
+            favoriteTiles.reveal(view.currentIndex)
+        else if (view.currentIndex >= 0)
+            view.reveal(view.currentIndex)
+    }
     function moveSelection(delta, wrap) {
         selectionMoved()
         if (hintIndex >= 0) { // on the hints after the last row: ↓ ↑ along them, ↑ from the first back to the last row
-            if (delta > 0)
+            if (delta > 0) {
                 hintIndex = Math.min(hints.length - 1, hintIndex + 1)
-            else if (hintIndex > 0)
+            } else if (hintIndex > 0) {
                 hintIndex -= 1
-            else if (view.count > 0)
+            } else if (view.count > 0) {
                 view.currentIndex = view.count - 1 // onCurrentIndexChanged leaves the hints
+                revealCurrent()
+            }
         } else if (view.count > 0) {
             const next = view.currentIndex + delta
-            if (delta === 1 && next >= view.count && showHints)
+            if (delta === 1 && next >= view.count && showHints) {
                 enterHints() // ↓ past the last row
-            else if (wrap && next < 0)
-                view.currentIndex = view.count - 1
-            else if (wrap && next >= view.count)
-                view.currentIndex = 0
-            else
-                view.currentIndex = Math.max(0, Math.min(view.count - 1, next))
+            } else {
+                if (wrap && next < 0)
+                    view.currentIndex = view.count - 1
+                else if (wrap && next >= view.count)
+                    view.currentIndex = 0
+                else
+                    view.currentIndex = Math.max(0, Math.min(view.count - 1, next))
+                revealCurrent()
+            }
         } else if (hints.length > 0) { // nothing found: along the hints under 没有找到, the first already shown as current
             hintIndex = Math.max(0, Math.min(hints.length - 1, Math.max(hintIndex, 0) + delta))
         }
@@ -644,6 +659,7 @@ Window {
     function toggleRow(index) {
         window.launcher.toggleSelected(index)
         view.currentIndex = index
+        revealCurrent()
         selectionAnchor = index
     }
     function selectTo(index, add) {
@@ -653,6 +669,7 @@ Window {
             selectionAnchor = Math.max(0, view.currentIndex)
         window.launcher.selectRange(selectionAnchor, index, add)
         view.currentIndex = index
+        revealCurrent()
     }
     // The keys moved it: Space previews from here (spaceTogglesPreview), and a
     // hover still waiting does not take the preview off the current row.
@@ -1074,7 +1091,9 @@ Window {
             return
         }
         if (searchBar.composition.length === 0 && window.launcher.isPreviewKey(event.key, event.modifiers)
-                && homeIndex < 0 && hintIndex < 0 && (event.key !== Qt.Key_Space || (spaceTogglesPreview && view.currentIndex >= 0))) {
+                && homeIndex < 0 && hintIndex < 0
+                && (event.key !== Qt.Key_Space
+                    || ((spaceTogglesPreview || searchBar.text.length === 0) && view.count > 0 && view.currentIndex >= 0))) {
             if (!event.isAutoRepeat)
                 togglePreview()
             event.accepted = true
@@ -1117,10 +1136,27 @@ Window {
         }
         const zoom = searchBar.composition.length === 0 ? SearchKeys.uiZoomAction(event.key, event.modifiers) : SearchKeys.zoomNone
         if (zoom !== SearchKeys.zoomNone) {
-            if (!event.isAutoRepeat)
+            if (window.launcher.previewTakesZoom()) {
+                if (!event.isAutoRepeat || zoom !== SearchKeys.zoomReset)
+                    window.launcher.zoomPreview(zoom === SearchKeys.zoomReset ? FilePreview.ZoomReset
+                                                : zoom === SearchKeys.zoomIn ? FilePreview.ZoomIn : FilePreview.ZoomOut)
+            } else if (!event.isAutoRepeat) {
                 window.launcher.adjustUiSize(zoom === SearchKeys.zoomReset ? 0 : zoom)
+            }
             event.accepted = true
             return
+        }
+        // Ctrl+PageUp/PageDown/Home/End scroll or page an open preview without moving the result list (#795).
+        if (ctrl && !shift && (event.modifiers & Qt.AltModifier) === 0 && searchBar.composition.length === 0
+                && (event.key === Qt.Key_PageDown || event.key === Qt.Key_PageUp
+                    || event.key === Qt.Key_Home || event.key === Qt.Key_End)) {
+            const action = event.key === Qt.Key_PageDown ? FilePreview.PageDown
+                         : event.key === Qt.Key_PageUp ? FilePreview.PageUp
+                         : event.key === Qt.Key_Home ? FilePreview.Top : FilePreview.Bottom
+            if (window.launcher.scrollPreview(action)) {
+                event.accepted = true
+                return
+            }
         }
         const key = SearchKeys.navigationKey(event.key, event.modifiers, searchBar.composition.length > 0)
         // Ctrl+T: pinned, or not (the pin at the box's corner; Lertaro's key,
@@ -1208,6 +1244,7 @@ Window {
                 pointerKeys.keysMoved()
                 selectionMoved()
                 view.currentIndex = next
+                revealCurrent()
                 selectionAnchor = -1
                 chooseCurrentRow()
                 event.accepted = true
@@ -1269,6 +1306,7 @@ Window {
                 selectTo(event.key === Qt.Key_Home ? 0 : view.count - 1, false)
             } else {
                 view.currentIndex = event.key === Qt.Key_Home ? 0 : view.count - 1
+                revealCurrent()
                 selectionAnchor = -1
             }
             chooseCurrentRow()
@@ -1377,6 +1415,8 @@ Window {
             if (!window.launcher.screenshotMode || ctrl || shift || searchBar.hasSelection
                     || searchBar.field.cursorPosition < searchBar.field.length || view.currentIndex < 0)
                 return
+            if (event.isAutoRepeat)
+                break
             act(Launcher.RemoveScreenshot)
             break
         case Qt.Key_Z:
@@ -1395,6 +1435,8 @@ Window {
             // clipboard's list has it.
             if (!ctrl || shift || !rowsTakeSelectAll())
                 return
+            if (event.isAutoRepeat)
+                break
             pointerKeys.keysMoved()
             window.launcher.selectAllRows()
             break
@@ -1568,13 +1610,17 @@ Window {
         }
         function onStatusChanged() { Qt.callLater(window.settleRows) }
         function onBetterFirstRow() {
-            if (window.homeIndex < 0 && view.count > 0)
+            if (window.homeIndex < 0 && view.count > 0) {
                 view.currentIndex = window.launcher.results.defaultRow()
+                window.revealCurrent()
+            }
         }
         function onCurrentRowMoved(index) { // a plugin's list changed under the keyboard: it stays on its row
             window.closeContextMenu(true) // a result menu belonged to the row where it stood
-            if (index >= 0 && index < view.count && window.homeIndex < 0 && window.hintIndex < 0)
+            if (index >= 0 && index < view.count && window.homeIndex < 0 && window.hintIndex < 0) {
                 view.currentIndex = index
+                window.revealCurrent()
+            }
         }
         function onContextMenuKeyPressed(system) { // Menu key, Shift+F10; Shift+Menu when an IME kept the key itself
             window.openKeyboardContextMenu(system)
@@ -1743,11 +1789,13 @@ Window {
             if (!launcher.results.isSelected(index))
                 launcher.clearSelection()
             view.currentIndex = index
+            revealCurrent()
             selectionAnchor = index
             if (launcher.doubleClickToOpen && launcher.clickPreviews)
                 launcher.previewRow(index) // after the row: an open preview has come to it already
         } else {
             view.currentIndex = index
+            revealCurrent()
             launcher.clickRow(index) // a selected row opens the selection
         }
         if (panel && launcher.gallery)
@@ -1771,6 +1819,7 @@ Window {
         // (followPreview), and the click then closed it as for the file shown.
         window.launcher.togglePreview(index)
         view.currentIndex = index
+        revealCurrent()
         window.launcher.chooseRow(index)
         pointerKeys.keysMoved() // the pointer is on this row, as on the keyboard's
     }
@@ -1836,6 +1885,7 @@ Window {
         // window's base (Theme.layer), the rows on the base itself.
         Item {
             id: chrome
+            z: 2
             width: parent.width
             height: boxBar.height + typeStrip.height
 
@@ -1846,6 +1896,7 @@ Window {
 
             SearchBar {
                 id: boxBar
+                z: 1
                 minimal: window.pureEmpty
                 keysOnly: numberHints.jumping || numberHints.picking
                 width: parent.width
@@ -1867,10 +1918,11 @@ Window {
                 y: boxBar.height
                 width: parent.width
                 launcher: window.launcher
+                placement: window.placement
                 frame: window.frame
                 dpr: window.dpr
                 shown: (window.launcher.mergeFileScope || window.launcher.scope === Launcher.Files || window.launcher.scope === Launcher.Folders
-                        || window.launcher.scope === Launcher.Content || window.appsMode)
+                        || window.launcher.scope === Launcher.Content || window.launcher.scope === Launcher.Apps)
                        && !window.pureEmpty && !window.clipboardBelow && !window.folderMode && window.launcher.pluginKeyword.length === 0
                        && !window.launcher.runTyped
             }
@@ -2211,7 +2263,9 @@ Window {
                     height: Theme.labelRowHeight
                     verticalAlignment: Text.AlignVCenter
                     visible: view.count > window.tileRows
-                    text: window.launcher.startList === Launcher.NoStartList ? qsTr("收藏")
+                    text: window.launcher.startList === Launcher.RecentlyModified && window.launcher.newestInFolders
+                          ? window.launcher.hasFavorites && !favoriteTiles.shown ? qsTr("收藏和选定文件夹里最近修改的") : qsTr("选定文件夹里最近修改的")
+                          : window.launcher.startList === Launcher.NoStartList ? qsTr("收藏")
                           : window.launcher.hasFavorites && !favoriteTiles.shown
                           ? (window.launcher.startList === Launcher.RecentlyModified ? qsTr("收藏和最近修改") : qsTr("收藏和最近"))
                           : (window.launcher.startList === Launcher.RecentlyModified ? qsTr("最近修改") : qsTr("最近"))
@@ -2237,9 +2291,12 @@ Window {
             AppsGrid { // 应用: the rows as tiles
                 id: appsGrid
                 objectName: "appsGrid"
-                anchors.fill: parent
+                anchors.left: parent.left
+                anchors.right: parent.right
+                // As high as it was while another scope is on: cut down with the rows' area, it would let its tiles go.
+                Binding on height { when: window.appsMode; value: listArea.height; restoreMode: Binding.RestoreNone }
                 visible: window.appsMode
-                model: window.appsMode ? window.launcher.results : null
+                model: window.launcher.appTiles
                 launcher: window.launcher
                 nameTip: nameTip
                 dpr: window.dpr
@@ -2292,7 +2349,7 @@ Window {
                 clip: true
                 opacity: window.dimRows ? 0.45 : 1
                 Behavior on opacity { enabled: SystemTheme.animations && window.visible; NumberAnimation { duration: 150 } }
-                model: window.launcher.results
+                model: window.launcher.rowsAreApps ? null : window.launcher.results // 应用's are for appsGrid
                 boundsBehavior: Flickable.StopAtBounds
                 // The current row's highlight, one for the whole list: it jumps,
                 // or slides as the style says (Theme.rowSlide).
@@ -2359,12 +2416,16 @@ Window {
                     onOnlyRequested: window.launcher.switchTypingFolder()
                 }
                 onContentYChanged: nameTip.dismiss() // scrolled: another row under the pointer
-                onCurrentIndexChanged: {
-                    positionViewAtIndex(currentIndex, ListView.Contain)
+                function reveal(index: int) {
+                    if (index < 0 || index >= count)
+                        return
+                    positionViewAtIndex(index, ListView.Contain)
                     // Rows can arrive while the opening list is still empty
                     // and zero-height; Contain then scrolls off the top margin.
-                    if (currentIndex === 0)
+                    if (index === 0)
                         contentY = originY - topMargin
+                }
+                onCurrentIndexChanged: {
                     if (currentIndex >= 0)
                         window.hintIndex = -1 // back on a row, however it got there
                 }
@@ -2867,6 +2928,23 @@ Window {
 
     onPureEmptyChanged: if (!pureEmpty) uiSizeToast.dismiss()
 
+    SeasonalOrnament {
+        id: seasonalOrnament
+        parent: window.contentItem
+        anchors.top: parent.top
+        anchors.right: parent.right
+        anchors.rightMargin: 4
+        z: 50
+        maxHeight: window.height < 64 ? 52 : 68
+        dpr: window.dpr
+    }
+
+    SeasonalPrompt {
+        id: seasonalPrompt
+        launcher: window.launcher
+        anchorWindow: window
+    }
+
     UiSizeToast {
         id: uiSizeToast
         objectName: "launcherUiSizeToast"
@@ -2882,6 +2960,7 @@ Window {
         id: windowEdge
         objectName: "windowEdge"
         fill: Theme.background
+        contentHeight: window.panel ? 0 : layout.implicitHeight
         nativeEdge: window.panel ? SystemTheme.nativeWindowBorder : SystemTheme.searchNativeBorder // 搜索框阴影 (GitHub #412): the box's
     }
 }

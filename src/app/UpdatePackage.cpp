@@ -11,6 +11,7 @@
 #include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
+#include <QRegularExpression>
 #include <QSet>
 #include <QStringList>
 #include <QUuid>
@@ -89,6 +90,32 @@ DWORD replaceFile(const QString& from, const QString& to, const std::function<bo
             return error;
         ::Sleep(250);
     }
+}
+
+// Removes a file, link (without following it) or folder tree safely.
+bool removeTreeSafe(const std::wstring& path)
+{
+    const DWORD attributes = ::GetFileAttributesW(path.c_str());
+    if (attributes == INVALID_FILE_ATTRIBUTES)
+        return true;
+    if (!(attributes & FILE_ATTRIBUTE_DIRECTORY) || (attributes & FILE_ATTRIBUTE_REPARSE_POINT)) {
+        ::SetFileAttributesW(path.c_str(), FILE_ATTRIBUTE_NORMAL);
+        return (attributes & FILE_ATTRIBUTE_DIRECTORY) ? ::RemoveDirectoryW(path.c_str())
+                                                       : ::DeleteFileW(path.c_str());
+    }
+    bool ok = true;
+    WIN32_FIND_DATAW found;
+    const HANDLE find = ::FindFirstFileW((path + L"\\*").c_str(), &found);
+    if (find != INVALID_HANDLE_VALUE) {
+        do {
+            const std::wstring name = found.cFileName;
+            if (name != L"." && name != L"..")
+                ok = removeTreeSafe(path + L'\\' + name) && ok;
+        } while (::FindNextFileW(find, &found));
+        ::FindClose(find);
+    }
+    ::SetFileAttributesW(path.c_str(), FILE_ATTRIBUTE_DIRECTORY);
+    return ::RemoveDirectoryW(path.c_str()) && ok;
 }
 
 } // namespace
@@ -195,9 +222,9 @@ bool folderWritable(const QString& folder)
     return true;
 }
 
-QString fileVersion(const QString& path, unsigned long* error)
+QString fileVersion(const QString& path, unsigned long* error, std::chrono::milliseconds wait,
+    const std::atomic<bool>* cancel)
 {
-    const std::wstring file = QDir::toNativeSeparators(path).toStdWString();
     const auto failed = [error](DWORD code) {
         if (error)
             *error = code;
@@ -205,6 +232,13 @@ QString fileVersion(const QString& path, unsigned long* error)
     };
     if (error)
         *error = 0;
+    // Open for reading first: GetFileVersionInfoSizeW swallows ERROR_SHARING_VIOLATION
+    // into ERROR_RESOURCE_DATA_NOT_FOUND (1812), which hides an antivirus scan lock
+    // and would misreport a blocked file as a corrupt package (GitHub #858).
+    HeldFile held;
+    if (!held.open(path, wait, cancel))
+        return failed(held.error());
+    const std::wstring file = QDir::toNativeSeparators(path).toStdWString();
     DWORD ignored = 0;
     const DWORD size = ::GetFileVersionInfoSizeW(file.c_str(), &ignored);
     if (size == 0)
@@ -221,6 +255,27 @@ QString fileVersion(const QString& path, unsigned long* error)
         .arg(LOWORD(info->dwFileVersionMS))
         .arg(HIWORD(info->dwFileVersionLS))
         .arg(LOWORD(info->dwFileVersionLS));
+}
+
+QString prepareStageFolder(const QString& preferred)
+{
+    const std::wstring native = QDir::toNativeSeparators(preferred).toStdWString();
+    const DWORD attrs = ::GetFileAttributesW(native.c_str());
+    if (attrs == INVALID_FILE_ATTRIBUTES)
+        return preferred;
+    // Never follow a reparse point into user data; remove regular leftover trees.
+    if (!(attrs & FILE_ATTRIBUTE_REPARSE_POINT) && removeTreeSafe(native)
+        && ::GetFileAttributesW(native.c_str()) == INVALID_FILE_ATTRIBUTES)
+        return preferred;
+    const DWORD pid = ::GetCurrentProcessId();
+    for (int suffix = 0; suffix < 32; ++suffix) {
+        const QString candidate = preferred + u'-' + QString::number(pid)
+            + (suffix == 0 ? QString() : u'-' + QString::number(suffix));
+        const std::wstring candidateNative = QDir::toNativeSeparators(candidate).toStdWString();
+        if (::GetFileAttributesW(candidateNative.c_str()) == INVALID_FILE_ATTRIBUTES)
+            return candidate;
+    }
+    return preferred;
 }
 
 bool transientHold(unsigned long error)
@@ -553,6 +608,58 @@ QString setupBlockedBy(const QByteArray& log)
     if (names.size() > 80)
         names = names.left(79) + QChar(0x2026);
     return names;
+}
+
+std::optional<PortableFailure> portableUpdateFailure(const QByteArray& log)
+{
+    static constexpr QByteArrayView startMark = "portable update of ";
+    const qsizetype start = log.lastIndexOf(startMark);
+    if (start < 0)
+        return std::nullopt;
+    const QString tail = QString::fromUtf8(log.mid(start));
+    const QStringList lines = tail.split(u'\n', Qt::SkipEmptyParts);
+    PortableFailure failure;
+    static const QRegularExpression elevatedRe(
+        u"elevated process still running from the program folder:\\s+([^\\r\\n(]+?)\\s+\\(pid\\s+\\d+\\)"_s);
+    static const QRegularExpression moveRe(u"move failed \\((\\d+)\\):"_s);
+    static const QRegularExpression startRe(u"cannot start .+ \\((\\d+)\\)$"_s);
+    static const QRegularExpression exitRe(u"the new version ended at once \\(exit code (\\d+)\\)"_s);
+    for (const QString& raw : lines) {
+        const QString line = raw.trimmed();
+        if (line.endsWith(u" done"_s) || line == u"done"_s
+            || line.contains(u"the administrator prompt was declined"_s))
+            return std::nullopt;
+        if (const auto m = elevatedRe.match(line); m.hasMatch()) {
+            const QString name = m.captured(1).trimmed();
+            if (!name.isEmpty() && !failure.holder.contains(name, Qt::CaseInsensitive))
+                failure.holder = failure.holder.isEmpty() ? name : failure.holder + u"、"_s + name;
+        }
+        if (failure.stage.isEmpty()) {
+            if (const auto m = moveRe.match(line); m.hasMatch()) {
+                failure.stage = u"swap"_s;
+                failure.error = m.captured(1).toULong();
+            } else if (line.contains(u"cannot clear leftover backup folder "_s)
+                || line.contains(u"cannot create the backup folder "_s)) {
+                failure.stage = u"backup"_s;
+            } else if (const auto m = exitRe.match(line); m.hasMatch()) {
+                failure.stage = u"startup"_s;
+                failure.error = m.captured(1).toULong();
+            } else if (line.contains(u"the new version did not come up in time"_s)) {
+                failure.stage = u"startup-timeout"_s;
+            } else if (const auto m = startRe.match(line); m.hasMatch()) {
+                failure.stage = u"start"_s;
+                failure.error = m.captured(1).toULong();
+            } else if (line.contains(u"did not end: nothing replaced"_s)
+                || line.contains(u"Win顺 still runs: nothing replaced"_s)) {
+                failure.stage = u"wait-exit"_s;
+            }
+        }
+    }
+    if (failure.holder.size() > 80)
+        failure.holder = failure.holder.left(79) + QChar(0x2026);
+    if (failure.stage.isEmpty() && failure.holder.isEmpty())
+        return std::nullopt;
+    return failure;
 }
 
 } // namespace ws::update

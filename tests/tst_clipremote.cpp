@@ -14,8 +14,13 @@
 #include "CfHtml.h"
 
 #include <QGuiApplication>
+#include <QDir>
 #include <QFile>
 #include <QImage>
+#include <QJsonArray>
+#include <QJsonObject>
+#include <QProcess>
+#include <QTemporaryDir>
 #include <QTest>
 
 #include <atomic>
@@ -27,6 +32,7 @@
 #include <thread>
 
 #include <windows.h>
+#include <shlobj.h>
 
 using namespace ws;
 using namespace Qt::StringLiterals;
@@ -137,6 +143,24 @@ public:
         });
     }
 
+    // Files, as a program with nothing of the shell's offers them; `format`
+    // beside them, as a file manager's.
+    void offerFiles(const QStringList& paths, const QString& format = {})
+    {
+        run([&] {
+            DROPFILES header {.pFiles = sizeof(DROPFILES), .fWide = TRUE};
+            QByteArray drop(reinterpret_cast<const char*>(&header), sizeof header);
+            for (const QString& path : paths) {
+                const std::wstring native = QDir::toNativeSeparators(path).toStdWString();
+                drop.append(reinterpret_cast<const char*>(native.c_str()), static_cast<qsizetype>((native.size() + 1) * sizeof(wchar_t)));
+            }
+            drop.append(2, '\0');
+            ::SetClipboardData(CF_HDROP, globalOf(drop.constData(), static_cast<std::size_t>(drop.size())));
+            if (!format.isEmpty())
+                ::SetClipboardData(formatNamed(format), globalOf("\0\0\0\0", 4));
+        });
+    }
+
     int asked() const { return m_asked.load(); }
 
 private:
@@ -229,6 +253,21 @@ std::wstring ownMark()
     }
     ::CloseClipboard();
     return found;
+}
+
+// This program as another one, by the name of its file: puts text and marks on
+// the clipboard and keeps them there until its input ends (runAsAnother).
+int copyAsAnother(const QStringList& args)
+{
+    Owner owner;
+    std::vector<std::pair<QString, QByteArray>> marks;
+    for (const QString& mark : args.mid(3))
+        marks.emplace_back(mark, QByteArray(4, '\0'));
+    owner.offerFormats(args.at(2), marks);
+    std::puts("copied");
+    std::fflush(stdout);
+    while (std::getchar() != EOF) { }
+    return 0;
 }
 
 bool onTheUsersStation()
@@ -331,6 +370,108 @@ private slots:
         QTest::qWait(1500);
         QCOMPARE(remote.asked(), asked); // no asking without end
         QVERIFY(heard.texts().isEmpty());
+    }
+
+    // Remote Desktop, at both its ends, marks every copy it brings across as
+    // not for the clipboard history, whatever the program over there said
+    // (GitHub #788, #694): nothing copied there was recorded here, nor the
+    // other way. From any other program the mark is its own wish, and a
+    // password manager's second mark comes across and still counts.
+    void remoteDesktopsMarkIsNotTheProgramsWish_data()
+    {
+        QTest::addColumn<QString>("program");
+        QTest::addColumn<QStringList>("marks");
+        QTest::addColumn<QString>("outcome");
+        const QStringList history {u"CanIncludeInClipboardHistory"_s, u"CanUploadToCloudClipboard"_s};
+        QTest::newRow("from there") << u"mstsc.exe"_s << history << u"captured"_s;
+        QTest::newRow("in the session") << u"rdpclip.exe"_s << history << u"captured"_s;
+        QTest::newRow("a password, from there") << u"mstsc.exe"_s
+                                                << (history + QStringList {u"ExcludeClipboardContentFromMonitorProcessing"_s})
+                                                << u"monitoring-excluded"_s;
+        QTest::newRow("another program") << u"vault.exe"_s << history << u"history-excluded"_s;
+    }
+    void remoteDesktopsMarkIsNotTheProgramsWish()
+    {
+        QFETCH(QString, program);
+        QFETCH(QStringList, marks);
+        QFETCH(QString, outcome);
+        QTemporaryDir dir;
+        QVERIFY(QFile::copy(QCoreApplication::applicationFilePath(), dir.filePath(program)));
+        Heard heard;
+        ClipboardWatcher watcher({true}, heard.callbacks());
+        QTRY_VERIFY(watcher.listening());
+
+        QProcess other;
+        other.start(dir.filePath(program), QStringList {u"--copy"_s, u"copied over there"_s} + marks);
+        QVERIFY(other.waitForStarted());
+        QTRY_VERIFY_WITH_TIMEOUT(other.canReadLine(), 10000);
+        const auto last = [&] {
+            return watcher.diagnosticStatus()[u"recent_reads"_s].toArray().last().toObject()[u"outcome"_s].toString();
+        };
+        QTRY_COMPARE_WITH_TIMEOUT(last(), outcome, 5000);
+        QTRY_COMPARE(heard.texts(), outcome == u"captured"_s ? QStringList {u"copied over there"_s} : QStringList {});
+        other.closeWriteChannel();
+        QVERIFY(other.waitForFinished(10000));
+    }
+
+    // Chrome and Edge mark what is copied in a private window as not for the
+    // history, and a password from their password manager with the same marks.
+    // With the setting on the first is recorded and the second is not: a page's
+    // copy names its page, an address is an address, a password is bare words
+    // (GitHub #789). A program built on Chromium (uTools) gets the marks on
+    // every copy from its pages, which it keeps in memory only: those name
+    // their page and are recorded, setting or not (官网 ebdf7a67); its bare
+    // words, a password's look, are still not.
+    void aPrivateWindowsCopyIsRecordedWhenAsked_data()
+    {
+        QTest::addColumn<QString>("program");
+        QTest::addColumn<bool>("wanted");
+        QTest::addColumn<QString>("text");
+        QTest::addColumn<QStringList>("more");
+        QTest::addColumn<QString>("outcome");
+        const QStringList page {u"Chromium internal source URL"_s, u"Chromium internal source RFH token"_s};
+        QTest::newRow("not asked for") << u"chrome.exe"_s << false << u"words"_s << page << u"history-excluded"_s;
+        QTest::newRow("a page's") << u"chrome.exe"_s << true << u"words"_s << page << u"captured"_s;
+        QTest::newRow("the address bar's") << u"chrome.exe"_s << true << u"https://example.com/a?b=c"_s << QStringList {} << u"captured"_s;
+        QTest::newRow("a password") << u"chrome.exe"_s << true << u"httpS3cret!"_s << QStringList {} << u"history-excluded"_s;
+        QTest::newRow("marked twice") << u"chrome.exe"_s << true << u"words"_s
+                                      << (page + QStringList {u"ExcludeClipboardContentFromMonitorProcessing"_s})
+                                      << u"monitoring-excluded"_s;
+        QTest::newRow("a program's page") << u"uTools.exe"_s << false << u"words"_s
+                                          << QStringList {u"Chromium internal source URL"_s} << u"captured"_s;
+        QTest::newRow("a program's page, marked twice") << u"uTools.exe"_s << false << u"words"_s
+                                                        << (page + QStringList {u"ExcludeClipboardContentFromMonitorProcessing"_s})
+                                                        << u"monitoring-excluded"_s;
+        QTest::newRow("a program's bare words") << u"vault.exe"_s << true << u"httpS3cret!"_s << QStringList {}
+                                                << u"history-excluded"_s;
+    }
+    void aPrivateWindowsCopyIsRecordedWhenAsked()
+    {
+        QFETCH(QString, program);
+        QFETCH(bool, wanted);
+        QFETCH(QString, text);
+        QFETCH(QStringList, more);
+        QFETCH(QString, outcome);
+        QTemporaryDir dir;
+        QVERIFY(QFile::copy(QCoreApplication::applicationFilePath(), dir.filePath(program)));
+        Heard heard;
+        ClipboardWatcher::Callbacks callbacks = heard.callbacks();
+        callbacks.isBrowser = [](const QString& exe) { return exe.compare(u"chrome.exe"_s, Qt::CaseInsensitive) == 0; };
+        ClipboardWatcher watcher({.record = true, .privateWindows = wanted}, std::move(callbacks));
+        QTRY_VERIFY(watcher.listening());
+
+        QProcess other;
+        other.start(dir.filePath(program),
+            QStringList {u"--copy"_s, text, u"CanIncludeInClipboardHistory"_s, u"CanUploadToCloudClipboard"_s} + more);
+        QVERIFY(other.waitForStarted());
+        QTRY_VERIFY_WITH_TIMEOUT(other.canReadLine(), 10000);
+        const auto last = [&] {
+            return watcher.diagnosticStatus()[u"recent_reads"_s].toArray().last().toObject()[u"outcome"_s].toString();
+        };
+        QTRY_COMPARE_WITH_TIMEOUT(last(), outcome, 5000);
+        QTRY_COMPARE(heard.texts(), outcome == u"captured"_s ? QStringList {text} : QStringList {});
+        other.closeWriteChannel();
+        QVERIFY(other.waitForFinished(10000));
     }
 
     // The other computer's Win顺 pastes from its history: its mark comes
@@ -498,6 +639,57 @@ private slots:
         QCOMPARE(heard.texts().last(), u"one\ntwo"_s);
     }
 
+    // WeChat copies an article's picture as a file in its own temporary
+    // folder, gone after a restart (官网 b5f94529): the picture is kept. A
+    // file someone put somewhere stays a file, in a folder named "temp" at a
+    // drive's top, or copied in a file manager, too.
+    void aPictureInATemporaryFolderIsKeptAsAPicture()
+    {
+        const QTemporaryDir dir(QDir::currentPath() + u"/clip-XXXXXX"_s); // not in %TEMP%
+        QVERIFY(dir.isValid());
+        const QString cache = dir.filePath(u"FileStorage/Temp/2025-12"_s);
+        const QString own = dir.filePath(u"Pictures"_s);
+        QVERIFY(QDir().mkpath(cache) && QDir().mkpath(own));
+        QImage image(5, 3, QImage::Format_RGB32);
+        image.fill(Qt::red);
+        QVERIFY(image.save(cache + u"/a.jpg"_s) && image.save(cache + u"/b.png"_s) && image.save(own + u"/a.png"_s));
+        QFile words(cache + u"/a.png"_s); // no picture, whatever its name says
+        QVERIFY(words.open(QIODevice::WriteOnly) && words.write("words") == 5);
+        words.close();
+
+        Owner chat;
+        Heard heard;
+        ClipboardWatcher watcher({true}, heard.callbacks());
+        QTRY_VERIFY(watcher.listening());
+        int copies = 0;
+        const auto kindOf = [&](const QStringList& paths, const QString& format = {}) {
+            chat.offerFiles(paths, format);
+            ++copies;
+            if (!QTest::qWaitFor([&] { return heard.texts().size() == copies; }, 5000))
+                return -1;
+            const std::lock_guard lock(heard.mutex);
+            return static_cast<int>(heard.last.kind);
+        };
+        constexpr int files = static_cast<int>(ClipKind::Files);
+        constexpr int picture = static_cast<int>(ClipKind::Image);
+        QCOMPARE(kindOf({cache + u"/a.jpg"_s}), picture);
+        {
+            const std::lock_guard lock(heard.mutex);
+            QCOMPARE(QSize(heard.last.width, heard.last.height), QSize(5, 3));
+            QVERIFY(heard.last.text.isEmpty() && !heard.last.imageData.isEmpty() && !heard.last.hash.isEmpty());
+            QCOMPARE(heard.last.imageFormat, ClipImageFormat::Jpeg); // the file's own bytes
+        }
+        const QTemporaryDir temp;
+        QVERIFY(image.save(temp.filePath(u"c.png"_s)));
+        QCOMPARE(kindOf({temp.filePath(u"c.png"_s)}), picture);
+        QCOMPARE(kindOf({own + u"/a.png"_s}), files);
+        QCOMPARE(kindOf({cache + u"/a.jpg"_s, cache + u"/b.png"_s}), files);
+        QCOMPARE(kindOf({cache + u"/a.jpg"_s}, u"Shell IDList Array"_s), files);
+        QCOMPARE(kindOf({cache + u"/a.png"_s}), files);
+        QCOMPARE(kindOf({cache + u"/gone.png"_s}), files);
+        QCOMPARE(kindOf({u"C:/temp/gone.png"_s}), files);
+    }
+
     // This computer's own write, put back by a program that borrowed the
     // clipboard, is still its history entry.
     void thisComputersMarkIsItsOwnEntry()
@@ -523,6 +715,8 @@ int main(int argc, char** argv)
         return runOnOwnStation();
     qputenv("QT_QPA_PLATFORM", "offscreen"); // no window: only the fonts a text document wants
     QGuiApplication app(argc, argv);
+    if (app.arguments().value(1) == u"--copy"_s)
+        return copyAsAnother(app.arguments());
     ClipRemoteTest test;
     return QTest::qExec(&test, argc, argv);
 }

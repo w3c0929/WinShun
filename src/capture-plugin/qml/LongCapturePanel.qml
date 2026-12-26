@@ -23,12 +23,20 @@ Window {
     readonly property bool liveAuto: panel.capture.autoScroll && panel.capture.canAutoScroll
         && panel.capture.status !== LongCapture.Lost && panel.capture.status !== LongCapture.Full
     property bool previewVisible: true
+    property string hintText: panel.capture.partial && panel.capture.status !== LongCapture.Lost && panel.capture.status !== LongCapture.Full
+        ? qsTr("有一段是推测着接上的，请检查预览") : panel.capture.hint
+    readonly property string reselectHint: qsTr("回到截图界面，选区还在：拖边框改好后重新开始，已截取的部分不保留")
+    // 截到这里: scrolled too far and back. Set by the panel's preview too.
+    property bool cutOffered: panel.capture.pastView > 0
+    readonly property string cutOffer: qsTr("滚过头了？停在想要的位置，点“截到这里”去掉多出来的那段")
+    readonly property string cutHint: qsTr("预览里变暗的那段会去掉，长图以选区里这一屏为界；要找回就再滚过去")
 
     flags: Qt.Tool | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.WindowDoesNotAcceptFocus
     color: Theme.background
     title: qsTr("长截图")
-    width: Math.max(actions.implicitWidth + 2 * padding, heading.implicitWidth + automatic.implicitWidth + 3 * padding)
-    height: column.implicitHeight + 2 * padding
+    // In steps of 4 logical px: whole device pixels at 125 %, 150 %, 175 %, or a black line is left at the edge.
+    width: Math.ceil(Math.max(actions.implicitWidth + 2 * padding, heading.implicitWidth + automatic.implicitWidth + 3 * padding) / 4) * 4
+    height: Math.ceil((column.implicitHeight + 2 * padding) / 4) * 4
     onClosing: (event) => { event.accepted = false; capture.cancel() }
 
     FontMetrics { id: captionMetrics; font.pixelSize: Theme.fontCaption }
@@ -133,14 +141,33 @@ Window {
                 }
             }
         }
-        Text {
+        Item {
             width: parent.width
             height: 2 * Math.ceil(captionMetrics.height)
-            text: panel.capture.partial && panel.capture.status !== LongCapture.Lost && panel.capture.status !== LongCapture.Full
-                  ? qsTr("有一段是推测着接上的，请检查预览") : panel.capture.hint
-            color: panel.capture.status === LongCapture.Lost ? Theme.danger : Theme.subtext
-            font.pixelSize: Theme.fontCaption
-            wrapMode: Text.Wrap; maximumLineCount: 2; elide: Text.ElideRight
+            Text {
+                objectName: "longCaptureHint"
+                width: parent.width - (cutHere.visible ? cutHere.width + 8 : 0)
+                height: parent.height
+                verticalAlignment: cutHere.visible ? Text.AlignVCenter : Text.AlignTop
+                text: reselect.hovered ? panel.reselectHint
+                    : cutHere.visible && cutHere.hovered ? panel.cutHint
+                    : panel.cutOffered ? panel.cutOffer : panel.hintText
+                color: panel.capture.status === LongCapture.Lost && !reselect.hovered ? Theme.danger : Theme.subtext
+                font.pixelSize: Theme.fontCaption
+                wrapMode: Text.Wrap; maximumLineCount: 2; elide: Text.ElideRight
+            }
+            FlatButton { // what it takes off is shaded in the preview while the pointer is on it
+                id: cutHere
+                dpr: panel.dpr
+                objectName: "longCaptureCut"
+                anchors.right: parent.right
+                anchors.verticalCenter: parent.verticalCenter
+                implicitHeight: 28
+                visible: panel.cutOffered
+                text: qsTr("截到这里"); glyph: "ph:crop"; keyboardActivation: false
+                Accessible.role: Accessible.Button; Accessible.name: text; Accessible.description: panel.cutHint
+                onClicked: panel.capture.cutHere()
+            }
         }
         Row {
             id: actions
@@ -153,11 +180,13 @@ Window {
                 Accessible.role: Accessible.Button; Accessible.name: text
                 onClicked: panel.previewVisible = !panel.previewVisible
             }
-            FlatButton {
+            FlatButton { // what it loses is said in the hint's place before it is clicked
+                id: reselect
                 dpr: panel.dpr
-                text: qsTr("诊断"); flat: true; keyboardActivation: false
-                Accessible.role: Accessible.Button; Accessible.name: qsTr("复制诊断信息")
-                onClicked: panel.capture.copyDiagnostics()
+                objectName: "longCaptureReselect"
+                text: qsTr("改选区"); glyph: "ph:selection"; keyboardActivation: false
+                Accessible.role: Accessible.Button; Accessible.name: text; Accessible.description: panel.reselectHint
+                onClicked: panel.capture.reselect()
             }
             FlatButton {
                 dpr: panel.dpr
@@ -175,8 +204,15 @@ Window {
             }
             FlatButton {
                 dpr: panel.dpr
+                objectName: "longCaptureSaveAs"
+                text: qsTr("另存为…"); keyboardActivation: false
+                Accessible.role: Accessible.Button; Accessible.name: text
+                onClicked: panel.capture.exportTo(LongCapture.SaveAs)
+            }
+            FlatButton {
+                dpr: panel.dpr
                 objectName: "longCaptureDone"
-                text: qsTr("完成"); keyboardActivation: false
+                text: qsTr("编辑"); glyph: "ph:pencil-simple"; keyboardActivation: false
                 Accessible.role: Accessible.Button; Accessible.name: qsTr("完成并编辑")
                 onClicked: panel.capture.finish()
             }
@@ -238,10 +274,19 @@ Window {
             width: panel.capture.previewBox.width; height: panel.capture.previewBox.height
             CaptureImage {
                 id: shot
+                objectName: "longCapturePreviewImage"
                 x: Math.round((parent.width - width) / 2 * panel.dpr) / panel.dpr
                 width: panel.capture.previewSize.width / panel.dpr
                 height: panel.capture.previewSize.height / panel.dpr
                 image: panel.capture.preview
+            }
+            Rectangle { // what 截到这里 takes off, darker as the editor's crop leaves it
+                objectName: "longCaptureCutShade"
+                readonly property rect shade: panel.capture.cutShade
+                visible: cutHere.visible && cutHere.hovered && shade.height > 0
+                x: shot.x + shade.x / panel.dpr; y: shot.y + shade.y / panel.dpr
+                width: shade.width / panel.dpr; height: shade.height / panel.dpr
+                color: Qt.rgba(0, 0, 0, 0.45)
             }
             Rectangle {
                 visible: panel.capture.hasPreview

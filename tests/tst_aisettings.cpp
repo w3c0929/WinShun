@@ -683,7 +683,7 @@ private slots:
         state.settings.contentInLowPriority = false;
         state.settings.contentSearch = false;
         state.settings.contentDocuments = false;
-        for (const char* key : {"Clipboard/Enabled", "Clipboard/Images", "Index/IncludeRemovableDrives",
+        for (const char* key : {"Clipboard/Enabled", "Clipboard/Images", "Clipboard/PrivateWindows", "Index/IncludeRemovableDrives",
                  "Content/IncludeSystemFolders", "Content/Enabled", "Content/Documents"}) {
             QVERIFY2(makePlan(state, one(QString::fromLatin1(key), true), env).askAlways(), key); // turning on
             State on = state;
@@ -891,11 +891,16 @@ private slots:
         QVERIFY(problemText(makePlan(state, one(u"Launcher/FileManager"_s, u"xyplorer"_s), env)).contains(u"not installed"));
         QVERIFY(makePlan(state, one(u"Launcher/FileManager"_s, u"totalcmd"_s), env).problems.isEmpty());
         QVERIFY(makePlan(state, one(u"Launcher/FileManager"_s, u"onecommander"_s), env).problems.isEmpty());
+        QVERIFY(makePlan(state, one(u"Launcher/FileManager"_s, u"tessoa"_s), env).problems.isEmpty());
         env.fileManagerAvailable = [](const QString&) { return false; };
+        QVERIFY(problemText(makePlan(state, one(u"Launcher/FileManager"_s, u"tessoa"_s), env)).contains(u"not installed"));
         QVERIFY(problemText(makePlan(state, one(u"Launcher/FileManager"_s, u"onecommander"_s), env)).contains(u"not installed"));
         env.fileManagerAvailable = [](const QString&) { return true; };
         state.settings.fileManagerOpenCommand = u"fm.exe {path}"_s;
         QVERIFY(makePlan(state, one(u"Launcher/FileManager"_s, u"custom"_s), env).problems.isEmpty());
+        const Plan originPlan = makePlan(state, one(u"Launcher/OpenInOriginTab"_s, true), env);
+        QVERIFY(originPlan.problems.isEmpty());
+        QVERIFY(originPlan.result.settings.openInOriginTab);
     }
 
     void listsAreDeduplicatedAndNormalised()

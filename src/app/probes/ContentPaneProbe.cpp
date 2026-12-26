@@ -15,7 +15,7 @@
 #include "platform/ContentOpen.h"
 #include "platform/PreviewHost.h"
 
-#include <QClipboard>
+#include <QBuffer>
 #include <QDir>
 #include <QElapsedTimer>
 #include <QEventLoop>
@@ -25,6 +25,8 @@
 #include <QJsonObject>
 #include <QKeyEvent>
 #include <QMouseEvent>
+#include <QPainter>
+#include <QPdfWriter>
 #include <QQmlComponent>
 #include <QQmlEngine>
 #include <QQuickItem>
@@ -44,6 +46,20 @@ void wait(int ms)
     QEventLoop loop;
     QTimer::singleShot(ms, &loop, &QEventLoop::quit);
     loop.exec();
+}
+QByteArray onePagePdf()
+{
+    QByteArray bytes;
+    QBuffer buffer(&bytes);
+    buffer.open(QIODevice::WriteOnly);
+    QPdfWriter writer(&buffer);
+    writer.setPageSize(QPageSize(QPageSize::A4));
+    writer.setResolution(144);
+    QPainter painter(&writer);
+    painter.setFont(QFont(u"Microsoft YaHei"_s, 14));
+    painter.drawText(QRect(0, 0, writer.width(), 400), Qt::TextWordWrap, u"pdfneedle 设备验收单\n\n笔记本电脑 40 台，显示器 40 台，外观完好，通电正常。"_s);
+    painter.end();
+    return bytes;
 }
 template<typename Fn> bool until(Fn ready, int timeout = 15000)
 {
@@ -119,6 +135,7 @@ QByteArray richSpreadsheet()
 
 bool checkContentPane(QQmlEngine* qml, const QDir& output)
 {
+    keepWindowsUnseen();
     QTemporaryDir temp;
     IndexService index(temp.filePath(u"index"_s), IndexService::Options{});
     AppCatalog apps;
@@ -129,7 +146,7 @@ bool checkContentPane(QQmlEngine* qml, const QDir& output)
     SearchEngine search(&index, &apps, &places);
     Launcher launcher(&index, &apps, &places, &search, &history);
     launcher.setContentOptions(true, {u"txt"_s}, ContentSizeLimits{}, false, true);
-    qml->addImageProvider(u"panepreview"_s, launcher.contentPane()->filePreview()->imageProvider());
+    launcher.contentPane()->filePreview()->addImageProviders(qml);
     // The launcher's own preview, beside the box (no window here: made by the app).
     FilePreview side;
     side.setBuiltInOnly(true); // never QuickLook or Seer, should one run here
@@ -162,6 +179,8 @@ bool checkContentPane(QQmlEngine* qml, const QDir& output)
     window->contentItem()->setSize(QSizeF(window->size()));
     auto* pane = launcher.contentPane();
     pane->loadPreferences(temp.filePath(u"pane.ini"_s));
+    QString copied;
+    pane->setCopier([&copied](const QString& text) { copied = text; });
     const auto files = index.index();
     const EntryId root = files->addRoot(QDir::toNativeSeparators(temp.path()).toUtf8().toStdString());
     const auto write = [&](const QString& name, const QByteArray& bytes) {
@@ -312,7 +331,14 @@ bool checkContentPane(QQmlEngine* qml, const QDir& output)
         };
         const auto clickAt = [&](const QString& name, bool twice) {
             auto* item = named(window->contentItem(), name);
-            if (!item) return false;
+            if (!item || !list) return false;
+            // Past the list's end a separator lies under the pane, whose buttons would take the click (its layout's
+            // did, now and then: the path column is as wide as this run's temporary folder is long).
+            const qreal past = item->mapToItem(list, QPointF(item->width(), 0)).x() - list->width();
+            if (past > 0) {
+                list->setProperty("contentX", list->property("contentX").toReal() + past);
+                wait(30);
+            }
             const QPointF at = item->mapToScene(QPointF(item->width() / 2, item->height() / 2));
             const auto send = [&](QEvent::Type type, Qt::MouseButtons held) {
                 QMouseEvent event(type, at, window->mapToGlobal(at), Qt::LeftButton, held, {});
@@ -326,7 +352,8 @@ bool checkContentPane(QQmlEngine* qml, const QDir& output)
                 send(QEvent::MouseButtonRelease, {});
             }
             wait(80);
-            return true;
+            list->setProperty("contentX", 0);
+            return pane->layout() == u"right";
         };
         const auto allPathsWhole = [&] {
             auto* rows = list ? list->property("contentItem").value<QQuickItem*>() : nullptr;
@@ -404,6 +431,10 @@ bool checkContentPane(QQmlEngine* qml, const QDir& output)
         auto* list = named(window->contentItem(), u"panelResultList"_s);
         return narrowHeader && narrowHeader->isVisible() && list && list->width() >= 180 && list->width() < 280;
     }));
+    if (auto* list = named(window->contentItem(), u"panelResultList"_s)) // 2026-12-19: failed while the screen was locked or off
+        qInfo() << "narrow list:" << list->width() << "wide in a window of" << window->size() << "at" << window->devicePixelRatio()
+                << "scope" << launcher.scope() << "pane open" << pane->opened() << "focused" << pane->focused() << pane->layout()
+                << "preview open" << launcher.panelPreviewOpen();
     check(u"narrow_list_screenshot"_s, snap(u"narrow-list"_s));
     pane->setLayout(u"bottom"_s);
     pane->setPreferredHeight(360);
@@ -562,6 +593,24 @@ bool checkContentPane(QQmlEngine* qml, const QDir& output)
     check(u"markdown_preview_drawn"_s, previewBody && previewBody->isVisible() && previewLines && previewLines->isVisible()
         && previewLines->property("count").toInt() == 6 && previewLines->width() > 200);
     check(u"markdown_preview_screenshot"_s, snap(u"preview-markdown"_s));
+    // A PDF that was downloaded: no handler gets it, its pages are drawn in the tab (GitHub #813).
+    const QString pdf = write(u"pdfneedle.pdf"_s, onePagePdf());
+    if (QFile mark(pdf + u":Zone.Identifier"_s); mark.open(QIODevice::WriteOnly))
+        mark.write("[ZoneTransfer]\r\nZoneId=3\r\n");
+    launcher.setContentOptions(true, {u"txt"_s, u"md"_s, u"pdf"_s}, ContentSizeLimits{}, false, true);
+    launcher.setQuery(u"pdfneedle"_s);
+    check(u"pdf_found"_s, until([&] { return !launcher.searching() && launcher.results()->indexOf(pdf) >= 0; }));
+    if (resultList) resultList->setProperty("currentIndex", launcher.results()->indexOf(pdf));
+    check(u"pdf_pages_in_tab"_s, until([&] {
+        const QQuickItem* page = named(window->contentItem(), u"previewPageImage"_s);
+        return tabPreview->path() == pdf && tabPreview->kind() == FilePreview::Pages && page && page->implicitWidth() > 200
+            && page->implicitWidth() == qRound(page->width() * window->devicePixelRatio());
+    }));
+    const auto* toText = named(window->contentItem(), u"previewPdfText"_s);
+    check(u"pdf_text_button_in_tab"_s, toText && toText->isVisible());
+    check(u"pdf_preview_screenshot"_s, snap(u"preview-pdf"_s));
+    launcher.setQuery(u"mdneedle"_s);
+    check(u"markdown_found_again"_s, until([&] { return !launcher.searching() && launcher.results()->indexOf(markdown) >= 0; }));
     // The current row moves: the tab follows, no window of its own anywhere.
     if (resultList) resultList->setProperty("currentIndex", launcher.results()->indexOf(markdown));
     check(u"tab_preview_has_no_window"_s, tabPreview->window() == nullptr);
@@ -749,22 +798,22 @@ bool checkContentPane(QQmlEngine* qml, const QDir& output)
         check(u"table_rich_hits_screenshot"_s, snap(u"table-rich-hits"_s));
 
         pane->copyText(true);
-        const QString copiedWithHdr = QGuiApplication::clipboard()->text();
+        const QString copiedWithHdr = copied;
         check(u"table_lossless_tsv_copy_with_header"_s,
             copiedWithHdr.startsWith(u"订单编号\t客户名称\t产品型号\t区域\t下单日期\t金额(元)\t负责人\t备注\n"_s)
             && copiedWithHdr.contains(u"SO-260301\t星辰精密制造\tPLC-400 Pro\t上海\t2026-03-14\t128500\t林工\t首批交付完成\n"_s)
             && !pane->copyFeedback().isEmpty());
         pane->setCopyWithHeader(false);
         pane->copyText(true);
-        const QString copiedNoHdr = QGuiApplication::clipboard()->text();
+        const QString copiedNoHdr = copied;
         check(u"table_copy_without_header"_s, !copiedNoHdr.startsWith(u"订单编号"_s) && copiedNoHdr.contains(u"SO-260301\t星辰精密制造"_s));
         pane->setCopyWithHeader(true);
 
         // Copy single cell & copy entire column values.
         pane->copyTableCell(0, 1, false);
-        check(u"table_copy_cell"_s, QGuiApplication::clipboard()->text() == u"星辰精密制造"_s);
+        check(u"table_copy_cell"_s, copied == u"星辰精密制造"_s);
         pane->copyTableColumn(0, false);
-        const QString colA = QGuiApplication::clipboard()->text();
+        const QString colA = copied;
         check(u"table_copy_column"_s, colA.contains(u"SO-260301"_s) && colA.contains(u"SO-260303"_s));
 
         // Manual header override & restore.

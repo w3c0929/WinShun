@@ -112,12 +112,14 @@ Item {
                                   text: qsTr("最近选区 %1/%2").arg(session.recalledSelection + 1).arg(session.selectionHistoryCount) }
         case "shift": return { keys: ["Shift"], text: toolKind <= 1 || toolKind === 9 ? qsTr("按住画正方形、正圆")
                                                    : toolKind <= 3 ? qsTr("按住让线吸附 15°") : qsTr("按住画直线") }
+        case "free": return { keys: ["Alt"], text: qsTr("按住不自动对齐") }
         // The wheel first: what was drawn last is selected, and the wheel sizes it (GitHub #719).
         case "width": return { keys: [qsTr("滚轮"), "[", "]"], text: toolKind === 6 || toolKind === 7 ? qsTr("字号小一档 / 大一档")
                                                    : toolKind === 8 && annot.panel.shape !== "brush"
                                                        ? (annot.panel.mode === "blur" ? qsTr("模糊弱一档 / 强一档") : qsTr("格子小一档 / 大一档"))
                                                    : toolKind === 9 ? qsTr("遮罩浅一档 / 深一档") : qsTr("细一档 / 粗一档") }
         case "undo": return { keys: ["Ctrl+Z", "Ctrl+Y"], text: qsTr("撤销 / 重做") }
+        case "duplicate": return { keys: ["Ctrl+D"], text: qsTr("把选中的对象复制一份") }
         case "delete": return { keys: ["Delete"], text: qsTr("删除选中的对象") }
         case "toolOff": return { keys: [toolKey, "Esc"], text: tool ? qsTr("关掉“%1”").arg(tool.name) : "" }
         case "eraserOff": return { keys: [annot ? annot.eraserKeyText : "", "Esc"].filter(key => key.length > 0),
@@ -187,12 +189,12 @@ Item {
             hints.instant = true
             hints.shownRows = hints.rows
             hints.corner = hints.blocked(0) && !hints.blocked(1) ? 1 : 0
-            Qt.callLater(() => { hints.instant = false })
+            Qt.callLater(() => { if (hints) hints.instant = false })
         }
     }
     Component.onCompleted: {
         shownRows = rows
-        Qt.callLater(() => { hints.instant = false })
+        Qt.callLater(() => { if (hints) hints.instant = false })
     }
 
     Item {

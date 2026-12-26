@@ -414,7 +414,8 @@ QImage placeIcon(const QString& icon, int size)
     static const QRegularExpression inModule(u"^(.+),\\s*(-?\\d+)$"_s);
     const QRegularExpressionMatch m = inModule.match(icon);
     if (m.hasMatch()) {
-        const std::wstring module = win32::expandEnvironment(m.captured(1).trimmed().toStdWString());
+        const std::wstring module
+            = win32::expandEnvironment(QDir::toNativeSeparators(m.captured(1).trimmed()).toStdWString());
         HICON handle = nullptr;
         if (::SHDefExtractIconW(module.c_str(), m.captured(2).toInt(), 0, &handle, nullptr, static_cast<UINT>(size)) == S_OK
             && handle) {
@@ -426,7 +427,7 @@ QImage placeIcon(const QString& icon, int size)
         missedEmpty("module");
         return {};
     }
-    return shellItemIcon(win32::expandEnvironment(icon.toStdWString()), size);
+    return shellItemIcon(win32::expandEnvironment(QDir::toNativeSeparators(icon).toStdWString()), size);
 }
 
 // The program that opens links of a scheme ("https": the default browser,
@@ -572,6 +573,44 @@ bool localIconPath(const QString& path)
     return true;
 }
 
+// A folder's custom icon from desktop.ini (GitHub #780): canonical
+// "<localPath>,<index>", where index >= 0 is a 0-based icon index and
+// index < 0 is a negative resource id (-184 -> MAKEINTRESOURCEW(184)).
+// Uses SHDefExtractIconW (maps PE modules strictly as data / image resource
+// and closes the file before returning, never executing DllMain or locking
+// user-built DLLs), and rejects remote or cloud placeholder files.
+QImage folderIcon(const QString& spec, int size)
+{
+    const qsizetype comma = spec.lastIndexOf(u',');
+    if (comma <= 0 || comma + 1 >= spec.size())
+        return {};
+    bool ok = false;
+    const int index = spec.mid(comma + 1).trimmed().toInt(&ok);
+    if (!ok)
+        return {};
+    const QString rawPath = spec.left(comma).trimmed();
+    if (rawPath.isEmpty() || !localIconPath(rawPath))
+        return {};
+    const std::wstring module = QDir::toNativeSeparators(rawPath).toStdWString();
+    constexpr DWORD kCloudPlaceholderAttrs
+        = FILE_ATTRIBUTE_OFFLINE | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS | FILE_ATTRIBUTE_RECALL_ON_OPEN;
+    const DWORD attrs = ::GetFileAttributesW(module.c_str());
+    if (attrs == INVALID_FILE_ATTRIBUTES || (attrs & FILE_ATTRIBUTE_DIRECTORY) || (attrs & kCloudPlaceholderAttrs))
+        return {};
+    HICON handle = nullptr;
+    const HRESULT hr = ::SHDefExtractIconW(module.c_str(), index, 0, &handle, nullptr, static_cast<UINT>(size));
+    if (hr == S_OK && handle) {
+        QImage image = QImage::fromHICON(handle);
+        ::DestroyIcon(handle);
+        if (hasInk(image))
+            return fitTo(image, size);
+    } else if (handle) {
+        ::DestroyIcon(handle);
+    }
+    missedEmpty("folder icon");
+    return {};
+}
+
 // Resolve names the shell can launch without doing any work on the GUI
 // thread. Network locations keep the command glyph instead of holding up
 // every other icon when their server is asleep.
@@ -643,6 +682,9 @@ QImage commandImage(const QStringList& parts, int px)
 }
 
 } // namespace
+
+std::mutex FileIconProvider::g_cachesMutex;
+std::vector<std::weak_ptr<FileIconProvider::Cache>> FileIconProvider::g_caches;
 
 QString FileIconProvider::pluginIconUrl(const QString& pluginId, const QString& icon, bool dark)
 {
@@ -753,17 +795,46 @@ QImage FileIconProvider::pluginImage(const QString& id, int px)
     return fitTo(premul, px);
 }
 
-FileIconProvider::FileIconProvider() = default;
+FileIconProvider::FileIconProvider()
+{
+    std::lock_guard lock(g_cachesMutex);
+    std::erase_if(g_caches, [](const auto& cache) { return cache.expired(); });
+    g_caches.push_back(m_cache);
+}
+
+void FileIconProvider::trimCache(qint64 maxBytes)
+{
+    std::vector<std::shared_ptr<Cache>> live;
+    {
+        std::lock_guard lock(g_cachesMutex);
+        std::erase_if(g_caches, [](const auto& cache) { return cache.expired(); });
+        live.reserve(g_caches.size());
+        for (const auto& weak : g_caches) {
+            if (auto cache = weak.lock())
+                live.push_back(std::move(cache));
+        }
+    }
+    for (const auto& cache : live) {
+        QMutexLocker lock(&cache->mutex);
+        const qsizetype limit = cache->images.maxCost();
+        const qsizetype keep = static_cast<qsizetype>(std::clamp<qint64>(maxBytes, 0, limit));
+        if (cache->images.totalCost() > keep) {
+            cache->images.setMaxCost(keep);
+            cache->images.setMaxCost(limit);
+        }
+    }
+}
 
 QString FileIconProvider::iconUrl(const QString& path, bool isDir)
 {
     if (isDir)
         return u"image://fileicon/folder"_s;
-    const QString suffix = QFileInfo(path).suffix().toLower();
+    const QString native = QDir::toNativeSeparators(path);
+    const QString suffix = QFileInfo(native).suffix().toLower();
     // Not a network file's own icon: reading it from a server that went
     // away would take half a minute. Its type's then, as for every file.
-    if (hasOwnIcon(suffix) && !path.startsWith(u"\\\\"))
-        return u"image://fileicon/file/"_s + encode(path);
+    if (hasOwnIcon(suffix) && !native.startsWith(u"\\\\"))
+        return u"image://fileicon/file/"_s + encode(native);
     return u"image://fileicon/ext/"_s + encode(suffix);
 }
 
@@ -795,6 +866,11 @@ QString FileIconProvider::knownFolderIconReference(const GUID& id)
     return QString::fromWCharArray(data);
 }
 
+QString FileIconProvider::folderIconUrl(const QString& iconSpec)
+{
+    return iconSpec.isEmpty() ? u"image://fileicon/folder"_s : u"image://fileicon/folder/"_s + encode(iconSpec);
+}
+
 QString FileIconProvider::commandIconUrl(const QString& command, const QString& directory, const QString& icon, bool dark)
 {
     if (icon.isEmpty() && isWebAddress(command)) // a web favorite: its site's own icon
@@ -814,17 +890,18 @@ QImage FileIconProvider::fileIcon(const QString& path, int px)
 QImage FileIconProvider::thumbnail(const QString& path, int px, bool cachedOnly)
 {
     thread_local ComApartment com;
-    return shellThumbnail(path.toStdWString(), px, cachedOnly);
+    return shellThumbnail(QDir::toNativeSeparators(path).toStdWString(), px, cachedOnly);
 }
 
 QImage FileIconProvider::largeImage(const QString& path, int px, bool cachedOnly)
 {
     thread_local ComApartment com;
+    const std::wstring native = QDir::toNativeSeparators(path).toStdWString();
     // Its thumbnail (its handler run in the thumbnail host), else its icon drawn that large.
-    if (QImage thumbnail = shellThumbnail(QDir::toNativeSeparators(path).toStdWString(), px, cachedOnly); !thumbnail.isNull())
+    if (QImage thumbnail = shellThumbnail(native, px, cachedOnly); !thumbnail.isNull())
         return thumbnail;
     ComPtr<IShellItemImageFactory> factory;
-    if (FAILED(::SHCreateItemFromParsingName(reinterpret_cast<const wchar_t*>(path.utf16()), nullptr, IID_PPV_ARGS(&factory))))
+    if (FAILED(::SHCreateItemFromParsingName(native.c_str(), nullptr, IID_PPV_ARGS(&factory))))
         return {};
     HBITMAP bitmap = nullptr;
     if (FAILED(factory->GetImage({px, px}, SIIGBF_ICONONLY | SIIGBF_BIGGERSIZEOK, &bitmap)) || !bitmap)
@@ -838,7 +915,7 @@ QImage FileIconProvider::largeImage(const QString& path, int px, bool cachedOnly
 
 QString FileIconProvider::thumbnailUrl(const QString& path)
 {
-    return u"image://fileicon/thumb/"_s + encode(path);
+    return u"image://fileicon/thumb/"_s + encode(QDir::toNativeSeparators(path));
 }
 
 QString FileIconProvider::appIconUrl(const QString& appId, bool packaged, bool dark)
@@ -853,7 +930,7 @@ QString FileIconProvider::placeIconUrl(const QString& icon, bool dark)
 {
     if (icon.startsWith(u"ph:") || icon.startsWith(u"ph-fill:"))
         return u"image://fileicon/ph/"_s + encode(icon) + (dark ? u"/dark"_s : u"/light"_s);
-    return u"image://fileicon/place/"_s + encode(icon);
+    return u"image://fileicon/place/"_s + encode(QDir::toNativeSeparators(icon));
 }
 
 QString FileIconProvider::webIconUrl(const QString& homeUrl, bool dark)
@@ -1064,13 +1141,13 @@ QImage FileIconProvider::load(Cache& cache, const QString& id, const QSize& requ
         hook(id);
     thread_local ComApartment com; // SHGetFileInfo requires COM on the calling thread
     if (thumbnail)
-        return shellThumbnail(decode(QStringView(id).mid(6)).toStdWString(), px);
+        return shellThumbnail(QDir::toNativeSeparators(decode(QStringView(id).mid(6))).toStdWString(), px);
     QImage image = make(id, px);
     shell::prepareMenuHooks(); // the shell has loaded its icon handlers into the process by now
     if (image.isNull()) // not even its type's: asked again the next time, not kept as nothing
         return image;
     QMutexLocker lock(&cache.mutex);
-    cache.images.insert(key, new QImage(image), std::max(kCacheBytes / kCacheIcons, image.sizeInBytes()));
+    cache.images.insert(key, new QImage(image), std::max<qsizetype>(1, image.sizeInBytes()));
     return image;
 }
 
@@ -1084,11 +1161,17 @@ QImage FileIconProvider::make(const QString& id, int px)
         image = commandImage(id.mid(8).split(u'/'), px);
     } else if (id == u"folder") {
         image = shellIcon(L"folder", FILE_ATTRIBUTE_DIRECTORY, true, px);
+    } else if (id.startsWith(u"folder/")) {
+        image = folderIcon(decode(QStringView(id).mid(7)), px);
+        if (image.isNull()) {
+            typeShown = true;
+            image = shellIcon(L"folder", FILE_ATTRIBUTE_DIRECTORY, true, px);
+        }
     } else if (id.startsWith(u"ext/")) {
         const QString suffix = decode(QStringView(id).mid(4));
         image = shellIcon((u"file."_s + suffix).toStdWString(), FILE_ATTRIBUTE_NORMAL, true, px);
     } else if (id.startsWith(u"file/")) {
-        const std::wstring path = decode(QStringView(id).mid(5)).toStdWString();
+        const std::wstring path = QDir::toNativeSeparators(decode(QStringView(id).mid(5))).toStdWString();
         image = shellItemIcon(path, px, "file");
         if (image.isNull()) {
             image = shellIcon(path, 0, false, px);

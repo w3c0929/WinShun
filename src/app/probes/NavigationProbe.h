@@ -14,6 +14,10 @@ bool checkApproximateNote(QQmlEngine* engine, const QDir& output);
 // The 插件库 tab with only the offline setup's list (--plugin-offline-gallery
 // --offline-library <folder>), and each plugin of it installed from its package.
 bool checkPluginOfflineGallery(QQuickWindow* window, SettingsEditor* editor, const QDir& output, const QString& library);
+// Opening a plugin's card from a scrolled 插件库 or 已安装 grid and going back
+// (via 返回插件库 / 全部插件 or navigateBack) returns to the previous scroll
+// position (--plugin-detail-scroll, GitHub #830).
+bool checkPluginDetailScroll(QQuickWindow* window, SettingsEditor* editor, const QDir& output);
 // Production QML/controller checks on isolated data and non-activating,
 // offscreen windows. No global key injection or clipboard writes.
 bool checkNavigationWorkflows(QQmlEngine* engine, const QDir& output);
@@ -34,4 +38,16 @@ bool checkGleaningAnnounce(QQuickWindow* window, SettingsEditor* editor, const Q
 // (security software) and a package that did not check out, each with its
 // words, 打开下载页 and 重试, the buttons in one row inside the card.
 bool checkUpdateFailed(QQuickWindow* window, Updater* updater, const QDir& output);
+// The update dialog across its active install stages (--update-stages):
+// downloading, verifying, plugins, installing — busy dots, progress bar,
+// stage-specific button text without download glyph, and bounds inside card.
+bool checkUpdateStages(QQuickWindow* window, Updater* updater, const QDir& output);
+// The search panel's list and gallery show 打开过 and 空文件/空文件夹 tags inside
+// the name column and gallery tiles, and OpenWithProgram marks rows opened
+// (--panel-opened-tag); writes panel-opened-*.png and panel-opened-tag.json.
+bool checkPanelOpenedTag(QQmlEngine* engine, const QDir& output);
+// GitHub #841: changing the sort in the search panel (list, gallery, keyword
+// mode, or after a startPath handover) or compact box selects row 0 and scrolls
+// to the top instead of following a previous row into the middle of the list.
+bool checkPanelSortSelection(QQmlEngine* engine, const QDir& output);
 }

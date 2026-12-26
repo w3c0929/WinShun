@@ -1,6 +1,7 @@
 #include "Settings.h"
 #include "platform/IniStore.h"
 #include "DoubleTapAction.h"
+#include "FileHold.h"
 #include "TrayAction.h"
 #include "WebSearchConfig.h"
 #include "PreviewShortcut.h"
@@ -45,7 +46,18 @@ QString settled(const QString& file)
 class SettingsTest : public QObject {
     Q_OBJECT
 
+    std::unique_ptr<QTemporaryDir> m_profile; // the function's own, unless it takes another
+
 private slots:
+    // Every function on a profile of its own, run alone too (test.ps1 runs them
+    // so): without one it would be the settings of who runs the tests.
+    void init()
+    {
+        m_profile = std::make_unique<QTemporaryDir>();
+        QVERIFY(m_profile->isValid());
+        ws::Settings::useProfile(m_profile->path());
+    }
+
     void russianLanguagePreference()
     {
         QTemporaryDir profile;
@@ -60,6 +72,53 @@ private slots:
         QCOMPARE(restored.language, u"ru"_s);
         QCOMPARE(ws::Settings::resolveLanguage(restored.language), u"ru"_s);
         QCOMPARE(ws::Settings::resolveLanguage(u"unknown"_s), ws::Settings::resolveLanguage(u"system"_s));
+    }
+
+    void traditionalChineseLanguagePreference()
+    {
+        QTemporaryDir profile;
+        QVERIFY(profile.isValid());
+        ws::Settings::useProfile(profile.path());
+        ws::Settings settings;
+        settings.load();
+        settings.language = u"zh_TW"_s;
+        QVERIFY(settings.saveChecked());
+        ws::Settings restored;
+        restored.load();
+        QCOMPARE(restored.language, u"zh_TW"_s);
+        QCOMPARE(ws::Settings::resolveLanguage(restored.language), u"zh_TW"_s);
+        QCOMPARE(ws::Settings::resolveLanguage(u"zh-Hant"_s), u"zh_TW"_s);
+        QCOMPARE(ws::Settings::resolveLanguage(u"zh-tw"_s), u"zh_TW"_s);
+    }
+
+    // Held by another program as it is read: not a new install, and what is
+    // saved later does not put the defaults over it.
+    void heldFileIsNotANewInstall()
+    {
+        QTemporaryDir profile;
+        ws::Settings::useProfile(profile.path());
+        ws::Settings settings;
+        settings.load();
+        settings.onboardingComplete = true;
+        settings.language = u"ru"_s;
+        settings.hotkey = u"Ctrl+Alt+Space"_s;
+        QVERIFY(settings.saveChecked());
+        QFile file(ws::Settings::filePath());
+        QVERIFY(file.open(QIODevice::Append) && file.write("\r\n[Other]\r\nkey=1\r\n") > 0); // Qt has not read this one yet, as at a start
+        file.close();
+        FileHold hold(ws::Settings::filePath());
+        QVERIFY(hold.held());
+        ws::Settings unread;
+        unread.load();
+        QVERIFY(unread.onboardingComplete); // no welcome window
+        hold.let();
+        unread.theme = u"dark"_s;
+        unread.save();
+        settled(ws::Settings::filePath());
+        ws::Settings after;
+        after.load();
+        QCOMPARE(after.language, u"ru"_s);
+        QCOMPARE(after.hotkey, u"Ctrl+Alt+Space"_s);
     }
 
     void localContentFoldersPreference()
@@ -80,6 +139,32 @@ private slots:
         QVERIFY(restored.saveChecked());
         settings.load();
         QVERIFY(settings.contentFolders.isEmpty());
+    }
+
+    // 优先显示的文件夹 (GitHub #784): none as it comes, kept as written, and
+    // emptied for good.
+    void preferredFoldersPreference()
+    {
+        QTemporaryDir profile;
+        QVERIFY(profile.isValid());
+        ws::Settings::useProfile(profile.path());
+        ws::Settings settings;
+        settings.load();
+        QVERIFY(settings.preferredFolders.isEmpty());
+        const QStringList folders {u"D:\\项目甲,2026"_s, u"%USERPROFILE%\\Documents"_s};
+        settings.preferredFolders = folders;
+        QVERIFY(settings.newestFolders.isEmpty()); // 最近修改's (官网 a9c98ca9), kept the same way
+        settings.newestFolders = folders;
+        QVERIFY(settings.saveChecked());
+        ws::Settings restored;
+        restored.load();
+        QCOMPARE(restored.preferredFolders, folders);
+        QCOMPARE(restored.newestFolders, folders);
+        restored.preferredFolders.clear();
+        restored.newestFolders.clear();
+        QVERIFY(restored.saveChecked());
+        settings.load();
+        QVERIFY(settings.preferredFolders.isEmpty() && settings.newestFolders.isEmpty());
     }
 
     void pureSearchPreference()
@@ -1659,6 +1744,23 @@ private slots:
         QVERIFY(!matches(QKeySequence(), Qt::Key_Space, Qt::NoModifier));
         QVERIFY(matches(QKeySequence(u"Alt+P"_s), Qt::Key_P, Qt::AltModifier));
         QVERIFY(!matches(QKeySequence(u"Alt+P"_s), Qt::Key_P, Qt::AltModifier | Qt::ShiftModifier));
+        // DialogBar (#836): Space previews on an empty box even with Alt+P; with
+        // text typed, Space only previews when previewHotkey is Space and the
+        // selection has moved (or a preview was opened).
+        QVERIFY(spacePreviews(false, true, true, false));
+        QVERIFY(spacePreviews(false, true, true, true));
+        QVERIFY(!spacePreviews(false, true, false, false));
+        QVERIFY(!spacePreviews(false, true, false, true));
+        QVERIFY(spacePreviews(true, true, true, false));
+        QVERIFY(!spacePreviews(true, true, false, false));
+        QVERIFY(spacePreviews(true, true, false, true));
+        // Launcher: Space previews only when previewHotkey is Space, either on
+        // an empty box or once the selection has moved.
+        QVERIFY(!spacePreviews(false, false, true, false));
+        QVERIFY(!spacePreviews(false, false, false, true));
+        QVERIFY(spacePreviews(true, false, true, false));
+        QVERIFY(!spacePreviews(true, false, false, false));
+        QVERIFY(spacePreviews(true, false, false, true));
     }
 
     void oneCommander()
@@ -1678,6 +1780,34 @@ private slots:
         ini.sync();
         restored.load();
         QCOMPARE(restored.fileManager, u"onecommander"_s);
+
+        settings.fileManager = u"rustyfiles"_s;
+        settings.save();
+        restored.load();
+        QCOMPARE(restored.fileManager, u"rustyfiles"_s);
+        ini.setValue(u"Launcher/FileManager"_s, u" Rustyfiles "_s);
+        ini.sync();
+        restored.load();
+        QCOMPARE(restored.fileManager, u"rustyfiles"_s);
+
+        settings.fileManager = u"tessoa"_s;
+        settings.save();
+        restored.load();
+        QCOMPARE(restored.fileManager, u"tessoa"_s);
+        ini.setValue(u"Launcher/FileManager"_s, u" Tessoa "_s);
+        ini.sync();
+        restored.load();
+        QCOMPARE(restored.fileManager, u"tessoa"_s);
+        ini.setValue(u"Launcher/FileManager"_s, u"unknown"_s);
+        ini.sync();
+        restored.load();
+        QCOMPARE(restored.fileManager, u"explorer"_s);
+
+        QVERIFY(!restored.openInOriginTab);
+        settings.openInOriginTab = true;
+        settings.save();
+        restored.load();
+        QVERIFY(restored.openInOriginTab);
     }
 
     void everythingCompat() // GitHub #40: off unless asked for, kept once on
@@ -2915,12 +3045,14 @@ private slots:
         QCOMPARE(fresh.favoriteTileLines, 3);
         QVERIFY(fresh.pinnedOnTop);
         QVERIFY(!fresh.keepPinned);
+        QVERIFY(!fresh.pinnedCloses);
         QVERIFY(!fresh.clipboardKeepPinned);
         QVERIFY(fresh.previewFollowsPointer);
         QVERIFY(fresh.previewRestore); // GitHub #258: a preview left open comes back, unless turned off
         QVERIFY(!fresh.clipboardPreviewRestore); // the clipboard's closes with it (GitHub #174), unless turned on
         QVERIFY(fresh.clipboardLinkTitles); // a link's preview says what page it is (GitHub #573), unless turned off
         QVERIFY(!fresh.clipboardMaskSecrets); // a key copied is listed as any text (GitHub #590), unless turned on
+        QVERIFY(!fresh.clipboardPrivateWindows); // what is copied in a private window stays out (GitHub #789), unless turned on
         QVERIFY(fresh.searchWindows); // the open windows are listed (GitHub #591), unless turned off
         QCOMPARE(fresh.pluginMaxResident, 8); // GitHub #252
 
@@ -2935,12 +3067,14 @@ private slots:
             s.favoriteTileLines = 6;
             s.pinnedOnTop = false;
             s.keepPinned = true;
+            s.pinnedCloses = true;
             s.clipboardKeepPinned = true;
             s.previewFollowsPointer = false;
             s.previewRestore = false;
             s.clipboardPreviewRestore = true;
             s.clipboardLinkTitles = false;
             s.clipboardMaskSecrets = true;
+            s.clipboardPrivateWindows = true;
             s.searchWindows = false;
             s.pluginMaxResident = 0; // no limit
             s.save();
@@ -2954,12 +3088,14 @@ private slots:
             QCOMPARE(back.favoriteTileLines, 6);
             QVERIFY(!back.pinnedOnTop);
             QVERIFY(back.keepPinned);
+            QVERIFY(back.pinnedCloses);
             QVERIFY(back.clipboardKeepPinned);
             QVERIFY(!back.previewFollowsPointer);
             QVERIFY(!back.previewRestore);
             QVERIFY(back.clipboardPreviewRestore);
             QVERIFY(!back.clipboardLinkTitles);
             QVERIFY(back.clipboardMaskSecrets);
+            QVERIFY(back.clipboardPrivateWindows);
             QVERIFY(!back.searchWindows);
             QCOMPARE(back.pluginMaxResident, 0);
         }

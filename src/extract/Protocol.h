@@ -14,9 +14,25 @@
 // payload an ArchiveProtocol.h list; the status says what became of it (Ok:
 // listed, though perhaps not all; Encrypted: its names need a password;
 // Unsupported: not an archive it reads; Broken: damaged from its start). A
-// request with kTableMagic asks for a spreadsheet's sparse cells in their real
+// request with kMemberMagic asks for one member of an archive, its bytes as
+// they unpack (the preview of a picture in it): the Request is followed by a
+// MemberPath and that many bytes of the member's path as the list gave it;
+// `maxText` is its index in the list. Ok: the payload is its bytes, at most
+// kMaxMemberBytes; Encrypted: it needs a password; Unsupported: it is larger;
+// Broken: not there any more, damaged, or it took too long. A request with
+// kTableMagic asks for a spreadsheet's sparse cells in their real
 // columns (TableProtocol.h, for the content pane's table preview): `maxText` is
-// the text-byte cap. Qt-free.
+// the text-byte cap. A request with kPagesMagic opens a PDF to look at its pages
+// (PdfPages.h, the preview of a .pdf): the Request is followed by a WordsHeader
+// and that many bytes of UTF-16, the words to mark on them, each ended by a
+// zero. Ok: the payload is a PageSize for each page, and the PDF stays open in
+// this process, for requests with kDrawMagic and kFindMagic, until the next
+// kPagesMagic or the end. kDrawMagic draws part of a page: `file` is then a
+// section (memory the two processes share, writable) of `fileSize` bytes that
+// takes the pixels, so that megabytes a page go through no pipe, and a
+// PagePart follows; no payload. kFindMagic looks for the words from page
+// `maxText` on, for `codePage` milliseconds at the most: the payload is a
+// Match. Qt-free.
 
 #include <cstdint>
 
@@ -28,6 +44,18 @@ inline constexpr std::uint32_t kReadyMagic = 0x59525857; // "WXRY"
 inline constexpr std::uint32_t kRenderMagic = 0x50525857; // "WXRP": a Request for a picture
 inline constexpr std::uint32_t kListMagic = 0x534C5857; // "WXLS": a Request for the members of an archive
 inline constexpr std::uint32_t kTableMagic = 0x42545857; // "WXTB": a Request for structured spreadsheet cells
+inline constexpr std::uint32_t kMemberMagic = 0x424D5857; // "WXMB": a Request for one member of an archive
+inline constexpr std::uint32_t kPagesMagic = 0x47505857; // "WXPG": a Request that opens a PDF for its pages
+inline constexpr std::uint32_t kDrawMagic = 0x52445857; // "WXDR": a Request for part of a page of it
+inline constexpr std::uint32_t kFindMagic = 0x44465857; // "WXFD": a Request for the first of the words in it
+inline constexpr std::uint32_t kMaxPages = 100'000; // the rest of a PDF with more is not shown
+inline constexpr std::uint32_t kMaxWords = 64 * 1024; // bytes
+inline constexpr std::uint32_t kMaxMemberPath = 64 * 1024; // bytes of UTF-8
+inline constexpr std::uint64_t kMaxMemberBytes = std::uint64_t {64} << 20;
+
+struct MemberPath {
+    std::uint32_t bytes = 0; // of the path that follows, at most kMaxMemberPath
+};
 
 enum class Status : std::uint8_t {
     Ok, // text found
@@ -66,6 +94,35 @@ struct PictureHeader {
     std::uint32_t fullHeight = 0;
 };
 
+struct WordsHeader {
+    std::uint32_t bytes = 0; // that follow, at most kMaxWords
+};
+
+struct PageSize { // points, as the page is turned
+    float width = 0;
+    float height = 0;
+};
+
+// Part of page `page` (from 0) drawn width × height pixels as a whole.
+struct PagePart {
+    std::uint32_t page = 0;
+    std::uint32_t width = 0;
+    std::uint32_t height = 0;
+    std::uint32_t left = 0;
+    std::uint32_t top = 0;
+    std::uint32_t partWidth = 0;
+    std::uint32_t partHeight = 0;
+};
+
+struct Match {
+    std::uint32_t page = 0; // found: the page it is on; else the page to go on from
+    std::uint32_t found = 0;
+    float y = 0; // how far down that page, 0..1
+};
+
+static_assert(sizeof(PageSize) == 8);
+static_assert(sizeof(PagePart) == 28);
+static_assert(sizeof(Match) == 12);
 static_assert(sizeof(PictureHeader) == 16);
 static_assert(sizeof(Ready) == 8);
 static_assert(sizeof(Request) == 32);

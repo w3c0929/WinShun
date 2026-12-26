@@ -2,12 +2,16 @@
 
 #include "Version.h"
 #include "Crawler.h"
+#include "IndexFolder.h"
 #include "SystemCatalog.h"
+#include "Win32Util.h"
 
 #include <QCoreApplication>
 #include <QDateTime>
 #include <QDir>
 #include <QFile>
+#include <QFileInfo>
+#include <QHash>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QSaveFile>
@@ -27,6 +31,9 @@ constexpr qint64 kMaxSourceBytes = 1 << 20;
 // path or a typed word into its log lines): only its newest part, enough for
 // the last starts, crashes and stderr tails.
 constexpr qint64 kMaxPluginLogBytes = 256 << 10;
+// Update helper / Setup logs (update.log, setup.log): bounded the same way so
+// failed portable or installed updates are self-diagnosable (#858).
+constexpr qint64 kMaxUpdateLogBytes = 256 << 10;
 QString tr(const char* text)
 {
     return QCoreApplication::translate("ws::diagnostics", text);
@@ -82,7 +89,134 @@ QJsonObject rightsOf(unsigned long pid)
     return rights;
 }
 
-Exported exportArchive(Log& log, const QString& dataFolder, const QString& serviceFolder, QJsonObject context)
+namespace {
+QString normalizedDir(const QString& folder)
+{
+    if (folder.isEmpty())
+        return {};
+    return QDir::cleanPath(QDir::fromNativeSeparators(QFileInfo(folder).absoluteFilePath()));
+}
+
+bool sameDir(const QString& a, const QString& b)
+{
+    return !a.isEmpty() && !b.isEmpty() && a.compare(b, Qt::CaseInsensitive) == 0;
+}
+
+std::uint64_t treeBytes(const QString& folder, const QString& skipNormalized = {})
+{
+    if (folder.isEmpty())
+        return 0;
+    const QString norm = normalizedDir(folder);
+    if (!skipNormalized.isEmpty() && sameDir(norm, skipNormalized))
+        return 0;
+    const std::wstring wide = win32::longPath(QDir::toNativeSeparators(norm).toStdWString());
+    const DWORD attrs = ::GetFileAttributesW(wide.c_str());
+    if (attrs == INVALID_FILE_ATTRIBUTES || !(attrs & FILE_ATTRIBUTE_DIRECTORY) || (attrs & FILE_ATTRIBUTE_REPARSE_POINT))
+        return 0;
+
+    std::uint64_t total = 0;
+    const std::wstring pattern = wide + (wide.ends_with(L'\\') ? L"*" : L"\\*");
+    WIN32_FIND_DATAW found {};
+    const HANDLE find = ::FindFirstFileExW(pattern.c_str(), FindExInfoBasic, &found, FindExSearchNameMatch, nullptr, 0);
+    if (find == INVALID_HANDLE_VALUE)
+        return 0;
+    do {
+        const std::wstring_view name(found.cFileName);
+        if (name == L"." || name == L".." || (found.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT))
+            continue;
+        if (found.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
+            const QString child = norm + u'/' + QString::fromWCharArray(found.cFileName);
+            total += treeBytes(child, skipNormalized);
+        } else {
+            total += (static_cast<std::uint64_t>(found.nFileSizeHigh) << 32) | found.nFileSizeLow;
+        }
+    } while (::FindNextFileW(find, &found));
+    ::FindClose(find);
+    return total;
+}
+
+std::uint64_t contentFilesBytes(const QString& indexFolder)
+{
+    if (indexFolder.isEmpty())
+        return 0;
+    std::uint64_t total = 0;
+    const QDir content(indexfolder::contentPath(indexFolder));
+    for (const QFileInfo& info : content.entryInfoList({u"*.grams"_s, u"*.texts"_s}, QDir::Files | QDir::Hidden | QDir::NoSymLinks))
+        total += static_cast<std::uint64_t>(std::max<qint64>(info.size(), 0));
+    return total;
+}
+
+std::uint64_t topLogsBytes(const QString& dataFolder)
+{
+    if (dataFolder.isEmpty())
+        return 0;
+    std::uint64_t total = treeBytes(QDir(dataFolder).filePath(u"diagnostics"_s));
+    const QDir dir(dataFolder);
+    for (const QFileInfo& info :
+        dir.entryInfoList({u"WinShun*.log"_s, u"plugins.log*"_s, u"mcp*.log"_s}, QDir::Files | QDir::Hidden | QDir::NoSymLinks))
+        total += static_cast<std::uint64_t>(std::max<qint64>(info.size(), 0));
+    return total;
+}
+} // namespace
+
+QJsonObject storageSummary(const QString& appDir, const QString& dataFolder, const QString& indexFolder,
+    bool portable, const QString& installKind)
+{
+    const QString normData = normalizedDir(dataFolder);
+    const QString normIndex = normalizedDir(indexFolder.isEmpty() ? dataFolder : indexFolder);
+    const QString pluginsDir = dataFolder.isEmpty() ? QString() : QDir(dataFolder).filePath(u"plugins"_s);
+
+    QJsonObject byPlugin;
+    std::uint64_t pluginsBytes = 0;
+    if (!pluginsDir.isEmpty()) {
+        QHash<QString, std::uint64_t> totals;
+        const QDir dir(pluginsDir);
+        for (const QFileInfo& entry : dir.entryInfoList(QDir::AllEntries | QDir::Hidden | QDir::NoDotAndDotDot)) {
+            if (entry.isSymLink() || entry.isJunction())
+                continue;
+            const std::uint64_t bytes = entry.isDir()
+                ? treeBytes(entry.absoluteFilePath())
+                : static_cast<std::uint64_t>(std::max<qint64>(entry.size(), 0));
+            pluginsBytes += bytes;
+            if (!entry.isDir())
+                continue;
+            QString id = entry.fileName();
+            if (id.startsWith(u'.'))
+                continue;
+            if (id.endsWith(u".data"_s, Qt::CaseInsensitive))
+                id.chop(5);
+            if (!id.isEmpty())
+                totals[id] += bytes;
+        }
+        constexpr std::uint64_t kReportMinBytes = std::uint64_t {1} << 20;
+        for (auto it = totals.cbegin(); it != totals.cend(); ++it) {
+            if (it.value() >= kReportMinBytes)
+                byPlugin.insert(it.key(), static_cast<qint64>(it.value()));
+        }
+    }
+
+    QJsonObject out {
+        {u"install_kind"_s, installKind},
+        {u"portable"_s, portable},
+        {u"index_in_data"_s, sameDir(normData, normIndex)},
+        {u"app_bytes"_s, static_cast<qint64>(treeBytes(appDir, normData))},
+        {u"data_bytes"_s, static_cast<qint64>(treeBytes(dataFolder))},
+        {u"index_bytes"_s, static_cast<qint64>(indexfolder::size(indexFolder.isEmpty() ? dataFolder : indexFolder))},
+        {u"content_bytes"_s, static_cast<qint64>(contentFilesBytes(indexFolder.isEmpty() ? dataFolder : indexFolder))},
+        {u"clipboard_bytes"_s, static_cast<qint64>(dataFolder.isEmpty() ? 0 : treeBytes(QDir(dataFolder).filePath(u"clipboard"_s)))},
+        {u"components_bytes"_s, static_cast<qint64>(dataFolder.isEmpty() ? 0 : treeBytes(QDir(dataFolder).filePath(u"components"_s)))},
+        {u"plugins_bytes"_s, static_cast<qint64>(pluginsBytes)},
+        {u"updates_bytes"_s, static_cast<qint64>(dataFolder.isEmpty() ? 0 : treeBytes(QDir(dataFolder).filePath(u"Updates"_s)))},
+        {u"backups_bytes"_s, static_cast<qint64>(dataFolder.isEmpty() ? 0 : treeBytes(QDir(dataFolder).filePath(u"backups"_s)))},
+        {u"logs_bytes"_s, static_cast<qint64>(topLogsBytes(dataFolder))},
+    };
+    if (!byPlugin.isEmpty())
+        out.insert(u"plugin_bytes"_s, byPlugin);
+    return out;
+}
+
+Exported exportArchive(Log& log, const QString& dataFolder, const QString& serviceFolder, QJsonObject context,
+    const QString& updatesFolder)
 {
     std::vector<Log::File> files = log.snapshot();
     QJsonArray unavailable;
@@ -106,6 +240,11 @@ Exported exportArchive(Log& log, const QString& dataFolder, const QString& servi
     add(dataFolder, u"WinShun.log"_s, u"app/WinShun.log"_s);
     add(dataFolder, u"WinShun.old.log"_s, u"app/WinShun.old.log"_s);
     add(dataFolder, u"plugins.log"_s, u"app/plugins.log"_s, kMaxPluginLogBytes);
+    const QString updates = !updatesFolder.isEmpty() ? updatesFolder
+        : !dataFolder.isEmpty()                      ? QDir(dataFolder).filePath(u"Updates"_s)
+                                                     : QString();
+    add(updates, u"update.log"_s, u"app/update.log"_s, kMaxUpdateLogBytes);
+    add(updates, u"setup.log"_s, u"app/setup.log"_s, kMaxUpdateLogBytes);
     // The screenshot plugin's own journal (its process's: capture, capture-stall,
     // idle-trim, long-capture): times, sizes and pointer facts, nothing captured.
     const QString captureJournal = QDir(dataFolder).filePath(u"plugins/winshun.capture.data/diagnostics"_s);

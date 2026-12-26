@@ -21,14 +21,16 @@ Window {
     readonly property real sx: screenModel.scaleX
     readonly property real sy: screenModel.scaleY
     readonly property real dpr: screenModel.dpr
-    // Lines one logical pixel thick, as a whole number of screen pixels.
-    readonly property int line: Math.max(1, Math.round(dpr))
+    // The line round what is chosen, in whole screen pixels: the same one a
+    // long screenshot and a recording have.
+    readonly property int line: session.frameLine(dpr, session.frameWeight)
     readonly property rect selection: screenModel.selection
     readonly property bool selectedHere: selection.width > 0
     readonly property bool hoverMotionOn: SystemTheme.animations && session.hoverAnimation !== "off"
     readonly property rect hover: hoverMotionOn ? screenModel.shownHover : screenModel.hover
     readonly property rect hoverLabel: hoverMotionOn ? screenModel.hoverLabelRect : screenModel.hover
-    readonly property bool hoverHere: hover.width > 0 && !selectedHere
+    readonly property bool hoverHere: hover.width > 0 && !selectedHere && !screenModel.hoverAdds
+    readonly property bool addHoverHere: hover.width > 0 && screenModel.hoverAdds
     readonly property rect shown: selectedHere ? selection : hover
     readonly property rect shownLabel: selectedHere ? selection : hoverLabel
     onHoverMotionOnChanged: if (!hoverMotionOn) screenModel.snapHoverAnimation()
@@ -44,12 +46,33 @@ Window {
     function px(v) { return v * sx }
     function py(v) { return v * sy }
 
+    // The pointer on the toolbar, the style panel or the size box: with Shift
+    // held they step aside for the element under them (#776).
+    component OverTools: HoverHandler {
+        onPointChanged: if (hovered) overlay.session.mouseOverTools(overlay.screenModel.index, point.scenePosition.x, point.scenePosition.y)
+    }
+    Connections {
+        target: overlay.session
+        function onToolsAsideChanged() {
+            if (overlay.session.toolsAside) {
+                keys.forceActiveFocus() // not left on a button that is gone: Shift's release brings them back
+                return
+            }
+            // Back under the pointer: it is on them now, not on the picture (the magnifier would lie over them).
+            const at = Qt.point(overlay.px(overlay.screenModel.cursor.x), overlay.py(overlay.screenModel.cursor.y))
+            const within = (r) => at.x >= r.x && at.x < r.x + r.width && at.y >= r.y && at.y < r.y + r.height
+            if (overlay.screenModel.cursorHere && ((toolbar.visible && toolbar.visibleRects.some(within))
+                                                   || (sizeLabel.visible && within(sizeLabel))))
+                overlay.session.mouseLeft(overlay.screenModel.index)
+        }
+    }
+
     flags: Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Tool
     color: "black"
     title: qsTr("截图")
 
     FrameAnimation { // drives the hover outline's smooth transition only while it is moving or holding (#761)
-        running: overlay.visible && overlay.hoverHere && overlay.hoverMotionOn && overlay.screenModel.hoverAnimating
+        running: overlay.visible && (overlay.hoverHere || overlay.addHoverHere) && overlay.hoverMotionOn && overlay.screenModel.hoverAnimating
         onTriggered: overlay.screenModel.stepHoverAnimation(frameTime)
     }
 
@@ -140,25 +163,31 @@ Window {
         }
     }
 
-    Item { // the window or control a click picks: an outline just inside it
-        visible: overlay.hoverHere
+    Item { // the window or control a click picks (or Shift+click unions with, #776)
+        visible: overlay.hoverHere || overlay.addHoverHere
         x: overlay.px(overlay.hover.x)
         y: overlay.py(overlay.hover.y)
         width: overlay.px(overlay.hover.width)
         height: overlay.py(overlay.hover.height)
 
+        readonly property real lineX: overlay.px(overlay.line)
+        readonly property real lineY: overlay.py(overlay.line)
+
         Rectangle {
+            visible: overlay.addHoverHere
             anchors.fill: parent
-            color: "transparent"
-            border.width: overlay.px(overlay.line)
-            border.color: Theme.accent
+            color: Qt.rgba(Theme.accent.r, Theme.accent.g, Theme.accent.b, 0.14)
         }
+        Rectangle { x: 0; y: 0; width: parent.width; height: parent.lineY; color: Theme.accent }
+        Rectangle { x: 0; y: parent.height - parent.lineY; width: parent.width; height: parent.lineY; color: Theme.accent }
+        Rectangle { x: 0; y: parent.lineY; width: parent.lineX; height: Math.max(0, parent.height - 2 * parent.lineY); color: Theme.accent }
+        Rectangle { x: parent.width - parent.lineX; y: parent.lineY; width: parent.lineX; height: Math.max(0, parent.height - 2 * parent.lineY); color: Theme.accent }
     }
 
     Item { // the selection's frame, just outside it, and its eight handles
         id: frame
 
-        readonly property int handle: Math.round(7 * overlay.dpr) | 1 // odd: centred on the edge line
+        readonly property int handle: overlay.session.frameHandle(overlay.dpr, overlay.session.frameWeight) // odd: centred on the edge line
 
         visible: overlay.selectedHere
         x: overlay.px(overlay.selection.x)
@@ -166,14 +195,19 @@ Window {
         width: overlay.px(overlay.selection.width)
         height: overlay.py(overlay.selection.height)
 
-        Rectangle {
-            x: -overlay.px(overlay.line)
-            y: -overlay.py(overlay.line)
-            width: parent.width + 2 * overlay.px(overlay.line)
-            height: parent.height + 2 * overlay.py(overlay.line)
-            color: "transparent"
-            border.width: overlay.px(overlay.line)
-            border.color: Theme.accent
+        Item { // four solid edges leave the selection uncovered (#498, #824)
+            readonly property real lineX: overlay.px(overlay.line)
+            readonly property real lineY: overlay.py(overlay.line)
+
+            x: -lineX
+            y: -lineY
+            width: parent.width + 2 * lineX
+            height: parent.height + 2 * lineY
+
+            Rectangle { x: 0; y: 0; width: parent.width; height: parent.lineY; color: Theme.accent }
+            Rectangle { x: 0; y: parent.height - parent.lineY; width: parent.width; height: parent.lineY; color: Theme.accent }
+            Rectangle { x: 0; y: parent.lineY; width: parent.lineX; height: Math.max(0, parent.height - 2 * parent.lineY); color: Theme.accent }
+            Rectangle { x: parent.width - parent.lineX; y: parent.lineY; width: parent.lineX; height: Math.max(0, parent.height - 2 * parent.lineY); color: Theme.accent }
         }
 
         Repeater {
@@ -318,12 +352,18 @@ Window {
         }
         onVisibleChanged: chooseEnd()
         Component.onCompleted: chooseEnd()
-        // The x of a row `wide` in this item: at the chosen end, kept on the screen when it is wider than the toolbar.
+        readonly property rect toolbarArea: overlay.screenModel.toolbarBounds
+        // The x of a row `wide` in this item: at the chosen end, kept within toolbarArea when wider than the toolbar.
         function rowX(wide) {
-            return Math.round(Math.max(4 - x, Math.min(atEnd ? width - wide : 0, overlay.width - 4 - x - wide)) * overlay.dpr) / overlay.dpr
+            const left = overlay.px(toolbarArea.x) + 4
+            const right = overlay.px(toolbarArea.x + toolbarArea.width) - 4
+            return Math.round(Math.max(left - x, Math.min(atEnd ? width - wide : 0, right - x - wide)) * overlay.dpr) / overlay.dpr
         }
         // Placed as two rows always, so the toolbar stays put when the panel comes and goes.
-        readonly property point place: overlay.screenModel.placeToolbar(overlay.selection, bar.width, bar.height + gap + panelHeight)
+        readonly property point place: {
+            const area = toolbarArea // re-evaluate if a taskbar above the overlay narrows the free area (#834)
+            return area.width >= 0 ? overlay.screenModel.placeToolbar(overlay.selection, bar.width, bar.height + gap + panelHeight) : Qt.point(0, 0)
+        }
         // Where placeToolbar put it: below the selection, above it, or inside at its bottom.
         readonly property string side: manuallyPlaced ? manualSide
                                       : place.y >= overlay.py(overlay.selection.y + overlay.selection.height) ? "below"
@@ -335,8 +375,11 @@ Window {
         readonly property AnnotateStylePanel panel: stylePanelLoader.item as AnnotateStylePanel
         readonly property AnnotateSmartHint smartHint: smartHintLoader.item as AnnotateSmartHint
         // A drawing, moving or reshaping gesture reaching the rows in view
-        // (3.5): the toolbar fades out of the way until it ends.
+        // (3.5): the toolbar fades out of the way until it ends. For an
+        // element to add under it too (CaptureSession.toolsAside).
         readonly property bool stepAside: {
+            if (overlay.session.toolsAside)
+                return true
             const m = overlay.annotation
             if (!m || !m.gestureActive)
                 return false
@@ -405,6 +448,16 @@ Window {
             blockRect: toolbar.visibleRows
             opensDown: toolbar.side === "below"
             atEnd: toolbar.atEnd
+            property bool hadSecond: false
+            Component.onCompleted: hadSecond = secondShown
+            onSecondShownChanged: {
+                if (toolbar.manuallyPlaced && toolbar.manualSide !== "below" && hadSecond !== secondShown) {
+                    const delta = secondRowExtent
+                    toolbar.manualPosition = Qt.point(toolbar.manualPosition.x,
+                        toolbar.bounded(toolbar.manualPosition.y + (secondShown ? -delta : delta), overlay.height, toolbar.height))
+                }
+                hadSecond = secondShown
+            }
             onKeyForwarded: (event) => keys.handleKey(event)
             onKeyReleased: (event) => keys.handleRelease(event)
             onMoveStarted: {
@@ -412,6 +465,8 @@ Window {
                 toolbar.beginMove()
             }
             onMoveBy: (dx, dy) => toolbar.moveBy(dx, dy)
+
+            OverTools { enabled: !bar.keysOpen && !bar.dragging }
         }
 
         Loader { // 智能打码's offer, loaded only when smart redact finds items
@@ -423,6 +478,8 @@ Window {
                 visible: !toolbar.panelShown && found > 0
                 x: toolbar.rowX(width)
                 y: toolbar.panelY + Math.round((toolbar.panelHeight - height) / 2 * overlay.dpr) / overlay.dpr
+
+                OverTools {}
             }
         }
 
@@ -430,15 +487,26 @@ Window {
             id: stylePanelLoader
             active: toolbar.panelMade || toolbar.panelShown
             sourceComponent: AnnotateStylePanel {
+                id: stylePanel
                 objectName: "captureStylePanel"
                 visible: toolbar.panelShown
+                movable: true
                 // Its edge and the toolbar's together, at the second card's end.
                 x: toolbar.rowX(width)
                 y: toolbar.panelY
                 height: toolbar.panelHeight
+                room: overlay.width - 8
                 annot: overlay.annotation
                 dpr: overlay.dpr
                 direction: toolbar.side === "below" ? 1 : -1
+                onMoveStarted: {
+                    bar.keysOpen = false
+                    overlay.session.mouseLeft(overlay.screenModel.index)
+                    toolbar.beginMove()
+                }
+                onMoveBy: (dx, dy) => toolbar.moveBy(dx, dy)
+
+                OverTools { enabled: !stylePanel.dragging }
             }
         }
     }
@@ -456,6 +524,12 @@ Window {
         areaWidth: overlay.width
         areaHeight: overlay.height
         avoid: toolbar.visible ? Qt.rect(toolbar.x, toolbar.y, toolbar.width, toolbar.height) : Qt.rect(0, 0, 0, 0)
+        opacity: overlay.session.toolsAside ? 0 : 1
+        enabled: !overlay.session.toolsAside
+
+        Behavior on opacity { NumberAnimation { duration: 100 } }
+
+        OverTools {}
     }
 
     Rectangle { // the magnifier: the pixels round the cursor, where it is, its colour
@@ -501,14 +575,19 @@ Window {
                 height: parent.height
                 color: Qt.rgba(Theme.accent.r, Theme.accent.g, Theme.accent.b, 0.25)
             }
-            Rectangle { // the pixel under the cursor
+            Item { // the pixel under the cursor
+                readonly property real edgeX: overlay.px(1)
+                readonly property real edgeY: overlay.py(1)
+
                 x: overlay.px((magnifier.cells - 1) / 2 * magnifier.cell)
                 y: overlay.py((magnifier.cells - 1) / 2 * magnifier.cell)
                 width: overlay.px(magnifier.cell)
                 height: overlay.py(magnifier.cell)
-                color: "transparent"
-                border.width: overlay.px(1)
-                border.color: Theme.accentText
+
+                Rectangle { x: 0; y: 0; width: parent.width; height: parent.edgeY; color: Theme.accentText }
+                Rectangle { x: 0; y: parent.height - parent.edgeY; width: parent.width; height: parent.edgeY; color: Theme.accentText }
+                Rectangle { x: 0; y: parent.edgeY; width: parent.edgeX; height: Math.max(0, parent.height - 2 * parent.edgeY); color: Theme.accentText }
+                Rectangle { x: parent.width - parent.edgeX; y: parent.edgeY; width: parent.edgeX; height: Math.max(0, parent.height - 2 * parent.edgeY); color: Theme.accentText }
             }
         }
 
@@ -606,7 +685,10 @@ Window {
             onPositionChanged: (mouse) => overlay.session.mouseMoved(overlay.screenModel.index, mouse.x, mouse.y)
             onExited: overlay.session.mouseLeft(overlay.screenModel.index) // onto the toolbar: no magnifier there
             onEntered: overlay.session.mouseMoved(overlay.screenModel.index, mouseX, mouseY) // the toolbar gone from under it too
-            onPressed: (mouse) => overlay.session.mousePressed(overlay.screenModel.index, mouse.x, mouse.y, mouse.button)
+            onPressed: (mouse) => {
+                keys.forceActiveFocus()
+                overlay.session.mousePressed(overlay.screenModel.index, mouse.x, mouse.y, mouse.button)
+            }
             onReleased: (mouse) => overlay.session.mouseReleased(overlay.screenModel.index, mouse.x, mouse.y, mouse.button)
             // Only the left button's: a second middle or side click is two presses of their own
             onDoubleClicked: (mouse) => {

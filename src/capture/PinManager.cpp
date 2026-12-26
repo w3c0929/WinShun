@@ -1,5 +1,6 @@
 #include "PinManager.h"
 
+#include "PictureSave.h"
 #include "PictureWrite.h"
 #include "platform/Shell.h"
 
@@ -43,7 +44,9 @@ enum MenuCommand {
     AllTopmostCommand,
     OtherSideCommand,
     CopyTranslationCommand,
+    CopyBlockTranslationCommand,
     TranslateCommand,
+    RetranslateCommand,
     CopyPictureCommand,
     OcrCopyCommand,
     OcrTableCommand,
@@ -53,11 +56,36 @@ enum MenuCommand {
     ShowAllGroupsCommand,
     CopyFileCommand,
     HangCommand,
-    FrameCommand
+    FrameCommand,
+    CollageCommand,
+    PutAwayCommand,
+    PutOthersAwayCommand,
+    ShowPutAwayCommand
 };
 
 constexpr int kMoveGroupBase = 1000;
 constexpr int kSwitchGroupBase = 2000;
+constexpr int kOpacityBase = 3000; // + the tenths, 1 to 10 (Ctrl+wheel's steps)
+
+// 透明度: the steps most wanted, and the pin's own when the wheel put it between them.
+shell::MenuItem opacityMenu(int percent)
+{
+    const QString name = PinManager::tr("透明度");
+    shell::MenuItem menu {0, percent < 100 ? PinManager::tr("透明度 %1%").arg(percent) : name};
+    menu.glyph = u"ph:drop-half"_s;
+    std::vector<int> steps {100, 80, 60, 40, 20};
+    if (std::ranges::find(steps, percent) == steps.end()) {
+        steps.push_back(percent);
+        std::ranges::sort(steps, std::greater {});
+    }
+    for (const int step : steps)
+        menu.children.push_back({kOpacityBase + step / 10, u"%1%"_s.arg(step), step == percent});
+    menu.children.push_back(shell::MenuItem::separator());
+    shell::MenuItem wheel {0, PinManager::tr("按住 Ctrl 滚动滚轮可微调"), false, false};
+    wheel.secondary = true;
+    menu.children.push_back(std::move(wheel));
+    return menu;
+}
 
 shell::MenuItem command(int id, QString text, char16_t glyph, bool checked = false, bool enabled = true)
 {
@@ -161,9 +189,57 @@ PinWindow* PinManager::add(const QImage& image, QPoint origin, bool screenshot, 
     host.ocr = [this](PinWindow* pin) { readWords(pin); };
     host.ocrCopy = [this](PinWindow* pin) { copyWords(pin); };
     host.hang = [this](PinWindow* pin) { hang(pin); };
+    host.collage = [this](PinWindow* pin) { collage(pin); };
     host.formula = [this](PinWindow* pin) {
         if (m_callbacks.formula)
             m_callbacks.formula(pin->readableImage(), pin->pictureRect());
+    };
+    host.translate = [this](PinWindow* pin) {
+        if (m_callbacks.translate)
+            m_callbacks.translate(pin);
+    };
+    host.retranslate = [this](PinWindow* pin, const QString& target) {
+        if (m_callbacks.retranslate)
+            m_callbacks.retranslate(pin, target);
+        else if (m_callbacks.translate)
+            m_callbacks.translate(pin);
+    };
+    host.openTranslateSetup = m_callbacks.openTranslateSetup;
+    host.chooseTranslateTarget = [this](PinWindow* pin, QPoint screenAnchor) {
+        if (!pin || !contains(pin))
+            return;
+        const std::array<std::pair<QString, QString>, 9> targets {{
+            {QString(), tr("自动（中⇄英，日/韩→中）")},
+            {u"zh"_s, tr("中文")},
+            {u"en"_s, tr("英文")},
+            {u"ja"_s, tr("日文")},
+            {u"ko"_s, tr("韩文")},
+            {u"fr"_s, tr("法文")},
+            {u"de"_s, tr("德文")},
+            {u"es"_s, tr("西班牙文")},
+            {u"ru"_s, tr("俄文")},
+        }};
+        std::vector<shell::MenuItem> items;
+        const QString cur = pin->translateTarget().trimmed().toLower();
+        for (int i = 0; i < static_cast<int>(targets.size()); ++i) {
+            const bool checked = (targets[i].first.isEmpty() && (cur.isEmpty() || cur == u"auto"))
+                || (!targets[i].first.isEmpty() && cur == targets[i].first);
+            items.push_back(command(100 + i, targets[i].second, 0, checked));
+        }
+        const HWND hwnd = pin->hwnd();
+        m_menuPin = pin;
+        const POINT pt {screenAnchor.x(), screenAnchor.y()};
+        const int chosen = m_callbacks.popupMenu ? m_callbacks.popupMenu(hwnd, items, pt) : shell::popupMenu(hwnd, items, pt);
+        m_menuPin = nullptr;
+        if (!contains(pin))
+            return;
+        if (chosen >= 100 && chosen < 100 + static_cast<int>(targets.size())) {
+            const QString target = targets[static_cast<std::size_t>(chosen - 100)].first;
+            if (m_callbacks.retranslate)
+                m_callbacks.retranslate(pin, target);
+            else if (m_callbacks.translate)
+                m_callbacks.translate(pin);
+        }
     };
     host.dark = m_callbacks.dark;
     host.accent = m_callbacks.accent;
@@ -175,6 +251,7 @@ PinWindow* PinManager::add(const QImage& image, QPoint origin, bool screenshot, 
     }
     host.readLines = m_callbacks.readLines;
     host.ocrAvailable = m_callbacks.ocrAvailable;
+    host.ocrModelKey = m_callbacks.ocrModelKey;
     host.takenTabs = [this](const PinWindow* self) {
         std::vector<QRect> tabs;
         for (const auto& p : m_pins) {
@@ -206,7 +283,7 @@ PinWindow* PinManager::add(const QImage& image, QPoint origin, bool screenshot, 
     // The screenshot flag identifies the source, not the pixel format.
     auto pin = kept
         ? std::make_unique<PinWindow>(image, origin, std::move(host), std::nullopt, kept->framed,
-              PinWindow::Kept {kept->zoom, kept->fitZoom, kept->opacity, kept->topmost})
+              PinWindow::Kept {kept->zoom, kept->fitZoom, kept->opacity, kept->topmost, kept->scroll})
         : std::make_unique<PinWindow>(image, origin, std::move(host), fitAbout, m_framed);
     pin->setScreenshot(screenshot);
     pin->setProject(std::move(project));
@@ -242,9 +319,35 @@ bool PinManager::contains(const PinWindow* pin) const
 
 bool PinManager::hasHistoryPin(quint64 historyId) const
 {
+    return findHistoryPin(historyId) != nullptr;
+}
+
+PinWindow* PinManager::findHistoryPin(quint64 historyId) const
+{
     if (historyId == 0)
+        return nullptr;
+    const auto it = std::ranges::find_if(m_pins, [historyId](const auto& p) { return p->historyId() == historyId; });
+    return it == m_pins.end() ? nullptr : it->get();
+}
+
+bool PinManager::revealHistoryPin(quint64 historyId)
+{
+    PinWindow* pin = findHistoryPin(historyId);
+    if (!pin)
         return false;
-    return std::ranges::any_of(m_pins, [historyId](const auto& p) { return p->historyId() == historyId; });
+    if (pin->groupHidden())
+        switchGroup(pin->groupId());
+    if (m_hidden)
+        setAllHidden(false);
+    if (pin->putAway()) {
+        pin->setPutAway(false);
+        syncHints();
+    }
+    if (const HWND hwnd = pin->hwnd()) {
+        ::SetWindowPos(hwnd, pin->topmost() ? HWND_TOPMOST : HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE);
+        ::SetForegroundWindow(hwnd);
+    }
+    return true;
 }
 
 bool PinManager::anyClickThrough() const
@@ -301,7 +404,7 @@ void PinManager::closeOthers(const PinWindow* keep)
 {
     std::vector<PinWindow*> others;
     for (const auto& p : m_pins) {
-        if (p.get() != keep && !p->groupHidden())
+        if (p.get() != keep && !p->groupHidden() && !p->putAway())
             others.push_back(p.get());
     }
     for (PinWindow* p : others)
@@ -461,6 +564,59 @@ void PinManager::setAllHidden(bool hidden)
     syncHints();
 }
 
+void PinManager::putAway(PinWindow* pin)
+{
+    if (!pin || !contains(pin))
+        return;
+    hintStop(pin);
+    pin->setPutAway(true);
+    syncHints();
+    if (noneInSight() && !m_noneLeftTold && m_callbacks.noneLeft) {
+        m_noneLeftTold = true;
+        m_callbacks.noneLeft();
+    }
+}
+
+void PinManager::putOthersAway(const PinWindow* keep)
+{
+    for (const auto& p : m_pins) {
+        if (p.get() == keep || p->groupHidden())
+            continue;
+        hintStop(p.get());
+        p->setPutAway(true);
+    }
+    syncHints();
+}
+
+int PinManager::putAwayCount() const
+{
+    return static_cast<int>(std::ranges::count_if(m_pins, [](const auto& p) { return p->putAway() && !p->groupHidden(); }));
+}
+
+void PinManager::showPutAway()
+{
+    for (const auto& p : m_pins) {
+        if (!p->groupHidden())
+            p->setPutAway(false);
+    }
+    if (m_hidden)
+        setAllHidden(false);
+    syncHints();
+}
+
+bool PinManager::noneInSight() const
+{
+    return m_hidden || (putAwayCount() > 0 && putAwayCount() == visiblePinCount());
+}
+
+void PinManager::toggleAll()
+{
+    if (noneInSight())
+        showPutAway();
+    else
+        setAllHidden(true);
+}
+
 void PinManager::restyle()
 {
     for (const auto& p : m_pins)
@@ -583,7 +739,7 @@ void PinManager::syncHints()
     bool shown = false;
     if (pin && m_hints.shown() && !m_hidden && pin->form() == PinForm::Full && pin->hwnd()) {
         const bool ocr = m_callbacks.readLines && m_callbacks.ocrAvailable && m_callbacks.ocrAvailable();
-        const std::vector<PinKeyRow> rows = pinKeyRows(m_keys, ocr, pin->hasOtherSide(), pin->translationShown(), canHang());
+        const std::vector<PinKeyRow> rows = pinKeyRows(m_keys, ocr, pin->hasOtherSide(), pin->translationShown(), canHang(), pin->canScroll());
         const PinKeyCard::Look look = m_callbacks.keyCardLook ? m_callbacks.keyCardLook()
                                                               : PinKeyCard::Look::fallback(m_callbacks.dark && m_callbacks.dark());
         MONITORINFO monitor {};
@@ -675,6 +831,12 @@ void PinManager::hang(PinWindow* pin)
         m_callbacks.hang(pin->image(), pin->project());
 }
 
+void PinManager::collage(PinWindow* pin)
+{
+    if (m_callbacks.collage && !pin->image().isNull())
+        m_callbacks.collage(pin->image(), pin->pictureRect());
+}
+
 void PinManager::showMenu(PinWindow* pin, POINT at)
 {
     const bool ocrAvailable = m_callbacks.ocrAvailable && m_callbacks.ocrAvailable();
@@ -721,7 +883,7 @@ void PinManager::showMenu(PinWindow* pin, POINT at)
 
     auto all = command(0, tr("全部贴图"), 0xE8A9);
     all.children = {
-        command(HideAllCommand, m_hidden ? tr("显示全部贴图") : tr("隐藏全部贴图"), 0xE890),
+        command(HideAllCommand, noneInSight() ? tr("显示全部贴图") : tr("隐藏全部贴图"), 0xE890),
         command(AllTopmostCommand, tr("全部置顶"), 0xE718, allTopmost()),
     };
     if (m_groups.hasCustomGroups() && !m_groups.showingAll())
@@ -747,6 +909,11 @@ void PinManager::showMenu(PinWindow* pin, POINT at)
         onLine.glyph = u"ph:coat-hanger"_s;
         items.push_back(std::move(onLine));
     }
+    if (m_callbacks.collage) { // 拼图 (#802): with other pictures into one
+        shell::MenuItem together {CollageCommand, tr("加入拼图") + hint(KeyAction::PinCollage)};
+        together.glyph = u"ph:images"_s;
+        items.push_back(std::move(together));
+    }
     const bool hasSource = !pin->sourcePath().isEmpty();
     if (hasSource) {
         items.push_back(command(SaveSourceCommand,
@@ -762,9 +929,14 @@ void PinManager::showMenu(PinWindow* pin, POINT at)
         items.push_back(std::move(savePdf));
     }
     items.push_back(shell::MenuItem::separator());
+    const QString blockText = full ? pin->blockTranslationAt(QPoint(at.x, at.y)) : QString();
     if (full && pin->hasOtherSide()) { // 截图翻译 (#191): the translation is one side, the original the other
         items.push_back(command(OtherSideCommand, (pin->translationShown() ? tr("显示原文") : tr("显示译文")) + u"\tTab"_s, 0xE8C1));
-        items.push_back(command(CopyTranslationCommand, tr("复制译文"), 0xE8C8));
+        if (!blockText.isEmpty())
+            items.push_back(command(CopyBlockTranslationCommand, tr("复制此段译文"), 0xE8C8));
+        items.push_back(command(CopyTranslationCommand, tr("复制全部译文"), 0xE8C8));
+        if (m_callbacks.retranslate || m_callbacks.translate)
+            items.push_back(command(RetranslateCommand, tr("重新翻译"), 0xE72C));
         items.push_back(shell::MenuItem::separator());
     }
     if (full) {
@@ -785,7 +957,7 @@ void PinManager::showMenu(PinWindow* pin, POINT at)
             items.push_back(std::move(formula));
         }
         if (m_callbacks.translate && !pin->hasOtherSide())
-            items.push_back(command(TranslateCommand, tr("翻译"), 0xE8C1, false, ocrAvailable));
+            items.push_back(command(TranslateCommand, tr("翻译") + u"\tShift+T"_s, 0xE8C1, false, ocrAvailable));
         items.push_back(command(PickTextCommand, tr("选择文字") + hint(KeyAction::PinTextPick), 0xE8D2,
             pin->textMode(), (ocrAvailable && pin->canPickText()) || pin->hasRecognizedLines()));
         items.push_back(shell::MenuItem::separator());
@@ -797,6 +969,7 @@ void PinManager::showMenu(PinWindow* pin, POINT at)
         shell::MenuItem frame {FrameCommand, tr("边框和阴影"), pin->framed()};
         frame.glyph = u"ph:square"_s;
         items.push_back(std::move(frame));
+        items.push_back(opacityMenu(static_cast<int>(std::lround(pin->opacity() * 100))));
     } else {
         items.push_back(command(ExpandCommand, tr("展开"), 0xE740));
         items.push_back(shell::MenuItem::separator());
@@ -804,6 +977,12 @@ void PinManager::showMenu(PinWindow* pin, POINT at)
     }
     items.push_back(shell::MenuItem::separator());
     items.push_back(std::move(groupMenu));
+    items.push_back(command(PutAwayCommand, tr("隐藏"), 0xED1A));
+    const int away = putAwayCount();
+    items.push_back(command(PutOthersAwayCommand, tr("隐藏其他"), 0xED1A, false, visiblePinCount() - away > 1));
+    if (away > 0)
+        items.push_back(command(ShowPutAwayCommand, tr("显示隐藏的贴图（%1）").arg(away), 0xE890));
+    items.push_back(shell::MenuItem::separator());
     items.push_back(command(CloseCommand, tr("关闭") + hint(KeyAction::PinClose), 0xE8BB));
     items.push_back(command(CloseOthersCommand, tr("关闭其他"), 0xE8BB));
     items.push_back(std::move(all));
@@ -834,6 +1013,9 @@ void PinManager::showMenu(PinWindow* pin, POINT at)
     case HangCommand:
         hang(pin);
         break;
+    case CollageCommand:
+        collage(pin);
+        break;
     case SaveSourceCommand:
         if (!pin->sourcePath().isEmpty()) {
             if (m_callbacks.saveSource)
@@ -850,31 +1032,22 @@ void PinManager::showMenu(PinWindow* pin, POINT at)
     case SavePdfCommand: {
         const bool pdf = chosen == SavePdfCommand;
         const QString source = pin->sourcePath();
-        const std::vector<shell::SaveFileFilter> filters {
-            {tr("PNG 图片"), u"*.png"_s, u"png"_s},
-            {tr("PDF 文档"), u"*.pdf"_s, u"pdf"_s},
-            {tr("JPEG 图片"), u"*.jpg;*.jpeg"_s, u"jpg"_s},
-            {tr("BMP 图片"), u"*.bmp"_s, u"bmp"_s},
-            {tr("TIFF 图片"), u"*.tif;*.tiff"_s, u"tiff"_s},
-        };
-        int filterIndex = 0;
-        if (pdf) {
-            filterIndex = 1;
-        } else if (!source.isEmpty()) {
+        const SavePrefs prefs = m_callbacks.savePrefs ? m_callbacks.savePrefs() : SavePrefs();
+        SaveFormat format = pdf ? SaveFormat::Pdf : source.isEmpty() ? prefs.format : SaveFormat::Png;
+        if (!pdf && !source.isEmpty()) { // as the file it came from
             const QString suffix = QFileInfo(source).suffix().toLower();
             if (suffix == u"jpg" || suffix == u"jpeg" || suffix == u"jpe" || suffix == u"jfif")
-                filterIndex = 2;
+                format = SaveFormat::Jpeg;
+            else if (suffix == u"webp")
+                format = SaveFormat::Webp;
             else if (suffix == u"bmp" || suffix == u"dib")
-                filterIndex = 3;
+                format = SaveFormat::Bmp;
             else if (suffix == u"tif" || suffix == u"tiff")
-                filterIndex = 4;
+                format = SaveFormat::Tiff;
         }
-        const QString baseName = source.isEmpty()
-            ? QFileInfo(screenshotFileName(QDateTime::currentDateTime(), {})).completeBaseName()
-            : QFileInfo(source).completeBaseName();
-        const QString name = baseName + u'.' + filters[static_cast<std::size_t>(filterIndex)].extension;
-        const QString title = pdf ? tr("保存为 PDF") : tr("另存为");
-        const QString path = shell::pickSaveFile(hwnd, title, name, filters, filterIndex);
+        const QString path = choosePictureSavePath(hwnd, pdf ? tr("保存为 PDF") : tr("另存为"), format,
+            source.isEmpty() ? QString() : QFileInfo(source).completeBaseName(),
+            prefs.nameFormat, pin->image().size());
         if (!path.isEmpty() && m_callbacks.save && std::ranges::find(m_pins, pin, &std::unique_ptr<PinWindow>::get) != m_pins.end())
             m_callbacks.save(pin->image(), path);
         break;
@@ -905,9 +1078,23 @@ void PinManager::showMenu(PinWindow* pin, POINT at)
         if (m_callbacks.translate)
             m_callbacks.translate(pin);
         break;
+    case RetranslateCommand:
+        if (m_callbacks.retranslate)
+            m_callbacks.retranslate(pin, pin->translateTarget());
+        else if (m_callbacks.translate)
+            m_callbacks.translate(pin);
+        break;
+    case CopyBlockTranslationCommand:
+        if (!blockText.isEmpty() && m_callbacks.copyText) {
+            m_callbacks.copyText(blockText);
+            pin->note(tr("已复制此段译文"));
+        }
+        break;
     case CopyTranslationCommand:
-        if (m_callbacks.copyText)
+        if (m_callbacks.copyText) {
             m_callbacks.copyText(pin->translatedWords());
+            pin->note(tr("已复制全部译文"));
+        }
         break;
     case PickTextCommand:
         if (pin->textMode())
@@ -959,7 +1146,16 @@ void PinManager::showMenu(PinWindow* pin, POINT at)
         closeAll();
         break;
     case HideAllCommand:
-        setAllHidden(!m_hidden);
+        toggleAll();
+        break;
+    case PutAwayCommand:
+        putAway(pin);
+        break;
+    case PutOthersAwayCommand:
+        putOthersAway(pin);
+        break;
+    case ShowPutAwayCommand:
+        showPutAway();
         break;
     case AllTopmostCommand:
         setAllTopmost(!allTopmost());
@@ -976,6 +1172,8 @@ void PinManager::showMenu(PinWindow* pin, POINT at)
             movePinToGroup(pin, groupList[static_cast<std::size_t>(chosen - kMoveGroupBase)].id);
         } else if (chosen >= kSwitchGroupBase && chosen < kSwitchGroupBase + static_cast<int>(groupList.size())) {
             switchGroup(groupList[static_cast<std::size_t>(chosen - kSwitchGroupBase)].id);
+        } else if (chosen > kOpacityBase && chosen <= kOpacityBase + 10) {
+            pin->setOpacity((chosen - kOpacityBase) / 10.0);
         }
         break;
     }
@@ -992,6 +1190,7 @@ pinkeep::State keptState(const PinWindow& pin)
     state.zoom = pin.fullZoom();
     state.fitZoom = pin.pinnedZoom();
     state.opacity = pin.opacity();
+    state.scroll = pin.fullScroll();
     state.topmost = pin.topmost();
     state.clickThrough = pin.clickThrough();
     state.framed = pin.framed();
@@ -1098,12 +1297,11 @@ void PinManager::syncKept()
         content.text = pin->copiedText();
         content.words = pin->translatedWords();
         const QSize size = pin->imageSize();
-        kept.revision = pin->revision();
-        kept.twoSides = translated;
+        const quint64 revision = pin->revision();
         kept.writing = true;
         const pinkeep::Files files = m_store->reserve(kept.id, content);
-        m_keepPool.start([this, work = m_keptWork, pin, id = kept.id, files, size, content = std::move(content)] {
-            KeptWork::Written written {pin, id, files, size, pinkeep::write(files, content)};
+        m_keepPool.start([this, work = m_keptWork, pin, id = kept.id, revision, translated, files, size, content = std::move(content)] {
+            KeptWork::Written written {pin, id, revision, translated, files, size, pinkeep::write(files, content)};
             {
                 const std::scoped_lock lock(work->mutex);
                 work->written.push_back(std::move(written));
@@ -1138,7 +1336,11 @@ void PinManager::drainKept()
         if (!done.ok) {
             qWarning() << "Screen capture: a pin's picture could not be kept in" << m_store->folder();
             m_store->discard(done.files);
-            continue; // tried again when the pin changes, not in a loop
+            continue; // revision stays unadvanced so the next save or shutdown retries without a tight loop
+        }
+        if (there) {
+            kept->second.revision = done.revision;
+            kept->second.twoSides = done.twoSides;
         }
         m_store->written(done.id, done.files, done.size);
         // Changed again while that was written (turned twice in a row).

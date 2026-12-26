@@ -73,6 +73,7 @@ Window {
         if (active) {
             input.forceActiveFocus() // clicked, double Ctrl, or typed into
         } else {
+            previewHoverTimer.stop()
             closeMenu()
             nameTip.dismiss()
             barTip.dismiss()
@@ -84,6 +85,8 @@ Window {
     onVisibleChanged: {
         pointerKeys.keysMoved() // shown under a pointer that has not moved yet
         if (!visible) {
+            spaceTogglesPreview = false
+            previewHoverTimer.stop()
             hoverOpened = -1
             hoverDwell.stop()
             numberHints.closed()
@@ -129,8 +132,8 @@ Window {
             : hoveredButton === recentButton
               ? (window.bar.quickView === DialogBar.RecentView ? qsTr("最近 · 再点返回全部") : qsTr("最近"))
             : hoveredButton === moreButton ? qsTr("更多") : ""
-        shortcut: hoveredButton === favButton ? "Alt+B"
-                : hoveredButton === recentButton ? "Alt+R" : ""
+        shortcut: hoveredButton === favButton ? (window.bar.previewHotkey === "Alt+B" ? "" : "Alt+B")
+                : hoveredButton === recentButton ? (window.bar.previewHotkey === "Alt+R" ? "" : "Alt+R") : ""
     }
 
     Binding {
@@ -144,10 +147,64 @@ Window {
         value: Theme.matchWeight
     }
 
+    // Space types a space while typing until the selection was moved or the
+    // preview opened (when previewHotkey is Space), or while nothing is typed
+    // (GitHub #836).
+    property bool spaceTogglesPreview: false
+    property point previewHoverPos: Qt.point(-1, -1)
+    property int previewHoverRow: -1
+    PointerAim { id: previewAim }
+    Timer {
+        id: previewHoverTimer
+        property bool aiming
+        interval: aiming ? 300 : 200
+        onTriggered: {
+            if (!aiming || !previewAim.over(window.bar.previewWindowArea()))
+                window.bar.previewHover(window.previewHoverRow)
+        }
+    }
+    function rowHoverMoved(index, globalPos) {
+        if (globalPos.x === previewHoverPos.x && globalPos.y === previewHoverPos.y)
+            return
+        previewHoverPos = globalPos
+        const passing = previewAim.heading(globalPos, window.bar.previewWindowArea())
+        if (Qt.application.keyboardModifiers & (Qt.ControlModifier | Qt.ShiftModifier))
+            return
+        if (!passing && !previewHoverTimer.aiming && index === previewHoverRow && previewHoverTimer.running)
+            return
+        if (index !== previewHoverRow)
+            window.bar.previewPointerMoved()
+        previewHoverRow = index
+        previewHoverTimer.aiming = passing
+        previewHoverTimer.restart()
+    }
+    function togglePreview() {
+        spaceTogglesPreview = true
+        previewHoverTimer.stop()
+        const row = takeTargetRow()
+        if (row >= 0)
+            window.bar.togglePreview(row)
+    }
+    function rowPreviewRequested(index) {
+        spaceTogglesPreview = true
+        previewHoverTimer.stop()
+        window.bar.clearPreviewTextInteracted()
+        window.bar.togglePreview(index)
+        list.currentIndex = index
+        list.reveal(index)
+        window.bar.chooseRow(index)
+        pointerKeys.keysMoved()
+    }
+
     function move(delta) {
         pointerKeys.keysMoved() // the keys are for this row now, not one under a pointer left where it was
-        if (list.count > 0)
+        spaceTogglesPreview = true
+        previewHoverTimer.stop()
+        window.bar.clearPreviewTextInteracted()
+        if (list.count > 0) {
             list.currentIndex = Math.max(0, Math.min(list.count - 1, list.currentIndex + delta))
+            list.reveal(list.currentIndex)
+        }
     }
     // The 应用 grid's keys: the arrows move by a tile, Enter picks, as a row's.
     function moveAppGrid(key) {
@@ -521,6 +578,17 @@ Window {
             event.accepted = true
             return
         }
+        if (input.preeditText.length === 0 && list.visible && list.count > 0) {
+            const spacePreview = window.bar.takesSpacePreview(
+                event.key, event.modifiers, input.text.length === 0, spaceTogglesPreview)
+            const hotkeyPreview = event.key !== Qt.Key_Space && window.bar.isPreviewKey(event.key, event.modifiers)
+            if (spacePreview || hotkeyPreview) {
+                if (!event.isAutoRepeat)
+                    togglePreview()
+                event.accepted = true
+                return
+            }
+        }
         if (input.preeditText.length === 0 && (event.modifiers & ~Qt.KeypadModifier) === Qt.AltModifier) {
             if (event.key === Qt.Key_B && window.bar.hasFavorites) {
                 if (!event.isAutoRepeat)
@@ -537,13 +605,30 @@ Window {
         }
         const zoom = input.preeditText.length === 0 ? SearchKeys.uiZoomAction(event.key, event.modifiers) : SearchKeys.zoomNone
         if (zoom !== SearchKeys.zoomNone) {
-            if (!event.isAutoRepeat)
+            if (window.bar.previewTakesZoom()) {
+                if (!event.isAutoRepeat || zoom !== SearchKeys.zoomReset)
+                    window.bar.zoomPreview(zoom === SearchKeys.zoomReset ? FilePreview.ZoomReset
+                                           : zoom === SearchKeys.zoomIn ? FilePreview.ZoomIn : FilePreview.ZoomOut)
+            } else if (!event.isAutoRepeat) {
                 window.bar.adjustUiSize(zoom === SearchKeys.zoomReset ? 0 : zoom)
+            }
             event.accepted = true
             return
         }
         const ctrl = (event.modifiers & Qt.ControlModifier) !== 0
         const shift = (event.modifiers & Qt.ShiftModifier) !== 0
+        // Ctrl+PageUp/PageDown/Home/End scroll or page an open preview (#795, #836).
+        if (ctrl && !shift && (event.modifiers & Qt.AltModifier) === 0 && input.preeditText.length === 0
+                && (event.key === Qt.Key_PageDown || event.key === Qt.Key_PageUp
+                    || event.key === Qt.Key_Home || event.key === Qt.Key_End)) {
+            const action = event.key === Qt.Key_PageDown ? FilePreview.PageDown
+                         : event.key === Qt.Key_PageUp ? FilePreview.PageUp
+                         : event.key === Qt.Key_Home ? FilePreview.Top : FilePreview.Bottom
+            if (window.bar.scrollPreview(action)) {
+                event.accepted = true
+                return
+            }
+        }
         // Ctrl+Tab, Ctrl+Shift+Tab: the next or previous pill over the list.
         if (ctrl && (event.key === Qt.Key_Tab || event.key === Qt.Key_Backtab) && window.groupStripHeight > 0) {
             window.bar.stepGroup(shift || event.key === Qt.Key_Backtab ? -1 : 1)
@@ -588,9 +673,19 @@ Window {
         case Qt.Key_Backtab:
             window.bar.up()
             break
+        case Qt.Key_A:
+            if (ctrl && !shift && (event.modifiers & Qt.AltModifier) === 0
+                    && window.bar.previewTakesSelectAll() && window.bar.selectAllPreviewText())
+                break
+            return
         case Qt.Key_C: {
-            if (!ctrl || !shift)
+            if (!ctrl)
+                return
+            if (!shift) {
+                if (input.selectedText.length === 0 && window.bar.copyPreviewSelection())
+                    break
                 return // Ctrl+C copies the text in the box
+            }
             const row = takeTargetRow()
             if (row >= 0)
                 window.bar.trigger(row, DialogBar.CopyPath)
@@ -602,6 +697,8 @@ Window {
             window.bar.toggleFolderOnly()
             break
         case Qt.Key_Escape:
+            if (window.bar.closePreview())
+                break
             if (input.text.length > 0)
                 input.text = ""
             else
@@ -621,6 +718,8 @@ Window {
         function onPeekingChanged() {
             const at = window.bar.peeking ? -1 : window.rowUnderPointer()
             list.currentIndex = window.bar.peeking || list.count === 0 ? -1 : at >= 0 ? at : 0
+            if (list.currentIndex === 0 && at < 0)
+                list.reveal(0)
         }
         function onNumberPressed(number) { window.openNumber(number) }
         function onHeldKey(number, open) {
@@ -677,10 +776,27 @@ Window {
             anchors.verticalCenter: parent.verticalCenter
             width: 20
             height: width
+            opacity: Theme.seasonalActive ? 0 : 1
             source: "qrc:/branding/logo.svg"
             sourceSize.width: width
             sourceSize.height: height
             smooth: false
+            Accessible.ignored: true
+        }
+        Image {
+            visible: searchIcon.visible && Theme.seasonalActive
+            readonly property real dressedSize: Math.round(searchIcon.width * 1.45)
+            width: dressedSize
+            height: dressedSize
+            anchors.right: searchIcon.right
+            anchors.bottom: searchIcon.bottom
+            anchors.bottomMargin: -1
+            source: Theme.seasonalActive ? Theme.logoSource : ""
+            sourceSize.width: Math.max(1, Math.round(width * window.dpr))
+            sourceSize.height: Math.max(1, Math.round(height * window.dpr))
+            asynchronous: true
+            smooth: true
+            cache: true
             Accessible.ignored: true
         }
 
@@ -730,7 +846,11 @@ Window {
             // The letters showing: a letter picks a row, not typed; read-only
             // also keeps the input method from composing it (see ClipboardPage).
             readOnly: numberHints.jumping
-            onTextChanged: window.bar.query = text
+            onTextChanged: {
+                window.spaceTogglesPreview = false
+                previewHoverTimer.stop()
+                window.bar.query = text
+            }
             onPreeditTextChanged: if (preeditText.length > 0) window.closeMenu()
             Keys.onPressed: (event) => window.handleKey(event)
             Keys.onReleased: (event) => window.handleKeyRelease(event)
@@ -1235,11 +1355,14 @@ Window {
             animate: SystemTheme.animations
             snapRows: true
         }
-        onCurrentIndexChanged: {
-            positionViewAtIndex(currentIndex, ListView.Contain)
-            if (currentIndex === 0)
+        function reveal(index: int) {
+            if (index < 0 || index >= count)
+                return
+            positionViewAtIndex(index, ListView.Contain)
+            if (index === 0)
                 contentY = originY - topMargin
         }
+        onCurrentIndexChanged: window.bar.chooseRow(currentIndex)
         onContentYChanged: nameTip.dismiss() // scrolled: another row under the pointer
         Accessible.role: Accessible.List
         Accessible.name: placeholder.text
@@ -1294,6 +1417,8 @@ Window {
             }
             onClicked: (index, goOnly) => window.bar.choose(index, !goOnly) // as Enter, as Ctrl+Enter
             onMenuRequested: (index, globalPos) => window.openMenu(index, globalPos)
+            onPreviewRequested: (index) => window.rowPreviewRequested(index)
+            onHoverMoved: (index, globalPos) => window.rowHoverMoved(index, globalPos)
         }
     }
 

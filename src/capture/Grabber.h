@@ -11,22 +11,18 @@
 #include <memory>
 #include <vector>
 
+struct ID3D11Device;
+
 namespace ws::capture {
 
 // Pictures of every monitor, as they are on the screen.
 //
 // A single SDR picture uses BitBlt, without a resident GPU capture engine.
-// HDR monitors use Windows.Graphics.Capture (WGC): BitBlt washes them out.
-// With the device warm for them, the SDR monitors beside them use it too.
-// Kept warm for HDR, WGC takes 11–12 ms per 2560x1600 monitor (stage 0).
-// Warm means the D3D11 device (120+ ms the first time in a process) and one capture
-// item per monitor (CreateForMonitor, 22–26 ms each) made ahead, when the
-// HDR capture is turned on and again when the monitors change; each picture
-// then only needs a frame pool and a session. Streams use WGC on demand and
-// release its device afterwards when no HDR monitor needs it.
-// No yellow border: an unpackaged program is allowed borderless capture
-// (GraphicsCaptureAccess::RequestAccessAsync(Borderless) answers Allowed),
-// then IsBorderRequired(false). BitBlt is the way out when WGC fails.
+// HDR monitors capture via DXGI Desktop Duplication (IDXGIOutput5::DuplicateOutput1,
+// R16G16B16A16_FLOAT) first: zero per-capture VRAM leak and 6-8 ms latency;
+// Windows.Graphics.Capture (WGC) is the fallback (rotated screens, RDP,
+// WINSHUN_TEST_HDR_CAPTURE on SDR) and drives continuous streams (long
+// screenshots). BitBlt is the final fallback when both fail.
 //
 // Everything WGC runs on a thread of its own (multi-threaded apartment),
 // which also does the preparing: turning the capture on never holds up the
@@ -70,6 +66,14 @@ public:
 
     // The monitors changed: their capture items are made again.
     void refresh();
+    // Give the capture device's cached textures back to Windows while keeping
+    // the WGC device and monitor items warm between captures.
+    void trim();
+    // Whether the worker currently holds a warm WGC D3D11 device for an HDR monitor.
+    bool hasHdrDevice() const noexcept;
+    // Whether that warm WGC D3D11 device lives on the same adapter as `other`
+    // (keeping its graphics driver loaded without a second standby device).
+    bool keepsAdapter(ID3D11Device* other) const noexcept;
     // A picture of every monitor; blocks until they are taken. `report`
     // (may be null) tells how, for the log; `keepHdr`: an HDR monitor's
     // frame as captured too (Shot::hdrPixels).

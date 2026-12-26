@@ -23,12 +23,14 @@ namespace ws::plugin {
 inline constexpr int kManifestVersion = 1;
 inline constexpr const char* kProtocolVersion = "1";
 
-// A string, or {zh, en}: shown in the interface's language.
+// A string, or {zh, zh_TW, en, ru}: shown in the interface's language.
 struct Text {
     QString zh;
     QString en;
     QString ru {};
-    bool isEmpty() const noexcept { return zh.isEmpty() && en.isEmpty() && ru.isEmpty(); }
+    QString zhTw {};
+    bool isEmpty() const noexcept { return zh.isEmpty() && en.isEmpty() && ru.isEmpty() && zhTw.isEmpty(); }
+    static Text fromObject(const QJsonObject& o);
     QString pick(const QString& locale) const; // the locale's, else fallback
     friend bool operator==(const Text&, const Text&) = default;
 };
@@ -62,6 +64,8 @@ enum class Permission : std::uint32_t {
     // 0.41.0). Win顺 reads them: a plugin's job keeps it from other programs'
     // windows (app/platform/SelectedText.h).
     SelectionRead = 1u << 17,
+    // Those words written over (the `replace_selection` tool), by Win顺 again.
+    SelectionWrite = 1u << 18,
 };
 
 struct Permissions {

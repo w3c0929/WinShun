@@ -191,6 +191,7 @@ Item {
         const next = Math.max(0, Math.min(count - 1, current + delta))
         if (next !== view.currentIndex) {
             view.currentIndex = next
+            view.reveal(next)
             launcher.chooseRow(next)
         }
     }
@@ -269,6 +270,7 @@ Item {
     readonly property var columnMenu: columnLoader.item
     readonly property bool columnMenuOpen: columnMenu !== null && columnMenu.opened
     readonly property int resetColumnsAction: -1 // the other actions are the column's index
+    readonly property int resetSortAction: -2
 
     // A second call while it is open closes it (the opener toggles what it opened).
     // The pane beside the rows, on the screen (menu aim, Main.qml).
@@ -288,6 +290,7 @@ Item {
             text: column.title, checked: column.visible, enabled: column.id !== "name", action: i
         }))
         entries.push({ separator: true })
+        entries.push({ text: qsTr("恢复默认排序"), enabled: launcher.panelSortCustom, action: resetSortAction })
         entries.push({ text: qsTr("恢复默认列"), action: resetColumnsAction })
         columnLoader.active = true
         columnMenu.popup(-1, "columns", entries, globalPos, fromKeyboard === true)
@@ -308,6 +311,8 @@ Item {
             onTriggered: (row, action) => {
                 if (panelMenu.key !== "columns")
                     panel.filterChosen(panelMenu.key, action)
+                else if (action === panel.resetSortAction)
+                    panel.launcher.resetPanelSort()
                 else if (action === panel.resetColumnsAction)
                     panel.launcher.panelColumns.reset()
                 else
@@ -1457,9 +1462,11 @@ Item {
             view: list
             animate: SystemTheme.animations
         }
-        onCurrentIndexChanged: {
-            positionViewAtIndex(currentIndex, ListView.Contain)
-            if (currentIndex === 0)
+        function reveal(index: int) {
+            if (index < 0 || index >= count)
+                return
+            positionViewAtIndex(index, ListView.Contain)
+            if (index === 0)
                 contentY = originY - topMargin
         }
         onContentYChanged: if (panel.nameTip) panel.nameTip.dismiss() // scrolled: another row under the pointer
@@ -1473,7 +1480,12 @@ Item {
         Connections {
             target: panel.launcher
             function onStatusChanged() { Qt.callLater(list.loadMoreAtEnd) }
-            function onPanelRowRestored(index) { if (index >= 0) list.currentIndex = index }
+            function onPanelRowRestored(index) {
+                if (index >= 0) {
+                    list.currentIndex = index
+                    list.reveal(index)
+                }
+            }
         }
 
         delegate: PanelRow {
@@ -1851,6 +1863,7 @@ Item {
             Qt.callLater(() => {
                 const index = panel.launcher.results.indexOf(path)
                 panel.view.currentIndex = index >= 0 ? index : panel.launcher.results.defaultRow()
+                panel.view.reveal(panel.view.currentIndex)
                 panel.searchBar.focusAtEnd()
             })
         }

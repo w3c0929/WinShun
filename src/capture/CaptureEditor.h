@@ -15,6 +15,7 @@
 #include <QSize>
 #include <QSizeF>
 #include <QString>
+#include <QStringList>
 #include <QTimer>
 #include <QtQml/qqmlregistration.h>
 
@@ -47,19 +48,24 @@ class CaptureEditor : public QObject {
     Q_PROPERTY(ws::capture::AnnotationModel* model READ model CONSTANT FINAL)
     Q_PROPERTY(bool open READ isOpen NOTIFY openChanged FINAL)
     Q_PROPERTY(bool fromPin READ fromPin NOTIFY openChanged FINAL)
+    Q_PROPERTY(bool fromLine READ fromLine NOTIFY openChanged FINAL)
     // What the first button says: 复制, or on a pin 完成.
     Q_PROPERTY(QString copyText READ copyText NOTIFY openChanged FINAL)
     // Short display name of the original image file when opened from a writable file (#427); empty otherwise.
     Q_PROPERTY(QString sourceFileName READ sourceFileName NOTIFY openChanged FINAL)
-    Q_PROPERTY(bool ocrAvailable READ ocrAvailable CONSTANT FINAL)
+    Q_PROPERTY(bool ocrAvailable READ ocrAvailable NOTIFY ocrAvailableChanged FINAL)
     // 挂到晾衣绳 has a button here: the line is on, and the picture is not one lent by a plugin.
     Q_PROPERTY(bool hangable READ hangable NOTIFY hangableChanged FINAL)
-    // On a pin (GitHub #343) the window is the pin grown a toolbar: no
-    // title bar, the canvas exactly over the pin's picture, the toolbar's
-    // row and the style panel's row (the band) above it, or below it when
-    // the screen has no room above. Else an ordinary window with its title bar.
+    // 加入拼图 has a button here (#802): the picture is not one lent by a plugin.
+    Q_PROPERTY(bool collageable READ collageable NOTIFY openChanged FINAL)
+    // On a pin the canvas window fits the picture's displayed size (+ inset),
+    // and a separate floating bar window (EditPinBar.qml) holds the toolbar
+    // and style/status rows above, below, or inside the top of the work area.
     Q_PROPERTY(bool pinMode READ pinMode NOTIFY layoutChanged FINAL)
     Q_PROPERTY(bool toolbarBelow READ toolbarBelow NOTIFY layoutChanged FINAL)
+    Q_PROPERTY(bool canvasActive READ canvasActive NOTIFY canvasActiveChanged FINAL)
+    Q_PROPERTY(bool barPopupsOpen READ barPopupsOpen WRITE setBarPopupsOpen NOTIFY barPopupsOpenChanged FINAL)
+    Q_PROPERTY(bool cropEdgeHovered READ cropEdgeHovered WRITE setCropEdgeHovered NOTIFY cropEdgeHoveredChanged FINAL)
     // The window's layout, logical px: what lies above the picture (the
     // title bar and the toolbar, or the band) and below it (the panel's row,
     // or the band); the toolbar's row and the panel's row.
@@ -118,6 +124,7 @@ public:
         QString sourcePath; // original writable file path (#427), if any
         std::function<bool()> alive;
         std::function<void(bool shown)> setShown;
+        std::function<void(QPoint topLeft)> moveTo; // moved while edited: its picture there from now on
         std::function<void(const QImage&, const QByteArray& project)> replace;
         std::function<void(const QImage&, const QString& path)> saveSource;
     };
@@ -130,6 +137,17 @@ public:
     struct OwnerTarget {
         std::function<void(const QImage&, const QByteArray& project)> finished;
         std::function<void()> closed;
+    };
+
+    // A card opened from 晾衣绳: F4 / 挂到晾衣绳 updates that card in place
+    // (preserving order, kept state and annotations), while Enter copies to the
+    // clipboard without mutating the card on the line.
+    struct LineTarget {
+        QImage image;
+        QByteArray project;
+        std::function<bool()> alive;
+        std::function<void()> copyOriginal;
+        std::function<void(const QImage&, const QByteArray& project, bool changed)> replace;
     };
 
     struct Hooks {
@@ -146,12 +164,14 @@ public:
         std::function<void(const QImage&, const QByteArray& project)> record;
         // F4, 挂到晾衣绳: in the history as record() puts it, and on the line.
         std::function<void(const QImage&, const QByteArray& project)> hang;
+        // Alt+D, 加入拼图 (#802): into the 拼图 window, `where` (physical) it was on the screen.
+        std::function<void(const QImage&, const QRect& where)> collage;
         std::function<void(const QImage&, const QString& path)> save;
         // Direct save-back to an image file's original path (#427); falls back to `save` if unset.
         std::function<void(const QImage&, const QString& path)> saveSource;
-        std::function<QString(QQuickWindow*)> chooseSavePath; // empty path: keep editing
+        std::function<QString(QQuickWindow*, QSize picture)> chooseSavePath; // empty path: keep editing
         // Save as PDF picker (empty path: keep editing); falls back to chooseSavePath if unset.
-        std::function<QString(QQuickWindow*, const QString& baseName)> chooseSavePdfPath;
+        std::function<QString(QQuickWindow*, const QString& baseName, QSize picture)> chooseSavePdfPath;
         // F3: a pin of its own, its picture at `origin` (physical).
         std::function<void(const QImage&, const QByteArray& project, QPoint origin)> pin;
         // Optional richer pin callback carrying `sourcePath` (#427); falls back to `pin` if unset.
@@ -164,6 +184,9 @@ public:
         // What the tools remember ([Capture] AnnotateStyles, JSON).
         std::function<QString()> styles;
         std::function<void(const QString&)> stylesChanged;
+        // The annotation tools last in hand (newest first, [Capture] LastTool, annot::kindName(), #850).
+        std::function<QStringList()> lastTools;
+        std::function<void(const QStringList&)> lastToolsChanged;
         // The window is hidden and its memory let go of.
         std::function<void()> closed;
         // The window's own: shown above the rest with the keyboard; cloaked
@@ -171,9 +194,12 @@ public:
         // at a physical place.
         struct Window {
             std::function<void(QQuickWindow*)> show;
+            // Shown without taking focus from the canvas window (EditPinBar).
+            std::function<void(QQuickWindow*)> showNoActivate;
             std::function<void(QQuickWindow*, bool cloaked)> cloak;
             std::function<QRect(QQuickWindow*)> nativeRect;
             std::function<void(QQuickWindow*, QPoint topLeft)> moveTo;
+            std::function<QPoint()> cursor; // physical
             // Called while the window is hidden: on a pin it is a tool window
             // on top of the others like the pin (not in Alt+Tab or the
             // taskbar) and of one size; else an ordinary one again.
@@ -188,9 +214,10 @@ public:
     static constexpr int kTitleHeight = 48;
     static constexpr int kToolbarRow = 52;
     static constexpr int kBottomHeight = 56;
-    // On a pin: the toolbar's row (the toolbar's own height) and the panel's.
+    // On a pin: the floating bar's rows and the gap between canvas and bar.
     static constexpr int kPinToolbarRow = 44;
     static constexpr int kPinStripHeight = 40;
+    static constexpr int kPinBarGap = 8;
     static constexpr int kMinWindowWidth = 640;
     static constexpr int kMinWindowHeight = 360;
     // Around a picture that fits, logical px, and the share of the work area a window may take.
@@ -202,11 +229,16 @@ public:
     ~CaptureEditor() override;
 
     void setHooks(Hooks hooks);
-    void setOcrAvailable(bool available) { m_ocrAvailable = available; }
+    void setOcrAvailable(bool available);
     void setLineAvailable(bool available);
+    // Open with the last used annotation tool already in hand ([Capture] KeepTool, #850).
+    void setKeepTool(bool on) { m_keepTool = on; }
     // The window EditWindow.qml made; its size, scale and screen are followed.
     void attach(QQuickWindow* window);
     QQuickWindow* window() const { return m_window; }
+    // The floating toolbar window EditPinBar.qml made for pin editing.
+    void attachPinBar(QQuickWindow* bar);
+    QQuickWindow* pinBar() const { return m_pinBar; }
 
     // ---- opening ----
     // A history entry: its project, else its picture as the base of an empty
@@ -215,15 +247,19 @@ public:
     bool openHistory(qint64 clipId);
     // A pin: its project, else its picture.
     bool openPin(PinTarget pin);
-    // A picture with nothing behind it (a long capture, a local image file).
+    // A picture with nothing behind it (a long capture, a local image file, or a
+    // PinHistory entry whose editable annotations can be restored via `projectBytes`).
     // `sourcePath`: original writable image file path (#427), empty when none.
-    bool openImage(const QImage& picture, const QString& sourcePath = {});
+    bool openImage(const QImage& picture, const QString& sourcePath = {}, const QByteArray& projectBytes = {});
     // A lent picture: its project when that can be read, else the picture.
     // False (and `owner` not called) when neither can be opened.
     bool openOwned(const QImage& picture, const QByteArray& project, OwnerTarget owner);
+    // A card from 晾衣绳: its project when that can be read, else the picture.
+    bool openLine(LineTarget line);
     bool fromOwner() const { return m_open && m_origin == editview::Origin::Owner; }
     bool isOpen() const { return m_open; }
     bool fromPin() const { return m_open && m_origin == editview::Origin::Pin; }
+    bool fromLine() const { return m_open && m_origin == editview::Origin::Line; }
     editview::Origin origin() const { return m_origin; }
     qint64 clipId() const { return m_clipId; }
     const QString& sourcePath() const { return m_sourcePath; }
@@ -244,20 +280,23 @@ public:
     QString copyText() const;
     bool ocrAvailable() const { return m_ocrAvailable; }
     bool hangable() const;
+    bool collageable() const { return !fromOwner(); }
     bool pinMode() const { return m_pinMode; }
     bool toolbarBelow() const { return m_pinMode && m_toolbarBelow; }
+    bool canvasActive() const { return m_window && m_window->isActive(); }
+    bool barPopupsOpen() const { return m_barPopupsOpen; }
+    void setBarPopupsOpen(bool open);
+    Q_INVOKABLE bool dismissBarPopups();
+    bool cropEdgeHovered() const { return m_cropEdgeHovered; }
+    void setCropEdgeHovered(bool hovered);
     int topHeight() const
     {
-        if (!m_pinMode)
-            return kTitleHeight + kToolbarRow;
-        return m_toolbarBelow ? 0 : kPinToolbarRow + kPinStripHeight;
+        return m_pinMode ? 0 : kTitleHeight + kToolbarRow;
     }
     int toolbarRow() const { return m_pinMode ? kPinToolbarRow : kToolbarRow; }
     int bottomHeight() const
     {
-        if (!m_pinMode)
-            return kBottomHeight;
-        return m_toolbarBelow ? kPinToolbarRow + kPinStripHeight : 0;
+        return m_pinMode ? 0 : kBottomHeight;
     }
     int stripHeight() const { return m_pinMode ? kPinStripHeight : kBottomHeight; }
     int chromeWidth() const { return m_chromeWidth; }
@@ -297,6 +336,11 @@ public:
     Q_INVOKABLE void mouseMoved(qreal x, qreal y, int modifiers);
     Q_INVOKABLE void mouseReleased(qreal x, qreal y, int button);
     Q_INVOKABLE void mouseDoubleClicked(qreal x, qreal y);
+    // On a pin: the band taken hold of beside the toolbar moves the window,
+    // and the pin with it, whatever becomes of the changes.
+    Q_INVOKABLE void bandPressed();
+    Q_INVOKABLE void bandDragged();
+    Q_INVOKABLE void bandReleased();
     Q_INVOKABLE void mouseLeft();
     Q_INVOKABLE void wheeled(qreal x, qreal y, int angleDeltaY, int angleDeltaX, int modifiers);
     Q_INVOKABLE bool keyPressed(int key, int modifiers);
@@ -350,8 +394,13 @@ public:
 
 signals:
     void openChanged();
+    void ocrAvailableChanged();
     void hangableChanged();
     void layoutChanged();
+    void canvasActiveChanged();
+    void barPopupsOpenChanged();
+    void dismissBarPopupsRequested();
+    void cropEdgeHoveredChanged();
     void keysChanged();
     void chromeWidthChanged();
     void viewChanged();
@@ -392,9 +441,10 @@ private:
     void flushMotion();
     void alignToPin();
     QScreen* targetScreen() const;
+    double pinFitZoom() const;
     // On a pin: the window's look switched while it is hidden; the canvas's
-    // place on the screen (physical); the window sized for it, true when
-    // its size changed; shown when that is settled.
+    // place on the screen (physical); both windows sized for it, true when
+    // either size changed; shown together once settled.
     void setPinMode(bool on);
     QRect pinCanvas() const;
     bool layoutPin();
@@ -406,11 +456,18 @@ private:
     Hooks m_hooks;
     PinTarget m_pin;
     OwnerTarget m_owner;
+    LineTarget m_line;
     QPointer<QQuickWindow> m_window;
+    QPointer<QQuickWindow> m_pinBar;
     bool m_open = false;
     bool m_choosingSave = false;
     bool m_ocrAvailable = false;
     bool m_lineAvailable = false;
+    bool m_keepTool = false;
+    QStringList m_lastTools; // newest first, annot::kindName()
+    bool m_lastToolsChanged = false;
+    bool m_toolQuiet = false; // ignore our own setTool() when opening / closing
+    bool m_toolArmed = false; // the tool we put in hand on open, untouched so far
     Origin m_origin = Origin::Fresh;
     qint64 m_clipId = 0;
     QString m_sourcePath; // original writable image file path (#427)
@@ -423,8 +480,14 @@ private:
     QRect m_viewDev;
     // On a pin
     bool m_pinMode = false;
+    QPoint m_pinCanvasPos; // physical top-left of the whole canvas during editing
+    int m_pinBarWidth = 0; // logical width high-water mark for the floating bar during this session
+    std::optional<QPoint> m_bandGrab; // canvas top-left from the cursor while dragging
+    QPoint m_bandBarGrab; // floating bar top-left from the cursor while dragging
+    bool m_bandMoved = false;
     bool m_toolbarBelow = false;
-    int m_pinCanvasX = 0; // device px in the window
+    bool m_barPopupsOpen = false;
+    bool m_cropEdgeHovered = false;
     int m_chromeWidth = 0;
     bool m_revealing = false; // shown cloaked, until laid out and drawn
     int m_revealFrames = 0;

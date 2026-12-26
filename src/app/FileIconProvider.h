@@ -9,6 +9,8 @@
 #include <guiddef.h>
 
 #include <memory>
+#include <mutex>
+#include <vector>
 
 namespace ws {
 
@@ -44,6 +46,9 @@ public:
     // "<module>,<index>" reference (for placeIconUrl); empty when Windows
     // does not tell. The item factory refuses several of these places.
     static QString knownFolderIconReference(const GUID& id);
+    // A folder's custom icon from desktop.ini (`"<localPath>,<index>"`, GitHub #780),
+    // falling back to the generic folder icon when empty or unreadable.
+    static QString folderIconUrl(const QString& iconSpec);
     // A custom command's embedded picture, else its program (resolved only
     // on the image-loader thread); a command glyph if it cannot be found.
     static QString commandIconUrl(const QString& command, const QString& directory, const QString& icon, bool dark);
@@ -91,17 +96,22 @@ public:
     using LoadHook = void (*)(const QString& id);
     static void setLoadHook(LoadHook hook);
 
+    // Each live provider lets go of the icons longest unused, down to
+    // maxBytes of pictures. For when Win顺 has been left alone: not as a
+    // window hides, an icon takes the shell about 2 ms to make again. Any thread.
+    static void trimCache(qint64 maxBytes);
+
 private:
-    // Bound pixels as well as entries: 256 icons at 256 px would hold
-    // 64 MiB. The minimum cost below keeps the ordinary list's 256 slots.
+    // Of pictures, by their size: some 900 rows' icons at 48 px, 32 at 256.
     static constexpr qsizetype kCacheBytes = 8 * 1024 * 1024;
-    static constexpr qsizetype kCacheIcons = 256;
     // Shared with the jobs making icons: one may end after the engine, and
     // this provider with it, is gone.
     struct Cache {
         QMutex mutex;
         QCache<QString, QImage> images {kCacheBytes};
     };
+    static std::mutex g_cachesMutex;
+    static std::vector<std::weak_ptr<Cache>> g_caches;
 
     // From `cache`, else made on this thread and kept there; with
     // `keptOnly`, null instead of making it.

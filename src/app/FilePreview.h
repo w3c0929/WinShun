@@ -21,7 +21,9 @@
 #include <QtQml/qqmlregistration.h>
 
 #include "ArchiveRows.h"
+#include "FrameReveal.h"
 #include "MarkdownPreview.h"
+#include "PdfPageModel.h"
 #include "PictureFile.h"
 #include "PreviewPlacement.h"
 #include "Unc.h"
@@ -32,6 +34,7 @@
 #include <optional>
 #include <vector>
 
+class QQmlEngine;
 class QQuickItem;
 class QScreen;
 class QWindow;
@@ -49,9 +52,10 @@ enum class Engine;
 // menu; the forum's #157, #162, #225): QuickLook (QL-Win) or Seer when one of
 // them runs in the background and the settings leave it to them (预览方式:
 // 自动), else Win顺's own window (PreviewWindow.qml): a picture (Windows
-// Imaging Component decodes it, any format Windows reads), a video (played
-// by Windows' media engine, VideoView), the start of a text file (decoded as the content search decodes), a document through
-// the preview handler Explorer's preview pane uses (PreviewHost), else a
+// Imaging Component decodes it, any format Windows reads), a video or a
+// sound (played by Windows' media engine, VideoView), the start of a text file (decoded as the content search decodes), a document through
+// the preview handler Explorer's preview pane uses (PreviewHost), a PDF none
+// of those shows drawn page by page here (PdfPageModel, GitHub #813), else a
 // large thumbnail and what is known of the file; a folder, its icon and
 // what it holds.
 //
@@ -119,6 +123,8 @@ class FilePreview : public QObject {
     Q_PROPERTY(QString markdownText READ markdownText NOTIFY contentChanged FINAL)
     Q_PROPERTY(QUrl markdownBase READ markdownBase NOTIFY contentChanged FINAL) // its folder
     Q_PROPERTY(int markdownBlockCount READ markdownBlockCount NOTIFY contentChanged FINAL)
+    Q_PROPERTY(QVariantList markdownHeadings READ markdownHeadings NOTIFY contentChanged FINAL)
+    Q_PROPERTY(bool markdownOutline READ markdownOutline NOTIFY markdownOutlineChanged FINAL)
     // Archive (GitHub #739): the tree of what is inside it, a folder a click
     // opens or closes (toggleArchiveFolder); what the archive holds in all
     // ("3 个文件夹，12 个文件 · 解压后 4.1 MB"); and what is not all there is
@@ -126,10 +132,33 @@ class FilePreview : public QObject {
     Q_PROPERTY(QAbstractItemModel* archiveRows READ archiveRows CONSTANT FINAL)
     Q_PROPERTY(QString archiveSummary READ archiveSummary NOTIFY contentChanged FINAL)
     Q_PROPERTY(QString archiveNote READ archiveNote NOTIFY contentChanged FINAL)
+    // A picture in the archive, shown where its list was (官网 66d5f578): which
+    // of its archivePictureCount (in the list's order; -1: the list shows), its
+    // name, its picture once read (else none), or why it cannot be shown.
+    Q_PROPERTY(int archivePicture READ archivePicture NOTIFY archivePictureChanged FINAL)
+    Q_PROPERTY(int archivePictureCount READ archivePictureCount NOTIFY contentChanged FINAL)
+    Q_PROPERTY(QString archivePictureName READ archivePictureName NOTIFY archivePictureChanged FINAL)
+    Q_PROPERTY(QString archivePictureUrl READ archivePictureUrl NOTIFY archivePictureChanged FINAL)
+    Q_PROPERTY(QString archivePictureNote READ archivePictureNote NOTIFY archivePictureChanged FINAL)
+    // Pages (GitHub #813): a PDF's, laid out for PdfPreview.qml. `paged`: it is
+    // one shown so, or its text in place of them (togglePages).
+    Q_PROPERTY(ws::PdfPageModel* pages READ pages CONSTANT FINAL)
+    Q_PROPERTY(bool paged READ paged NOTIFY contentChanged FINAL)
+    // Sidebar page thumbnails for multi-page PDFs (togglePdfThumbnails), kept
+    // across previews; auto-hidden when the preview area is too narrow.
+    Q_PROPERTY(bool pdfThumbnails READ pdfThumbnails NOTIFY pdfThumbnailsChanged FINAL)
+    // Text: the row the view begins at (the page its user was at); -1: the first.
+    Q_PROPERTY(int startRow READ startRow NOTIFY contentChanged FINAL)
 
 public:
-    enum Kind { Loading, Picture, Text, Handler, Facts, Message, Video, Archive };
+    // Audio: played as a Video is, its cover (imageUrl, if it has one) and
+    // its title, artist and album (facts) where a video's picture would be.
+    enum Kind { Loading, Picture, Text, Handler, Facts, Message, Video, Archive, Audio, Pages };
     Q_ENUM(Kind)
+    enum ScrollAction { LineDown, LineUp, PageDown, PageUp, LineLeft, LineRight, Top, Bottom };
+    Q_ENUM(ScrollAction)
+    enum ZoomAction { ZoomIn = 1, ZoomOut = -1, ZoomReset = 0 };
+    Q_ENUM(ZoomAction)
     // Formatted: nothing to say. NoHandler: nothing on this PC draws its
     // kind. HandlerFailed: what does would not, this time. FromInternet:
     // downloaded, so not handed to it until unblocked (showFormatted).
@@ -250,6 +279,13 @@ public:
     Q_INVOKABLE void copySelection() const; // to the clipboard; nothing picked: nothing
     Q_INVOKABLE bool copyAllText() const; // all loaded text/Markdown to the clipboard (GitHub #755)
     Q_INVOKABLE bool selectAll(); // selects all loaded text/Markdown (GitHub #755)
+    bool canScroll() const
+    {
+        return m_open && (m_kind == Handler || m_kind == Text || m_kind == Archive || m_kind == Picture || m_kind == Pages);
+    }
+    bool canZoom() const { return m_open && (m_kind == Picture || m_kind == Pages); }
+    Q_INVOKABLE bool scroll(ScrollAction action); // scroll/page preview content without taking focus (#795)
+    Q_INVOKABLE bool zoom(ZoomAction action); // zoom previewed picture or pages (#795)
     Q_INVOKABLE void markTextInteracted() { m_textInteracted = true; }
     Q_INVOKABLE void setPointerInText(bool inside) { m_pointerInText = inside; }
     Q_INVOKABLE bool textInteracted() const { return m_textInteracted || m_pointerInText || hasSelection(); }
@@ -262,8 +298,13 @@ public:
     QString markdownText() const { return markdownRendered() ? m_markdownDoc.cleaned : QString(); }
     QUrl markdownBase() const { return m_markdownBase; }
     int markdownBlockCount() const { return markdownRendered() ? static_cast<int>(m_markdownDoc.blocks.size()) : 0; }
+    QVariantList markdownHeadings() const;
+    bool markdownOutline() const { return s_markdownOutline; }
+    Q_INVOKABLE void toggleMarkdownOutline();
+    static void setMarkdownOutline(bool on, std::function<void(bool)> keep);
     Q_INVOKABLE int markdownBlockKind(int index) const;
     Q_INVOKABLE QString markdownBlockText(int index) const;
+    Q_INVOKABLE QList<int> markdownBlockSpans(int index) const;
     Q_INVOKABLE QUrl markdownBlockImageUrl(int index) const;
     Q_INVOKABLE QSize markdownBlockImageSize(int index) const;
     Q_INVOKABLE qreal markdownBlockTopGap(int index) const;
@@ -287,6 +328,26 @@ public:
     QString archiveSummary() const { return m_archiveSummary; }
     QString archiveNote() const { return m_archiveNote; }
     Q_INVOKABLE void toggleArchiveFolder(int row) { m_archive.toggle(row); }
+    int archivePicture() const { return m_archivePicture; }
+    int archivePictureCount() const { return static_cast<int>(m_archivePictures.size()); }
+    QString archivePictureName() const;
+    QString archivePictureUrl() const { return m_archivePictureUrl; }
+    QString archivePictureNote() const { return m_archivePictureNote; }
+    // Picture `picture` of the archive (ArchiveRows' picture role) taken out
+    // in the document reader's process and shown; the list again; the one
+    // before (-1) or after (1), as far as there is one.
+    Q_INVOKABLE void openArchivePicture(int picture);
+    Q_INVOKABLE void closeArchivePicture();
+    Q_INVOKABLE void stepArchivePicture(int delta);
+    PdfPageModel* pages() { return &m_pages; }
+    bool paged() const { return m_kind == Pages || m_pagesAsText; }
+    bool pdfThumbnails() const { return s_pdfThumbnails; }
+    Q_INVOKABLE void togglePdfThumbnails();
+    static void setPdfThumbnails(bool on, std::function<void(bool)> keep);
+    int startRow() const { return m_startRow; }
+    // A PDF's text instead of its pages (to pick and copy), from the page it
+    // is at; or its pages again, at that one. For as long as it is the file shown.
+    Q_INVOKABLE void togglePages();
     QStringList facts() const { return m_facts; }
     QString message() const { return m_message; }
     bool slow() const { return m_slow; }
@@ -319,13 +380,18 @@ public:
     Q_INVOKABLE void showFormatted();
     // The content area, where a preview handler draws (PreviewBody.qml).
     Q_INVOKABLE void setHandlerArea(QQuickItem* area);
+    // Detached HoverTip host for header buttons above a native PreviewHost (#833).
+    Q_INVOKABLE QRectF screenArea(QPointF globalPos) const;
+    Q_INVOKABLE void prepareMenuWindow(QWindow* menu) const;
     // The window holding the area moved: the handler's window goes along.
     void placeHandler();
     // Where a handler draws on the screen now (physical), if one does.
     std::optional<QRect> handlerRect() const;
 
-    // "image://preview/<n>": the picture, or the thumbnail, of the file shown.
-    QQuickImageProvider* imageProvider();
+    // Gives `engine` its pictures, "image://<scheme>/<n>" (the picture, or the
+    // thumbnail, of the file shown) and "image://<scheme>-pages/…" (a PDF's
+    // pages), in place of another preview's by that name.
+    void addImageProviders(QQmlEngine* engine);
 
     // For the checks: called on the reading thread with each file's path
     // before it is read (one that does not return is a place that does not
@@ -338,11 +404,16 @@ public:
 
 signals:
     void contentChanged();
+    void pdfThumbnailsChanged();
+    void markdownOutlineChanged();
+    void archivePictureChanged();
     void diagnosticsChanged();
     void slowChanged();
     void enlargedChanged();
     void selectionChanged(); // text picked, or none any more (hasSelection)
     void selectAllRequested(); // PreviewBody selects every row or the rendered Markdown (GitHub #755)
+    void scrollRequested(int action); // PreviewBody scrolls/pages text, Markdown, archive or zoomed picture (#795)
+    void zoomRequested(int action); // PreviewBody zooms picture or pages (#795)
     void closedByUser();
     void openRequested(const QString& path); // 打开: the launcher opens it, as Enter would
     void spotChosen(const QPointF& spot); // its user moved 空格预览's window there
@@ -357,6 +428,8 @@ private:
     void showReading(); // nothing of the file yet: its name, and that it is being read
     void apply(quint64 generation, std::shared_ptr<Loaded> loaded);
     void showWindow(QSize wanted); // logical
+    void revealWindow();
+    void uncloakWindow();
     void placeAgain(); // the window, if it is up: its size or its place is another now
     QRect placeBeside(QSize wanted); // the window's place by the launcher (logical)
     QRect placeCentred(QSize wanted); // ... with none (setStandalone)
@@ -367,10 +440,15 @@ private:
     bool screenRect(QQuickItem* item, int* left, int* top, int* right, int* bottom) const; // physical
     void showExternal(const Item& item);
     void setWaiting(bool slow, bool stalled = false);
+    static QString openPages(Loaded& loaded, const std::wstring& path, const QStringList& words, int at, qreal width, qreal dpr,
+        bool widthIsWindow, bool showThumbs, const std::function<bool()>& stale); // on the reading thread
+    void closePages();
     Lane* laneForNext();
 
     std::function<QQuickWindow*()> m_makeWindow;
     QPointer<QQuickWindow> m_window;
+    FrameReveal m_reveal; // shown cloaked until a frame of this opening is drawn (GitHub #844)
+    bool m_cloaked = false;
     QPointer<QWindow> m_launcher;
     QPointer<QQuickItem> m_handlerArea;
     const QString m_imageScheme = QStringLiteral("preview");
@@ -386,6 +464,7 @@ private:
     Item m_item; // the file asked for
     Item m_shown; // the one drawn: m_item's once it is read (reading)
     QString m_source; // source()
+    QString m_folderIcon; // desktop.ini folder icon spec (GitHub #780)
     bool m_reading = false;
     std::atomic<quint64> m_generation {0};
     QDeadlineTimer m_handlerNotBefore; // load(followed): when its handler may start (expired: at once)
@@ -395,6 +474,13 @@ private:
     Lane* m_lane = nullptr; // the one the next file goes to
     std::unique_ptr<PreviewHost> m_host;
     std::shared_ptr<Images> m_images;
+    std::shared_ptr<PdfPageRenderer> m_pageRenderer;
+    PdfPageModel m_pages;
+    QString m_pagesTextFor; // togglePages: the file whose text is shown
+    int m_pagesAt = 0; // ... the page it was at then (from 0)
+    bool m_pagesAsText = false; // ... and it is shown now
+    bool m_keepPlace = false; // ... in the window as it is: the button stays under the pointer
+    int m_startRow = -1;
 
     struct PendingFailure {
         int step = 0;
@@ -433,6 +519,11 @@ private:
     bool m_pointerInText = false; // pointer currently over the text/Markdown body
     static inline bool s_markdownSource = false;
     static inline std::function<void(bool)> s_keepMarkdownSource;
+    static inline bool s_pdfThumbnails = true;
+    static inline std::function<void(bool)> s_keepPdfThumbnails;
+    static inline bool s_markdownOutline = true;
+    static inline std::function<void(bool)> s_keepMarkdownOutline;
+    static inline std::vector<FilePreview*> s_instances; // GUI-thread registry for shared toggle broadcasts
     PreviewSide m_side = PreviewSide::None; // placeBeside's side; None: not chosen yet
     QRect m_sideArea; // reset the side only when the monitor/work area changes
     bool m_overLauncher = false; // no room beside it: in front of it
@@ -450,6 +541,19 @@ private:
     ArchiveRows m_archive;
     QString m_archiveSummary;
     QString m_archiveNote;
+    // The pictures in the archive shown (ArchiveRows' picture role): the
+    // member's path and index as listed, and its name.
+    struct ArchivePicture {
+        std::string member;
+        std::uint32_t index = 0;
+        QString name;
+    };
+    std::wstring m_archivePath; // the archive they are in, as it was read
+    QList<ArchivePicture> m_archivePictures;
+    int m_archivePicture = -1; // shown; -1: the list
+    QString m_archivePictureUrl;
+    QString m_archivePictureNote;
+    std::atomic<quint64> m_pictureGeneration {0}; // the picture asked for last
     bool m_slow = false;
     bool m_stalled = false;
     QTimer m_slowTimer; // Loading: slow after a moment, stalled after seconds

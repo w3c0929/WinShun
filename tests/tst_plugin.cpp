@@ -1239,6 +1239,7 @@ private slots:
     {
         QCOMPARE(permissionName(Permission::SelectionRead), u"selection:read"_s);
         QCOMPARE(permissionFromName(u"selection:read"), std::optional(Permission::SelectionRead));
+        QCOMPARE(permissionFromName(u"selection:write"), std::optional(Permission::SelectionWrite));
         QString error;
         const auto m = Manifest::parse(R"({"manifest":1,"id":"a.b","name":"X","version":"1","minWinShun":"0.41.0",
             "permissions":["ui","selection:read"],"runtime":{"mode":"resident","program":"bin\\tool.exe"},"commands":[{"id":"c"}]})", &error);
@@ -1385,10 +1386,16 @@ private slots:
     {
         const Text both {u"中"_s, u"en"_s};
         QCOMPARE(both.pick(u"zh"_s), u"中"_s);
+        QCOMPARE(both.pick(u"zh_TW"_s), u"中"_s);
         QCOMPARE(both.pick(u"en"_s), u"en"_s);
         QCOMPARE(both.pick(u"en-US"_s), u"en"_s);
         QCOMPARE((Text {u"中"_s, {}}).pick(u"en"_s), u"中"_s);
         QCOMPARE((Text {{}, u"en"_s}).pick(u"zh"_s), u"en"_s);
+        const Text all = Text::fromObject({{u"zh"_s, u"简体"_s}, {u"zh_TW"_s, u"繁體"_s}, {u"en"_s, u"en"_s}, {u"ru"_s, u"ru"_s}});
+        QCOMPARE(all.pick(u"zh_TW"_s), u"繁體"_s);
+        QCOMPARE(all.pick(u"zh-Hant"_s), u"繁體"_s);
+        QCOMPARE(all.pick(u"zh"_s), u"简体"_s);
+        QCOMPARE(Text::fromObject({{u"zh-Hant"_s, u"正體"_s}}).pick(u"zh_TW"_s), u"正體"_s);
     }
 
     void versionCompare()
@@ -1811,6 +1818,12 @@ private slots:
         QCOMPARE(back.value(u"open"_s).toObject().value(u"path"_s).toString(), u"C:\\x.txt"_s);
         QCOMPARE(back.value(u"subtitleAway"_s).toString(), u"Up, then Enter"_s);
         QVERIFY(!itemToJson(plain).contains(u"subtitleAway"_s));
+        // A one-time code: copied without a trace in the clipboard histories (GitHub #812).
+        const Item code = parseItem(parseObject(R"({"title":"481 207","copy":"481207","secret":true})"));
+        QVERIFY(code.secret && !item.secret);
+        QVERIFY(itemToJson(code).value(u"secret"_s).toBool());
+        const Effects copied = parseEffects(parseObject(R"({"effects":[{"type":"copy","text":"481207","secret":true},{"type":"copy","text":"c"}]})"));
+        QVERIFY(copied[0].secret && !copied[1].secret);
     }
 
     void itemMetadata()
@@ -2941,6 +2954,43 @@ private slots:
         QCOMPARE(sink.count(), kMaxItems);
     }
 
+    // #786 #28: content-search deduplication normalizes '/' vs '\\' in open.target.
+    void mergeContentDedupNormalizesSeparators()
+    {
+        Fixture f;
+        Spec provider;
+        provider.id = u"test.ocr"_s;
+        provider.commandExtra = {{u"contentSearch"_s, true}};
+        QVERIFY(!f.install(provider).isEmpty());
+        const Catalog& catalog = f.host->catalog();
+        const QString command = catalog.find(provider.id)->manifest->commands.first().id;
+
+        SearchResult nativeRow = fileRow(u"report.pdf"_s);
+        nativeRow.path = u"C:\\Docs\\report.pdf"_s;
+        nativeRow.line = 1;
+
+        ListSink sink;
+        Merge merge(sink, catalog);
+        merge.begin(1, u"quarterly"_s, {}, {}, true);
+        sink.assign({nativeRow});
+        merge.namesShown();
+
+        Item dup;
+        dup.id = u"dup"_s;
+        dup.title = u"dup-report.pdf"_s;
+        dup.open.kind = Open::Kind::Path;
+        dup.open.target = u"C:/Docs/report.pdf"_s; // forward slashes vs native backslash
+
+        Item fresh;
+        fresh.id = u"fresh"_s;
+        fresh.title = u"other.pdf"_s;
+        fresh.open.kind = Open::Kind::Path;
+        fresh.open.target = u"C:/Docs/other.pdf"_s;
+
+        merge.results(1, provider.id, command, {dup, fresh}, false, true);
+        QCOMPARE(sink.names(), (QStringList {u"report.pdf"_s, u"other.pdf"_s}));
+    }
+
     void installPreservesNeighborAndDataFolders()
     {
         Fixture f;
@@ -3555,6 +3605,55 @@ private slots:
         c = install::inspect(f.dir.path() + u"/junk.zip"_s);
         QVERIFY(c.has_value() && !c->manifest);
         QVERIFY2(c->error.contains(u"zip"_s), qPrintable(c->error));
+    }
+
+    // #786 #32: reject zips whose declared uncompressed sizes exceed or overflow kMaxArchiveBytes.
+    void installRejectsOversizedZip()
+    {
+        Fixture f;
+        const auto patchCentralUncompSize = [](QByteArray& zip, const QByteArray& name, quint32 fakeSize) {
+            int pos = 0;
+            int patched = 0;
+            while ((pos = zip.indexOf("PK\x01\x02", pos)) >= 0) {
+                if (pos + 46 > zip.size())
+                    break;
+                const quint16 nameLen = static_cast<quint16>(static_cast<unsigned char>(zip[pos + 28])
+                    | (static_cast<unsigned char>(zip[pos + 29]) << 8));
+                if (pos + 46 + nameLen <= zip.size() && zip.mid(pos + 46, nameLen) == name) {
+                    zip[pos + 24] = static_cast<char>(fakeSize & 0xFF);
+                    zip[pos + 25] = static_cast<char>((fakeSize >> 8) & 0xFF);
+                    zip[pos + 26] = static_cast<char>((fakeSize >> 16) & 0xFF);
+                    zip[pos + 27] = static_cast<char>((fakeSize >> 24) & 0xFF);
+                    ++patched;
+                }
+                pos += 4;
+            }
+            return patched == 1;
+        };
+
+        const QByteArray compressible(256, 'A');
+        const QString singlePath = f.dir.path() + u"/single-big.zip"_s;
+        QVERIFY(writeZip(singlePath, {{u"plugin.json"_s, zeroManifest(u"test.big"_s, u"1.0.0"_s)}, {u"big.bin"_s, compressible}}));
+        QFile singleFile(singlePath);
+        QVERIFY(singleFile.open(QIODevice::ReadOnly));
+        QByteArray singleBytes = singleFile.readAll();
+        singleFile.close();
+        QVERIFY(patchCentralUncompSize(singleBytes, "big.bin", static_cast<quint32>(install::kMaxArchiveBytes + 1)));
+        const QString singleErr = install::unpackArchive(singleBytes, f.dir.path() + u"/out-single"_s);
+        QVERIFY2(singleErr.contains(u"超过"_s), qPrintable(singleErr));
+        QVERIFY(!QFileInfo::exists(f.dir.path() + u"/out-single/big.bin"_s));
+
+        const QString sumPath = f.dir.path() + u"/sum-big.zip"_s;
+        QVERIFY(writeZip(sumPath,
+            {{u"plugin.json"_s, zeroManifest(u"test.sum"_s, u"1.0.0"_s)}, {u"a.bin"_s, compressible}, {u"b.bin"_s, compressible}}));
+        QFile sumFile(sumPath);
+        QVERIFY(sumFile.open(QIODevice::ReadOnly));
+        QByteArray sumBytes = sumFile.readAll();
+        sumFile.close();
+        QVERIFY(patchCentralUncompSize(sumBytes, "a.bin", 160u << 20));
+        QVERIFY(patchCentralUncompSize(sumBytes, "b.bin", 160u << 20));
+        const QString sumErr = install::unpackArchive(sumBytes, f.dir.path() + u"/out-sum"_s);
+        QVERIFY2(sumErr.contains(u"超过"_s), qPrintable(sumErr));
     }
 
     // ---- the plugin library (Gallery.h) ------------------------------------------
@@ -4532,6 +4631,12 @@ private slots:
         QVERIFY2(got.trusted, qPrintable(got.why));
         QCOMPARE(got.list.body, good); // the origin's
         QVERIFY(web.originCalls >= 2);
+        // The origin has just answered (PluginUpdates asked it for the list's tag): it first, no relay asked.
+        web = Web {other, sigFile, good, sigFile};
+        got = up::fetchSigned(source, web.fetcher(), keys, true);
+        QVERIFY2(got.trusted, qPrintable(got.why));
+        QCOMPARE(got.list.body, good);
+        QCOMPARE(web.mirrorCalls, 0);
         // Nothing checks anywhere: not trusted, the list still comes (for the hints).
         web = Web {other, sigFile, other, sigFile};
         got = up::fetchSigned(source, web.fetcher(), keys);
@@ -4574,6 +4679,70 @@ private slots:
         QVERIFY(!got.list.body.isEmpty());
         got = up::fetchSigned(dir.path() + u"/missing.json"_s, {}, keys);
         QVERIFY(!got.trusted && got.list.body.isEmpty());
+    }
+
+    // A mirror returned a mismatched pair and GitHub is unreachable: the
+    // coherent copy on CNB still verifies without a second wasted timeout on
+    // the origin's .sig.
+    void fetchSignedFallsBackToCnbPair()
+    {
+        namespace up = ws::plugin::updates;
+        const QString source(gallery::kIndexUrl);
+        const QByteArray good = "{\"schema\":1,\"plugins\":[]}\n";
+        const QByteArray other = "{\"schema\":1,\"plugins\":[],\"generated\":\"2026-01-01T00:00:00Z\"}\n";
+        const QByteArray sigFile = sigFileOf({{u"test-key"_s, kVectorSignature}});
+        const QList<signing::PublicKey> keys {{u"test-key"_s, QByteArray::fromHex(kVectorKey)}};
+
+        int originCalls = 0;
+        int cnbCalls = 0;
+        const gallery::Fetcher web = [&](const QString& url, qint64, const gallery::Progress&) {
+            const bool sig = url.endsWith(u".sig"_s);
+            if (url.startsWith(u"https://github.com/"_s)) {
+                ++originCalls;
+                return gallery::Fetched {0, {}, 12002}; // timeout
+            }
+            if (url.startsWith(u"https://cnb.cool/"_s)) {
+                ++cnbCalls;
+                return gallery::Fetched {200, sig ? sigFile : good, 0};
+            }
+            return gallery::Fetched {200, sig ? sigFile : other, 0}; // stale mirror cache
+        };
+        const up::SignedList got = up::fetchSigned(source, web, keys);
+        QVERIFY2(got.trusted, qPrintable(got.why));
+        QCOMPARE(got.key, u"test-key"_s);
+        QCOMPARE(got.list.body, good);
+        QCOMPARE(originCalls, 1); // list failed on origin: .sig not asked there too
+        QCOMPARE(cnbCalls, 2); // matched list + .sig from CNB
+    }
+
+    // When mirrors and GitHub all time out, each unreachable host is only
+    // queried once (for index.json) and never a second time for index.json.sig
+    // before falling through to CNB.
+    void fetchSignedSkipsDeadHostsForSignature()
+    {
+        namespace up = ws::plugin::updates;
+        const QString source(gallery::kIndexUrl);
+        const QByteArray good = "{\"schema\":1,\"plugins\":[]}\n";
+        const QByteArray sigFile = sigFileOf({{u"test-key"_s, kVectorSignature}});
+        const QList<signing::PublicKey> keys {{u"test-key"_s, QByteArray::fromHex(kVectorKey)}};
+
+        QHash<QString, int> callsByHost;
+        int sigCallsOnDeadHosts = 0;
+        const gallery::Fetcher web = [&](const QString& url, qint64, const gallery::Progress&) {
+            const QString host = QUrl(url).host();
+            callsByHost[host]++;
+            if (url.startsWith(u"https://cnb.cool/"_s))
+                return gallery::Fetched {200, url.endsWith(u".sig"_s) ? sigFile : good, 0};
+            if (url.endsWith(u".sig"_s))
+                ++sigCallsOnDeadHosts;
+            return gallery::Fetched {0, {}, 12002};
+        };
+        const up::SignedList got = up::fetchSigned(source, web, keys);
+        QVERIFY2(got.trusted, qPrintable(got.why));
+        QCOMPARE(got.list.body, good);
+        QCOMPARE(sigCallsOnDeadHosts, 0);
+        QCOMPARE(callsByHost.value(u"github.com"_s), 1);
+        QCOMPARE(callsByHost.value(u"cnb.cool"_s), 2);
     }
 
     void uninstallRemovesEverything()
@@ -5431,6 +5600,17 @@ private slots:
         for (const power::Action a : {power::Action::Shutdown, power::Action::Restart, power::Action::Sleep,
                  power::Action::Hibernate, power::Action::Lock, power::Action::SignOut})
             QCOMPARE(power::parseAction(power::actionName(a)), std::optional(a));
+    }
+
+    // A laptop hibernated stays so till its user comes back (GitHub #760).
+    void hibernatedLaptopIsNotWoken()
+    {
+        using power::Action;
+        for (const unsigned char battery : {0, 1, 2, 4, 8, 9}) // between, high, low, critical, charging
+            QVERIFY(power::wakesOff(Action::Hibernate, battery));
+        QVERIFY(!power::wakesOff(Action::Hibernate, 128)); // no battery: a desktop PC
+        QVERIFY(!power::wakesOff(Action::Hibernate, 255)); // not known
+        QVERIFY(!power::wakesOff(Action::Sleep, 8)); // asleep it may wake, as by Windows' own 睡眠
     }
 
     // Launcher-initiated power/session commands (GitHub #428): all six actions
@@ -6709,6 +6889,57 @@ private slots:
         QCOMPARE(Host::backoffDelayMs(1), 5000);
         QCOMPARE(Host::backoffDelayMs(2), 30000);
         QCOMPARE(Host::backoffDelayMs(5), 30000);
+    }
+
+    // Crashes far apart (GitHub #791): each waits the shortest time. The waits
+    // grew for as long as Win顺 ran, for a plugin no query goes to: the
+    // screenshot's third crash of the day left its hotkey dead for 30 s.
+    void crashesFarApartWaitTheShortestTime()
+    {
+        Fixture f;
+        f.host->setCrashWindow(std::chrono::milliseconds(50));
+        Spec spec;
+        spec.args = {u"--crash"_s, u"1"_s};
+        QVERIFY(!f.install(spec).isEmpty());
+        for (std::size_t crash = 1; crash <= 4; ++crash) {
+            QVERIFY(f.host->query(u"fk %1"_s.arg(crash), Scope::All, crash));
+            QVERIFY(QTest::qWaitFor([&] { return f.restarts.size() == crash; }, 5000));
+            QCOMPARE(f.restarts.back(), 1000);
+            QVERIFY(QTest::qWaitFor([&] { return f.host->state(u"test.fake"_s).status != Host::State::Status::Backoff; }, 5000));
+            QTest::qWait(100); // out of the window
+        }
+        QVERIFY(f.disabled.empty());
+    }
+
+    // Windows ending the session (shutdown, restart, sign-out) ends the
+    // plugins itself, and one started meanwhile dies in the loader
+    // (0xC0000142). None of it is the plugin's crash (2026-12-21: a shutdown
+    // called off left the screenshot plugin "连续崩溃，已停用"): while it
+    // lasts nothing counts and nothing starts; once the session goes on, the
+    // query that waited starts it, and a crash then is the first.
+    void sessionEndingIsNoCrash()
+    {
+        bool ending = true; // before f: ~Host may still ask
+        Fixture f;
+        f.host->setSessionEnding([&] { return ending; });
+        Spec spec;
+        spec.args = {u"--crash"_s, u"1"_s};
+        QVERIFY(!f.install(spec).isEmpty());
+        QVERIFY(f.host->query(u"fk 1"_s, Scope::All, 1));
+        QVERIFY(QTest::qWaitFor([&] { return f.exitCodes.size() == 1; }, 5000));
+        QVERIFY(f.host->query(u"fk 2"_s, Scope::All, 2)); // waits for the session
+        QTest::qWait(500); // the three waits after crashes are 10, 50 and 300 ms here
+        QCOMPARE(f.startedPids.size(), 1u);
+        QVERIFY(f.restarts.empty());
+        QVERIFY(f.disabled.empty());
+        QCOMPARE(f.host->state(u"test.fake"_s).crashes, 0);
+        QVERIFY(f.logs.join(u'\n').contains(u"Windows 正在关机或注销"_s));
+        ending = false; // called off
+        QVERIFY(QTest::qWaitFor([&] { return f.exitCodes.size() == 2; }, 5000));
+        QCOMPARE(f.startedPids.size(), 2u);
+        QVERIFY(QTest::qWaitFor([&] { return f.restarts.size() == 1; }, 5000));
+        QCOMPARE(f.restarts[0], 1000);
+        QCOMPARE(f.host->state(u"test.fake"_s).crashes, 1);
     }
 
     // A start Windows refuses (error 5): the runner looks at who refused and

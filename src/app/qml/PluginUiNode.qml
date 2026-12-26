@@ -866,6 +866,7 @@ Item {
             enabled: !Boolean(host.prop("disabled", false))
             Accessible.role: Accessible.Button
             Accessible.name: text.length > 0 ? text : tipText
+            Accessible.onPressAction: btn.clicked()
             activeFocusOnTab: host.tabFocus
 
             onClicked: host.controller.clickButton(
@@ -1253,8 +1254,8 @@ Item {
                 Item {
                     id: chkBox
                     anchors.verticalCenter: parent.verticalCenter
-                    width: Theme.checkSize
-                    height: Theme.checkSize
+                    width: Theme.tok("checkSize", 18)
+                    height: width
 
                     Hook {
                         anchors.fill: parent

@@ -1383,6 +1383,13 @@ void IndexService::resyncFoldersSoon(bool lost)
         lost ? m_lostBackoff.next(std::chrono::steady_clock::now()) : std::chrono::milliseconds(kFolderResync));
 }
 
+void IndexService::resyncWholeSoon()
+{
+    if (m_stopped || m_resyncTimer.isActive())
+        return;
+    m_resyncTimer.start(m_wholeLostBackoff.next(std::chrono::steady_clock::now()));
+}
+
 void IndexService::resetFolderStatuses()
 {
     const auto scope = this->scope();
@@ -1862,7 +1869,7 @@ void IndexService::run(std::stop_token stop, Pass pass)
             }
             // Drives that are gone (or hold another disk now) leave the snapshot.
             FileIndex& loaded = *contents->index;
-            m_content->restore(contents->attachment, loaded.slotCount());
+            m_content->restore(contents->attachment, loaded.slotCount(), &loaded);
             contents->attachment = decltype(contents->attachment)();
             if (!m_contentIndexer->enabled())
                 m_content->clear(); // turned off: its files go once the snapshot is saved without it
@@ -2633,7 +2640,7 @@ bool IndexService::walkFolders(std::stop_token stop, FileIndex& index, const Cra
                         if (!contains(m_overflowed, path))
                             m_overflowed.push_back(path);
                     }
-                    QMetaObject::invokeMethod(this, [this] { resyncFoldersSoon(false); }, Qt::QueuedConnection);
+                    QMetaObject::invokeMethod(this, [this] { resyncFoldersSoon(true); }, Qt::QueuedConnection);
                     setFolderStates({{path, State::Waiting}});
                     continue;
                 }
@@ -2916,7 +2923,7 @@ bool IndexService::syncWithDisk(std::stop_token stop, const std::vector<std::siz
         }
         if (m_resyncAfter) {
             m_resyncAfter = false;
-            QMetaObject::invokeMethod(this, [this] { m_resyncTimer.start(); }, Qt::QueuedConnection);
+            QMetaObject::invokeMethod(this, [this] { resyncWholeSoon(); }, Qt::QueuedConnection);
         }
     }
     notifyContent(replayNotify.written, replayNotify.closed);
@@ -3150,6 +3157,7 @@ bool IndexService::readJournal(Followed& f, std::stop_token stop)
                         const EntryId dir = f.index->folderByRecord(rootId, ntfs::recordOf(r.file));
                         if (dir != kNoEntry && !f.index->scan(dir).isDeleted()
                             && (f.index->findDisplayName(dir) != nullptr
+                                || f.index->findFolderIcon(dir) != nullptr
                                 || f.index->findChild(dir, "desktop.ini") != kNoEntry)) {
                             touchedDesktopIni = true;
                             break;
@@ -3561,11 +3569,22 @@ void IndexService::recover(std::unique_ptr<Followed>& f, std::stop_token stop)
     }
     if (!journal)
         ensureWatcher(); // walked and watched from now on
-    if (!syncWithDisk(stop, {volume}) || !journal)
+    if (!journal)
         return;
-    f = follow(volume);
-    if (f && !catchUp(*f, stop))
-        f.reset();
+    if (syncWithDisk(stop, {volume})) {
+        f = follow(volume);
+        if (f && !catchUp(*f, stop))
+            f.reset();
+    }
+    if (!f && !stop.stop_requested()) {
+        // Recovery could not re-attach the USN journal: fall back to ChangeWatcher
+        // so changes on this volume are not silently lost.
+        {
+            std::lock_guard lock(m_journalMutex);
+            m_journals[volume] = {};
+        }
+        ensureWatcher();
+    }
 }
 
 void IndexService::followJournals(
@@ -3895,7 +3914,7 @@ void IndexService::onChanges(std::vector<FsChange>&& changes)
         if (m_journaling)
             m_resyncAfter = true;
         else
-            QMetaObject::invokeMethod(this, [this] { m_resyncTimer.start(); }, Qt::QueuedConnection);
+            QMetaObject::invokeMethod(this, [this] { resyncWholeSoon(); }, Qt::QueuedConnection);
     }
     if (changes.empty())
         return;
@@ -4285,8 +4304,8 @@ void IndexService::displayNamesLoop(std::stop_token stop)
         timer.start();
         const shellname::RefreshStats stats = shellname::refreshIndex(*index, stop);
         if (stats.changed) {
-            qInfo("WinShun: resolved %zu folder display name(s) from %zu desktop.ini in %lld ms", stats.resolved,
-                stats.candidates, static_cast<long long>(timer.elapsed()));
+            qInfo("WinShun: resolved %zu folder display name(s) and %zu custom icon(s) from %zu desktop.ini in %lld ms",
+                stats.resolved, stats.iconsResolved, stats.candidates, static_cast<long long>(timer.elapsed()));
         }
     }
 }

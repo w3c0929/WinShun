@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CaptureKeys.h"
+#include "LineWeight.h"
 #include "ScrollAutoEngine.h"
 
 #include <QImage>
@@ -42,7 +43,7 @@ class Grabber;
 // alone (on a reporter's Windows the strip came out black, GitHub #519):
 // the strip shows only once the first frame is in, sits inside the region
 // only at its top (scrolling down, the stitch keeps the first frame's rows
-// there), and goes before the last frames, at 完成 and at auto-scroll's end. Esc,
+// there), and goes before the last frames, at 编辑 or 复制 and at auto-scroll's end. Esc,
 // Enter, Ctrl+C and the capture Save/Pin keys are global hotkeys for as long as
 // it runs (cancel, finish, copy, save, pin), always given back; the capture
 // hotkey finishes too (Capture::trigger).
@@ -77,6 +78,10 @@ class LongCapture : public QObject {
     Q_PROPERTY(bool hasPreview READ hasPreview NOTIFY previewChanged FINAL)
     Q_PROPERTY(QSize previewSize READ previewSize NOTIFY previewChanged FINAL) // device px
     Q_PROPERTY(QSize previewBox READ previewBox NOTIFY changed FINAL) // logical px: portrait for vertical, landscape for horizontal
+    // 截到这里: the rows it takes off (0: none, it is not offered), and where
+    // they are in the preview (device px).
+    Q_PROPERTY(int pastView READ pastView NOTIFY changed FINAL)
+    Q_PROPERTY(QRect cutShade READ cutShade NOTIFY changed FINAL)
 
 public:
     enum class Status {
@@ -95,23 +100,32 @@ public:
     };
     Q_ENUM(Speed)
 
-    enum class Output { Edit, Copy, Save, Pin };
+    // SaveAs: the run ends first, then the picker asks where; cancelled, the
+    // picture opens in the editing window instead of being lost.
+    enum class Output { Edit, Copy, Save, Pin, SaveAs };
     Q_ENUM(Output)
 
     struct Hooks {
         std::function<void(const QImage&, Output, QPoint)> done;
-        std::function<void(const QString&)> copyText; // 复制诊断信息
         std::function<void()> ended; // over and the memory let go of
+        std::function<void(const QRect&)> reselect; // 改选区, after ended(): the region, physical pixels, virtual desktop
         std::function<void(const QString&)> failed;
         std::function<void()> graphicsReleased;
     };
 
-    LongCapture(QQmlEngine* engine, Grabber& grabber, Hooks hooks, QObject* parent = nullptr);
+    LongCapture(QQmlEngine* engine, Hooks hooks, QObject* parent = nullptr);
     ~LongCapture() override;
 
     // `region`: physical pixels, virtual desktop, on `monitor` (at `dpr`).
-    void start(const QRect& region, HMONITOR monitor, double dpr);
+    // `grabber` gives its frames and is kept until it is over: the capture
+    // lets go of its own after a while of none (GitHub #791), which may come
+    // while this runs or between two of them.
+    void start(const QRect& region, HMONITOR monitor, double dpr, std::shared_ptr<Grabber> grabber);
     void setKeys(const CaptureKeys& keys);
+    // The save key as in the capture (#194): a save folder chosen, straight
+    // into it (保存); none, it asks where (另存为…). The buttons are both there.
+    void setSaveDirect(bool on) { m_saveDirect = on; }
+    void setLineWeight(LineWeight weight) { m_lineWeight = weight; } // the next run's
     bool running() const { return m_run != nullptr; }
 
     Status status() const { return m_status; }
@@ -131,15 +145,27 @@ public:
     bool hasPreview() const { return !m_preview.isNull(); }
     QSize previewSize() const { return m_preview.size(); }
     QSize previewBox() const;
+    int pastView() const { return m_past; }
+    QRect cutShade() const { return m_cutShade; }
 
-    Q_INVOKABLE void finish(); // 完成, Enter, the capture hotkey
-    Q_INVOKABLE void exportTo(Output output); // the toolbar's copy, save and pin
+    // 截到这里: scrolled too far and back, the end grown last goes back to what
+    // the region shows now (ScrollStitcher::cutAtView). Offered while it
+    // shows what was captured already (Status::Behind).
+    Q_INVOKABLE void cutHere();
+    Q_INVOKABLE void finish(); // 编辑 (it opens in the editing window), Enter, the capture hotkey
+    Q_INVOKABLE void exportTo(Output output); // the toolbar's copy, save, save as and pin
     Q_INVOKABLE void cancel(); // 取消, Esc
-    Q_INVOKABLE void copyDiagnostics();
+    // 改选区 (GitHub #794): over with nothing kept, and the region goes back
+    // to the capture to be changed. Widened half way, what had scrolled by
+    // would lack the new part, so it starts again from there.
+    Q_INVOKABLE void reselect();
+    QString diagnostics() const; // what happened so far, as the diagnostics log gets it at the end
 
     // What the panel says under the picture (engine → GUI).
-    enum class Hint { None, Auto, Manual, MouseOutside, Elevated, NothingWorks, Reconnect, NoFrames, AtLimit, Copied };
+    enum class Hint { None, Auto, Manual, MouseOutside, Elevated, NothingWorks, Reconnect, NoFrames, AtLimit };
     Q_ENUM(Hint)
+    // `elevated`: we run as administrator too. The panel has two lines for it (--long-panel checks every one).
+    static QString hintText(Hint hint, bool horizontal, bool elevated);
 
     static constexpr int kPreviewWidth = 260; // vertical mode logical px
     static constexpr int kPreviewHeight = 340;
@@ -173,9 +199,10 @@ private:
     };
 
     QQmlEngine* m_engine;
-    Grabber& m_grabber;
     Hooks m_hooks;
     CaptureKeys m_keys;
+    bool m_saveDirect = false;
+    LineWeight m_lineWeight = LineWeight::Thin;
     std::unique_ptr<Run> m_run;
     std::jthread m_thread;
     std::unique_ptr<Border> m_border;
@@ -194,10 +221,11 @@ private:
     bool m_horizontal = false;
     bool m_horizontalChosen = false; // the panel's, for the next run; a turn the engine saw is that run's
     Hint m_hint = Hint::None;
-    Hint m_hintBefore = Hint::None; // under Copied, for a moment
     bool m_partial = false;
+    int m_past = 0;
+    QRect m_cutShade;
     QImage m_preview;
-    QTimer m_copiedTimer;
+    QTimer m_panelTimer; // fallback timer to reveal panel after kPanelLateMs; stopped on cancel/wrapUp
 };
 
 } // namespace ws::capture

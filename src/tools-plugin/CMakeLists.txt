@@ -13,11 +13,12 @@ add_library(wstools STATIC
     Tools.cpp Tools.h
     Calc.cpp Calc.h
     CalcHistory.cpp CalcHistory.h
+    CalcSelection.cpp CalcSelection.h
     Codec.cpp Codec.h
     Color.cpp Color.h
     Units.cpp Units.h
 )
-target_include_directories(wstools PUBLIC ${CMAKE_CURRENT_SOURCE_DIR} PRIVATE ${PROJECT_SOURCE_DIR}/src/plugins-sdk)
+target_include_directories(wstools PUBLIC ${CMAKE_CURRENT_SOURCE_DIR} PRIVATE ${PROJECT_SOURCE_DIR}/src/plugins-sdk ${PROJECT_SOURCE_DIR}/src/plugins-common)
 target_link_libraries(wstools PUBLIC winshun_options bcrypt)
 winshun_standalone(wstools)
 

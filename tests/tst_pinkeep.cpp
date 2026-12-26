@@ -1,4 +1,5 @@
 #include "PinKeep.h"
+#include "FileHold.h"
 #include "PinManager.h"
 #include "RoundedCorners.h"
 
@@ -142,6 +143,7 @@ private slots:
         full.zoom = 1.5;
         full.fitZoom = 0.5;
         full.opacity = 0.6;
+        full.scroll = QPoint(120, 1450);
         full.topmost = false;
         full.clickThrough = true;
         full.framed = false;
@@ -542,6 +544,64 @@ private slots:
         QVERIFY(!item->state.translationShown);
         // The pins go with the manager here: all three stay kept.
         QCOMPARE(store.items().size(), 3);
+    }
+
+    // The list held by another program as it is read: the pictures stay, and come back the next time.
+    void heldIndexKeepsThePictures()
+    {
+        QTemporaryDir temp;
+        const QString folder = temp.filePath(u"pins"_s);
+        pinkeep::State s;
+        pinkeep::Content c;
+        c.picture = sample({40, 30}, Qt::red);
+        {
+            pinkeep::Store store(folder);
+            QVERIFY(keep(store, s, c));
+        }
+        const QStringList before = names(folder);
+        FileHold hold(QDir(folder).filePath(u"index.json"_s));
+        QVERIFY(hold.held());
+        pinkeep::Store store(folder);
+        store.load();
+        QVERIFY(store.items().isEmpty());
+        hold.let();
+        QCOMPARE(names(folder), before);
+        c.picture = sample({50, 20}, Qt::blue); // a pin of this run: beside the old ones, not over them
+        QVERIFY(keep(store, s, c));
+        store.save();
+        pinkeep::Store again(folder);
+        again.load();
+        QCOMPARE(again.items().size(), 1);
+        QCOMPARE(again.items().first().size, QSize(40, 30));
+        QVERIFY(samePixels(QImage(again.items().first().files.picture), sample({40, 30}, Qt::red)));
+    }
+
+    // #786 #8: corrupt index.json is backed up and existing pin-* files are not wiped.
+    void corruptIndexBacksUpAndKeepsPinFiles()
+    {
+        QTemporaryDir temp;
+        QVERIFY(temp.isValid());
+        const QString folder = temp.filePath(u"pins"_s);
+        {
+            pinkeep::Store store(folder);
+            pinkeep::State s;
+            pinkeep::Content c;
+            c.picture = sample({40, 30}, Qt::red);
+            QVERIFY(keep(store, s, c));
+        }
+        const QStringList beforePngs = QDir(folder).entryList({u"pin-*.png"_s}, QDir::Files);
+        QCOMPARE(beforePngs.size(), 1);
+
+        QFile idx(QDir(folder).filePath(u"index.json"_s));
+        QVERIFY(idx.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        idx.write("{ truncated json");
+        idx.close();
+
+        pinkeep::Store store(folder);
+        store.load();
+        QVERIFY(store.items().isEmpty());
+        QCOMPARE(QDir(folder).entryList({u"pin-*.png"_s}, QDir::Files), beforePngs);
+        QCOMPARE(QDir(folder).entryList({u"index.corrupt-*.json"_s}, QDir::Files).size(), 1);
     }
 };
 

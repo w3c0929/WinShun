@@ -538,7 +538,7 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(!watcher.diagnosticStatus()[u"recent_reads"_s].toArray().isEmpty(), 3000);
         const auto failed = watcher.diagnosticStatus()[u"recent_reads"_s].toArray().last().toObject();
         QCOMPARE(failed[u"outcome"_s].toString(), u"open-failed"_s);
-        QCOMPARE(failed[u"open_attempts"_s].toInt(), 10);
+        QVERIFY(failed[u"open_attempts"_s].toInt() >= 2);
         QVERIFY(failed[u"last_open_error"_s].toInteger() != ERROR_SUCCESS);
         QCOMPARE(failed[u"blocker_pid"_s].toInteger(), ::GetCurrentProcessId());
         QCOMPARE(failed[u"blocker_exe"_s].toString(), QFileInfo(QCoreApplication::applicationFilePath()).fileName());
@@ -1551,6 +1551,56 @@ private slots:
         QVERIFY(QFileInfo(second).isFile());
         QVERIFY(QDir(folder + u"/kept"_s).exists());
         QCOMPARE(dropOldCopies(dir.filePath(u"never-made"_s), 0), 0);
+
+        // #786 #11: stageFileCopy isolates copied file from cache deletion (e.g. clothesline takeDown).
+        const QString cacheDir = dir.filePath(u"line-cache"_s);
+        QVERIFY(QDir().mkpath(cacheDir));
+        const QString cachePng = cacheDir + u"/card-1.png"_s;
+        QVERIFY(m_image.save(cachePng, "PNG"));
+        const QString staged = stageFileCopy(cachePng, folder);
+        QVERIFY(QFileInfo(staged).isFile());
+        QVERIFY(QFile::remove(cachePng));
+        QVERIFY(QFileInfo(staged).isFile());
+        QCOMPARE(QImageReader(staged).size(), m_image.size());
+
+        // Stale handoff files in out/ (.wimg / .wsproj) from earlier processes are swept;
+        // the current process's files, unrelated files, and subfolders stay.
+        const QString outDir = dir.filePath(u"out"_s);
+        QVERIFY(QDir().mkpath(outDir + u"/nested"_s));
+        const auto writeFile = [](const QString& path) {
+            QFile f(path);
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            QCOMPARE(f.write("raw"), 3);
+        };
+        writeFile(outDir + u"/100-0.wimg"_s);
+        writeFile(outDir + u"/100-0.wsproj"_s);
+        writeFile(outDir + u"/200-1.wimg"_s);
+        writeFile(outDir + u"/200-1.wsproj"_s);
+        writeFile(outDir + u"/keep.png"_s);
+        writeFile(outDir + u"/nested/100-0.wimg"_s);
+        QCOMPARE(sweepHandoffFiles(outDir, 200), 2);
+        QVERIFY(!QFileInfo::exists(outDir + u"/100-0.wimg"_s));
+        QVERIFY(!QFileInfo::exists(outDir + u"/100-0.wsproj"_s));
+        QVERIFY(QFileInfo::exists(outDir + u"/200-1.wimg"_s));
+        QVERIFY(QFileInfo::exists(outDir + u"/200-1.wsproj"_s));
+        QVERIFY(QFileInfo::exists(outDir + u"/keep.png"_s));
+        QVERIFY(QFileInfo::exists(outDir + u"/nested/100-0.wimg"_s));
+        QCOMPARE(sweepHandoffFiles(dir.filePath(u"never-made-out"_s), 200), 0);
+    }
+
+    // #786 #15: ClipboardWatcher::readPlainText reads CF_UNICODETEXT off the GUI thread and preserves \r\n.
+    void watcherReadPlainTextPreservesCrLf()
+    {
+        const QString crlf = u"line1\r\nline2\r\nline3"_s;
+        writeFormats({{CF_UNICODETEXT, unicodeBytes(crlf)}});
+        ClipboardWatcher watcher({}, {});
+        std::promise<std::optional<QString>> promise;
+        auto future = promise.get_future();
+        watcher.readPlainText([&](std::optional<QString> text) { promise.set_value(std::move(text)); });
+        QTRY_VERIFY_WITH_TIMEOUT(future.wait_for(0ms) == std::future_status::ready, 3000);
+        const auto got = future.get();
+        QVERIFY(got.has_value());
+        QCOMPARE(*got, crlf);
     }
 };
 

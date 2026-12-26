@@ -250,7 +250,7 @@ int takeBack(const QString& appDir)
         wchar_t key;
         bool on;
         const char* name;
-    } keys[] = {{L'V', settings.clipboardWinV, "Win+V"}, {L'S', settings.taskbarWinS, "Win+S"}};
+    } keys[] = {{L'V', settings.clipboardWinV, "Win+V"}, {L'S', settings.taskbarWinS || settings.winShiftS, "Win+S"}};
     QStringList givenBack;
     for (const auto& k : keys) {
         if (!k.on || !winv::recordedAsOurs(k.key))
@@ -298,7 +298,7 @@ int cleanup(bool showResult)
     if (showResult) { // in Win顺's own language, as the button that asked
         Settings settings;
         settings.load();
-        g_chinese = Settings::resolveLanguage(settings.language) == u"zh";
+        g_chinese = Settings::resolveLanguage(settings.language).startsWith(u"zh"_s, Qt::CaseInsensitive);
     }
     const QString appDir = QDir::fromNativeSeparators(QCoreApplication::applicationDirPath());
     const int code = takeBack(appDir);

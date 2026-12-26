@@ -1,4 +1,5 @@
 // --probe-runtime: the real App on a profile of its own.
+#include "PictureFile.h"
 #include "Preview.h"
 #include "PreviewParts.h"
 #include "miniz.h"
@@ -2244,6 +2245,174 @@ bool probeCaptureHotkeys(App& app, const QString& original, const QDir& out, QJs
     return passed;
 }
 
+// ---- --capture-collage-probe (runtime probe) ------------------------------------------
+// 拼图 (GitHub #802) through the real App -> plugin host -> capture process:
+// the capture key over a plain window of the probe's own, Alt+D for the
+// window under the pointer, and the 拼图 window comes to the front with it.
+// Ctrl+S saves the whole into the probe's folder (a save folder is chosen,
+// so no picker; --save-format webp: as that kind of file) and puts nothing on
+// the clipboard. Once more while it is open: two, one under the other.
+// Closed, its pictures go: the next is one.
+bool probeCaptureCollage(App& app, const QString& hotkey, const QString& saveFormat, const QDir& out, QJsonObject& report)
+{
+    QJsonObject checks;
+    bool passed = true;
+    const auto check = [&](bool ok, const QString& name) {
+        checks.insert(name, ok);
+        report.insert(u"capture_collage_checks"_s, checks);
+        if (!ok) { qWarning().noquote() << "capture collage:" << name; passed = false; }
+        return ok;
+    };
+    const auto wait = [&](const auto& condition) {
+        QElapsedTimer timer; timer.start();
+        while (!condition() && timer.elapsed() < 8000) pump(20);
+        return condition();
+    };
+    // The plugin's files are this build's, not the library's: developer mode runs them (as probeCaptureHotkeys).
+    app.showSettings();
+    pump(100);
+    SettingsEditor* editor = nullptr;
+    for (auto* window : QGuiApplication::allWindows()) {
+        if (auto* found = window->property("editor").value<SettingsEditor*>()) {
+            editor = found;
+            window->hide();
+            break;
+        }
+    }
+    if (!check(editor != nullptr, u"settings_model"_s)) return false;
+    editor->plugins()->setDeveloperMode(true);
+    const auto keepLog = qScopeGuard([&] { // the profile goes with the run
+        QFile pluginLog(Settings::profile() + u"/plugins.log"_s);
+        QFile copy(out.filePath(u"capture-collage-plugins.log"_s));
+        if (pluginLog.open(QIODevice::ReadOnly) && copy.open(QIODevice::WriteOnly)) copy.write(pluginLog.readAll());
+    });
+    // Nobody else's: the keys sent reach the overlay and the 拼图 window only.
+    for (const auto& [modifiers, vk, name] : {std::tuple {UINT(MOD_ALT), UINT('D'), "alt_d_free"},
+             std::tuple {UINT(MOD_CONTROL), UINT('S'), "ctrl_s_free"}}) {
+        const bool free = ::RegisterHotKey(nullptr, 0x7119, modifiers | MOD_NOREPEAT, vk);
+        if (free) ::UnregisterHotKey(nullptr, 0x7119);
+        if (!check(free, QString::fromLatin1(name))) return false;
+    }
+    const auto keyEvent = [](WORD vk, bool up) {
+        INPUT input {}; input.type = INPUT_KEYBOARD; input.ki.wVk = vk;
+        input.ki.dwFlags = up ? KEYEVENTF_KEYUP : 0;
+        return ::SendInput(1, &input, sizeof input) == 1;
+    };
+    const auto chord = [&](UINT modifiers, WORD vk) {
+        const std::pair<UINT, WORD> modifierKeys[] {{MOD_CONTROL, VK_CONTROL}, {MOD_ALT, VK_MENU}, {MOD_SHIFT, VK_SHIFT}, {MOD_WIN, VK_LWIN}};
+        bool sent = true;
+        for (const auto& [flag, key] : modifierKeys) if (modifiers & flag) sent = keyEvent(key, false) && sent;
+        sent = keyEvent(vk, false) && sent;
+        pump(30);
+        keyEvent(vk, true);
+        for (auto it = std::rbegin(modifierKeys); it != std::rend(modifierKeys); ++it)
+            if (modifiers & it->first) keyEvent(it->second, true);
+        return sent;
+    };
+    const QString root = QDir::toNativeSeparators(Settings::profile() + u"/plugins/winshun.capture/"_s);
+    const auto capturePid = [&]() -> DWORD {
+        HWND found = nullptr;
+        while ((found = ::FindWindowExW(HWND_MESSAGE, found, L"WinShun.Capture.Messages", nullptr))) {
+            DWORD pid = 0; ::GetWindowThreadProcessId(found, &pid);
+            win32::UniqueHandle process(::OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid));
+            wchar_t path[32768]; DWORD size = DWORD(std::size(path));
+            if (process.valid() && ::QueryFullProcessImageNameW(process.get(), 0, path, &size)
+                && QString::fromWCharArray(path, size).startsWith(root, Qt::CaseInsensitive)) return pid;
+        }
+        return 0;
+    };
+    // A shown window of the capture process whose title starts so.
+    const auto windowTitled = [&](std::initializer_list<QStringView> starts) -> HWND {
+        struct Find { DWORD pid; std::initializer_list<QStringView> starts; HWND found = nullptr; } find {capturePid(), starts};
+        ::EnumWindows([](HWND window, LPARAM data) -> BOOL {
+            auto& f = *reinterpret_cast<Find*>(data);
+            DWORD owner = 0; ::GetWindowThreadProcessId(window, &owner);
+            if (!f.pid || owner != f.pid || !::IsWindowVisible(window)) return TRUE;
+            wchar_t text[256]; ::GetWindowTextW(window, text, int(std::size(text)));
+            const QString title = QString::fromWCharArray(text);
+            for (QStringView start : f.starts) {
+                if (title.startsWith(start, Qt::CaseInsensitive) && !title.contains(u"设置") && !title.contains(u"settings", Qt::CaseInsensitive)) {
+                    f.found = window; return FALSE;
+                }
+            }
+            return TRUE;
+        }, reinterpret_cast<LPARAM>(&find));
+        return find.found;
+    };
+    const auto overlay = [&] { return windowTitled({u"截图", u"Screenshot"}); };
+    const auto collage = [&] { return windowTitled({u"拼图", u"Collage"}); };
+    for (int i = 0; i < 2 && !(capturePid() && !captureProbeKeyFree(hotkey)); ++i) // a first start, its QML compiled
+        wait([&] { return capturePid() && !captureProbeKeyFree(hotkey); });
+    report.insert(u"capture_pid"_s, int(capturePid()));
+    if (!check(capturePid() && !captureProbeKeyFree(hotkey), u"registered_at_startup"_s)) return false;
+    pump(500);
+
+    // One colour (the window frame's), on top, where the pointer is put: the window under it is this.
+    const HWND previous = ::GetForegroundWindow();
+    POINT pointer {};
+    ::GetCursorPos(&pointer);
+    const QRect area(120, 120, 640, 400); // physical px, on the primary monitor
+    const HWND fixture = ::CreateWindowExW(WS_EX_TOPMOST, L"STATIC", L"WinShun issue 802 collage fixture", WS_POPUP | SS_BLACKRECT,
+        area.x(), area.y(), area.width(), area.height(), nullptr, nullptr, ::GetModuleHandleW(nullptr), nullptr);
+    if (!check(fixture != nullptr, u"fixture"_s)) return false;
+    ::ShowWindow(fixture, SW_SHOWNORMAL);
+    const auto cleanup = qScopeGuard([&] {
+        if (const HWND window = collage()) ::PostMessageW(window, WM_CLOSE, 0, 0);
+        ::DestroyWindow(fixture);
+        ::SetCursorPos(pointer.x, pointer.y);
+        if (previous && ::IsWindow(previous)) ::SetForegroundWindow(previous);
+    });
+    const DWORD clipboard = ::GetClipboardSequenceNumber();
+    UINT hotkeyModifiers = 0, hotkeyVk = 0;
+    MessageWindow::parseHotkey(hotkey, &hotkeyModifiers, &hotkeyVk);
+
+    // The capture key, Alt+D: the 拼图 window, in front.
+    const auto add = [&](const QString& name) {
+        ::SetForegroundWindow(fixture);
+        ::SetCursorPos(area.center().x(), area.center().y());
+        pump(150);
+        chord(hotkeyModifiers, WORD(hotkeyVk));
+        if (!check(wait([&] { return overlay() && ::GetForegroundWindow() == overlay(); }), name + u"_overlay"_s)) return false;
+        pump(400); // the window under the pointer found
+        chord(MOD_ALT, 'D');
+        return check(wait([&] { return !overlay(); }), name + u"_overlay_gone"_s)
+            && check(wait([&] { return collage() && ::GetForegroundWindow() == collage(); }), name + u"_collage_in_front"_s);
+    };
+    const QDir saved(out.filePath(u"saved"_s));
+    const auto savedFiles = [&] { return saved.entryInfoList({u"*."_s + saveFormat}, QDir::Files, QDir::Time | QDir::Reversed); };
+    // Ctrl+S in the 拼图 window: the whole, saved; its size.
+    const auto save = [&](const QString& name) -> QSize {
+        const qsizetype before = savedFiles().size();
+        if (!check(::GetForegroundWindow() == collage(), name + u"_keys_to_collage"_s)) return {};
+        chord(MOD_CONTROL, 'S');
+        if (!check(wait([&] { return savedFiles().size() == before + 1; }), name + u"_saved"_s)) return {};
+        pump(300); // written through
+        const QImage whole = decodePictureFile(savedFiles().last().absoluteFilePath(), 0);
+        // White round it, 16 px; inside, the window's one colour (SS_BLACKRECT's, a grey in Windows 11).
+        const QColor inside = whole.isNull() ? QColor() : whole.pixelColor(16 + area.width() / 2, 16 + area.height() / 2);
+        const bool drawn = !whole.isNull() && whole.pixelColor(4, 4) == Qt::white && whole.pixelColor(15, 15) == Qt::white
+            && whole.pixelColor(whole.width() - 5, whole.height() - 5) == Qt::white && inside != Qt::white
+            && whole.pixelColor(16, 16) == inside && whole.pixelColor(16 + area.width() - 1, 16 + area.height() - 1) == inside;
+        check(drawn, name + u"_white_round_the_window"_s);
+        report.insert(name + u"_size"_s, u"%1x%2"_s.arg(whole.width()).arg(whole.height()));
+        return whole.size();
+    };
+    const QSize one(area.width() + 32, area.height() + 32); // 四周留白 16, as it starts
+    if (add(u"first"_s))
+        check(save(u"first"_s) == one, u"first_one_picture"_s);
+    if (add(u"second"_s)) // while it is open: under the first, 16 between
+        check(save(u"second"_s) == QSize(one.width(), 2 * area.height() + 16 + 32), u"second_two_pictures"_s);
+    if (const HWND window = collage()) {
+        ::PostMessageW(window, WM_CLOSE, 0, 0);
+        check(wait([&] { return !collage(); }), u"closed"_s);
+    }
+    if (add(u"after_close"_s))
+        check(save(u"after_close"_s) == one, u"after_close_one_picture_again"_s);
+    check(::GetClipboardSequenceNumber() == clipboard, u"clipboard_untouched"_s);
+    report.insert(u"capture_collage_passed"_s, passed);
+    return passed;
+}
+
 // ---- --settings-reopen-check (runtime probe) ----------------------------------------
 // The settings window is made once and kept (App::showSettings): closed, it is
 // hidden and puts itself back as a window made anew would be
@@ -2359,89 +2528,12 @@ bool probeSettingsReopen(App& app, const QStringList& args, const QDir& out, QJs
     const QJsonObject idleBefore = guiThreadIdle(3000); // the app with no settings window yet
     report.insert(u"gui_idle_before_first_open"_s, idleBefore);
 
-    // The pages made after the first frame (SettingsWindow.fillTimer), with frames
-    // kept coming meanwhile (the page nudged by a pixel every 16 ms, as hovering or
-    // typing would redraw it): the longest wait for a frame, each page's making.
-    // Then the same for a second with nothing being made, to compare.
-    const auto watchFilling = [&](QQuickWindow* w) {
+    const auto watchFirstFrame = [&](QQuickWindow* w) {
         // Made for the first frame: the page it opened on, and no other.
         const QString madeFirst = js(w, u"[0, 1, 2, 3, 4, 5, 6, 7, 8, 9].filter(i => pageItem(i) !== null).join(',')"_s).toString();
         report.insert(u"made_for_first_frame"_s, madeFirst);
-        // --settings-first-open all: everything made before the first frame (as before
-        // the pages were made when needed), to compare with.
-        const bool allFirst = valueAfter(args, u"--settings-first-open") == u"all";
-        if (!allFirst)
-            check(madeFirst == js(w, u"String(currentPage)"_s).toString(), u"first_frame_made_one_page"_s);
-        if (!allFirst) {
-            check(!js(w, u"fillTimer.running"_s).toBool(), u"opening_does_not_eagerly_fill_unused_pages"_s);
-            return;
-        }
-        QElapsedTimer clock;
-        clock.start();
-        QMutex lock;
-        QList<qint64> frames;
-        const QMetaObject::Connection counting = QObject::connect(w, &QQuickWindow::frameSwapped, w, [&] {
-            QMutexLocker locked(&lock);
-            frames.append(clock.elapsed());
-        }, Qt::DirectConnection); // emitted on the render thread
-        QTimer nudge;
-        nudge.setTimerType(Qt::PreciseTimer);
-        nudge.setInterval(16);
-        QObject::connect(&nudge, &QTimer::timeout, [&] { js(w, u"flick.contentY = flick.contentY > 0 ? 0 : 1"_s); });
-        nudge.start();
-        const auto longestGap = [&](qint64 from, qint64 to) {
-            QMutexLocker locked(&lock);
-            qint64 longest = 0;
-            qint64 last = from;
-            int count = 0;
-            for (qint64 at : frames) {
-                if (at < from || at > to)
-                    continue;
-                longest = std::max(longest, at - last);
-                last = at;
-                ++count;
-            }
-            return std::pair {std::max(longest, to - last), count};
-        };
-        qint64 readyAt = -1;
-        // Every 2 ms: when the search became ready.
-        QTimer poll;
-        poll.setTimerType(Qt::PreciseTimer);
-        poll.setInterval(2);
-        QObject::connect(&poll, &QTimer::timeout, [&] {
-            if (readyAt < 0 && w->property("searchReady").toBool())
-                readyAt = clock.elapsed();
-        });
-        poll.start();
-        const auto loaded = [&] { return js(w, u"searchReady"_s).toBool(); };
-        const auto done = [&] { return readyAt >= 0; };
-        qint64 took = 0;
-        const qint64 block = longestBlock(6000, done, &took);
-        if (readyAt >= 0)
-            took = readyAt;
-        poll.stop();
-        const auto [fillGap, fillFrames] = longestGap(0, took);
-        const qint64 calmFrom = clock.elapsed();
-        const qint64 calmBlock = longestBlock(1000, [] { return false; });
-        const auto [calmGap, calmFrames] = longestGap(calmFrom, clock.elapsed());
-        nudge.stop();
-        QObject::disconnect(counting);
-        js(w, u"flick.contentY = 0"_s);
-        QJsonArray times;
-        double slowest = 0;
-        for (int i = 0; i < kSettingsPages; ++i) {
-            const double ms = js(w, u"pageSlots[%1].loadMs"_s.arg(i)).toDouble();
-            times.append(ms);
-            if (i > 0)
-                slowest = std::max(slowest, ms);
-        }
-        const QJsonObject filling {{u"all_made"_s, loaded()}, {u"took_ms"_s, took}, {u"page_ms"_s, times},
-            {u"slowest_page_after_first_ms"_s, slowest}, {u"longest_frame_gap_ms"_s, fillGap}, {u"frames"_s, fillFrames},
-            {u"gui_longest_block_ms"_s, block}, {u"calm_longest_frame_gap_ms"_s, calmGap}, {u"calm_frames"_s, calmFrames},
-            {u"calm_gui_longest_block_ms"_s, calmBlock}};
-        report.insert(u"filling"_s, filling);
-        say(u"settings filling: %1"_s.arg(QString::fromUtf8(QJsonDocument(filling).toJson(QJsonDocument::Compact))));
-        check(filling.value(u"all_made"_s).toBool(), u"pages_made_after_first_frame"_s);
+        check(madeFirst == js(w, u"String(currentPage)"_s).toString(), u"first_frame_made_one_page"_s);
+        check(!js(w, u"fillTimer.running"_s).toBool(), u"opening_does_not_eagerly_fill_unused_pages"_s);
     };
     // A way in from elsewhere, as App's own call it (App::showClipboardSettings …):
     // where it opens, given before the window is shown.
@@ -2469,10 +2561,8 @@ bool probeSettingsReopen(App& app, const QStringList& args, const QDir& out, QJs
             }, Qt::DirectConnection);
             if (firstByLink)
                 QMetaObject::invokeMethod(w, "showClipboardPage");
-            else if (valueAfter(args, u"--settings-first-open") == u"all") // see watchFilling
-                QMetaObject::invokeMethod(w, "loadAllPages");
         });
-    }, firstByLink ? u"first (clipboard page)"_s : u"first"_s, watchFilling);
+    }, firstByLink ? u"first (clipboard page)"_s : u"first"_s, watchFirstFrame);
     QObject::disconnect(showing);
     report.insert(u"when_shown"_s, shown);
     check(shown.value(u"page_made"_s).toBool() && shown.contains(u"native_window_visible"_s)
@@ -2614,7 +2704,7 @@ bool probeSettingsReopen(App& app, const QStringList& args, const QDir& out, QJs
     close(window);
 
     // Closed a while: the pages made for that opening are put away, all but
-    // the first (SettingsWindow.unloadPages, GitHub #459), and what they held
+    // the first (App::unloadClosedSettings, GitHub #459), and what they held
     // goes back; the next opening is as any, each page made again when gone to.
     {
         const auto commitMb = [] {
@@ -2626,7 +2716,7 @@ bool probeSettingsReopen(App& app, const QStringList& args, const QDir& out, QJs
         window = open([&] { app.showSettings(); }, u"all pages"_s);
         js(window, u"loadAllPages()"_s);
         pump(1500); // drawn, and what the pages set going has ended
-        check(js(window, others).toInt() == 10 && js(window, u"searchReady"_s).toBool(), u"unload_all_pages_were_made"_s);
+        check(js(window, others).toInt() == 10, u"unload_all_pages_were_made"_s);
         const double withPages = commitMb();
         app.setSettingsUnloadAfter(400);
         close(window);
@@ -2650,11 +2740,11 @@ bool probeSettingsReopen(App& app, const QStringList& args, const QDir& out, QJs
         check(js(window, u"currentPage === keysPage && pageItem(keysPage) !== null && shortcutModel.count === shortcutSections.length"_s).toBool(),
             u"unload_page_made_again"_s);
         js(window, u"loadAllPages()"_s);
-        check(js(window, u"searchReady"_s).toBool() && js(window, others).toInt() == 10, u"unload_search_ready_again"_s);
+        check(js(window, others).toInt() == 10, u"unload_all_pages_made_again"_s);
 
         // Left open: the pages left behind go too, all but the one on show
-        // (SettingsWindow.putPagesAway, GitHub #467), and one gone back to is
-        // made again where it was left. Not while the search has them.
+        // (SettingsWindow.trimUnusedPagesNow, GitHub #467), and one gone back to
+        // is made again where it was left. The search: --settings-search-check.
         const QString madeNow = u"[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10].filter(i => pageItem(i) !== null).join(',')"_s;
         // What Task Manager's 内存 follows: the freed pages' memory is given back
         // at once though the window is in use (App, IdleTrim::freed).
@@ -2672,7 +2762,7 @@ bool probeSettingsReopen(App& app, const QStringList& args, const QDir& out, QJs
         // The page under the real pointer is kept (hoverNav): said, to tell that from a page left by mistake.
         say(u"settings pages left: made %1, pointer on %2"_s.arg(js(window, madeNow).toString(), js(window, u"String(navHovered)"_s).toString()));
         check(js(window, madeNow).toString() == js(window, u"String(scopePage)"_s).toString()
-                && js(window, u"visible && !allPagesLoaded && !searchReady"_s).toBool(),
+                && js(window, u"visible"_s).toBool(),
             u"left_pages_put_away"_s);
         const double openAfter = workingSetMb();
         report.insert(u"left_pages_working_set_mb"_s, QJsonObject {{u"with_pages"_s, std::round(openWithPages)}, {u"after"_s, std::round(openAfter)}});
@@ -2686,16 +2776,6 @@ bool probeSettingsReopen(App& app, const QStringList& args, const QDir& out, QJs
         check(js(window, u"currentPage === scopePage && pageItem(scopePage) !== null"_s).toBool()
                 && js(window, u"Math.round(flick.contentY)"_s).toInt() == leftAt,
             u"left_page_made_again_where_it_was"_s);
-        js(window, u"searchBox.setText('a')"_s); // the search makes them all, and keeps them while it is on
-        QElapsedTimer filling;
-        filling.start();
-        while (filling.elapsed() < 5000 && !js(window, u"searchReady"_s).toBool())
-            pump(20);
-        guiThreadIdle(1500);
-        check(js(window, u"searchReady"_s).toBool() && js(window, others).toInt() == 10, u"left_pages_kept_for_the_search"_s);
-        js(window, u"searchBox.clear()"_s);
-        guiThreadIdle(2500);
-        check(js(window, madeNow).toString() == js(window, u"String(currentPage)"_s).toString(), u"left_pages_put_away_after_the_search"_s);
         js(window, u"leftPagesMs = 30000"_s);
 
         app.setSettingsUnloadAfter(60'000); // not during what follows
@@ -2836,6 +2916,179 @@ bool probeSettingsMemory(App& app, const QDir& out)
     return json.open(QIODevice::WriteOnly)
         && json.write(QJsonDocument(QJsonObject {{u"stages"_s, stages}, {u"openings"_s, openings}, {u"left_mb"_s, std::round(left)},
                                         {u"left_again_mb"_s, std::round(leftAgain)}, {u"passed"_s, passed}}).toJson()) > 0
+        && passed;
+}
+
+// ---- --settings-search-check (runtime probe) ----------------------------------------
+// The settings searched and looked through as they are used, on a real window
+// (GitHub #807: every page was made for the first letter typed, and stayed).
+// Each word: what the search says before the pages of its results are made
+// (SettingsSearch.learn) is what those pages say once they are; the results
+// further down come as they are scrolled to; Enter goes to the best. How long
+// a word takes. --settings-search-memory: also what it all holds, every page
+// looked at and six words typed; with --settings-keep-pages, every page kept,
+// as it was before, to compare with. Written to settings-search.json. Shown without activation, no input sent.
+bool probeSettingsSearch(App& app, const QStringList& args, const QDir& out)
+{
+    const bool keepAll = args.contains(u"--settings-keep-pages"_s);
+    const bool measure = args.contains(u"--settings-search-memory"_s);
+    bool passed = true;
+    const auto check = [&passed](bool ok, const QString& what) {
+        if (!ok) {
+            qWarning().noquote() << "settings search:" << what;
+            passed = false;
+        }
+        return ok;
+    };
+    QJsonArray stages;
+    const auto stage = [&](const QString& name) {
+        const memory::Census now = memory::census(true);
+        const auto mb = [](std::uint64_t bytes) { return std::round(static_cast<double>(bytes) / 1048576.0 * 10) / 10; };
+        stages.append(QJsonObject {{u"stage"_s, name}, {u"commit_mb"_s, mb(now.commit)}, {u"heaps_committed_mb"_s, mb(now.heapCommitted)},
+            {u"heaps_in_use_mb"_s, mb(now.heapBytes)}, {u"outside_heaps_mb"_s, mb(now.privateOutsideHeaps)}});
+        say(u"settings search: %1: commit %2 MB, heaps %3 MB with %4 MB in use, outside heaps %5 MB"_s.arg(name).arg(mb(now.commit))
+                .arg(mb(now.heapCommitted)).arg(mb(now.heapBytes)).arg(mb(now.privateOutsideHeaps)));
+    };
+    // The most committed while something is done: what is in use is given back
+    // in between, the probe's window not being the one in front (IdleTrim).
+    double most = 0;
+    double mostPrivate = 0; // likewise Task Manager's figure
+    const auto look = [&] {
+        PROCESS_MEMORY_COUNTERS_EX2 counters {.cb = sizeof(PROCESS_MEMORY_COUNTERS_EX2)};
+        GetProcessMemoryInfo(GetCurrentProcess(), reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&counters), sizeof counters);
+        most = std::max(most, static_cast<double>(counters.PagefileUsage) / 1048576.0);
+        mostPrivate = std::max(mostPrivate, static_cast<double>(counters.PrivateWorkingSetSize) / 1048576.0);
+    };
+    const auto mostSoFar = [&](const QString& name) {
+        say(u"settings search: %1: at most %2 MB committed, %3 MB in use"_s.arg(name).arg(std::round(most)).arg(std::round(mostPrivate)));
+        stages.append(QJsonObject {{u"stage"_s, name}, {u"commit_at_most_mb"_s, std::round(most)}, {u"private_at_most_mb"_s, std::round(mostPrivate)}});
+        most = mostPrivate = 0;
+    };
+    guiThreadIdle(measure ? 2000 : 200);
+    stage(u"no settings window yet"_s);
+    app.showSettings();
+    guiThreadIdle(measure ? 1500 : 500);
+    QQuickWindow* window = productionSettingsWindow();
+    if (!check(window && window->isVisible(), u"not opened"_s))
+        return false;
+    const auto js = [window](const QString& expression) { return evaluateIn(window, expression); };
+    const auto until = [&](const QString& condition, int ms) { // how long it took; -1: never
+        QElapsedTimer clock;
+        clock.start();
+        while (clock.elapsed() < ms) {
+            if (js(condition).toBool())
+                return static_cast<int>(clock.elapsed());
+            look();
+            guiThreadIdle(5);
+        }
+        return -1;
+    };
+    const QString madeNow = u"pageSlots.length - Array.from({length: pageSlots.length}, (_, i) => pageItem(i)).filter(p => p === null).length"_s;
+    const QString answer = u"JSON.stringify([settingsSearch.total, Array.from({length: pages.length}, (_, i) => settingsSearch.counts[i] ?? 0),"
+                           u" settingsSearch.current?.title ?? '', settingsSearch.current?.section.page ?? -1])"_s;
+    stage(u"opened, first page"_s);
+    if (keepAll)
+        js(u"pagesKept = 99"_s);
+
+    // Every page looked at, one after another: the last few stay.
+    for (int page = 0; page < (measure ? js(u"pageSlots.length"_s).toInt() : 6); ++page) {
+        js(u"showPage(%1)"_s.arg(page));
+        guiThreadIdle(350); // before the one left goes
+        look();
+        guiThreadIdle(350);
+    }
+    mostSoFar(u"pages looked at"_s);
+    guiThreadIdle(1500);
+    const int kept = js(madeNow).toInt();
+    stage(u"%1 pages kept of those"_s.arg(kept));
+    check(keepAll || kept <= 4, u"pages left behind were kept"_s); // 3, and one under the pointer
+    js(u"showPage(0)"_s);
+    js(u"trimUnusedPagesNow()"_s);
+    guiThreadIdle(2500);
+    stage(u"back on the first page, the others left"_s);
+
+    // Words typed, a letter every 120 ms: the first one waits for every page to be read.
+    QJsonArray typed;
+    for (const QString& query : measure ? QStringList {u"jtb"_s, u"主题"_s, u"索引"_s, u"插件"_s, u"kjj"_s, u"win"_s} : QStringList()) {
+        for (qsizetype letters = 1; letters < query.size(); ++letters) {
+            js(u"searchBox.setText('%1')"_s.arg(query.first(letters)));
+            guiThreadIdle(120);
+            look();
+        }
+        js(u"searchBox.setText('%1')"_s.arg(query));
+        const int waited = until(u"appliedQuery === '%1'"_s.arg(query), 10'000);
+        guiThreadIdle(300);
+        look();
+        const int pages = js(madeNow).toInt();
+        guiThreadIdle(2700); // those not needed for it gone
+        const int stay = js(madeNow).toInt();
+        say(u"settings search: '%1' typed: on show after %2 ms, %3 pages there, then %4"_s.arg(query).arg(waited).arg(pages).arg(stay));
+        typed.append(QJsonObject {{u"query"_s, query}, {u"ms"_s, waited}, {u"pages"_s, pages}, {u"pages_after"_s, stay}});
+        stage(u"'%1' found, looked at"_s.arg(query));
+    }
+    if (measure)
+        mostSoFar(u"six words typed"_s);
+
+    // What is said of the pages not made, against the pages themselves.
+    QJsonArray words;
+    for (const QString& query : {u"s"_s, u"剪贴板"_s, u"剪贴板 图片"_s, u"快捷键"_s, u"Ctrl"_s, u"主题"_s, u"索引"_s, u"去设置"_s, u"win"_s,
+             u"开"_s, u"zxqj"_s, u"搜索语法"_s, u"内存"_s}) {
+        js(u"searchBox.clear(); recentPages = [0]; pointedPage = -1; dropPages()"_s);
+        until(madeNow + u" <= 2"_s, 1000);
+        js(u"searchBox.setText('%1')"_s.arg(query));
+        const int waited = until(u"appliedQuery === '%1'"_s.arg(query), 10'000);
+        if (!check(waited >= 0, u"never looked up: "_s + query))
+            continue;
+        const QString said = js(answer).toString();
+        js(u"dropPages()"_s); // now, not a second later: what Enter goes to must stay
+        guiThreadIdle(250);
+        check(window->grabWindow().save(out.filePath(u"word-%1.png"_s.arg(words.size()))), u"no picture"_s); // the same with --settings-keep-pages
+        QElapsedTimer scrolling; // down through all of them, as with the wheel
+        scrolling.start();
+        while (js(u"settingsSearch.waiting"_s).toInt() >= 0 && scrolling.elapsed() < 10'000) {
+            js(u"flick.contentY = Math.max(0, flick.contentHeight - flick.height)"_s);
+            guiThreadIdle(20);
+        }
+        const QString found = js(answer).toString();
+        say(u"settings search: '%1' after %2 ms: %3"_s.arg(query).arg(waited).arg(said));
+        words.append(QJsonObject {{u"query"_s, query}, {u"ms"_s, waited}, {u"said"_s, said}, {u"found"_s, found}});
+        check(said == found, u"'%1': said %2, the pages say %3"_s.arg(query, said, found));
+        const QString hidden = js(u"results().filter(r => !r.row.visible).map(r => r.row.title).join(' | ')"_s).toString();
+        check(hidden.isEmpty(), u"'%1': counted, not on show: %2"_s.arg(query, hidden));
+    }
+
+    // ↓ from the last result there to one whose page is not; then Enter, before and after the results are there.
+    js(u"searchBox.clear()"_s);
+    guiThreadIdle(1500);
+    js(u"searchBox.setText('s')"_s);
+    until(u"appliedQuery === 's'"_s, 5000);
+    if (js(u"settingsSearch.waiting"_s).toInt() >= 0) {
+        js(u"(() => { const list = results().filter(r => r.row.visible); settingsSearch.current = list[list.length - 1].row })()"_s);
+        const int from = js(u"settingsSearch.current.section.page"_s).toInt();
+        js(u"moveCurrent(1)"_s);
+        check(js(u"settingsSearch.current.visible"_s).toBool() && js(u"settingsSearch.current.section.page"_s).toInt() >= from
+                && js(u"settingsSearch.current.mapToItem(flick, 0, 0).y + settingsSearch.current.height <= flick.height"_s).toBool(),
+            u"down did not go on to the next page's results"_s);
+    }
+    js(u"searchBox.clear()"_s);
+    js(u"searchBox.setText('jtb'); searchBox.activated()"_s);
+    until(u"!searching && currentPage === clipboardPage"_s, 5000);
+    check(js(u"!searching && currentPage === clipboardPage && flick.contentHeight > 200"_s).toBool(), u"Enter did not go to the best result"_s);
+
+    // Back to the search it came from, as it was scrolled.
+    js(u"navigateBack()"_s);
+    check(js(u"searching && searchBox.query === 'jtb' && settingsSearch.total > 0"_s).toBool(), u"back did not return to the search"_s);
+    js(u"searchBox.clear()"_s);
+    guiThreadIdle(4000);
+    const int left = js(madeNow).toInt();
+    stage(u"search cleared"_s);
+    check(keepAll || left <= 4, u"%1 pages stayed after the search"_s.arg(left));
+    window->close();
+
+    QFile json(out.filePath(u"settings-search.json"_s));
+    return json.open(QIODevice::WriteOnly)
+        && json.write(QJsonDocument(QJsonObject {{u"stages"_s, stages}, {u"typed"_s, typed}, {u"words"_s, words},
+                                        {u"passed"_s, passed}}).toJson()) > 0
         && passed;
 }
 
@@ -3216,8 +3469,10 @@ int runRuntime(const QStringList& args)
     if (args.contains(u"--runtime-plugins"_s)) {
         for (const QFileInfo& folder : plugins.entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot)) {
             auto candidate = plugin::install::inspect(folder.absoluteFilePath());
-            if (!candidate || !candidate->manifest)
+            if (!candidate || !candidate->manifest) {
+                qWarning("runtime probe: %s is no plugin: %s", qPrintable(folder.fileName()), qPrintable(candidate ? candidate->error : QString()));
                 return 4;
+            }
             const QString id = candidate->manifest->id;
             QString error;
             if (plugin::install::place(*candidate, Settings::profile() + u"/plugins"_s, &error).isEmpty()) {
@@ -3233,6 +3488,10 @@ int runRuntime(const QStringList& args)
                 QSettings capture(Settings::profile() + u"/plugins/winshun.capture.data/capture.ini"_s, QSettings::IniFormat);
                 capture.setValue(u"Capture/Hotkey"_s, probeHotkey);
                 capture.setValue(u"Capture/PrintScreen"_s, false);
+                if (args.contains(u"--capture-collage-probe"_s)) { // Ctrl+S saves there, asking nothing
+                    capture.setValue(u"Capture/SaveFolder"_s, QDir::toNativeSeparators(out.filePath(u"saved"_s)));
+                    capture.setValue(u"Capture/SaveFormat"_s, valueAfter(args, u"--save-format", u"png"_s));
+                }
                 if (args.contains(u"--live"_s)) // the presenter too, for a look at it; a key nobody has
                     capture.setValue(u"Capture/PresentHotkey"_s, u"Ctrl+Alt+Shift+F23"_s);
             }
@@ -3357,13 +3616,14 @@ int runRuntime(const QStringList& args)
         // index or its clipboard on the way out (left in %TEMP%, a run each).
         const auto probeProfile = qScopeGuard([&args] {
             const QFileInfo profile(Settings::profile());
-            if ((args.contains(u"--idle-open-check"_s) || args.contains(u"--foreground-use-check"_s) || args.contains(u"--live"_s) || args.contains(u"--activation-paste-check"_s) || args.contains(u"--dialog-live-check"_s) || args.contains(u"--drop-pie-live-check"_s) || args.contains(u"--field-focus-check"_s) || args.contains(u"--full-screen-game-check"_s) || args.contains(u"--drag-refresh-check"_s) || args.contains(u"--expand-hint-check"_s) || args.contains(u"--settings-memory-check"_s) || args.contains(u"--settings-reopen-check"_s)) && profile.fileName().startsWith(u"WinShun-preview-") && QDir::cleanPath(profile.absolutePath()).compare(QDir::cleanPath(QDir::tempPath()), Qt::CaseInsensitive) == 0)
+            if ((args.contains(u"--idle-open-check"_s) || args.contains(u"--foreground-use-check"_s) || args.contains(u"--live"_s) || args.contains(u"--activation-paste-check"_s) || args.contains(u"--dialog-live-check"_s) || args.contains(u"--drop-pie-live-check"_s) || args.contains(u"--field-focus-check"_s) || args.contains(u"--full-screen-game-check"_s) || args.contains(u"--drag-refresh-check"_s) || args.contains(u"--expand-hint-check"_s) || args.contains(u"--settings-memory-check"_s) || args.contains(u"--settings-reopen-check"_s) || args.contains(u"--settings-search-check"_s) || args.contains(u"--capture-collage-probe"_s)) && profile.fileName().startsWith(u"WinShun-preview-") && QDir::cleanPath(profile.absolutePath()).compare(QDir::cleanPath(QDir::tempPath()), Qt::CaseInsensitive) == 0)
                 QDir(profile.absoluteFilePath()).removeRecursively();
         });
         // Before the App is made, so that what it holds from its start is told too.
         if (args.contains(u"--foreground-use-trace"_s) && !(memory::allocationTrace::start() && checkAllocationTrace()))
             return 4;
-        if (args.contains(u"--capture-hotkey-probe"_s) && !captureProbeKeyFree(probeHotkey)) {
+        if ((args.contains(u"--capture-hotkey-probe"_s) || args.contains(u"--capture-collage-probe"_s))
+            && !captureProbeKeyFree(probeHotkey)) {
             qWarning("capture hotkeys: test shortcut unavailable, no input sent");
             return 4;
         }
@@ -3371,7 +3631,7 @@ int runRuntime(const QStringList& args)
         QElapsedTimer since;
         since.start();
         if (!app.start({.background = true, .settingsProbe = args.contains(u"--settings-reopen-check"_s)
-                    || args.contains(u"--settings-memory-check"_s)}))
+                    || args.contains(u"--settings-memory-check"_s) || args.contains(u"--settings-search-check"_s)}))
             return 4;
         if (args.contains(u"--live"_s))
             return runLive(app, out); // its profile: probeProfile
@@ -3379,6 +3639,13 @@ int runRuntime(const QStringList& args)
             QFile failed(out.filePath(u"capture-hotkey-failed.json"_s));
             if (failed.open(QIODevice::WriteOnly)) failed.write(QJsonDocument(report).toJson());
             return 4;
+        }
+        if (args.contains(u"--capture-collage-probe"_s)) {
+            const bool passed = probeCaptureCollage(app, probeHotkey, valueAfter(args, u"--save-format", u"png"_s), out, report);
+            report.insert(u"warnings"_s, g_warnings);
+            QFile json(out.filePath(u"capture-collage.json"_s));
+            const bool written = json.open(QIODevice::WriteOnly) && json.write(QJsonDocument(report).toJson()) > 0;
+            return passed && written ? 0 : 4; // its profile: probeProfile
         }
         report.insert(u"start_ms"_s, static_cast<double>(since.elapsed()));
         pump(std::clamp(valueAfter(args, u"--settle-ms", u"3000"_s).toInt(), 100, 60000));
@@ -3404,6 +3671,8 @@ int runRuntime(const QStringList& args)
             return probeSettingsReopen(app, args, out, report) ? 0 : 4;
         if (args.contains(u"--settings-memory-check"_s))
             return probeSettingsMemory(app, out) ? 0 : 4; // its profile likewise
+        if (args.contains(u"--settings-search-check"_s))
+            return probeSettingsSearch(app, args, out) ? 0 : 4; // its profile likewise
         if ((settings.dialogBar && !probeFileDialog(args, out, dialogSample, report))
             || (typingProbe && !probeFolderTyping(app, out, QDir::toNativeSeparators(settings.indexFolders.front()), report))) {
             QFile failed(out.filePath(u"runtime.json"_s));

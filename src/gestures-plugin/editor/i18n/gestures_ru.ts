@@ -135,6 +135,10 @@
         <translation>Выберите действие</translation>
     </message>
     <message>
+        <source>选中网址直接打开</source>
+        <translation>Открывает URL напрямую</translation>
+    </message>
+    <message>
         <source>往前移</source>
         <translation>Сдвинуть влево</translation>
     </message>
@@ -202,8 +206,8 @@
         <translation>Задержка срабатывания в углу</translation>
     </message>
     <message>
-        <source>鼠标推到角落后要停留这么久才做事，防止手滑碰到（默认 0.15 秒）</source>
-        <translation>Как долго указатель должен оставаться в углу, чтобы избежать случайного запуска (по умолчанию 0,15 с)</translation>
+        <source>鼠标推到角落停留满该时间才触发，防止误触（默认 0.15 秒）</source>
+        <translation>Курсор должен оставаться в углу указанное время для срабатывания (по умолчанию 0,15 с)</translation>
     </message>
     <message>
         <source>%1 秒</source>
@@ -261,20 +265,12 @@
 <context>
     <name>GeneralPage</name>
     <message>
-        <source>暂停后划词工具条也会关闭。在 Win顺 里输入“手势”可暂停或恢复</source>
-        <translation>Пауза отключает и панель выделения. Для паузы или возобновления введите «gestures» в WinShun.</translation>
-    </message>
-    <message>
         <source>手势</source>
         <translation>Жесты</translation>
     </message>
     <message>
         <source>触发手势的鼠标按键</source>
         <translation>Кнопки мыша для вызова жестов</translation>
-    </message>
-    <message>
-        <source>可同时启用多个按键（至少保留一个）；左键仅作为组合手势的第二个按键，不影响正常点击和拖拽</source>
-        <translation>Можно выбрать несколько кнопок. Оставьте хотя бы одну. Левая кнопка используется только второй в комбинации и не мешает обычным щелчкам и перетаскиванию.</translation>
     </message>
     <message>
         <source>右键</source>
@@ -297,28 +293,12 @@
         <translation>Рисовать траекторию</translation>
     </message>
     <message>
-        <source>画的时候显示鼠标走过的线，屏幕边上的小标记也归它</source>
-        <translation>Показывает линию, по которой идёт указатель; также метку у края экрана</translation>
-    </message>
-    <message>
         <source>显示文字提示</source>
         <translation>Показывать текстовые подсказки</translation>
     </message>
     <message>
-        <source>画的时候说明松手会做什么；做完后“已复制”这类小提示也归它</source>
-        <translation>Пишет, что произойдёт при отпускании кнопки; также мелкие заметки вроде «Скопировано»</translation>
-    </message>
-    <message>
         <source>全屏的程序里也用手势</source>
         <translation>Жесты в полноэкранных программах тоже</translation>
-    </message>
-    <message>
-        <source>关着时，游戏、放幻灯片、全屏看视频时鼠标按键和平常一样，角落和屏幕边也不触发</source>
-        <translation>Выключено: в играх, слайд-шоу и полноэкранных видео кнопки мыши работают как обычно, а углы и края экрана не вызывают действий</translation>
-    </message>
-    <message>
-        <source>暂停后鼠标按键、角落和屏幕边都和平常一样；在 Win顺 里输入“手势”也能暂停和恢复</source>
-        <translation>Пока пауза: кнопки мыши, углы и края экрана работают как обычно; в WinShun введите «жесты», чтобы приостановить или возобновить</translation>
     </message>
     <message>
         <source>暂停鼠标手势</source>
@@ -329,10 +309,6 @@
         <translation>Шаг яркости</translation>
     </message>
     <message>
-        <source>每次“亮度加”或“亮度减”调整的百分比（1%–25%），滚轮也可微调</source>
-        <translation>Процент изменения при каждом действии «Увеличить яркость» или «Уменьшить яркость» (1%–25%); прокрутку можно использовать для тонкой настройки</translation>
-    </message>
-    <message>
         <source>减小亮度步长</source>
         <translation>Уменьшить шаг яркости</translation>
     </message>
@@ -341,16 +317,16 @@
         <translation>Увеличить шаг яркости</translation>
     </message>
     <message>
+        <source>暂停后划词工具条也会关闭；在 Win顺 中搜“手势”可切换</source>
+        <translation>Также отключает панель выделения; переключить можно поиском «жесты» в WinShun</translation>
+    </message>
+    <message>
         <source>不用手势的程序</source>
         <translation>Программы без жестов</translation>
     </message>
     <message>
         <source>这些程序里不用手势</source>
         <translation>Жестов нет в этих программах</translation>
-    </message>
-    <message>
-        <source>这些程序里鼠标按键和平常一样，角落和屏幕边也不触发（想让角落和屏幕边照常用，打开下一项）。在要排除的程序里，用手势、角落或快捷键做“这个程序里不用手势”，也能直接加进来</source>
-        <translation>В этих программах кнопки мыши работают как обычно. Углы и края экрана отключены, если не включён следующий параметр. Чтобы добавить программу, выполните в ней действие «Отключить жесты в этой программе».</translation>
     </message>
     <message>
         <source>添加程序</source>
@@ -365,24 +341,12 @@
         <translation>Разрешить углы и края в исключённых программах</translation>
     </message>
     <message>
-        <source>开着时，上面的程序只是鼠标按键不触发手势，推到角落、在屏幕边蹭或滚滚轮照常做事。比如 Photoshop 里右键留给它自己，贴着屏幕边调音量仍然可以</source>
-        <translation>Отключает только жесты кнопками мыши. Углы, движения и прокрутка у края экрана работают. Например, в Photoshop правая кнопка вызывает меню, а колесо у края регулирует громкость.</translation>
-    </message>
-    <message>
         <source>恢复</source>
         <translation>Восстановить</translation>
     </message>
     <message>
         <source>恢复默认手势</source>
         <translation>Восстановить стандартные жесты</translation>
-    </message>
-    <message>
-        <source>所有手势、角落、屏幕边和滚轮都会改回刚装好时的样子，你加的会被清掉。确定吗？</source>
-        <translation>Все жесты, углы, края и колесо вернутся к состоянию при установке; удалятся ваши добавленные жесты. Вы уверены?</translation>
-    </message>
-    <message>
-        <source>把所有手势、角落、屏幕边和滚轮改回刚装好时的样子</source>
-        <translation>Вернуть все жесты, углы, края и колесо к состоянию при установке</translation>
     </message>
     <message>
         <source>恢复默认…</source>
@@ -397,12 +361,95 @@
         <translation>Восстановить стандартные настройки</translation>
     </message>
     <message>
-        <source>Alt + 中键拖动移动窗口</source>
-        <translation>Alt + средняя кнопка перемещает окно</translation>
+        <source>按住组合键拖动移动窗口</source>
+        <translation>Перемещение окна сочетанием с мышью</translation>
     </message>
     <message>
-        <source>按住 Alt 和鼠标中键拖动，指针下面的窗口跟着走，最大化的先还原；只点一下不拖，仍是原来的点击。开着时 Alt + 中键拖动不再画手势。不少 3D 软件用它转视角，可以加进下面的排除名单</source>
-        <translation>Зажмите Alt и тяните средней кнопкой, чтобы переместить окно под указателем; развёрнутое сначала восстанавливается, а нажатие без перетаскивания остаётся обычным щелчком. Alt + средняя кнопка тогда не рисует жесты. Многие 3D-программы вращают так вид: добавьте их в список ниже</translation>
+        <source>按住组合键拖动调整窗口大小</source>
+        <translation>Изменение размера окна сочетанием с мышью</translation>
+    </message>
+    <message>
+        <source>修饰键</source>
+        <translation>Клавиши</translation>
+    </message>
+    <message>
+        <source>鼠标键</source>
+        <translation>Кнопка мыши</translation>
+    </message>
+    <message>
+        <source>左键</source>
+        <comment>drag button</comment>
+        <translation>ЛКМ</translation>
+    </message>
+    <message>
+        <source>中键</source>
+        <comment>drag button</comment>
+        <translation>СКМ</translation>
+    </message>
+    <message>
+        <source>右键</source>
+        <comment>drag button</comment>
+        <translation>ПКМ</translation>
+    </message>
+    <message>
+        <source>侧键 1</source>
+        <translation>Бок. 1</translation>
+    </message>
+    <message>
+        <source>侧键 2</source>
+        <translation>Бок. 2</translation>
+    </message>
+    <message>
+        <source>与另一项窗口操作相同的按键已禁用</source>
+        <translation>Кнопка, уже занятая другим действием с окном, недоступна</translation>
+    </message>
+    <message>
+        <source>可多选（至少保留一个）</source>
+        <translation>Можно выбрать несколько (минимум один)</translation>
+    </message>
+    <message>
+        <source>左键仅作为组合手势的第二个按键，不影响正常点击和拖拽</source>
+        <translation>Левая кнопка используется только как вторая в комбинации и не мешает обычным кликам и перетаскиванию</translation>
+    </message>
+    <message>
+        <source>绘制手势时显示鼠标轨迹与屏幕边缘标记</source>
+        <translation>Показывает след мыши при рисовании и отметки у краёв экрана</translation>
+    </message>
+    <message>
+        <source>绘制时显示动作提示，以及执行后的“已复制”等小提示</source>
+        <translation>Показывает название действия при рисовании и короткие уведомления вроде «Скопировано»</translation>
+    </message>
+    <message>
+        <source>关闭时，全屏游戏、幻灯片或视频里不触发手势、角落和屏幕边</source>
+        <translation>При выключении жесты, углы и края не срабатывают в полноэкранных играх, презентациях и видео</translation>
+    </message>
+    <message>
+        <source>当前：%1</source>
+        <translation>Сейчас: %1</translation>
+    </message>
+    <message>
+        <source>按住组合键拖动指针下方的窗口（最大化窗口会先还原），按 Esc 取消；只点一下仍原样放行。与修饰键手势冲突时以此项优先，可在下方排除名单避开特定软件</source>
+        <translation>Удерживайте сочетание и перетаскивайте окно под курсором (развёрнутое сначала восстановится; Esc отменяет; обычный клик проходит). Имеет приоритет над жестами с модификаторами; исключения задаются ниже</translation>
+    </message>
+    <message>
+        <source>按窗口九宫格分区缩放，按 Esc 恢复原大小；最大化或固定大小的窗口不动，只点一下仍原样放行</source>
+        <translation>Меняет размер по сетке 3×3 (Esc возвращает размер); не трогает развёрнутые и фиксированные окна, обычный клик проходит</translation>
+    </message>
+    <message>
+        <source>每次“亮度加/减”的百分比（1%–25%），滚轮也可微调</source>
+        <translation>Процент за шаг «Яркость +/-» (1%–25%); колёсико меняет с шагом 1%</translation>
+    </message>
+    <message>
+        <source>排除程序内默认同时停用角落和屏幕边（可由下方开关放行）；也可在目标程序中通过“这个程序里不用手势”动作快速加入</source>
+        <translation>По умолчанию также отключает углы и края в исключённых программах (можно разрешить ниже); добавить программу можно и действием «Отключить жесты в этой программе»</translation>
+    </message>
+    <message>
+        <source>例如在 Photoshop 中把右键留给软件本身，贴着屏幕边滚轮调音量仍照常生效</source>
+        <translation>Например, оставить ПКМ для Photoshop, но продолжать регулировать громкость колёсиком у края экрана</translation>
+    </message>
+    <message>
+        <source>将清除所有自定义手势、角落、屏幕边和滚轮规则，确定吗？</source>
+        <translation>Все пользовательские жесты, углы, края и правила колеса будут удалены. Продолжить?</translation>
     </message>
 </context>
 <context>
@@ -410,10 +457,6 @@
     <message>
         <source>仅使用划词工具条</source>
         <translation>Только панель выделения</translation>
-    </message>
-    <message>
-        <source>开启后自动打开工具条，停用画手势、角落、屏幕边、滚轮和插件快捷键。原有规则会保留</source>
-        <translation>Включает панель и отключает жесты, действия в углах, у краёв экрана, колёсиком и сочетания клавиш плагина. Правила сохраняются.</translation>
     </message>
     <message>
         <source>划词工具条</source>
@@ -424,8 +467,12 @@
         <translation>Панель появляется после выделения текста</translation>
     </message>
     <message>
-        <source>拖选或双击一段文字，旁边弹出一排按钮，点一下就用这段字，浏览器里也能用。点别处或按任意键收起</source>
-        <translation>Перетащите или дважды кликните по фрагменту текста — рядом появится ряд кнопок. Нажмите кнопку, чтобы использовать этот фрагмент. Работает и в браузерах. Нажмите в любом другом месте или любую клавишу, чтобы свернуть</translation>
+        <source>拖选或双击文字后弹出快捷操作条（含浏览器），点击别处或按任意键收起</source>
+        <translation>Показывает панель действий после выделения или двойного клика по тексту (включая браузеры); клик в стороне или любая клавиша скрывает её</translation>
+    </message>
+    <message>
+        <source>停用画手势、角落、屏幕边、滚轮和快捷键，原规则保留</source>
+        <translation>Отключает жесты, углы, края, колесо и клавиши, сохраняя настроенные правила</translation>
     </message>
     <message>
         <source>添加按钮</source>
@@ -440,6 +487,10 @@
         <translation>Жесты с выделенным текстом</translation>
     </message>
     <message>
+        <source>这个分组里的手势</source>
+        <translation>Жесты в этой группе</translation>
+    </message>
+    <message>
         <source>这个程序里的手势</source>
         <translation>Жесты в этой программе</translation>
     </message>
@@ -452,8 +503,12 @@
         <translation>Сначала выделите фрагмент текста, затем удерживайте клавишу триггера и рисуйте: жесты работают только при выделении текста, иначе — жесты первой страницы. В браузерах, VS Code и WeChat выделенный текст не виден во время рисования: жест, заданный на первой странице, выполняет ту же функцию, жест, заданный только здесь, срабатывает при отпускании</translation>
     </message>
     <message>
-        <source>这些手势只在这个程序里生效，并且优先于其它页上的同一个手势；设成“什么都不做”可以在这个程序里关掉某个手势</source>
-        <translation>Эти жесты работают только в этой программе и имеют приоритет над тем же жестом на других страницах; установите жест в «Ничего не делать», чтобы отключить его в этой программе</translation>
+        <source>这些手势在分组里的所有程序中生效，并优先于全局手势；单个程序里设了同一个手势时会覆盖分组；设成“什么都不做”可以在分组里关掉某个手势</source>
+        <translation>Эти жесты работают во всех программах группы и имеют приоритет над общими; правило отдельной программы перекрывает группу; выберите «Ничего не делать», чтобы отключить жест для группы</translation>
+    </message>
+    <message>
+        <source>这些手势只在这个程序里生效，并且优先于分组和其它页上的同一个手势；设成“什么都不做”可以在这个程序里关掉某个手势</source>
+        <translation>Эти жесты работают только в этой программе и имеют приоритет над группами и другими страницами; установите жест в «Ничего не делать», чтобы отключить его в этой программе</translation>
     </message>
     <message>
         <source>还没有手势：在上面的框里画一个</source>
@@ -492,6 +547,10 @@
         <translation>Не настроено: такое же, как общие настройки</translation>
     </message>
     <message>
+        <source>没设置：沿用分组或通用设置</source>
+        <translation>Не настроено: как в группе или общих</translation>
+    </message>
+    <message>
         <source>滚轮向上滚一格做一次</source>
         <translation>Одно действие на каждый шаг колеса вверх</translation>
     </message>
@@ -502,6 +561,18 @@
     <message>
         <source>滚轮向下滚一格做一次</source>
         <translation>Одно действие на каждый шаг колеса вниз</translation>
+    </message>
+    <message>
+        <source>按住修饰键和手势键滚一格做一次</source>
+        <translation>Одно действие на каждый шаг с модификатором и триггером</translation>
+    </message>
+    <message>
+        <source>修饰键组合</source>
+        <translation>С модификатором</translation>
+    </message>
+    <message>
+        <source>添加</source>
+        <translation>Добавить</translation>
     </message>
 </context>
 <context>
@@ -562,6 +633,10 @@
         <translation>Использует выделение</translation>
     </message>
     <message>
+        <source>选中网址直接打开</source>
+        <translation>Открывает URL напрямую</translation>
+    </message>
+    <message>
         <source>会先倒数 5 秒，可取消</source>
         <translation>Сначала отсчет 5 с, можно отменить</translation>
     </message>
@@ -584,6 +659,14 @@
     <message>
         <source>所有文件</source>
         <translation>Все файлы</translation>
+    </message>
+    <message>
+        <source>向上滚</source>
+        <translation>Колесо вверх</translation>
+    </message>
+    <message>
+        <source>向下滚</source>
+        <translation>Колесо вниз</translation>
     </message>
     <message>
         <source>这个键不能用：同时按住 Ctrl、Alt 或 Win，或者用 F1–F24</source>
@@ -805,8 +888,40 @@
 <context>
     <name>ProgramsPage</name>
     <message>
-        <source>程序</source>
-        <translation>Программы</translation>
+        <source>程序分组</source>
+        <translation>Группы программ</translation>
+    </message>
+    <message>
+        <source>%1 个程序 · %2 个手势</source>
+        <translation>%1 прогр. · %2 жест.</translation>
+    </message>
+    <message>
+        <source>还没有程序 · %1 个手势</source>
+        <translation>Нет прогр. · %1 жест.</translation>
+    </message>
+    <message>
+        <source>删除这个分组</source>
+        <translation>Удалить эту группу</translation>
+    </message>
+    <message>
+        <source>还没有分组</source>
+        <translation>Групп пока нет</translation>
+    </message>
+    <message>
+        <source>新建分组</source>
+        <translation>Новая группа</translation>
+    </message>
+    <message>
+        <source>分组名，如 浏览器</source>
+        <translation>Имя, напр. Браузеры</translation>
+    </message>
+    <message>
+        <source>确定新建分组</source>
+        <translation>Создать группу</translation>
+    </message>
+    <message>
+        <source>单个程序</source>
+        <translation>Отдельные программы</translation>
     </message>
     <message>
         <source>%1 个手势</source>
@@ -821,6 +936,14 @@
         <translation>Перестать назначать жесты только для этой программы</translation>
     </message>
     <message>
+        <source>共用下方手势，单个程序里设的同名手势优先</source>
+        <translation>Программы группы используют жесты ниже; правила для отдельной программы приоритетнее</translation>
+    </message>
+    <message>
+        <source>下方同名手势会覆盖分组；设成“什么都不做”可单独关掉</source>
+        <translation>Совпадающие жесты ниже перекрывают групповые; выберите «Ничего не делать» для отключения жеста группы</translation>
+    </message>
+    <message>
         <source>还没有程序</source>
         <translation>Программ еще нет</translation>
     </message>
@@ -829,12 +952,36 @@
         <translation>Добавить программу</translation>
     </message>
     <message>
-        <source>这个程序里的手势</source>
-        <translation>Жесты в этой программе</translation>
+        <source>分组设置</source>
+        <translation>Настройки группы</translation>
     </message>
     <message>
-        <source>这些手势只在这个程序里生效，并且优先于其它页上的同一个手势。先在左边添加一个程序</source>
-        <translation>Эти жесты работают только в этой программе и переопределяют тот же жест на других вкладках. Сначала добавьте программу слева</translation>
+        <source>分组名称</source>
+        <translation>Название группы</translation>
+    </message>
+    <message>
+        <source>分组里的程序</source>
+        <translation>Программы в группе</translation>
+    </message>
+    <message>
+        <source>还没有程序，点右上角添加</source>
+        <translation>Программ нет — нажмите «Добавить»</translation>
+    </message>
+    <message>
+        <source>所属分组</source>
+        <translation>Входит в группы</translation>
+    </message>
+    <message>
+        <source>同时使用以下分组的手势</source>
+        <translation>Также использует жесты групп</translation>
+    </message>
+    <message>
+        <source>程序或分组里的手势</source>
+        <translation>Жесты программ и групп</translation>
+    </message>
+    <message>
+        <source>可以给同类程序新建分组统一设置手势，也可以给单个程序单独设置。先在左边新建分组或添加程序</source>
+        <translation>Создайте группу для общих жестов похожих программ или добавьте отдельную программу слева</translation>
     </message>
 </context>
 <context>
