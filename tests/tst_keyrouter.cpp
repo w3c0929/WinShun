@@ -97,7 +97,9 @@ int receiver(bool shellCompanion = false, bool inDesktop = false)
     }
     ::ImmAssociateContextEx(window, nullptr, 0); // the fixture records raw letters, independent of the user's IME mode
     ::ShowWindow(window, SW_SHOWNORMAL);
-    ::SetForegroundWindow(window);
+    // Launched by a background test runner, the receiver may be refused
+    // the foreground even though ShowWindow succeeded (#878).
+    foreground::give(window);
     std::printf("window:%llu\n", static_cast<unsigned long long>(reinterpret_cast<UINT_PTR>(window)));
     if (shellCompanion) {
         const HWND companion = ::CreateWindowExW(WS_EX_TOOLWINDOW, type.lpszClassName, L"WinShun shell companion test",
@@ -508,6 +510,8 @@ private slots:
         // must drop WH_KEYBOARD_LL so downstream hooks (AutoHotkey) still see keys.
         QTRY_VERIFY_WITH_TIMEOUT(!typing.isHooked(), 2000);
         const auto sendF24 = [&](bool up) {
+            if (::GetForegroundWindow() != own)
+                return false;
             INPUT input {};
             input.type = INPUT_KEYBOARD;
             input.ki.wVk = VK_F24;
@@ -571,6 +575,7 @@ private slots:
         std::atomic<int> shows = 0;
         std::atomic<int> closes = 0;
         std::atomic<int> ignoredNotItems = 0;
+        std::atomic<int> refreshed = 0;
         std::atomic<int> typedDialogs = 0;
         std::atomic<HWND> seenRoot = nullptr;
         std::atomic<HWND> seenTab = nullptr;
@@ -587,6 +592,8 @@ private slots:
         callbacks.previewIgnored = [&](TypeToSearch::Callbacks::PreviewIgnored info) {
             if (std::string_view(info.why) == "focus-not-items" && std::string_view(info.surface) == "dialog")
                 ++ignoredNotItems;
+            if (std::string_view(info.why) == "hook-refreshed" && std::string_view(info.surface) == "dialog")
+                ++refreshed;
         };
         callbacks.typedInDialog = [&](HWND, unsigned, TypeToSearch::RequestId) { ++typedDialogs; };
 
@@ -602,7 +609,8 @@ private slots:
             return ::GetGUIThreadInfo(::GetWindowThreadProcessId(dialog, nullptr), &info) && info.hwndFocus == view;
         }()), 2000);
 
-        const auto tapKey = [](WORD vk) {
+        const auto tapKey = [dialog](WORD vk) {
+            QVERIFY(::GetForegroundWindow() == dialog);
             INPUT in[2] {};
             in[0].type = INPUT_KEYBOARD;
             in[0].ki.wVk = vk;
@@ -612,6 +620,14 @@ private slots:
             in[1].ki.dwFlags = KEYEVENTF_KEYUP;
             ::SendInput(2, in, sizeof(INPUT));
         };
+
+        // #875: simulate Raw Input reporting a press the hook never saw.
+        // A stale report is ignored. A fresh one re-arms, never replays.
+        typing.checkSpace(dialog, ::GetTickCount() - 2000);
+        typing.checkSpace(dialog, ::GetTickCount());
+        QTRY_COMPARE_WITH_TIMEOUT(refreshed.load(), 1, 2000);
+        QVERIFY(typing.isHooked());
+        QCOMPARE(shows.load(), 0);
 
         // 1. Space in the file list triggers Show with root=dialog, tab=view.
         tapKey(VK_SPACE);
@@ -642,6 +658,7 @@ private slots:
         ::SendMessageTimeoutW(edit, WM_SETTEXT, 0, reinterpret_cast<LPARAM>(L"a"), SMTO_ABORTIFHUNG, 1000, nullptr);
         ::SendMessageTimeoutW(edit, EM_SETSEL, 1, 1, SMTO_ABORTIFHUNG, 1000, nullptr);
         tapKey(VK_SPACE);
+        typing.checkSpace(dialog, ::GetTickCount()); // already seen, deliberately passed
         QTRY_VERIFY_WITH_TIMEOUT(([edit] {
             wchar_t buf[64] {};
             DWORD_PTR n = 0;
@@ -650,6 +667,7 @@ private slots:
         }()), 2000);
         QTRY_COMPARE_WITH_TIMEOUT(ignoredNotItems.load(), 1, 2000);
         QCOMPARE(shows.load(), 1);
+        QCOMPARE(refreshed.load(), 1);
 
         // 4. Typing a letter in the file list with dialogTyping=false must not fire typedInDialog.
         ::SendMessageTimeoutW(dialog, WM_NEXTDLGCTL, reinterpret_cast<WPARAM>(view), TRUE, SMTO_ABORTIFHUNG, 1000, nullptr);

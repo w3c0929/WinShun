@@ -1223,8 +1223,16 @@
         <translation>內建預覽</translation>
     </message>
     <message>
-        <source>每次打开时清空搜索</source>
-        <translation>每次開啟時清空搜尋</translation>
+        <source>重新打开时清空搜索</source>
+        <translation>重新開啟時清空搜尋</translation>
+    </message>
+    <message>
+        <source>每次打开</source>
+        <translation>每次開啟</translation>
+    </message>
+    <message>
+        <source>不清空</source>
+        <translation>不清空</translation>
     </message>
     <message>
         <source>打开时切换为英文输入</source>
@@ -2389,6 +2397,62 @@
 </context>
 <context>
     <name>ClipboardPage</name>
+    <message>
+        <source>点此用输入法</source>
+        <translation>點此用輸入法</translation>
+    </message>
+    <message>
+        <source>搜索</source>
+        <translation>搜尋</translation>
+    </message>
+    <message numerus="yes">
+        <source>拖动 %Ln 条到分组</source>
+        <translation>
+            <numerusform>拖動 %Ln 條到分組</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>拖动到分组</source>
+        <translation>拖動到分組</translation>
+    </message>
+    <message numerus="yes">
+        <source>移 %Ln 条到新分组…</source>
+        <translation>
+            <numerusform>移 %Ln 條到新分組…</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>移到新分组…</source>
+        <translation>移到新分組…</translation>
+    </message>
+    <message numerus="yes">
+        <source>移出分组（%Ln 条）</source>
+        <translation>
+            <numerusform>移出分組（%Ln 條）</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>移出分组</source>
+        <translation>移出分組</translation>
+    </message>
+    <message numerus="yes">
+        <source>固定 %Ln 条</source>
+        <translation>
+            <numerusform>固定 %Ln 條</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>固定</source>
+        <translation>固定</translation>
+    </message>
+    <message>
+        <source>移 %1 条到“%2”</source>
+        <translation>移 %1 條到「%2」</translation>
+    </message>
+    <message>
+        <source>移到“%1”</source>
+        <translation>移到「%1」</translation>
+    </message>
     <message>
         <source>备注，搜它也能找到这一条</source>
         <translation>備註，搜它也能找到這一條</translation>
@@ -5310,8 +5374,8 @@
         <translation>正在使用你自己的模型（見上一行）；在這裡選一種語言會換掉它。</translation>
     </message>
     <message>
-        <source>要认韩文、俄文、泰文等，在这里选一种，下载约 8–14 MB。选了以后中文、日文认不出，随时可以换回来；日文和繁体字用上一行的高精度识别模型。</source>
-        <translation>要認韓文、俄文、泰文等，在這裡選一種，下載約 8–14 MB。選了以後中文、日文認不出，隨時可以換回來；日文和繁體字用上一行的高精度辨識模型。</translation>
+        <source>截图、剪贴板图片和图片搜索共用。选韩、俄、泰文等（约 8–14 MB）后中文、日文认不出，随时可换回“不用”；日文和繁体字用上一行的高精度模型。</source>
+        <translation>截圖、剪貼簿圖片和圖片搜尋共用。選韓、俄、泰文等（約 8–14 MB）後中文、日文認不出，隨時可換回「不用」；日文和繁體字用上一行的高精度模型。</translation>
     </message>
     <message>
         <source>取消</source>
@@ -5721,12 +5785,16 @@
         <translation>結尾是</translation>
     </message>
     <message>
-        <source>不包含，空格隔开</source>
-        <translation>不包含，空格隔開</translation>
+        <source>包含</source>
+        <translation>包含</translation>
     </message>
     <message>
-        <source>按名字的开头、结尾筛选，或者去掉名字里带某些字的；不用记搜索语法</source>
-        <translation>按名字的開頭、結尾篩選，或者去掉名字裡帶某些字的；不用記搜尋語法</translation>
+        <source>不包含</source>
+        <translation>不包含</translation>
+    </message>
+    <message>
+        <source>按名称的开头、结尾、包含或不包含的词筛选。多个词用空格隔开，包含的词要全部匹配</source>
+        <translation>按名稱的開頭、結尾、包含或不包含的詞篩選。多個詞用空格隔開，包含的詞要全部符合</translation>
     </message>
     <message>
         <source>选择文件夹…</source>
@@ -8824,6 +8892,14 @@
         <translation>雙擊 Ctrl、Alt 或 Shift 開啟</translation>
     </message>
     <message>
+        <source>三选一，当前仅双击 %1 生效</source>
+        <translation>三選一，目前僅雙擊 %1 生效</translation>
+    </message>
+    <message>
+        <source>三选一，当前已关闭</source>
+        <translation>三選一，目前已關閉</translation>
+    </message>
+    <message>
         <source>双击;连按;呼出;唤出;double ctrl;double alt;double shift</source>
         <translation>雙擊;連按;喚出;喚出;double ctrl;double alt;double shift</translation>
     </message>
@@ -9176,12 +9252,12 @@
         <translation>右鍵「在此搜尋」或切到「內容」時自動展開為搜尋面板（沿用上次是否鋪滿螢幕）</translation>
     </message>
     <message>
-        <source>关闭时保留上次的文字并全选，直接输入就会替换</source>
-        <translation>關閉時保留上次的文字並全選，直接輸入就會替換</translation>
+        <source>未清空时保留上次的文字并全选，直接输入就会替换；选分钟数会在关闭超过该时间后再打开时清空并回到“全部”</source>
+        <translation>未清空時保留上次的文字並全選，直接輸入就會替換；選分鐘數會在關閉超過該時間後再開啟時清空並回到「全部」</translation>
     </message>
     <message>
-        <source>关闭“每次打开时清空搜索”后生效</source>
-        <translation>關閉「每次開啟時清空搜尋」後生效</translation>
+        <source>未设为“每次打开”清空搜索时生效</source>
+        <translation>未設為「每次開啟」清空搜尋時生效</translation>
     </message>
     <message>
         <source>失焦或打开结果后收起；临时钉住按 Ctrl+T</source>
@@ -10855,12 +10931,40 @@
         <translation>不顯示</translation>
     </message>
     <message>
-        <source>每次打开时清空搜索</source>
-        <translation>每次開啟時清空搜尋</translation>
+        <source>重新打开时清空搜索</source>
+        <translation>重新開啟時清空搜尋</translation>
     </message>
     <message>
-        <source>清空;清除;上次;保留;隐私;搜索框;clear;privacy</source>
-        <translation>清空;清除;上次;保留;隱私;搜尋框;clear;privacy</translation>
+        <source>清空;清除;上次;保留;闲置;超时;每次打开时清空搜索;隐私;搜索框;clear;idle;privacy</source>
+        <translation>清空;清除;上次;保留;閒置;逾時;每次開啟時清空搜尋;隱私;搜尋框;clear;idle;privacy</translation>
+    </message>
+    <message>
+        <source>不清空</source>
+        <translation>不清空</translation>
+    </message>
+    <message>
+        <source>1 分钟后</source>
+        <translation>1 分鐘後</translation>
+    </message>
+    <message>
+        <source>5 分钟后</source>
+        <translation>5 分鐘後</translation>
+    </message>
+    <message>
+        <source>10 分钟后</source>
+        <translation>10 分鐘後</translation>
+    </message>
+    <message>
+        <source>30 分钟后</source>
+        <translation>30 分鐘後</translation>
+    </message>
+    <message>
+        <source>%1 分钟后</source>
+        <translation>%1 分鐘後</translation>
+    </message>
+    <message>
+        <source>每次打开</source>
+        <translation>每次開啟</translation>
     </message>
     <message>
         <source>打开时切换为英文输入</source>
@@ -11111,8 +11215,8 @@
         <translation>單條內容的快捷鍵</translation>
     </message>
     <message>
-        <source>给常用的一条设一个快捷键，在任何程序里按下就直接粘贴它。设了快捷键的会放进“固定”，不会过期。</source>
-        <translation>給常用的一條設一個快捷鍵，在任何程式裡按下就直接貼上它。設了快捷鍵的會放進「固定」，不會過期。</translation>
+        <source>单个字母只在剪贴板里粘贴，点搜索框后可正常打字。组合键和功能键全局生效。设了快捷键的内容不会过期。</source>
+        <translation>單個字母只在剪貼簿中貼上，點選搜尋框後可正常打字。組合鍵和功能鍵全域生效。設了快速鍵的內容不會過期。</translation>
     </message>
     <message>
         <source>快捷键;热键;单条;条目;一键粘贴;常用语;片段;Ditto;hotkey;snippet</source>
@@ -12360,8 +12464,8 @@
         <translation>搜尋語法 · %1</translation>
     </message>
     <message>
-        <source>搜索框、搜索面板和快捷筛选里都能这样写，几种条件可以写在一起，比如 %1。搜索框底栏的 ⓘ 里也有这张表，点一下例子就加到搜索框里。</source>
-        <translation>搜尋框、搜尋面板和快捷篩選裡都能這樣寫，幾種條件可以寫在一起，比如 %1。搜尋框底列的 ⓘ 裡也有這張表，點一下例子就加到搜尋框裡。</translation>
+        <source>搜索框、搜索面板和快捷筛选里都能这样写，几种条件可以写在一起，比如 %1。点搜索框底栏的圆形 i 按钮，选择“搜索语法”，点一下例子就能填入搜索框。</source>
+        <translation>搜尋框、搜尋面板和快捷篩選裡都能這樣寫，幾種條件可以寫在一起，比如 %1。點搜尋框底列的圓形 i 按鈕，選擇「搜尋語法」，點一下例子就能填入搜尋框。</translation>
     </message>
     <message>
         <source>报告 ext:docx dm:7d</source>
@@ -13319,8 +13423,8 @@
         <translation>純淨;極簡;空白;底列;最近;收藏;pure;minimal</translation>
     </message>
     <message>
-        <source>每个双击键只执行一个动作。列表只显示支持此功能的已启用插件；原组合键仍可使用</source>
-        <translation>每個雙擊鍵只執行一個動作。列表只顯示支援此功能的已啟用外掛；原組合鍵仍可使用</translation>
+        <source>双击仅执行这一个动作。列表只显示支持此功能的已启用插件；原组合键仍可使用</source>
+        <translation>雙擊僅執行這一個動作。列表只顯示支援此功能的已啟用外掛；原組合鍵仍可使用</translation>
     </message>
     <message>
         <source>右键 Logo 的行为</source>
@@ -13629,6 +13733,18 @@
     <message>
         <source>数据目录;data;日志;剪贴板;设置文件</source>
         <translation>資料目錄;data;日誌;剪貼簿;設定檔案</translation>
+    </message>
+    <message>
+        <source>剪贴板 · 字母粘贴</source>
+        <translation>剪貼簿 · 字母貼上</translation>
+    </message>
+    <message>
+        <source>仅剪贴板 · %1</source>
+        <translation>僅剪貼簿 · %1</translation>
+    </message>
+    <message>
+        <source>按字母或组合键…</source>
+        <translation>按字母或組合鍵…</translation>
     </message>
 </context>
 <context>
@@ -16961,6 +17077,42 @@
     <message>
         <source>显示“%1”</source>
         <translation>顯示「%1」</translation>
+    </message>
+    <message>
+        <source>特殊粘贴</source>
+        <translation>選擇性貼上</translation>
+    </message>
+    <message>
+        <source>返回</source>
+        <translation>返回</translation>
+    </message>
+    <message>
+        <source>去掉首尾空白</source>
+        <translation>移除頭尾空白</translation>
+    </message>
+    <message>
+        <source>合成一行，用空格分隔</source>
+        <translation>合成一行，以空格分隔</translation>
+    </message>
+    <message>
+        <source>合成一行，用制表符分隔</source>
+        <translation>合成一行，以定位字元分隔</translation>
+    </message>
+    <message>
+        <source>删除换行符</source>
+        <translation>移除換行字元</translation>
+    </message>
+    <message>
+        <source>转为大写</source>
+        <translation>轉為大寫</translation>
+    </message>
+    <message>
+        <source>转为小写</source>
+        <translation>轉為小寫</translation>
+    </message>
+    <message>
+        <source>处理后没有可粘贴的文字</source>
+        <translation>處理後沒有可貼上的文字</translation>
     </message>
 </context>
 <context>

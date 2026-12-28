@@ -138,13 +138,13 @@ Window {
                 }
                 section.rows.push(entry)
             }
-            if (where === "global") {
+            if (where === "global" || clipboard) {
                 const rows = window.editor.clipboardEntryHotkeys
-                    .filter(row => row.hotkey.length > 0)
+                    .filter(row => row.hotkey.length > 0 && !!row.local === clipboard)
                     .map(row => ({ keys: row.hotkey, text: qsTr("粘贴“%1”").arg(row.title),
                                    setting: { page: "clipboard", tab: 1, part: "clipEntryHotkeysSection" } }))
                 if (rows.length > 0)
-                    sections.push({ title: qsTr("剪贴板 · 单条内容"), rows: rows })
+                    sections.push({ title: clipboard ? qsTr("剪贴板 · 字母粘贴") : qsTr("剪贴板 · 单条内容"), rows: rows })
             }
         }
         sections[0].note = qsTr("所有快捷键都在这里；带“去设置”的可以自己改。")
@@ -155,7 +155,7 @@ Window {
             sections.push({ title: qsTr("搜索语法 · %1").arg(group.title), tab: keysSyntaxTab,
                             rows: group.rows.map(row => ({ keys: row.example, text: row.text })) })
         sections[sections.length - syntax.length].note =
-            qsTr("搜索框、搜索面板和快捷筛选里都能这样写，几种条件可以写在一起，比如 %1。搜索框底栏的 ⓘ 里也有这张表，点一下例子就加到搜索框里。")
+            qsTr("搜索框、搜索面板和快捷筛选里都能这样写，几种条件可以写在一起，比如 %1。点搜索框底栏的圆形 i 按钮，选择“搜索语法”，点一下例子就能填入搜索框。")
                 .arg(qsTr("报告 ext:docx dm:7d", "search syntax example"))
         return sections
     }
@@ -215,7 +215,7 @@ Window {
     }
     property int currentPage: 0
     // A category chosen in the list whose page is not made yet: the list
-    // shows the choice at once, the page follows a frame later (navigate). -1: none.
+    // shows the choice at once, the page follows when ready (navigate). -1: none.
     property int navPending: -1
     readonly property int navPage: navPending >= 0 ? navPending : currentPage
     property int navHovered: -1 // the category under the pointer (hoverNav)
@@ -309,6 +309,7 @@ Window {
         editor.hurryIncubation(window, false)
         navPrefetch.stop()
         navPending = -1
+        navLoading = null
         navHovered = -1
         pointedPage = -1
         edgeGate.cancel()
@@ -521,8 +522,7 @@ Window {
     // ---- The pages and the search (SettingsSearch) --------------------------
     // The search knows every page's options without the pages: once the box
     // takes the keyboard each is made in the background, read, and put away
-    // unless it is to stay (fillStep; a page per turn when something typed
-    // waits for it, fillNow). Then what is typed is looked up at once, and
+    // unless it is to stay (fillStep). Then what is typed is looked up at once, and
     // only the pages with the results in view are made before they are shown
     // (lookUp); those further down as the results are scrolled (moreResults).
     readonly property bool searchReady: settingsSearch.known === pageSlots.length
@@ -541,7 +541,9 @@ Window {
         const shortcuts = []
         if (index === keysPage && !keysSlot.whole) {
             const page = [pages[index].title].concat(pageKeywords[index].split(";"))
-            for (const section of shortcutSections) {
+            // learn() already visits the groups made so far. A new letter
+            // may arrive between any two groups (fillShortcuts).
+            for (const section of shortcutSections.slice(shortcutModel.count)) {
                 for (const row of section.rows)
                     shortcuts.push({ title: row.text, keywords: [row.keys], values: [row.keys],
                                      options: [qsTr("去设置")], context: page.concat(section.title) })
@@ -570,6 +572,11 @@ Window {
         if (fillFast && visible) {
             fillInBackground()
             Qt.callLater(window.fillStep)
+        } else if (visible && !searchReady) {
+            // Left an empty box: don't build the rest of the window for a
+            // search that never happened. Keep the words already learned.
+            fillTimer.stop()
+            dropWait.restart()
         }
     }
     // The pages not read yet, one after another in the background (fillTimer;
@@ -584,17 +591,15 @@ Window {
         repeat: true
         onTriggered: window.fillStep()
     }
-    // One page at a time, made in the background 8 ms at a time whenever the
-    // event loop is idle (PageSlot.prefetch: the engine's incubation, hurried:
-    // SettingsEditor.hurryIncubation), frames and input in between, not 40 to
-    // 150 ms at once; the next as soon as one is made (pageMade). None started
-    // while the page is being scrolled.
+    // Keep the same refresh-rate-sized slices after the first keystroke:
+    // forcing completion then used to block input for an entire page. Only
+    // lookUpNow (a programmatic jump) needs the answer before returning.
     function fillStep(): void {
         if (!visible || searchReady) {
             fillTimer.stop()
             return
         }
-        if (fillWaited) // fillNow's
+        if (!fillTimer.running || navPending >= 0)
             return
         const next = nextToRead()
         if (pageItem(next) !== null) {
@@ -606,23 +611,10 @@ Window {
             if (pageSlots[i].incubator !== null)
                 return
         }
-        if (!flick.moving && !flick.flicking && !wheelScroll.running) {
+        if (searchBox.query.length > 0 || (!flick.moving && !flick.flicking && !wheelScroll.running)) {
             pageSlots[next].prefetch()
             editor.hurryIncubation(window, true) // stops by itself once the page is made
         }
-    }
-    // Something typed waits for searchReady: the rest made and read now, a page
-    // per turn of the event loop, keys and frames in between; sooner than the
-    // background's few ms per frame.
-    readonly property bool fillWaited: !searchReady && searchBox.query.length > 0
-    onFillWaitedChanged: if (fillWaited && visible) Qt.callLater(window.fillNow)
-    function fillNow(): void {
-        if (!fillWaited || !visible)
-            return
-        const next = nextToRead()
-        loadPage(next)
-        readAndLeave(next)
-        Qt.callLater(window.fillNow)
     }
     onSearchReadyChanged: {
         if (!searchReady)
@@ -638,21 +630,31 @@ Window {
     function pageMade(): void {
         if (!visible)
             return
-        if (fillTimer.running && !fillWaited)
+        if (fillTimer.running)
             fillStep()
         lookUp()
         moreResults()
     }
     // The next page of the search's: in the background, or at once.
     function makeForSearch(index: int): void {
-        if (index === keysPage)
-            shortcutsWanted = true
         if (pageItem(index) === null) {
             pageSlots[index].prefetch()
             editor.hurryIncubation(window, true)
-        } else {
-            makeShortcuts(shortcutSections.length) // all that was missing
+        } else if (index === keysPage) {
+            Qt.callLater(window.fillShortcuts)
+        }
+    }
+    // These Repeaters are synchronous even on an incubated page. Give input
+    // a turn between groups, and report the page only when it is whole.
+    function fillShortcuts(): void {
+        if (!visible || !keysSlot.item || keysSlot.whole || searchBox.query.length === 0)
+            return
+        makeShortcuts(shortcutModel.count + 1)
+        if (keysSlot.whole) {
+            shortcutsWanted = true
             Qt.callLater(window.pageMade)
+        } else {
+            Qt.callLater(window.fillShortcuts)
         }
     }
     function makeNow(index: int): bool {
@@ -1090,10 +1092,8 @@ Window {
             edgeGate.noteSwitched(0)
     }
 
-    // A category chosen in the list (a press, ↑ ↓, Enter). Its page at once
-    // if it is made. If not (20–120 ms to make one never shown, measured
-    // 2026-11-19), the list shows the choice in the next frame and the page
-    // is made right after, instead of nothing moving until it is there.
+    // A press or arrow key selects immediately. Coalesce rapid choices and
+    // finish making the page between input events, as for hover prefetch.
     function navigate(index: int): void {
         navPrefetch.stop()
         if (index === gleaningPage || searching || pageItem(index) !== null) {
@@ -1101,19 +1101,39 @@ Window {
             return
         }
         navPending = index
-        navFrames.frames = 0
+        Qt.callLater(window.prepareNavigation)
     }
-    FrameAnimation { // navPending's page made on the second tick: a frame with the choice has been synced in between
-        id: navFrames
-        property int frames: 0
-        running: window.navPending >= 0
-        onTriggered: {
-            if (++frames < 2)
+    function prepareNavigation(): void {
+        if (navLoading && navLoading.incubator)
+            return // finish just this one, then go to the latest choice
+        navLoading = null
+        if (!visible || navPending < 0)
+            return
+        const slot = pageSlots[navPending]
+        if (!slot.item) {
+            slot.prefetch()
+            if (slot.incubator) {
+                navLoading = slot
+                editor.hurryIncubation(window, true)
                 return
-            const index = window.navPending
-            window.navPending = -1
-            if (!window.searching) // typed into the box meanwhile: the search's
-                window.showPage(index)
+            }
+            if (!slot.item) {
+                navPending = -1 // PageSlot reported the creation error
+                return
+            }
+        }
+        showPage(navPending)
+    }
+    property PageSlot navLoading: null
+    Connections {
+        target: window.navLoading
+        function onIncubatorChanged() {
+            if (window.navLoading && !window.navLoading.incubator) {
+                if (!window.navLoading.item && window.navPending === window.navLoading.index)
+                    window.navPending = -1
+                dropWait.restart() // another choice may have superseded this one
+                Qt.callLater(window.prepareNavigation)
+            }
         }
     }
     // The pointer resting on a category whose page is not made: the page made
@@ -1255,12 +1275,20 @@ Window {
         return list
     }
 
-    // The row that fits best is the one Enter goes to.
+    // Enter needs only the highest score. Walk siblings for document order
+    // only on ties within the winning page. Arrow keys still use results().
     function pickBest() {
         let best = null
-        for (const result of results()) {
-            if (!best || result.score > best.score)
+        let bestPage = -1
+        for (const result of settingsSearch.results()) {
+            if (best && result.score < best.score)
+                continue
+            const page = result.row.section?.page ?? 0
+            if (!best || result.score > best.score || page < bestPage
+                    || (page === bestPage && result.row.orderKey() < best.row.orderKey())) {
                 best = result
+                bestPage = page
+            }
         }
         settingsSearch.current = best ? best.row : null
     }
@@ -1518,7 +1546,6 @@ Window {
     function showClipboardPage() { showPage(clipboardPage) } // App::showClipboardSettings
     // App::showEntryHotkeySettings: that entry's row in 单条内容的快捷键, recording its keys.
     function showClipboardEntryHotkey(id) {
-        const wasLoaded = pageItem(clipboardPage) !== null
         const section = part(clipboardPage, "clipEntryHotkeysSection")
         const row = section ? section.rowOf(id) : null
         if (!row) {
@@ -1526,8 +1553,9 @@ Window {
             return
         }
         goTo(row)
-        if (!wasLoaded)
-            scrollAfterFrame = row
+        // The width of a translated recorder can wrap the controls even
+        // on an already loaded page. Scroll again after its final layout.
+        scrollAfterFrame = row
         row.recorder.forceActiveFocus()
     }
     function showWebPage() { showPluginPage("winshun.web") } // App::showWebSettings
@@ -2149,6 +2177,8 @@ Window {
             onQueryChanged: {
                 if (query.length === 0)
                     window.activatePending = false
+                else
+                    window.navPending = -1
                 window.lookUp()
             }
         }
@@ -3749,19 +3779,26 @@ Window {
                                 color: Theme.faint
                                 font.pixelSize: Theme.fontCaption
                             }
-                            FlatButton {
-                                dpr: window.dpr
+                            Loader {
+                                id: jump
                                 anchors.verticalCenter: parent.verticalCenter
-                                visible: (shortcutRow.modelData?.setting ?? null) !== null
-                                text: qsTr("去设置")
-                                onClicked: {
-                                    const target = shortcutRow.modelData.setting
-                                    if (target.capture)
-                                        window.showCaptureCard()
-                                    else if (target.part)
-                                        window.showPart(target.page, target.part)
-                                    else
-                                        window.showSetting(target.page, target.tab)
+                                active: (shortcutRow.modelData?.setting ?? null) !== null
+                                visible: active
+                                // Keep controlLabels() in sync with readPage() even
+                                // for the fixed shortcuts that never need a button.
+                                readonly property var labels: [qsTr("去设置")]
+                                sourceComponent: FlatButton {
+                                    dpr: window.dpr
+                                    text: jump.labels[0]
+                                    onClicked: {
+                                        const target = shortcutRow.modelData.setting
+                                        if (target.capture)
+                                            window.showCaptureCard()
+                                        else if (target.part)
+                                            window.showPart(target.page, target.part)
+                                        else
+                                            window.showSetting(target.page, target.tab)
+                                    }
                                 }
                             }
                         }
@@ -6673,26 +6710,61 @@ Window {
                 }
 
                 SettingRow {
-                    title: qsTr("每次打开时清空搜索")
-                    keywords: qsTr("清空;清除;上次;保留;隐私;搜索框;clear;privacy").split(";")
-                    tip: qsTr("关闭时保留上次的文字并全选，直接输入就会替换")
+                    id: clearSearchRow
+                    title: qsTr("重新打开时清空搜索")
+                    keywords: qsTr("清空;清除;上次;保留;闲置;超时;每次打开时清空搜索;隐私;搜索框;clear;idle;privacy").split(";")
+                    tip: qsTr("未清空时保留上次的文字并全选，直接输入就会替换；选分钟数会在关闭超过该时间后再打开时清空并回到“全部”")
 
-                    ToggleSwitch {
+                    ChoiceBox {
+                        id: clearAfterPicker
+                        objectName: "clearAfterPicker"
+                        implicitWidth: 196
+                        implicitHeight: 36
+                        readonly property var options: {
+                            const list = [
+                                { text: qsTr("不清空"), value: -1 },
+                                { text: qsTr("1 分钟后"), value: 1 },
+                                { text: qsTr("5 分钟后"), value: 5 },
+                                { text: qsTr("10 分钟后"), value: 10 },
+                                { text: qsTr("30 分钟后"), value: 30 },
+                                { text: qsTr("每次打开"), value: 0 },
+                            ]
+                            const v = window.editor.clearAfterMinutes
+                            if (v > 0 && !list.some(o => o.value === v))
+                                list.splice(list.length - 1, 0, { text: qsTr("%1 分钟后").arg(v), value: v })
+                            return list
+                        }
+                        model: options
+                        textRole: "text"
+                        valueRole: "value"
+                        currentIndex: options.findIndex(o => o.value === window.editor.clearAfterMinutes)
+                        onActivated: window.editor.clearAfterMinutes = currentValue
+                        Accessible.name: qsTr("重新打开时清空搜索")
                         dpr: window.dpr
-                        checked: window.editor.clearOnOpen
-                        onToggled: (on) => window.editor.clearOnOpen = on
+                        leftPadding: 12
+                        contentItem: Text {
+                            text: clearAfterPicker.displayText
+                            font: clearAfterPicker.font
+                            color: clearAfterPicker.palette.buttonText
+                            verticalAlignment: Text.AlignVCenter
+                            elide: Text.ElideRight
+                        }
+                        Connections {
+                            target: clearAfterPicker.popup
+                            function onOpened() { window.frame.addPopup(clearAfterPicker.popup.background) }
+                        }
                     }
                 }
 
                 SettingRow {
                     title: qsTr("回到上次的位置")
                     keywords: qsTr("上次;位置;滚动;记住;选中;恢复;scroll;position;remember").split(";")
-                    description: qsTr("关闭“每次打开时清空搜索”后生效")
+                    description: qsTr("未设为“每次打开”清空搜索时生效")
 
                     ToggleSwitch {
                         objectName: "reopenWhereLeftSwitch"
                         dpr: window.dpr
-                        enabled: !window.editor.clearOnOpen
+                        enabled: window.editor.clearAfterMinutes !== 0
                         checked: window.editor.reopenWhereLeft
                         onToggled: (on) => window.editor.reopenWhereLeft = on
                     }
@@ -6932,8 +7004,9 @@ Window {
                     title: qsTr("用数字键直接打开")
                     unlocks: [resultNumberHintsRow]
                     keywords: qsTr("快捷键;数字键;序号;Ctrl+1;Alt+1;冲突;hotkey").split(";")
-                    description: qsTr("按 %1+1 至 9 打开当前可见行")
-                                 .arg(window.editor.numberKeys === "alt" ? "Alt" : "Ctrl")
+                    description: window.editor.numberKeys === "off" ? ""
+                                 : qsTr("按 %1+1 至 9 打开当前可见行")
+                                   .arg(window.editor.numberKeys === "alt" ? "Alt" : "Ctrl")
 
                     ScopeTabs {
                         labels: ["Ctrl+1–9", "Alt+1–9", qsTr("关闭")]
@@ -9503,10 +9576,11 @@ Window {
                     title: qsTr("面板内数字键粘贴")
                     unlocks: [clipNumberHintsRow]
                     keywords: qsTr("快捷键;数字键;序号;Alt+1;Ctrl+1;冲突;hotkey").split(";")
-                    description: (window.editor.clipboardPlainByDefault
-                                  ? qsTr("按 %1+1 至 9 粘贴可见条目，加 Shift 保留格式")
-                                  : qsTr("按 %1+1 至 9 粘贴可见条目，加 Shift 贴纯文本"))
-                                 .arg(window.editor.clipboardNumberKeys === "ctrl" ? "Ctrl" : "Alt")
+                    description: window.editor.clipboardNumberKeys === "off" ? ""
+                                 : (window.editor.clipboardPlainByDefault
+                                    ? qsTr("按 %1+1 至 9 粘贴可见条目，加 Shift 保留格式")
+                                    : qsTr("按 %1+1 至 9 粘贴可见条目，加 Shift 贴纯文本"))
+                                   .arg(window.editor.clipboardNumberKeys === "ctrl" ? "Ctrl" : "Alt")
 
                     ScopeTabs {
                         labels: ["Alt+1–9", "Ctrl+1–9", qsTr("关闭")]
@@ -9738,7 +9812,7 @@ Window {
                 width: parent.width
                 title: qsTr("单条内容的快捷键")
                 glyph: "\uE765" // Keyboard
-                note: qsTr("给常用的一条设一个快捷键，在任何程序里按下就直接粘贴它。设了快捷键的会放进“固定”，不会过期。")
+                note: qsTr("单个字母只在剪贴板里粘贴，点搜索框后可正常打字。组合键和功能键全局生效。设了快捷键的内容不会过期。")
 
                 // The entry whose keys are being recorded, 0 for none (the page's recordingHotkey).
                 property real recordingId: 0
@@ -9776,12 +9850,15 @@ Window {
                         readonly property real clipId: modelData.id
                         readonly property HotkeyRecorder recorder: entryRecorder
 
+                        // Keep the layout stable while Clear disappears during recording.
+                        stackControl: controlRoom - entryRecorder.implicitWidth - clearEntry.implicitWidth - 8 < 128
                         title: modelData.title
-                        description: modelData.detail
+                        description: modelData.local ? qsTr("仅剪贴板 · %1").arg(modelData.detail) : modelData.detail
                         keywords: clipEntryHotkeysSection.words
                         values: [modelData.hotkey, modelData.title]
 
                         FlatButton {
+                            id: clearEntry
                             dpr: window.dpr
                             visible: entryRow.modelData.hotkey.length > 0 && !entryRecorder.recording
                             flat: true
@@ -9791,6 +9868,8 @@ Window {
                         HotkeyRecorder {
                             id: entryRecorder
                             objectName: "entryHotkeyRecorder"
+                            allowLetter: true
+                            prompt: qsTr("按字母或组合键…")
                             hotkey: entryRow.modelData.hotkey
                             onRecorded: (hotkey) => window.editor.setClipboardEntryHotkey(entryRow.clipId, hotkey)
                             onRecordingChanged: {

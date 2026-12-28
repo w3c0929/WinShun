@@ -25,6 +25,7 @@ constexpr ULONG_PTR kTouchMask = 0xFFFFFF00; // mouse messages made from touch o
 constexpr ULONG_PTR kTouchSignature = 0xFF515700;
 constexpr UINT kHoldMs = 350; // held still this long: the press goes through
 constexpr UINT kWheelHoldMs = 850; // ... this much longer where the wheel is set for it (SessionResult::longHold, #769)
+constexpr UINT kKeyDrainMs = 2000; // max wait to drain swallowed chord key-ups after trigger button release
 constexpr int kStartDistance = 6; // logical pixels moved: a gesture
 constexpr int kStroke = 24; // logical pixels along a direction: it counts
 constexpr UINT kSelectionWaitMs = 250; // let go before the selection is known: waited for this long at most
@@ -682,26 +683,41 @@ void Engine::hookThread(std::promise<bool>* ready)
             onDwellTimer();
             continue;
         }
+        if (msg.hwnd == nullptr && msg.message == WM_TIMER && msg.wParam == m_keyDrainTimer) {
+            onKeyDrainTimer();
+            continue;
+        }
         if (msg.hwnd == nullptr && msg.message == kAbort) {
             // Esc while dragging a window, or while drawing a gesture: nothing on release.
             if (m_drag.state() != WindowDrag::State::Idle)
                 m_drag.cancel();
-            else
+            else {
                 applySessionResult(m_session.onAbort(), {});
+                syncKeyHook();
+            }
             continue;
         }
         ::DispatchMessageW(&msg);
     }
-    for (UINT_PTR* timer : {&m_holdTimer, &m_dwellTimer}) {
+    for (UINT_PTR* timer : {&m_holdTimer, &m_dwellTimer, &m_keyDrainTimer}) {
         if (*timer)
             ::KillTimer(nullptr, std::exchange(*timer, 0));
     }
+    if (m_keyHook)
+        ::UnhookWindowsHookEx(std::exchange(m_keyHook, nullptr));
     ::UnhookWindowsHookEx(hook);
 }
 
 LRESULT CALLBACK Engine::mouseProc(int code, WPARAM wParam, LPARAM lParam)
 {
     if (code == HC_ACTION && g_engine && g_engine->onMouse(wParam, *reinterpret_cast<const MSLLHOOKSTRUCT*>(lParam)))
+        return 1;
+    return ::CallNextHookEx(nullptr, code, wParam, lParam);
+}
+
+LRESULT CALLBACK Engine::keyProc(int code, WPARAM wParam, LPARAM lParam)
+{
+    if (code == HC_ACTION && g_engine && g_engine->onKey(wParam, *reinterpret_cast<const KBDLLHOOKSTRUCT*>(lParam)))
         return 1;
     return ::CallNextHookEx(nullptr, code, wParam, lParam);
 }
@@ -971,6 +987,7 @@ bool Engine::onMouse(WPARAM message, const MSLLHOOKSTRUCT& info)
 
     bool isDown = false;
     if (const auto btn = mouseButtonOf(message, info, &isDown)) {
+        m_lastMouse = info.pt;
         if (isDown) {
             const std::shared_ptr<const Shared> s = shared();
             const bool stillDown = buttonPhysicallyDown(m_session.activeButton());
@@ -999,6 +1016,7 @@ bool Engine::onMouse(WPARAM message, const MSLLHOOKSTRUCT& info)
                 .modifiers = m_modifiers};
             const SessionResult res = m_session.onButtonDown(*btn, info.pt.x, info.pt.y, startDist, stroke, ok, s->settings, ctx, stillDown);
             applySessionResult(res, info.pt);
+            syncKeyHook();
             // Taken with keys held: whatever it turns into, their release must not act alone.
             if (ok && res.startHoldTimer && m_modifiers != 0)
                 ::PostMessageW(m_window, kMask, 0, 0);
@@ -1006,12 +1024,15 @@ bool Engine::onMouse(WPARAM message, const MSLLHOOKSTRUCT& info)
         }
         const SessionResult res = m_session.onButtonUp(*btn, info.pt.x, info.pt.y);
         applySessionResult(res, info.pt);
+        syncKeyHook();
         return res.swallow;
     }
 
     if (message == WM_MOUSEMOVE) {
+        m_lastMouse = info.pt;
         const SessionResult res = m_session.onMove(info.pt.x, info.pt.y);
         applySessionResult(res, info.pt);
+        syncKeyHook();
         return res.swallow;
     }
 
@@ -1031,15 +1052,75 @@ bool Engine::onMouse(WPARAM message, const MSLLHOOKSTRUCT& info)
             ::PostMessageW(m_window, kMask, 0, 0);
         }
         applySessionResult(res, info.pt, mods);
+        syncKeyHook();
         return res.swallow;
     }
 
     return false;
 }
 
+bool Engine::onKey(WPARAM message, const KBDLLHOOKSTRUCT& info)
+{
+    if (info.dwExtraInfo == kOwnInput || info.dwExtraInfo == kWinShunOwnInput)
+        return false;
+    const bool down = message == WM_KEYDOWN || message == WM_SYSKEYDOWN;
+    const bool up = message == WM_KEYUP || message == WM_SYSKEYUP;
+    if (!down && !up)
+        return false;
+    const auto vk = static_cast<std::uint16_t>(info.vkCode);
+    if (up) {
+        const SessionResult res = m_session.onKeyUp(vk);
+        applySessionResult(res, m_lastMouse);
+        syncKeyHook();
+        return res.swallow;
+    }
+    if (m_session.isKeySwallowed(vk))
+        return true;
+    if (!m_session.wantsKeyHook() || winDown() || heldModifiers() != m_modifiers)
+        return false;
+    const bool wasDown = (::GetAsyncKeyState(vk) & 0x8000) != 0;
+    const std::shared_ptr<const Shared> s = shared();
+    const Context ctx {.zone = m_downZone, .selection = false, .program = m_program, .button = m_session.activeButton(),
+        .modifiers = m_modifiers};
+    const SessionResult res = m_session.onKeyDown(vk, wasDown, s->settings, ctx);
+    applySessionResult(res, m_lastMouse);
+    syncKeyHook();
+    return res.swallow;
+}
+
+void Engine::syncKeyHook()
+{
+    const bool want = m_session.wantsKeyHook();
+    const bool drain = m_session.hasSwallowedKeys();
+    if (want || drain) {
+        if (!m_keyHook)
+            m_keyHook = ::SetWindowsHookExW(WH_KEYBOARD_LL, &Engine::keyProc, ::GetModuleHandleW(nullptr), 0);
+        if (!want && drain) {
+            if (!m_keyDrainTimer)
+                m_keyDrainTimer = ::SetTimer(nullptr, 0, kKeyDrainMs, nullptr);
+        } else if (m_keyDrainTimer) {
+            ::KillTimer(nullptr, std::exchange(m_keyDrainTimer, 0));
+        }
+        return;
+    }
+    if (m_keyDrainTimer)
+        ::KillTimer(nullptr, std::exchange(m_keyDrainTimer, 0));
+    if (m_keyHook)
+        ::UnhookWindowsHookEx(std::exchange(m_keyHook, nullptr));
+}
+
+void Engine::onKeyDrainTimer()
+{
+    if (m_keyDrainTimer)
+        ::KillTimer(nullptr, std::exchange(m_keyDrainTimer, 0));
+    m_session.clearSwallowedKeys();
+    syncKeyHook();
+}
+
 void Engine::onHoldTimer()
 {
     applySessionResult(m_session.onHoldTimer(), {});
+    syncKeyHook();
 }
 
 // The hook thread: whether this press and release selected words (the bar's
@@ -1614,13 +1695,13 @@ Engine::Hint Engine::hintFor(const std::string& gesture) const
     }
     const Rule* rule = ruleFor(*s, gesture);
     const auto parsed = parseGestureTrigger(gesture);
-    if (parsed && parsed->stroke.empty() && parsed->chord != MouseButton::Any) {
+    if (parsed && parsed->stroke.empty() && (parsed->chord != MouseButton::Any || !parsed->chordKey.empty())) {
         const MouseButton active = m_target.context.button != MouseButton::Any ? m_target.context.button : parsed->trigger;
-        hint.arrows = gestureBadge(formatGestureTrigger(active, "", parsed->chord, held), zh);
+        hint.arrows = gestureBadge(formatGestureTrigger(active, "", parsed->chord, held, parsed->chordKey), zh);
     } else if (rule && rule->triggerButton() != MouseButton::Any) {
         hint.arrows = gestureBadge(rule->on, zh);
     } else if (parsed) {
-        hint.arrows = gestureBadge(formatGestureTrigger(parsed->trigger, parsed->stroke, parsed->chord, parsed->modifiers | held), zh);
+        hint.arrows = gestureBadge(formatGestureTrigger(parsed->trigger, parsed->stroke, parsed->chord, parsed->modifiers | held, parsed->chordKey), zh);
     } else {
         hint.arrows = gestureBadge(gesture, zh);
     }
@@ -2117,19 +2198,24 @@ void Engine::typeText(const std::wstring& words)
         ::SendInput(static_cast<UINT>(in.size()), in.data(), sizeof(INPUT));
 }
 
-// `root` in front, for keys to go to it. Windows lets the process that sent
-// the latest input set the foreground: an input that does nothing first,
-// as Win顺 does (WindowEffects.cpp bringToFront).
+// A mouse hook may have consumed the gesture without making us the
+// recipient of the last input. As in win::bringToFront, try an empty input
+// only when refused. For an Open action it is the host that calls the shell.
+bool allowForeground(DWORD process)
+{
+    if (::AllowSetForegroundWindow(process))
+        return true;
+    INPUT nothing {};
+    nothing.type = INPUT_MOUSE;
+    nothing.mi.dwExtraInfo = kOwnInput;
+    return ::SendInput(1, &nothing, sizeof nothing) == 1 && ::AllowSetForegroundWindow(process);
+}
+
 bool Engine::bringToFront(HWND root)
 {
     if (::GetForegroundWindow() == root)
         return true;
-    if (!::AllowSetForegroundWindow(::GetCurrentProcessId())) {
-        INPUT nothing {};
-        nothing.type = INPUT_MOUSE;
-        nothing.mi.dwExtraInfo = kOwnInput;
-        ::SendInput(1, &nothing, sizeof nothing);
-    }
+    allowForeground(::GetCurrentProcessId());
     if (::IsIconic(root))
         ::ShowWindow(root, SW_RESTORE);
     ::SetForegroundWindow(root);
@@ -2637,7 +2723,7 @@ void Engine::excludeProgram(const Target& target)
     }
     m_options.saveExcluded(text);
     note(target.at, NoteIcon::Check,
-        (zh ? L"已排除 " : L"Left alone: ") + program + (zh ? L"（在手势设置的“通用”里可以改回来）" : L" (take it back in the settings, General)"));
+        (zh ? L"已排除 " : L"Left alone: ") + program + (zh ? L"（在手势设置的“常规”里可以改回来）" : L" (take it back in the settings, General)"));
 }
 
 // The display off. On a computer with Modern Standby that is the computer

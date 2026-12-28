@@ -170,8 +170,11 @@ winshun_app_test(tst_wsplugin 180 --probe-runtime --ws-plugin-check $<TARGET_FIL
 # The clipboard's 清空 key: what is in no group goes, 固定 and the groups stay,
 # Ctrl+Z brings it back.
 winshun_app_test(tst_clipboardclear 90 --preview-results --clipboard-clear --renderer d3d11)
+winshun_app_test(tst_clipboardpaste 90 --preview-results --clipboard-hold-pick --renderer d3d11)
+winshun_app_test(tst_entryrecorder 90 --preview-settings --entry-recorder --width 760 --english --renderer d3d11)
 
 winshun_test(tst_querysyntax LIBRARIES wscore)
+winshun_app_test(tst_namefilters 45 --preview-results --navigation-workflows --name-filters --narrow --renderer d3d11)
 
 winshun_test(tst_fuzzymatch LIBRARIES wscore)
 winshun_test(tst_searchaccel LIBRARIES wscore)
@@ -209,10 +212,7 @@ winshun_test(tst_previewhost
     LIBRARIES Qt6::Gui advapi32 comctl32 gdi32 dwmapi ole32 shell32 shlwapi user32
     PROPERTIES TIMEOUT 90)
 
-qt_add_executable(tst_spacepreview tst_spacepreview.cpp) # 空格预览's keys (GitHub #637)
-target_include_directories(tst_spacepreview PRIVATE ${PROJECT_SOURCE_DIR}/src/core)
-target_link_libraries(tst_spacepreview PRIVATE Qt6::Core Qt6::Test)
-add_test(NAME tst_spacepreview COMMAND tst_spacepreview)
+winshun_test(tst_spacepreview INCLUDES core LIBRARIES Qt6::Core) # 空格预览's keys (GitHub #637)
 
 winshun_test(tst_launchernavigation INCLUDES app LIBRARIES wscore)
 
@@ -913,6 +913,25 @@ winshun_test(tst_otp
     DEFINITIONS WINSHUN_OTP_EXE="$<TARGET_FILE:WinShunOtp>"
     DEPENDS WinShunOtp)
 
+# winshun.deskbox (src/deskbox-plugin): layout persistence & snapping, pinyin
+# matcher & natural sort, dry-run/execute/undo auto-organizer (including
+# reparse-point safety), Direct2D software renderer & hit testing, hostUi specs,
+# manifest validation, end-to-end JSON-RPC lifecycle, and --preview PNG export.
+winshun_test(tst_deskbox
+    SOURCES deskbox-plugin/Model.cpp deskbox-plugin/Matcher.cpp
+            deskbox-plugin/Organizer.cpp deskbox-plugin/BoxRenderer.cpp
+            deskbox-plugin/ConflictCheck.cpp deskbox-plugin/PhosphorIcons.cpp
+            deskbox-plugin/WallpaperBlur.cpp
+            deskbox-plugin/PopupMenu.cpp deskbox-plugin/DesktopLayer.cpp
+            deskbox-plugin/ShellBridge.cpp deskbox-plugin/ManagerUi.cpp
+    INCLUDES deskbox-plugin plugins-sdk core
+    LIBRARIES wscore wsplugin Qt6::Gui d2d1 dwrite windowscodecs shcore shell32 shlwapi ole32 oleaut32 user32 gdi32 uxtheme psapi winmm imm32
+    DEFINITIONS WINSHUN_DESKBOX_EXE="$<TARGET_FILE:WinShunDeskBox>"
+                WINSHUN_DESKBOX_MANIFEST="${PROJECT_SOURCE_DIR}/src/deskbox-plugin/package/plugin.json"
+                WINSHUN_DESKBOX_PHOSPHOR_FONT="${PROJECT_SOURCE_DIR}/src/deskbox-plugin/icons/PhosphorDeskBox.ttf"
+                WINSHUN_DESKBOX_UI_FONT="${PROJECT_SOURCE_DIR}/resources/fonts/AlibabaPuHuiTi-3-55-Regular.ttf"
+    DEPENDS WinShunDeskBox)
+
 # winshun.topmost's windows (src/topmost-plugin/Pins) and the line round one
 # on top (Border), built in again: which windows are the user's, the switch
 # itself and the line's pieces, on windows of the test's own.
@@ -961,8 +980,8 @@ winshun_test(tst_micfeedback
 # the plugin's program with the C runtime) is asked of WinShunArchive.exe
 # itself, on the small archives of fixtures/archives.
 winshun_test(tst_archive
-    SOURCES archive-plugin/Index.cpp
-    INCLUDES archive-plugin archive-reader plugins-common
+    SOURCES archive-plugin/Index.cpp core/TextUtil.cpp
+    INCLUDES archive-plugin archive-reader plugins-common core
     DEFINITIONS WINSHUN_ARCHIVE_EXE="$<TARGET_FILE:WinShunArchive>"
                 WINSHUN_ARCHIVE_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/fixtures/archives"
     DEPENDS WinShunArchive)

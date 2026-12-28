@@ -77,7 +77,17 @@ Item {
     // the lent buttons (not read from them: which set the row has follows this).
     property bool handleHeld: false
     property bool rowButtons: true
-    readonly property bool showActions: handleHeld || ((rowButtons || movable) && (current || area.containsMouse))
+    property bool canDragToGroup: false
+    property bool entryDragged: false
+    property bool entryDropAccepted: false
+    readonly property bool showActions: handleHeld || (!entryDragged && (rowButtons || movable) && (current || area.containsMouse))
+    opacity: entryDragged ? 0.55 : 1
+    onEntryDraggedChanged: {
+        if (!entryDragged && area.entryDragging) {
+            area.entryDragging = false
+            area.draggedOut = true
+        }
+    }
 
     readonly property int titleSize: simple ? metrics.uiBody : metrics.uiTitle // simple: the body's, as Windows' own history
     readonly property bool badgeWanted: hotkey.length > 0 || groupName.length > 0 || (screenshot && !simple)
@@ -93,7 +103,8 @@ Item {
     // as the row: the list makes it formulaNeeded high, a picture's at most
     // (ClipboardPage). Its note before it, as before words.
     readonly property real textRoom: width - textColumn.x - restRightMargin
-    readonly property real noteRoom: formula && title.length > 0 ? Math.min(formulaNote.implicitWidth, textRoom / 2) : 0
+    readonly property real noteRoom: formula && title.length > 0 && formulaLoader.item
+                                      ? Math.min(formulaLoader.item.noteWidth, textRoom / 2) : 0
     readonly property real noteGap: noteRoom > 0 ? Math.round(titleSize / 2) : 0
     readonly property real lookLetters: 11 * 96 / 72 // 公式识别's letters, in the document's pixels
     // The size its letters show at: as the words', the room's, the detail line's at least.
@@ -138,6 +149,11 @@ Item {
     // in several separate runs and the list declares a transition
     // (docs/pitfalls.md: 搜索后列表下方留着旧行). Shown again when reused.
     ListView.onPooled: {
+        if (area.entryDragging) {
+            area.entryDragging = false
+            area.draggedOut = true
+            row.entryDragFinished(false)
+        }
         row.visible = false
         giveActions()
     }
@@ -167,6 +183,9 @@ Item {
     signal previewRequested(int index) // that button, with clickToPaste; a middle click
     signal hoverLeft(int index)
     signal dragRequested(int index)
+    signal entryDragStarted(int index, point scenePos)
+    signal entryDragMoved(point scenePos)
+    signal entryDragFinished(bool commit)
     signal moveRequested(int from, int to) // its handle dragged over row `to`
     signal moveHeld(bool held) // its handle pressed, let go
     signal menuRequested(int index, point globalPos)
@@ -367,7 +386,7 @@ Item {
             Text {
                 id: pictureCount
                 anchors.centerIn: parent
-                text: row.fileCount
+                text: row.fileCount > 1 ? row.fileCount : ""
                 color: "white"
                 font.pixelSize: 11
                 font.weight: Font.DemiBold
@@ -388,7 +407,7 @@ Item {
 
             CenteredNumber {
                 id: orderText
-                text: row.order
+                text: row.order > 0 ? row.order : ""
                 color: Theme.accentText
                 font.pixelSize: 12
                 font.weight: Theme.fontStrong
@@ -429,77 +448,85 @@ Item {
         anchors.rightMargin: row.showActions ? (row.actions !== null ? row.actions.actionsWidth : 0) + 14 + 8 : row.restRightMargin
         spacing: 4
 
-        Item { // a formula, drawn; its note (the title then) before it
-            id: formulaLine
-            objectName: "clipboardRowFormula"
-            // Under the buttons: cut short, with an ellipsis as words have.
-            readonly property bool cut: formulaPicture.width > width - formulaClip.x + 0.5
-            visible: row.formula && formulaPicture.status !== Image.Error // else its note, its form in the detail
+        // Most histories have no drawn formulas. Keep this slot in the
+        // column, and make its image and text only for a row that needs it.
+        Loader {
+            id: formulaLoader
             width: parent.width
-            height: row.upToPixel(Math.max(formulaPicture.height, formulaNote.visible ? formulaNote.implicitHeight : 0))
+            active: row.formula
+            visible: item !== null && !item.failed // fall back to the note on error
+            sourceComponent: Item {
+                id: formulaLine
+                objectName: "clipboardRowFormula"
+                // Under the buttons: cut short, with an ellipsis as words have.
+                readonly property bool cut: formulaPicture.width > width - formulaClip.x + 0.5
+                readonly property bool failed: formulaPicture.status === Image.Error
+                readonly property real noteWidth: formulaNote.implicitWidth
+                implicitHeight: row.upToPixel(Math.max(formulaPicture.height, formulaNote.visible ? formulaNote.implicitHeight : 0))
 
-            Text {
-                id: formulaNote
-                objectName: "clipboardFormulaNote"
-                visible: row.noteRoom > 0
-                y: row.onPixel((parent.height - height) / 2)
-                width: row.noteRoom
-                height: row.upToPixel(implicitHeight)
-                text: row.formula ? row.title : ""
-                textFormat: row.title.indexOf("<") < 0 && row.title.indexOf("&") < 0 ? Text.PlainText : Text.StyledText // escaped in C++
-                elide: Text.ElideRight
-                maximumLineCount: 1
-                color: Theme.text
-                font.pixelSize: row.titleSize
-            }
-
-            Item {
-                id: formulaClip
-                x: row.noteRoom > 0 ? row.onPixel(row.noteRoom + row.noteGap) : 0
-                width: formulaLine.cut ? Math.max(0, formulaLine.width - x - formulaEllipsis.implicitWidth) : formulaPicture.width
-                height: parent.height
-                clip: formulaLine.cut
-
-                Image {
-                    id: formulaPicture
-                    objectName: "clipboardFormula"
-                    // Scaled once, when loaded, to the size it shows at, drawn
-                    // pixel for pixel on whole pixels: sharp (as a thumbnail).
+                Text {
+                    id: formulaNote
+                    objectName: "clipboardFormulaNote"
+                    visible: row.noteRoom > 0
                     y: row.onPixel((parent.height - height) / 2)
-                    width: implicitWidth > 0 ? implicitWidth : row.formulaShownWidth
-                    height: implicitHeight > 0 ? implicitHeight : row.formulaShownHeight
-                    // Not while pooled (the roles undefined), nor while its file is written.
-                    source: row.formula && row.formulaShownWidth > 0 && row.image.indexOf(":") > 0
-                            ? row.image + "?ink=" + row.formulaInk : ""
-                    // By its width alone: its height follows exactly (both
-                    // rounded down, the narrower fit would win).
-                    sourceSize.width: row.formulaShownWidth
-                    asynchronous: true
-                    smooth: false
+                    width: row.noteRoom
+                    height: row.upToPixel(implicitHeight)
+                    text: row.formula ? row.title : ""
+                    textFormat: row.title.indexOf("<") < 0 && row.title.indexOf("&") < 0 ? Text.PlainText : Text.StyledText // escaped in C++
+                    elide: Text.ElideRight
+                    maximumLineCount: 1
+                    color: Theme.text
+                    font.pixelSize: row.titleSize
                 }
-            }
 
-            Text {
-                id: formulaEllipsis
-                objectName: "clipboardFormulaEllipsis"
-                visible: formulaLine.cut
-                x: formulaClip.x + formulaClip.width
-                y: row.onPixel((parent.height - height) / 2)
-                height: row.upToPixel(implicitHeight)
-                text: "…"
-                color: Theme.text
-                font.pixelSize: row.titleSize
+                Item {
+                    id: formulaClip
+                    x: row.noteRoom > 0 ? row.onPixel(row.noteRoom + row.noteGap) : 0
+                    width: formulaLine.cut ? Math.max(0, formulaLine.width - x - formulaEllipsis.implicitWidth) : formulaPicture.width
+                    height: parent.height
+                    clip: formulaLine.cut
+
+                    Image {
+                        id: formulaPicture
+                        objectName: "clipboardFormula"
+                        // Scaled once, when loaded, to the size it shows at, drawn
+                        // pixel for pixel on whole pixels: sharp (as a thumbnail).
+                        y: row.onPixel((parent.height - height) / 2)
+                        width: implicitWidth > 0 ? implicitWidth : row.formulaShownWidth
+                        height: implicitHeight > 0 ? implicitHeight : row.formulaShownHeight
+                        // Not while pooled (the roles undefined), nor while its file is written.
+                        source: row.formula && row.formulaShownWidth > 0 && row.image.indexOf(":") > 0
+                                ? row.image + "?ink=" + row.formulaInk : ""
+                        // By its width alone: its height follows exactly (both
+                        // rounded down, the narrower fit would win).
+                        sourceSize.width: row.formulaShownWidth
+                        asynchronous: true
+                        smooth: false
+                    }
+                }
+
+                Text {
+                    id: formulaEllipsis
+                    objectName: "clipboardFormulaEllipsis"
+                    visible: formulaLine.cut
+                    x: formulaClip.x + formulaClip.width
+                    y: row.onPixel((parent.height - height) / 2)
+                    height: row.upToPixel(implicitHeight)
+                    text: "…"
+                    color: Theme.text
+                    font.pixelSize: row.titleSize
+                }
             }
         }
 
         Text {
             id: titleText
             objectName: "clipboardRowTitle"
-            visible: (!(row.simple && row.picture) || row.searching) && !formulaLine.visible
+            visible: (!(row.simple && row.picture) || row.searching) && !formulaLoader.visible
             width: parent.width - (besideAddress.visible ? besideAddress.width + 12 : 0)
             height: row.upToPixel(implicitHeight)
-            text: row.title
-            textFormat: row.title.indexOf("<") < 0 && row.title.indexOf("&") < 0 ? Text.PlainText : Text.StyledText // highlighted; escaped in C++
+            text: row.simple && row.picture && !row.searching ? "" : row.title
+            textFormat: text.indexOf("<") < 0 && text.indexOf("&") < 0 ? Text.PlainText : Text.StyledText // highlighted; escaped in C++
             elide: Text.ElideRight
             wrapMode: row.wrapped ? Text.Wrap : Text.NoWrap
             maximumLineCount: row.wrapped && row.address.length === 0 ? 2 : 1
@@ -513,7 +540,7 @@ Item {
             objectName: "clipboardRowDetail"
             visible: !row.metrics.dense && (!row.simple || row.address.length > 0)
             width: parent.width
-            text: row.simple ? row.address : row.detail
+            text: row.metrics.dense ? "" : row.simple ? row.address : row.detail
             textFormat: Text.PlainText
             elide: Text.ElideRight
             maximumLineCount: 1
@@ -530,7 +557,7 @@ Item {
         y: row.onPixel((row.height - height) / 2)
         width: Math.min(row.upToPixel(implicitWidth), Math.max(textColumn.width - titleText.implicitWidth - 12, textColumn.width * 0.45))
         height: row.upToPixel(implicitHeight)
-        text: row.address
+        text: row.metrics.dense ? row.address : ""
         textFormat: Text.PlainText
         elide: Text.ElideRight
         maximumLineCount: 1
@@ -563,7 +590,7 @@ Item {
             }
             Text {
                 anchors.verticalCenter: parent.verticalCenter
-                text: row.hotkey.length > 0 ? row.hotkey : row.groupName.length > 0 ? row.groupName : qsTr("截图")
+                text: !row.badgeWanted ? "" : row.hotkey.length > 0 ? row.hotkey : row.groupName.length > 0 ? row.groupName : qsTr("截图")
                 textFormat: Text.PlainText
                 elide: Text.ElideRight
                 width: Math.min(implicitWidth, row.hotkey.length > 0 ? 160 : 96)
@@ -592,16 +619,21 @@ Item {
 
     MouseArea {
         id: area
-        // Real mouse drags take rows out as files (Clipboard::dragOut); touch still scrolls the list.
+        // Real mouse drags move rows to group tabs inside the window and hand
+        // off to Clipboard::dragOut as files once dragged past the window edge;
+        // right-button drags go straight to Explorer (#338); touch scrolls.
         property point pressedAt: Qt.point(0, 0)
         property bool draggedOut: false
+        property bool entryDragging: false
         property int dragButton: Qt.NoButton // the button that pressed, which drags
         anchors.fill: parent
         hoverEnabled: true
         acceptedButtons: Qt.LeftButton | Qt.MiddleButton | Qt.RightButton
+        cursorShape: entryDragging ? (row.entryDropAccepted ? Qt.DragMoveCursor : Qt.ClosedHandCursor) : Qt.ArrowCursor
         onExited: row.hoverLeft(row.index)
         onPressed: (mouse) => {
             draggedOut = false
+            entryDragging = false
             pressedAt = Qt.point(mouse.x, mouse.y)
             dragButton = mouse.button
             // The right button too: Explorer then asks what to do with the drop (#338).
@@ -609,14 +641,39 @@ Item {
                               && mouse.source === Qt.MouseEventNotSynthesized
         }
         onPositionChanged: (mouse) => {
-            if (!pressed)
+            if (!pressed) {
                 row.hoverMoved(row.index, area.mapToGlobal(mouse.x, mouse.y))
-            if (!pressed || !preventStealing || draggedOut || !(mouse.buttons & dragButton))
                 return
+            }
+            if (!preventStealing || draggedOut || !(mouse.buttons & dragButton))
+                return
+            if (entryDragging) {
+                row.entryDragMoved(area.mapToItem(null, mouse.x, mouse.y))
+                return
+            }
             if (Math.hypot(mouse.x - pressedAt.x, mouse.y - pressedAt.y) < Application.styleHints.startDragDistance)
                 return
-            draggedOut = true
-            row.dragRequested(row.index)
+            if (dragButton === Qt.LeftButton && row.canDragToGroup) {
+                entryDragging = true
+                row.entryDragStarted(row.index, area.mapToItem(null, mouse.x, mouse.y))
+            } else {
+                draggedOut = true
+                row.dragRequested(row.index)
+            }
+        }
+        onReleased: {
+            if (entryDragging) {
+                entryDragging = false
+                draggedOut = true
+                row.entryDragFinished(true)
+            }
+        }
+        onCanceled: {
+            if (entryDragging) {
+                entryDragging = false
+                draggedOut = true
+                row.entryDragFinished(false)
+            }
         }
         onClicked: (mouse) => {
             if (draggedOut)

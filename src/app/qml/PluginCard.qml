@@ -831,6 +831,7 @@ Rectangle {
                 width: parent.width
                 spacing: 6
                 visible: card.settings.length > 0
+                Accessible.role: Accessible.Grouping
 
                 FontMetrics { id: valueMetrics; font.pixelSize: Theme.fontBody }
 
@@ -849,6 +850,7 @@ Rectangle {
                     delegate: Item {
                         id: settingRow
 
+                        Accessible.role: Accessible.Grouping
                         required property int index
                         readonly property var modelData: card.settings[index] ?? ({})
                         readonly property string kind: modelData.type ?? ""
@@ -955,6 +957,14 @@ Rectangle {
                                     decimals: settingRow.modelData.decimals ?? 0
                                     unit: settingRow.modelData.unit ?? ""
                                     value: Number(settingRow.modelData.value ?? 0)
+                                    property double lastPreviewMs: 0
+                                    onPreviewed: (value) => {
+                                        const now = Date.now()
+                                        if (now - lastPreviewMs >= 20) {
+                                            lastPreviewMs = now
+                                            card.plugins.previewSettingValue(card.pluginId, settingRow.modelData.key, value)
+                                        }
+                                    }
                                     onCommitted: (value) => card.plugins.setSettingValue(card.pluginId, settingRow.modelData.key, value)
                                 }
                             }

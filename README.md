@@ -62,10 +62,10 @@
 |:-:|---|---|
 | 🔍 | [搜文件](docs/使用说明.md#搜文件) | 按名字、拼音、首字母找；本机磁盘、U 盘、NAS 和共享文件夹、WSL 都能搜 |
 | 📄 | [搜文件里的字](docs/使用说明.md#搜文件里的文字) | Word、Excel、PPT、PDF、WPS、RTF、epub 电子书和文本、代码，结果显示命中的那一行；表格文件提供列对齐原生态表格预览、智能固定表头与含表头无损复制；可以用正则表达式，也能直接写 `*.docx`、`ext:py` 指定只读哪类文件 |
-| 🗂️ | [搜索面板](docs/使用说明.md#搜索面板筛选和排序) | `Ctrl+E` 展开（也可设为默认打开搜索面板或全屏面板）：按类型、时间、大小、位置、名称筛选，支持左右/上下分栏与专注预览，常用条件可存成一点就用的快捷筛选，按列排序，大图浏览 |
-| 👀 | [预览](docs/使用说明.md#按空格预览文件) | 在资源管理器、桌面和标准“打开/另存为”对话框里选中文件按**空格**，不打开就能看图片、文档、Markdown（带左侧标题目录与代码块语法高亮）、文件夹目录树、PDF（内置逐页渲染，带左侧缩略图与右侧滑块，不用另装阅读器）、视频和压缩包里的照片，听音乐和录音，还能固定在旁边当预览窗格；搜索框里按 `Alt+P` |
+| 🗂️ | [搜索面板](docs/使用说明.md#搜索面板筛选和排序) | `Ctrl+E` 展开（也可设为默认打开搜索面板或全屏面板）：按类型、时间、大小、位置、名称筛选，搜正文时也能指定文件名包含哪些字，支持左右/上下分栏与专注预览，常用条件可存成一点就用的快捷筛选，按列排序，大图浏览 |
+| 👀 | [预览](docs/使用说明.md#按空格预览文件) | 在资源管理器、Directory Opus、桌面和标准“打开/另存为”对话框里选中文件按**空格**，不打开就能看图片、文档、Markdown（带左侧标题目录与代码块语法高亮）、文件夹目录树、PDF（内置逐页渲染，带左侧缩略图与右侧滑块，不用另装阅读器）、视频和压缩包里的照片，听音乐和录音，还能固定在旁边当预览窗格；搜索框里按 `Alt+P`，拖动或放大预览窗时，重叠部分显示在搜索框前面 |
 | 🚀 | [应用和系统设置](docs/使用说明.md#打开应用和系统设置) | 开始菜单里的应用和约 1200 个设置页，`vsc`、`网卡` 都能找到；解压就用的便携软件也能加进来，应用可以起别名；可以加一个把应用排成图标网格的“应用”标签，还能切换已打开的窗口 |
-| 📋 | [剪贴板历史](docs/使用说明.md#剪贴板历史) ¹ | 代替 `Win+V`，保存文字、图片和文件，支持分组查找、悬停预览、单条快捷键与自定义面板快捷键；能从 CopyQ、Ditto 搬过来 |
+| 📋 | [剪贴板历史](docs/使用说明.md#剪贴板历史) ¹ | 代替 `Win+V`，保存文字、图片和文件，支持拖动归组、分组查找、悬停预览、单条全局或面板字母快捷键、特殊粘贴与自定义面板快捷键；能从 CopyQ、Ditto 搬过来 |
 | 📂 | [“打开”“另存为”对话框](docs/使用说明.md#打开另存为对话框) ² | 对话框旁多一个搜索框，在文件列表里直接打字就搜，支持预览确认文件（`Alt+P` / 中键 / 空框按空格）；`Ctrl+G` 转到文件管理器正开着的文件夹，也支持 Tessoa 0.33.1 及以上版本接管的对话框 |
 | 🖱️ | [在资源管理器里](docs/使用说明.md#在资源管理器里) ² | 双击空白处弹出常用文件夹，可一层层走进子文件夹；在文件列表里直接打字就搜 |
 | ⭐ | [收藏夹](docs/使用说明.md#收藏夹) | 给常用的文件、文件夹、应用起个关键词，一打就开；点列头按名称、日期、类型、大小排好；还能自定义命令（也可放进文件的右键菜单）、收藏快捷键和插件的功能 |
@@ -86,7 +86,7 @@
 | 小工具 | `= 1+2*3` 计算（只打 `=` 列出算过的账），`12 inch to cm` 换算，`#ff8800` 颜色，还有时间戳、UUID、Base64、哈希 | 随包 |
 | 结束进程 | `kill 进程名` | 随包 |
 | [系统开关](docs/使用说明.md#系统开关) | 深色模式、蓝牙、WLAN、音量等一键切换：`关蓝牙`、`静音`、`音量 30`、`保持唤醒 1小时`；还有 `关机`、`重启`、`锁屏`（关机、重启要先确认，可单独关掉） | 随包，默认关 |
-| [截图与录屏](docs/使用说明.md#截图) | 截图、标注、打码、聚光灯、长截图、拼图、贴图（可分组、可视化历史贴图总览与删除、可屏蔽文字或仅找回历史贴图）、原位截图翻译、自动保存与默认圆角、录屏和 GIF、演示白板 | 随安装包附带，插件库更新 |
+| [截图与录屏](docs/使用说明.md#截图) | 截图、标注、打码、聚光灯、长截图、拼图、贴图（后台识字、直接选字、分组、历史贴图总览与删除、可屏蔽文字或仅找回历史贴图）、原位截图翻译、自动保存与默认圆角、录屏和 GIF、演示白板 | 随安装包附带，插件库更新 |
 | [图片文字搜索](docs/使用说明.md#图片文字搜索) | 搜图片和扫描件里的字，或 `ocr 关键词` | 插件库 |
 | [按意思找](docs/使用说明.md#ai-与模型) | `? 去年报销的规定`，不记得原词也能按意思找到文档 | 插件库 |
 | [翻译](docs/使用说明.md#ai-与模型) | `tr 句子` 翻译，`dict 单词` 查离线英汉词典，`dict ねこ` 查离线日英词典，`aidict 单词` 用 AI 解释；支持智谱 GLM 等免费模型、百度翻译 / DeepL / 微软机器翻译和本地离线模型，截图翻译也用它 | 插件库 |
@@ -96,9 +96,10 @@
 | 局域网传输 | `传`，和开着 [LocalSend](https://localsend.org) 的手机、电脑互传文件 | 插件库 |
 | [剪贴板同步](src/sync-plugin/package/README.md) | 在自己的几台 Windows 电脑和 Mac（[Mac顺](https://github.com/LingCore/MacShun)）之间同步剪贴板：这边复制，那边直接粘贴文字、图片、文件；端到端加密，不用账号；`同步` 看设备、加新设备 | 插件库 |
 | 休息提醒 | 定时提醒休息，`休息` 看还有多久 | 插件库 |
-| [鼠标手势](src/gestures-plugin/package/README.md) | 按住右键（或中键、侧键，还有组合手势）画一下：后退、关窗口、切标签页；选中文字再画或按快捷键：复制、搜索、翻译，也可以让它在选中后弹出工具条；画圈、屏幕角落、屏幕边、贴边滚轮调音量亮度、右键+滚轮、按程序/程序分组设置，关机重启先倒数；`手势` 暂停 | 插件库 |
+| [鼠标手势](src/gestures-plugin/package/README.md) | 按住右键（或中键、侧键，支持鼠标/键盘组合手势）画一下：打开程序并切到前台、后退、关窗口、切标签页；选中文字再画或按快捷键：复制、搜索、翻译，也可以让它在选中后弹出工具条；画圈、屏幕角落、屏幕边、贴边滚轮调音量亮度、右键+滚轮、按程序/程序分组设置，关机重启先倒数；`手势` 暂停 | 插件库 |
 | 缩写展开 | 在任何地方打 `cmd` 再按空格就换成 `command`，缩写和内容自己设，紧接着按退格撤回；`缩写` 列出、暂停 | 插件库 |
 | [两步验证码](src/otp-plugin/package/README.md) | `otp github` 列出登录要的 6 位验证码和剩余秒数，回车复制，不进剪贴板历史；能从 Bitwarden、2FAS、Aegis、谷歌验证器等导入，密钥加密存在本机，不联网 | 插件库 |
+| [桌面盒子](src/deskbox-plugin/package/README.md) | 原生桌面模式按 Windows 设置显示回收站和此电脑等盒外图标。拖入分类盒移动真实文件，Ctrl 拖入复制，支持预览收纳。支持把任意盒子拖到另一盒子标题栏或右键合并为多标签页（窄窗溢出下拉与滚轮切页），相邻盒子紧凑吸附对齐（按住 Alt 自由摆放）。盒子平时留在程序后面，速览时切回其他程序会自动收起。按 Win+D 显示桌面时可操作盒子，切换缩放时临时调整布局。滚动停止后再高亮鼠标所在项。盒内支持 F2 就地重命名、多选拖放和手动排序，映射真实文件夹、直连 Win顺 索引的智能盒子与随手记、`Win+Alt+Space` 速览置顶与盒内拼音筛选、`Win+Alt+P` 隐私遮蔽、预览与一键撤销桌面整理，不注入资源管理器 | 插件库 |
 | 资源管理器标签页 | 新开的资源管理器窗口并成标签页，`Ctrl+Shift+T` 找回刚关掉的标签页，还能在下次登录后打开上次的标签页（Windows 11 22H2 起） | 插件库 |
 | 窗口置顶 | `Win+Ctrl+T` 让当前窗口一直显示在其他窗口上面，再按一次取消；打 `置顶` 从打开的窗口里挑一个 | 插件库 |
 | [窗内定位](src/window-find-plugin/package/README.md) | 经典列表/树控件里直接打拼音定位条目，或按 `Win+Alt+F` 拼音搜索任意活动窗口的按钮、标签页、列表项与开关，实时高亮框选 | 插件库 |
@@ -149,7 +150,7 @@
 | `>ipconfig /all`、`>regedit` | 运行命令，和 `Win+R`、命令提示符一样；只打 `>` 列出运行过的 |
 | `size:>10mb`、`dm:7d` | 大于 10 MB、7 天内改过 |
 
-更多写法（正则、类型筛选等）见 [搜索语法](docs/使用说明.md#搜索语法)。
+点搜索框底栏的圆形 i 按钮，选择“搜索语法”，可以点选例子直接填入搜索框。更多写法见 [搜索语法](docs/使用说明.md#搜索语法)。
 
 ### 下载安装
 
@@ -163,7 +164,7 @@
 | **Scoop** | `scoop bucket add winshun https://github.com/LingCore/WinShun`，再 `scoop install winshun` |
 | **WinGet** | `winget install LingCore.WinShun` |
 
-**更新**：有新版本时托盘图标和搜索框底部会标出来（想弹通知可在设置里打开），点“下载并安装”，Win顺 自己下载、核对 SHA-256 后装好并重新打开，设置和索引都保留。卸载在 Windows 的“设置 → 应用”里。
+**更新**：右键托盘图标选“检查更新”可重新查询最新版，不必逐版安装。有新版本时托盘图标和搜索框底部会标出来（想弹通知可在设置里打开），点“下载并安装”，Win顺 自己下载、核对 SHA-256 后装好并重新打开，设置和索引都保留。卸载在 Windows 的“设置 → 应用”里。
 
 <details>
 <summary><b>安装细节</b>：便携版、Scoop、WinGet、增强文字识别、AI 工具连着时升级</summary>
@@ -209,15 +210,29 @@ winget install LingCore.WinShun
 
 ### 最近更新
 
-**0.99.28**（自用构建）
+**0.99.30**（自用构建）
 
-- 🩹 **修好文件夹菜单热键把 Shift 留在按下**（MyKeymap「右键 + W」发送 `Ctrl+Alt+Shift+F9` 之后，在桌面点一个图标会连带选中别的）：组合键还没发完时不再把菜单的键盘钩子装进半截组合键里（先等松开，最多 400 ms）；热键的修饰键在组合键 900 ms 后仍按下、且 800 ms 内没有任何键鼠输入（真按着会连发）时，认定是发送方丢失的松开并抬起它。快捷键不用改。
-- 🧩 合并上游 0.98.3–0.99.27（343 个提交）并保留全部自建功能：双击三键各自配置（动作/标签/左右）、对话框栏「应用」视图与网格点击、文件夹菜单「应用」悬停展开与图标行、置顶三项、应用视图去重与「应用」标签默认开、开始菜单监听、设置里的托盘开关、范围标签记忆、双击记忆、列表/网格切换、运行页托盘图标兜底、自建更新源（CNB 镜像）；管理员终端（#170）已接到图标行（按住 Ctrl+Shift 点即管理员）。
-- 📦 上游 0.98.3–0.99.27：文件对话框快速预览（空框空格 / `Alt+P` / 中键）、剪贴板内容类型筛选与分组分离、`Win+Shift+S` 可接管、繁体中文（台灣）界面、Markdown 大纲/高亮与文件夹树预览、Tessoa 文件管理器与标签页、语音与麦克风 2.0.0、截图与录屏 1.8.x（长截图重影修复、历史贴图总览）、Ctrl+Shift 以管理员打开终端、收藏文件夹内搜（#867）、OCR 语言热切换（#861）、热键修好按住只算一次，以及不再挡住 AutoHotkey 的 Raw Input 让路（#770）等。
+- 🩹 **底部图标不再偶尔消失**：在没显示文件夹的窗口（资源管理器的“此电脑”/主文件夹、浏览器等）用右键 + W 呼出菜单时，底部那排文件夹操作图标（在此搜索/复制路径/命令提示符/PowerShell/收藏/设置）以前只剩齿轮：现在“这里”回退到最近用过的文件窗口所在的文件夹，没有打开的文件窗口时回退到桌面，图标始终都在、点击照常作用于该文件夹。
+- 🧩 合并上游 0.99.28–0.99.29（77 个提交），保留全部自建功能（双击三键、对话框栏应用视图与网格点击、文件夹菜单悬停应用与图标行、置顶三项、去重、开始菜单监听、托盘开关、记忆、自建更新源+CNB 等）；上版 0.99.28 的热键修饰键修复保留。
+- 📦 上游 0.99.28–0.99.29：搜索框关闭后闲置自动清空（可设分钟数 #874）、搜索面板按名称包含词筛选、桌面盒子多标签合并（1.12.0）、空格预览漏收恢复（#875）、按意思找/本地模型/截图与录屏 1.9.1 等修复与热路径优化。
 
-详见 [0.99.28 发布说明](docs/release-notes/v0.99.28.md)。
+详见 [0.99.30 发布说明](docs/release-notes/v0.99.30.md)。
 
 ### 最近更新
+
+**0.99.29**
+
+- **搜索框闲置自动清空与面板名称词筛选**（#874）：可在设置里按关闭后经过的分钟数自动清空上次输入；搜索面板侧栏与顶部统一支持按名称包含的词筛选，正文关键词保持不变。
+- **桌面盒子 1.12.0 多标签合并与多项修复**（#875、#877、#878、#879）：支持拖动任意盒子到标题栏合并为多标签页并收紧吸附间距，收纳保留回收站和此电脑；修复空格预览偶发失效、贴图右键菜单被识字打断、鼠标手势启动程序不置顶及按意思找本机嵌入超时，全面优化界面、索引与插件流畅度。
+
+详见 [0.99.29 发布说明](docs/release-notes/v0.99.29.md)。
+
+**0.99.28**
+
+- **桌面盒子**上架插件库。把常用文件夹放在桌面，按 `Win+Alt+Space` 在其他窗口上方速览。拖入分类盒会移动文件，按住 `Ctrl` 可复制。
+- **剪贴板**支持拖到标签分组、给常用内容绑定面板内字母键，以及用“特殊粘贴”把 Excel 一列转成一行。截图识字可自动复制，鼠标手势可搭配键盘按键。
+
+详见 [上游 0.99.28 发布说明](https://github.com/LingCore/WinShun/releases/tag/v0.99.28)。
 
 **0.99.27**
 
@@ -231,20 +246,7 @@ winget install LingCore.WinShun
 - 🇹🇼 **原生繁體中文（台灣）與 Markdown / 文件夹预览增强**（#872、#843、#848）：主程式、資源管理器右鍵選單與全部官方外掛全面支援繁體中文（台灣）並依系統自動切換；Markdown 预览新增左侧可折叠标题目录大纲与代码块语法高亮，文件夹支持空格/`Alt+P` 直接看目录树，快捷键菜单的“此电脑”直接展开磁盘分区。
 - 📌 **可视化历史贴图总览、Tessoa 集成与多项体验修复**（截图与录屏 1.8.0、云备份 1.5.0、语音与麦克风 2.1.0、窗内定位 1.1.0、本地模型 1.2.8，#857–#870）：新增可视化历史贴图管理窗口并修复长截图重影与晾衣绳就地重编辑；接入 Tessoa 默认文件管理器与原标签页打开；支持拼音/别名搜已开窗口并直接唤醒托盘隐藏程序；修复密码框模拟键入、`.otf` 字体识别、内存一键归还锁页解锁、备份按 ID 记录官方插件以及缺失组件清晰报错。
 
-详见 [0.99.26 发布说明](docs/release-notes/v0.99.26.md)。
-
-**0.99.25**
-
-- 🎙️ **语音与麦克风 2.0.0：全局语音输入与语音控制**：原麦克风反馈升级为语音与麦克风，可保持纯本地波形检测，也可启用零键盘钩子全局语音打字（`右 Alt` 长按/双击免提）与独立指令键语音操控 Win顺 和 Windows（`右 Ctrl` 或口令唤醒），支持离线多模型（Qwen3-ASR GPU/CPU、Parakeet TDT、Whisper Turbo、SenseVoice-Small）与云端识别、多音字热词纠偏、可选 AI 润色及语音历史。
-- 🌐 **截图原位翻译升级、自动保存与默认圆角**（截图与录屏 1.7.0、翻译 2.14.0，#853、#855）：原位截图翻译新增悬浮操作条、目标语言实时切换、毛玻璃圆角卡片、悬停原文对照与 `Shift+T`，并复用预扫描 OCR 显著降内存；新增截图自动保存开关与默认圆角设置；同时修复 Arke 0.14+ 打字搜索漏触发（#856）并支持 Pulse 提权文件对话框。
-
-详见 [0.99.25 发布说明](docs/release-notes/v0.99.25.md)。
-
-**0.99.24**
-
-- 🛠️ **修复 0.99.23 剪贴板列表刷新闪退与上限淘汰错位**：修复剪贴板列表在等长单条替换时触发未配对行移动导致的闪退，以及剪贴板历史达到条数上限后新增记录淘汰旧项时的条目错位，并新增仓库静态检查与单元测试防护。
-
-详见 [0.99.24 发布说明](docs/release-notes/v0.99.24.md)。以往版本见 [Releases](https://github.com/LingCore/WinShun/releases)。
+详见 [0.99.26 发布说明](docs/release-notes/v0.99.26.md)。以往版本见 [Releases](https://github.com/LingCore/WinShun/releases)。
 
 ### 常见问题
 
@@ -359,10 +361,10 @@ No installer, or Scoop and WinGet? See [Download and install](#download-and-inst
 |:-:|---|---|
 | 🔍 | [File search](docs/features.en.md#file-search) | By name, pinyin or initials; local drives, USB drives, NAS and network shares, WSL |
 | 📄 | [Text inside files](docs/features.en.md#full-text-search) | Word, Excel, PowerPoint, PDF, WPS, RTF, EPUB e-books, text and code, showing the matching line; spreadsheets open in a column-aligned native table preview with smart sticky headers and lossless TSV copy; regular expressions too, and `*.docx` or `ext:py` picks which files to read |
-| 🗂️ | [Search panel](docs/features.en.md#file-search) | `Ctrl+E` expands it (or set panel / full-screen panel as the default open mode): filter by kind, date, size, folder and name, right/bottom split and focus preview, quick filters, sort by column, large icons |
-| 👀 | [Preview](docs/features.en.md#in-file-explorer) | Select a file in File Explorer, on the desktop, or in a standard Open / Save dialog and press **Space** to see pictures, documents, PDFs (built-in page renderer with left page thumbnails and a right scrollbar, no reader needed), videos and the photos inside an archive, or hear music and recordings, without opening them, and pin it beside the folder as a preview pane; `Alt+P` in the search box |
+| 🗂️ | [Search panel](docs/features.en.md#file-search) | `Ctrl+E` expands it (or set panel / full-screen panel as the default open mode): filter by kind, date, size, folder and name (including words in a filename during content search), right/bottom split and focus preview, quick filters, sort by column, large icons |
+| 👀 | [Preview](docs/features.en.md#in-file-explorer) | Select a file in File Explorer, Directory Opus, on the desktop, or in a standard Open / Save dialog and press **Space** to see pictures, documents, PDFs (built-in page renderer with left page thumbnails and a right scrollbar, no reader needed), videos and the photos inside an archive, or hear music and recordings, without opening them, and pin it beside the folder as a preview pane; `Alt+P` in the search box. A preview dragged or resized over the search box stays in front |
 | 🚀 | [Apps and settings](docs/features.en.md#apps-and-settings) | Start menu apps and about 1,200 Windows settings pages; portable programs you only unzipped too, and apps under names of your own; an optional Apps tab shows the apps as a grid of icons and switches to open windows |
-| 📋 | [Clipboard history](docs/features.en.md#clipboard-history) ¹ | Replaces `Win+V` with text, pictures and files, group search, hover previews, per-entry shortcuts and customizable panel shortcuts; imports from CopyQ and Ditto |
+| 📋 | [Clipboard history](docs/features.en.md#clipboard-history) ¹ | Replaces `Win+V` with text, pictures and files, drag-to-group, group search, hover previews, global shortcuts or panel-only letters for saved entries, Paste special and customizable panel shortcuts; imports from CopyQ and Ditto |
 | 📂 | [Open / Save dialogs](docs/features.en.md#open-and-save-dialogs) ² | A search bar beside the dialog, and typing in its file list searches; `Ctrl+G` jumps to the folder open in your file manager. This also works in Tessoa's replacement dialogs (0.33.1+) |
 | 🖱️ | [In File Explorer](docs/features.en.md#in-file-explorer) ² | Double-click empty space for your folders and the folders inside them; type in a file list to search |
 | ⭐ | [Favorites](docs/features.en.md#favorites) | Give files, folders and apps a keyword to open them; sort them by name, date, type or size with a click; your own commands too, also in the right-click menu of files, key combinations pressed by a keyword, and plugins' functions |
@@ -383,7 +385,7 @@ Some plugins come with WinShun; the rest are installed when you want them from *
 | Tools | `= 1+2*3` calculator (`=` alone lists past sums), `12 inch to cm`, `#ff8800` colors, timestamps, UUID, Base64, hashes | Bundled |
 | Kill | `kill process` | Bundled |
 | System switches | Dark mode, Bluetooth, WLAN, volume and more in one step: `bluetooth off`, `mute`, `volume 30`, `awake 1h`; also `shutdown`, `restart` and `lock` (shut down and restart ask first; can be turned off alone) | Bundled, off by default |
-| [Screenshot and recording](docs/features.en.md#screenshots-and-recording) | Capture, mark up, redact, spotlight, scrolling screenshots, collages, pins (in groups, with a visual pin history overview), translating a capture in place, auto-save and default corner radius, MP4 and GIF recording, presenter and whiteboard | Comes with the setup; updated from the plugin library |
+| [Screenshot and recording](docs/features.en.md#screenshots-and-recording) | Capture, mark up, redact, spotlight, scrolling screenshots, collages, pins (background text recognition, text selection, groups and visual history), translating a capture in place, auto-save and default corner radius, MP4 and GIF recording, presenter and whiteboard | Comes with the setup; updated from the plugin library |
 | Image text search | Search the words in pictures and scans, or `ocr words` | Plugin library |
 | Search by meaning | `? last year's expense rules` | Plugin library |
 | Translate | `tr sentence` to translate, `dict word`, `dict 银行` and `dict ねこ` for offline English, Chinese and Japanese dictionaries, `aidict word` for AI explanations; supports free models such as Zhipu GLM, Baidu / DeepL / Microsoft machine translation, and local offline models; screenshot translation uses it too | Plugin library |
@@ -393,9 +395,10 @@ Some plugins come with WinShun; the rest are installed when you want them from *
 | LAN transfer | `ls ` to send files to and from phones and PCs running [LocalSend](https://localsend.org) | Plugin library |
 | [Clipboard sync](src/sync-plugin/package/README.md) | Copy on one of your Windows PCs or Macs ([Mac顺](https://github.com/LingCore/MacShun)), paste on another: text, pictures, files; end to end encrypted, no account; `sync` lists the devices and lets a new one in | Plugin library |
 | Break reminder | Reminds you to take breaks; `break` shows the time left | Plugin library |
-| [Mouse gestures](src/gestures-plugin/package/README.md) | Hold the right button (or the middle or a side button, or a chord) and draw: back, close the window, switch tabs; select text, then draw or press a shortcut: copy, search, translate, or have a toolbar come up beside it; circles, screen corners and edges, the wheel at an edge for volume or brightness, the wheel with the right button, rules per program or program group, a countdown before shutting down; `gestures` pauses them | Plugin library |
+| [Mouse gestures](src/gestures-plugin/package/README.md) | Hold the right button (or the middle or a side button, plus mouse/keyboard chords) and draw: open an app in the foreground, go back, close the window, switch tabs; select text, then draw or press a shortcut: copy, search, translate, or have a toolbar come up beside it; circles, screen corners and edges, the wheel at an edge for volume or brightness, the wheel with the right button, rules per program or program group, a countdown before shutting down; `gestures` pauses them | Plugin library |
 | Text expander | Type `cmd` and a space anywhere and it becomes `command`, with abbreviations of your own; Backspace right after takes it back; `expander` lists and pauses them | Plugin library |
 | [Two-step codes](src/otp-plugin/package/README.md) | `otp github` lists the 6-digit sign-in code with the seconds left, Enter copies it, out of the clipboard histories; imports from Bitwarden, 2FAS, Aegis, Google Authenticator and others, the keys encrypted on this PC and never online | Plugin library |
+| [Desktop Boxes](src/deskbox-plugin/package/README.md) | In native mode, Windows manages icons outside boxes. Organizing files respects your Recycle Bin and This PC settings. Drop files into category boxes to move them, hold Ctrl to copy, or preview moves first. Drag any box onto another header or right-click Merge Into to combine boxes into top tabs (with overflow picker and header-wheel switching), and snap neighboring boxes closely together (hold Alt to place freely). Boxes stay behind apps unless you use Peek. Switching apps ends Peek. Boxes remain accessible with Win+D and adapt to display scaling. Hover highlights resume when scrolling stops. Includes F2 rename, multi-select, manual ordering, real-folder portals, WinShun-indexed smart boxes & local Markdown notes, `Win+Alt+Space` Peek with pinyin filter, `Win+Alt+P` Privacy Shield, and dry-run auto-organize with one-click Undo (zero Explorer injection) | Plugin library |
 | Explorer tabs | New File Explorer windows open as tabs, `Ctrl+Shift+T` brings back the tab just closed, and the tabs from last time come back after a logon (Windows 11 22H2 or newer) | Plugin library |
 | Always on top | `Win+Ctrl+T` keeps the window in front above the others and takes it off again; `top` lists the open windows to pick one | Plugin library |
 | [Find in window](src/window-find-plugin/package/README.md) | Type pinyin or keywords directly in classic list/tree controls to locate items, or press `Win+Alt+F` to search buttons, tabs, list items and switches across any active window with a live highlight ring | Plugin library |
@@ -446,7 +449,7 @@ All keys: [docs/features.en.md](docs/features.en.md#keys).
 | `>ipconfig /all`, `>regedit` | Runs a command, as `Win+R` or a command prompt would; `>` alone lists those run before |
 | `size:>10mb`, `dm:7d` | Over 10 MB, changed in the last 7 days |
 
-Regex, kinds and more: [Query syntax](docs/features.en.md#file-search).
+Click the round i button at the bottom of the search box, choose *Search syntax* and click an example to insert it. See [Query syntax](docs/features.en.md#file-search) for more.
 
 ### Download and install
 
@@ -460,7 +463,7 @@ Get it from the [Releases page](https://github.com/w3c0929/WinShun/releases/late
 | **Scoop** | `scoop bucket add winshun https://github.com/LingCore/WinShun`, then `scoop install winshun` |
 | **WinGet** | `winget install LingCore.WinShun` |
 
-**Updates**: WinShun tells you in the tray; “Download and install” downloads it, checks its SHA-256, installs it and starts again, keeping your settings and index. Uninstall from Windows Settings → Apps.
+**Updates**: Choose “Check for updates” from the tray menu to check again. You can go straight to the latest release. “Download and install” downloads it, checks its SHA-256, installs it and starts again, keeping your settings and index. Uninstall from Windows Settings → Apps.
 
 <details>
 <summary><b>Install details</b>: portable copy, Scoop, WinGet, enhanced text recognition, upgrading while an AI tool is connected</summary>
@@ -506,15 +509,29 @@ Standard and portable packages install enhanced text recognition on demand. Open
 
 ### What's new
 
-**0.99.28** (a personal build)
+**0.99.30** (a personal build)
 
-- 🩹 **Fixes the folder-menu hotkey leaving Shift held** (after MyKeymap's right-button + W sends `Ctrl+Alt+Shift+F9`, clicking a desktop icon would also select others): the menu's keyboard hook no longer goes in while the chord is still being released (the menu waits for the releases first, at most 400 ms); a hotkey modifier still down 900 ms after the chord with no key or mouse input for 800 ms (a key really held keeps repeating) is taken for a release that got lost and let go of. The shortcut itself is unchanged.
-- 🧩 Merges upstream 0.98.3–0.99.27 (343 commits) keeping every self-build feature: the three double-tap keys (each its own action, tab and side), the dialog bar's 应用 view and grid click, the folder menu's hover 应用 column and icon row, the three pinned places, the app view dedup and the 应用 tab on by default, the Start-menu watcher, the tray switch, the scope tab and double-click memories, the list/grid swap, the 运行 tray-icon fallback, the fork's own update source with the CNB mirror; the administrator terminal (#170) now hangs off the icon row (hold Ctrl+Shift and click).
-- 📦 Upstream 0.98.3–0.99.27: quick file preview in Open/Save dialogs (Space on an empty box, `Alt+P`, middle click), clipboard type filter split from the group tabs, `Win+Shift+S` can be taken over, Traditional Chinese (zh_TW), Markdown outline/highlight and folder tree previews, Tessoa file-manager and tab support, Voice & Mic 2.0.0, screenshot and recording 1.8.x (long-screenshot ghosting fixed, Pin history overview), Ctrl+Shift terminal as administrator, in-favorite-folder search (#867), instant OCR language switch (#861), a held hotkey counting as one press, and the Raw Input hand-back that stopped blinding AutoHotkey (#770).
+- 🩹 **The bottom icon row no longer goes missing**: over a window that shows no folder (File Explorer on This PC / Home, a browser, any other program), the folder actions in the row (search here / copy path / Command Prompt / PowerShell / favorite / settings) used to thin down to just the gear; "here" now falls back to the folder of the folder window used last, then to the desktop, so the row always keeps its full set and acts on that folder.
+- 🧩 Merges upstream 0.99.28–0.99.29 (77 commits) keeping every self-build feature (three double-tap keys, dialog bar 应用 view and grid click, folder menu hover 应用 and icon row, three pinned places, app view dedup, Start-menu watcher, tray switch, memories, fork update source + CNB); 0.99.28's hotkey modifier fix stays.
+- 📦 Upstream 0.99.28–0.99.29: idle auto-clear of the closed box (#874), panel name-contains filter, Desktop Boxes 1.12.0 tab merging, Space preview listener recovery (#875), fixes for semantic search, local models and capture 1.9.1, plus hot-path speedups.
 
-See the [0.99.28 release notes](docs/release-notes/v0.99.28.md).
+See the [0.99.30 release notes](docs/release-notes/v0.99.30.md).
 
 ### What's new
+
+**0.99.29**
+
+- **Idle auto-clear & panel name-contains filter** (#874): optionally clear the previous search after the launcher stays closed for a chosen number of minutes; the search panel sidebar and top filter bar share name inputs and add a Contains filter that leaves content queries intact.
+- **Desktop Boxes 1.12.0 tab merging & key fixes** (#875, #877, #878, #879): drag any box onto another title bar to merge into tabs with tighter snapping and preserved Recycle Bin/This PC; fixes intermittent Space preview drops, pin menu interruptions from background OCR, mouse gesture foreground handoff and local embedding batch timeouts, plus UI, index and plugin responsiveness improvements.
+
+See the [0.99.29 release notes](docs/release-notes/v0.99.29.md).
+
+**0.99.28**
+
+- **Desktop Boxes** is now in the plugin library. Keep folders on the desktop and press `Win+Alt+Space` to bring them forward. Dropping files into a category moves them. Hold `Ctrl` to copy.
+- **Clipboard history** now supports dragging entries onto group tabs, panel-only letter shortcuts and Paste special for turning an Excel column into a row. Screenshot OCR can copy results automatically, and mouse gestures can include a keyboard key.
+
+See the [upstream 0.99.28 release notes](https://github.com/LingCore/WinShun/releases/tag/v0.99.28).
 
 **0.99.27**
 
@@ -528,20 +545,7 @@ See the [0.99.27 release notes](docs/release-notes/v0.99.27.md).
 - 🇹🇼 **Native Traditional Chinese (zh_TW) & Markdown / folder preview upgrades** (#872, #843, #848): embeds Traditional Chinese (Taiwan) UI across WinShun, all official plugins, and the File Explorer context menu with auto-detection under Follow system; Markdown previews gain a collapsible heading outline sidebar and syntax-highlighted fenced code blocks, folders preview as an interactive directory tree, and This PC in the shortcut folder menu expands into drives.
 - 📌 **Visual Pin history overview, Tessoa integration & key fixes** (Screenshot and recording 1.8.0, Cloud backup 1.5.0, Voice & Mic 2.1.0, Find in window 1.1.0, Local models 1.2.8, #857–#870): adds a visual Pin history window and fixes long-screenshot ghosting and in-place clothesline editing; integrates Tessoa with tab listing, API 3 picker, and opt-in open-in-origin-tab; matches open windows by app name/initials and wakes tray apps directly; fixes password-field typing, `.otf` UI fonts, manual memory give-back unpinning, ID-based official plugin backups, and missing-helper diagnostics.
 
-See the [0.99.26 release notes](docs/release-notes/v0.99.26.md).
-
-**0.99.25**
-
-- 🎙️ **Voice & Mic 2.0.0: global voice dictation & voice control**: upgrades Microphone feedback to Voice & Mic — stay in zero-recording local waveform mode, or turn on zero-hook global voice typing (`Right Alt` hold-to-talk / double-tap hands-free lock) and dedicated voice commands (`Right Ctrl` or wake word) with offline multi-model / Vulkan GPU ASR (Qwen3-ASR, Parakeet TDT, Whisper Turbo, SenseVoice-Small), cloud ASR, polyphonic hotword correction, optional AI polish, and searchable voice history.
-- 🌐 **Modernized in-place screenshot translation, auto-save & default corner radius** (Screenshot and recording 1.7.0, Translate 2.14.0, #853, #855): adds a floating bar, live target language switcher, frosted-glass vector cards, hover Original+Translation comparison, and `Shift+T` while reusing prescan OCR and cutting pin RAM; adds automatic screenshot saving and default corner radius settings; fixes Arke 0.14+ type-to-search misses (#856) and supports elevated Pulse file pickers.
-
-See the [0.99.25 release notes](docs/release-notes/v0.99.25.md).
-
-**0.99.24**
-
-- 🛠️ **Fix 0.99.23 clipboard refresh crash & capacity-eviction misalignment**: fixes a crash on same-length single-slot replacements in the clipboard list and row misalignment when new copies evict the oldest entry at the history limit, with unit tests and a static check guard.
-
-See the [0.99.24 release notes](docs/release-notes/v0.99.24.md). Earlier versions are on [Releases](https://github.com/LingCore/WinShun/releases).
+See the [0.99.26 release notes](docs/release-notes/v0.99.26.md). Earlier versions are on [Releases](https://github.com/LingCore/WinShun/releases).
 
 ### FAQ
 

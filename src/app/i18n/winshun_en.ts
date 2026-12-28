@@ -1223,8 +1223,16 @@
         <translation>Built-in preview</translation>
     </message>
     <message>
-        <source>每次打开时清空搜索</source>
-        <translation>Clear the search each time it opens</translation>
+        <source>重新打开时清空搜索</source>
+        <translation>Clear search when reopening</translation>
+    </message>
+    <message>
+        <source>每次打开</source>
+        <translation>Every opening</translation>
+    </message>
+    <message>
+        <source>不清空</source>
+        <translation>Never</translation>
     </message>
     <message>
         <source>打开时切换为英文输入</source>
@@ -2393,6 +2401,66 @@
 </context>
 <context>
     <name>ClipboardPage</name>
+    <message>
+        <source>点此用输入法</source>
+        <translation>Click to type</translation>
+    </message>
+    <message>
+        <source>搜索</source>
+        <translation>Search</translation>
+    </message>
+    <message numerus="yes">
+        <source>拖动 %Ln 条到分组</source>
+        <translation>
+            <numerusform>Drag %Ln item to a group</numerusform>
+            <numerusform>Drag %Ln items to a group</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>拖动到分组</source>
+        <translation>Drag to a group</translation>
+    </message>
+    <message numerus="yes">
+        <source>移 %Ln 条到新分组…</source>
+        <translation>
+            <numerusform>Move %Ln item to a new group…</numerusform>
+            <numerusform>Move %Ln items to a new group…</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>移到新分组…</source>
+        <translation>Move to a new group…</translation>
+    </message>
+    <message numerus="yes">
+        <source>移出分组（%Ln 条）</source>
+        <translation>
+            <numerusform>Remove %Ln item from group</numerusform>
+            <numerusform>Remove %Ln items from group</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>移出分组</source>
+        <translation>Remove from group</translation>
+    </message>
+    <message numerus="yes">
+        <source>固定 %Ln 条</source>
+        <translation>
+            <numerusform>Pin %Ln item</numerusform>
+            <numerusform>Pin %Ln items</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>固定</source>
+        <translation>Pin</translation>
+    </message>
+    <message>
+        <source>移 %1 条到“%2”</source>
+        <translation>Move %1 items to “%2”</translation>
+    </message>
+    <message>
+        <source>移到“%1”</source>
+        <translation>Move to “%1”</translation>
+    </message>
     <message>
         <source>备注，搜它也能找到这一条</source>
         <translation>A note; searching for it finds this entry too</translation>
@@ -5321,8 +5389,8 @@
         <translation>Using your own model (see the row above); picking a language here replaces it.</translation>
     </message>
     <message>
-        <source>要认韩文、俄文、泰文等，在这里选一种，下载约 8–14 MB。选了以后中文、日文认不出，随时可以换回来；日文和繁体字用上一行的高精度识别模型。</source>
-        <translation>To read Korean, Russian, Thai and others, pick one here (a download of about 8–14 MB). While one is picked, Chinese and Japanese are not read; you can go back at any time. For Japanese and traditional Chinese use the high-accuracy model in the row above.</translation>
+        <source>截图、剪贴板图片和图片搜索共用。选韩、俄、泰文等（约 8–14 MB）后中文、日文认不出，随时可换回“不用”；日文和繁体字用上一行的高精度模型。</source>
+        <translation>Shared by screenshots, clipboard and image search. Pick Korean, Russian, Thai, etc. (~8–14 MB); Chinese and Japanese are not read until switched back to None. For Japanese and traditional Chinese, use the model above.</translation>
     </message>
     <message>
         <source>取消</source>
@@ -5732,12 +5800,16 @@
         <translation>Ends with</translation>
     </message>
     <message>
-        <source>不包含，空格隔开</source>
-        <translation>Without (space-separated)</translation>
+        <source>包含</source>
+        <translation>Contains</translation>
     </message>
     <message>
-        <source>按名字的开头、结尾筛选，或者去掉名字里带某些字的；不用记搜索语法</source>
-        <translation>Filter by how a name starts or ends, or leave out names with certain words; no search syntax to remember</translation>
+        <source>不包含</source>
+        <translation>Without</translation>
+    </message>
+    <message>
+        <source>按名称的开头、结尾、包含或不包含的词筛选。多个词用空格隔开，包含的词要全部匹配</source>
+        <translation>Filter by the start or end of a name, or by words to include or exclude. Separate words with spaces. All included words must match.</translation>
     </message>
     <message>
         <source>选择文件夹…</source>
@@ -8863,6 +8935,14 @@ Double-click grip: expand/collapse search panel</translation>
         <translation>Press Ctrl, Alt or Shift twice to open</translation>
     </message>
     <message>
+        <source>三选一，当前仅双击 %1 生效</source>
+        <translation>Pick one — only double-tap %1 is active</translation>
+    </message>
+    <message>
+        <source>三选一，当前已关闭</source>
+        <translation>Pick one — currently off</translation>
+    </message>
+    <message>
         <source>双击;连按;呼出;唤出;double ctrl;double alt;double shift</source>
         <translation>double tap;double press;summon;ctrl;alt;shift</translation>
     </message>
@@ -9215,12 +9295,12 @@ Double-click grip: expand/collapse search panel</translation>
         <translation>Automatically expands to the search panel on “Search here” or when switching to Content (keeps last full-screen state)</translation>
     </message>
     <message>
-        <source>关闭时保留上次的文字并全选，直接输入就会替换</source>
-        <translation>When off, keeps the previous query selected so typing replaces it immediately</translation>
+        <source>未清空时保留上次的文字并全选，直接输入就会替换；选分钟数会在关闭超过该时间后再打开时清空并回到“全部”</source>
+        <translation>When kept, the previous query stays selected so typing replaces it; picking minutes clears it and returns to All once closed for that long</translation>
     </message>
     <message>
-        <source>关闭“每次打开时清空搜索”后生效</source>
-        <translation>Takes effect when “Clear search on open” is off</translation>
+        <source>未设为“每次打开”清空搜索时生效</source>
+        <translation>Takes effect unless search is cleared on every opening</translation>
     </message>
     <message>
         <source>失焦或打开结果后收起；临时钉住按 Ctrl+T</source>
@@ -10895,12 +10975,40 @@ Double-click grip: expand/collapse search panel</translation>
         <translation>None</translation>
     </message>
     <message>
-        <source>每次打开时清空搜索</source>
-        <translation>Clear the search each time it opens</translation>
+        <source>重新打开时清空搜索</source>
+        <translation>Clear search when reopening</translation>
     </message>
     <message>
-        <source>清空;清除;上次;保留;隐私;搜索框;clear;privacy</source>
-        <translation>clear;empty;last;keep;privacy;search box;reset</translation>
+        <source>清空;清除;上次;保留;闲置;超时;每次打开时清空搜索;隐私;搜索框;clear;idle;privacy</source>
+        <translation>clear;empty;last;keep;idle;timeout;clear the search each time it opens;every open;privacy;search box;reset</translation>
+    </message>
+    <message>
+        <source>不清空</source>
+        <translation>Never</translation>
+    </message>
+    <message>
+        <source>1 分钟后</source>
+        <translation>After 1 minute</translation>
+    </message>
+    <message>
+        <source>5 分钟后</source>
+        <translation>After 5 minutes</translation>
+    </message>
+    <message>
+        <source>10 分钟后</source>
+        <translation>After 10 minutes</translation>
+    </message>
+    <message>
+        <source>30 分钟后</source>
+        <translation>After 30 minutes</translation>
+    </message>
+    <message>
+        <source>%1 分钟后</source>
+        <translation>After %1 minutes</translation>
+    </message>
+    <message>
+        <source>每次打开</source>
+        <translation>Every opening</translation>
     </message>
     <message>
         <source>打开时切换为英文输入</source>
@@ -11151,8 +11259,8 @@ Double-click grip: expand/collapse search panel</translation>
         <translation>Shortcuts for single entries</translation>
     </message>
     <message>
-        <source>给常用的一条设一个快捷键，在任何程序里按下就直接粘贴它。设了快捷键的会放进“固定”，不会过期。</source>
-        <translation>Give an entry you use often a shortcut of its own: press it in any program to paste that entry. Entries with a shortcut go into Pinned and never expire.</translation>
+        <source>单个字母只在剪贴板里粘贴，点搜索框后可正常打字。组合键和功能键全局生效。设了快捷键的内容不会过期。</source>
+        <translation>A single letter pastes only in the clipboard panel. Click the search box to type. Key combinations and function keys work everywhere. Entries with shortcuts never expire.</translation>
     </message>
     <message>
         <source>快捷键;热键;单条;条目;一键粘贴;常用语;片段;Ditto;hotkey;snippet</source>
@@ -12401,8 +12509,8 @@ Double-click grip: expand/collapse search panel</translation>
         <translation>Search syntax · %1</translation>
     </message>
     <message>
-        <source>搜索框、搜索面板和快捷筛选里都能这样写，几种条件可以写在一起，比如 %1。搜索框底栏的 ⓘ 里也有这张表，点一下例子就加到搜索框里。</source>
-        <translation>Write these in the search box, the search panel and quick filters, several together, as %1. The ⓘ in the search box&apos;s footer has this table too: a click on an example adds it to the search box.</translation>
+        <source>搜索框、搜索面板和快捷筛选里都能这样写，几种条件可以写在一起，比如 %1。点搜索框底栏的圆形 i 按钮，选择“搜索语法”，点一下例子就能填入搜索框。</source>
+        <translation>You can combine these conditions in the search box, search panel and quick filters, for example %1. Click the round i button at the bottom of the search box, choose “Search syntax” and click an example to insert it.</translation>
     </message>
     <message>
         <source>报告 ext:docx dm:7d</source>
@@ -13361,8 +13469,8 @@ Double-click grip: expand/collapse search panel</translation>
         <translation>minimal;clean;empty;footer;recent;favorites;pure</translation>
     </message>
     <message>
-        <source>每个双击键只执行一个动作。列表只显示支持此功能的已启用插件；原组合键仍可使用</source>
-        <translation>Each gesture performs one action. Only enabled plugins that support this feature are listed. Their original shortcuts still work.</translation>
+        <source>双击仅执行这一个动作。列表只显示支持此功能的已启用插件；原组合键仍可使用</source>
+        <translation>The double tap performs this one action. Only enabled plugins that support it are listed; their original shortcuts still work.</translation>
     </message>
     <message>
         <source>右键 Logo 的行为</source>
@@ -13671,6 +13779,18 @@ Double-click grip: expand/collapse search panel</translation>
     <message>
         <source>数据目录;data;日志;剪贴板;设置文件</source>
         <translation>data folder;data;logs;clipboard;settings file</translation>
+    </message>
+    <message>
+        <source>剪贴板 · 字母粘贴</source>
+        <translation>Clipboard · Letter shortcuts</translation>
+    </message>
+    <message>
+        <source>仅剪贴板 · %1</source>
+        <translation>Clipboard only · %1</translation>
+    </message>
+    <message>
+        <source>按字母或组合键…</source>
+        <translation>Press a letter or shortcut…</translation>
     </message>
 </context>
 <context>
@@ -17043,6 +17163,42 @@ Double-click grip: expand/collapse search panel</translation>
     <message>
         <source>显示“%1”</source>
         <translation>Show “%1”</translation>
+    </message>
+    <message>
+        <source>特殊粘贴</source>
+        <translation>Paste special</translation>
+    </message>
+    <message>
+        <source>返回</source>
+        <translation>Back</translation>
+    </message>
+    <message>
+        <source>去掉首尾空白</source>
+        <translation>Trim leading and trailing whitespace</translation>
+    </message>
+    <message>
+        <source>合成一行，用空格分隔</source>
+        <translation>Join lines with spaces</translation>
+    </message>
+    <message>
+        <source>合成一行，用制表符分隔</source>
+        <translation>Join lines with tabs</translation>
+    </message>
+    <message>
+        <source>删除换行符</source>
+        <translation>Remove line breaks</translation>
+    </message>
+    <message>
+        <source>转为大写</source>
+        <translation>Convert to uppercase</translation>
+    </message>
+    <message>
+        <source>转为小写</source>
+        <translation>Convert to lowercase</translation>
+    </message>
+    <message>
+        <source>处理后没有可粘贴的文字</source>
+        <translation>No text left to paste</translation>
     </message>
 </context>
 <context>

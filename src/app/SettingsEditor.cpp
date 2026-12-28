@@ -693,11 +693,12 @@ void SettingsEditor::setFavoriteTileLines(int lines)
     commit();
 }
 
-void SettingsEditor::setClearOnOpen(bool on)
+void SettingsEditor::setClearAfterMinutes(int minutes)
 {
-    if (m_settings.clearOnOpen == on)
+    const int clamped = std::clamp(minutes, -1, 1440);
+    if (m_settings.clearAfterMinutes == clamped)
         return;
-    m_settings.clearOnOpen = on;
+    m_settings.clearAfterMinutes = clamped;
     commit();
 }
 
@@ -3409,7 +3410,7 @@ QString SettingsEditor::clipboardKeyConflict(QKeyCombination key, bool askSystem
         for (const QVariant& entry : m_clipboardEntryHotkeys) {
             const QVariantMap row = entry.toMap();
             const QString hk = row.value(u"hotkey"_s).toString();
-            if (!hk.isEmpty() && hotkeys::normalized(hk) == normal)
+            if (!row.value(u"local"_s).toBool() && !hk.isEmpty() && hotkeys::normalized(hk) == normal)
                 return tr("和剪贴板单条内容的快捷键相同，按下时会先被它用掉");
         }
     }

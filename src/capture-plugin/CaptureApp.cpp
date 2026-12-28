@@ -1087,8 +1087,10 @@ void CaptureApp::apply()
             m_pins->loadGroups(o.pinGroups, o.activePinGroup);
     }
     applyPinKeep();
-    if (m_captureOcr)
+    if (m_captureOcr) {
         m_captureOcr->setMergeLinesByDefault(o.ocrMergeLines);
+        m_captureOcr->setAutoCopy(o.ocrAutoCopy);
+    }
     if (m_editor) {
         m_editor->setKeepTool(o.keepTool);
         m_editor->setKeys(o.keys);
@@ -1516,6 +1518,7 @@ capture::CaptureOcr& CaptureApp::captureOcr()
     if (!m_captureOcr) {
         m_captureOcr = std::make_unique<capture::CaptureOcr>();
         m_captureOcr->setMergeLinesByDefault(m_settings.options().ocrMergeLines);
+        m_captureOcr->setAutoCopy(m_settings.options().ocrAutoCopy);
         connect(m_captureOcr.get(), &capture::CaptureOcr::setupRequested, this, [this] {
             m_resumeOcr = m_ocrWindow && m_ocrWindow->isVisible();
             if (m_resumeOcr)
@@ -1635,7 +1638,7 @@ void CaptureApp::prepareWindow(QQuickWindow* window, bool backdrop, std::functio
 // 识别文字 (CaptureOcr, OcrPanel.qml): one window, made the first time,
 // beside the picture, taking the focus (the text can be edited).
 void CaptureApp::showCaptureOcr(const QImage& image, double dpr, const QRect& where, const QStringList* texts, bool translate,
-    const QString& translation)
+    const QString& translation, bool allowAutoCopy)
 {
     m_resumeOcr = false;
     ensureUiFonts();
@@ -1697,7 +1700,7 @@ void CaptureApp::showCaptureOcr(const QImage& image, double dpr, const QRect& wh
     if (texts)
         captureOcr().showTexts(*texts, tr("二维码"), tr("选区里没有找到二维码。"));
     else
-        captureOcr().read(image, dpr, translate, translation);
+        captureOcr().read(image, dpr, translate, translation, allowAutoCopy);
     placeNear(m_ocrWindow, where, m_captureOcr->pictureSize());
     m_ocrPlaced = m_ocrWindow->position();
     m_ocrWindow->show();
@@ -2091,6 +2094,13 @@ QStringList splitTranslationLines(const QString& text, qsizetype expected)
     return lines;
 }
 
+QString noTextTranslationError()
+{
+    if (!ocr::activeLanguageId().isEmpty())
+        return CaptureApp::tr("未找到文字（当前为其他语言识别）");
+    return CaptureApp::tr("图片里没有找到文字");
+}
+
 } // namespace
 
 void CaptureApp::translatePin(capture::PinWindow* pin, bool own, const QString& target,
@@ -2128,15 +2138,17 @@ void CaptureApp::translatePin(capture::PinWindow* pin, bool own, const QString& 
 
     // 2) Prescanned lines from Capture's smartPrescan or PinWindow's background auto-OCR (0 ms OCR!),
     //    provided they were read by the currently selected OCR model (#861).
+    //    Skip an empty auto-OCR cache so an explicit Translate/Retry actually scans again.
     const std::optional<QList<capture::RedactLine>> knownLines = prescanned
         ? prescanned
-        : (pin->hasRecognizedLines() && !pin->translationShown() && pin->recognizedModelKey() == modelKey
+        : (pin->hasRecognizedLines() && !pin->recognizedLines().isEmpty() && !pin->translationShown()
+                  && pin->recognizedModelKey() == modelKey
                   ? std::optional<QList<capture::RedactLine>>(pin->recognizedLines())
                   : std::nullopt);
     if (knownLines) {
         const QList<capture::TextBlock> blocks = capture::ocrBlocks(*knownLines);
         if (blocks.isEmpty()) {
-            pin->setTranslationError(tr("图片里没有找到文字"), tr("重试"), false, revision);
+            pin->setTranslationError(noTextTranslationError(), tr("重试"), false, revision, false);
             return;
         }
         pin->setTranslationPending(*knownLines, blocks, normTarget, tr("正在翻译…"), revision, modelKey);
@@ -2156,7 +2168,7 @@ void CaptureApp::translatePin(capture::PinWindow* pin, bool own, const QString& 
             return;
         const QList<capture::TextBlock> blocks = capture::ocrBlocks(lines);
         if (blocks.isEmpty()) {
-            pin->setTranslationError(CaptureApp::tr("图片里没有找到文字"), CaptureApp::tr("重试"), false, revision);
+            pin->setTranslationError(noTextTranslationError(), CaptureApp::tr("重试"), false, revision, false);
             return;
         }
         pin->setTranslationPending(lines, blocks, normTarget, CaptureApp::tr("正在翻译…"), revision, modelKey);
@@ -2693,12 +2705,12 @@ void CaptureApp::editOcrText(const QString& text)
     if (m_bubbleWatch)
         m_bubbleWatch->stop();
     if (!image.isNull() && capture::CaptureOcr::available()) {
-        showCaptureOcr(image, m_quickOcrDpr, m_quickOcrWhere);
+        showCaptureOcr(image, m_quickOcrDpr, m_quickOcrWhere, nullptr, false, {}, false);
         return;
     }
     if (text.isEmpty())
         return;
-    showCaptureOcr(QImage(), 1.0, m_quickOcrWhere);
+    showCaptureOcr(QImage(), 1.0, m_quickOcrWhere, nullptr, false, {}, false);
     captureOcr().showText(text);
 }
 
@@ -2805,7 +2817,19 @@ capture::PinManager& CaptureApp::pins()
         callbacks.popupMenu = [this](HWND owner, const std::vector<shell::MenuItem>& items, POINT at) {
             ensureTheme();
             QObject* theme = m_qml.singletonInstance<QObject*>(u"WinShun"_s, u"Theme"_s);
-            return traymenu::popup(owner, items, at, theme);
+            // #877: distinguish a menu dismissed while OCR was pending from
+            // one that stayed usable through the reply. No text or command.
+            const auto* pending = diagnostics::enabled() && m_pins ? m_pins->menuPin() : nullptr;
+            if (!pending || !pending->autoOcrPending())
+                return traymenu::popup(owner, items, at, theme);
+            QElapsedTimer age;
+            age.start();
+            const int chosen = traymenu::popup(owner, items, at, theme);
+            if (m_pins && m_pins->menuPin() == pending) {
+                diagnostics::record(u"pin-menu-ocr"_s, {{u"menu_ms"_s, age.elapsed()}, {u"chosen"_s, chosen != 0},
+                    {u"ready"_s, pending->hasRecognizedLines()}, {u"owner_front"_s, ::GetForegroundWindow() == owner}});
+            }
+            return chosen;
         };
         callbacks.copyText = [this](const QString& text) {
             if (!text.isEmpty())

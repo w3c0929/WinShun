@@ -31,7 +31,7 @@ namespace {
 QVariant call(Clipboard* object, const QString& name, const QVariantList& values, bool& ok)
 {
     static const QStringList allowed {
-        u"heldRow"_s, u"paste"_s, u"quickPaste"_s, u"copy"_s, u"dragOut"_s, u"copyText"_s,
+        u"heldRow"_s, u"pasteLetter"_s, u"paste"_s, u"quickPaste"_s, u"copy"_s, u"dragOut"_s, u"copyText"_s,
         u"togglePin"_s, u"remove"_s, u"undo"_s, u"moveToGroup"_s, u"canMove"_s, u"moveRow"_s,
         u"addGroup"_s, u"enterGroup"_s, u"renameGroup"_s, u"toggleSelected"_s, u"selectRange"_s, u"clearSelection"_s,
         u"selectAll"_s, u"keepSpot"_s, u"cycleCategory"_s, u"moveTab"_s, u"cycleSeparator"_s, u"close"_s, u"wantKeys"_s, u"wantFocus"_s,
@@ -114,6 +114,9 @@ ClipboardDisplay::ClipboardDisplay(Clipboard* clipboard, QQuickWindow* window, P
     });
     connect(clipboard, &Clipboard::noteRequested, this, [this](qint64 id, const QString& note, int color) {
         event(u"noteRequested"_s, {id, note, color});
+    });
+    connect(clipboard, &Clipboard::textEditRequested, this, [this](qint64 id, const QString& text) {
+        event(u"textEditRequested"_s, {id, text});
     });
     connect(clipboard, &Clipboard::stepped, this, [this](int row) { event(u"stepped"_s, {row}); });
     connect(clipboard, &Clipboard::browseStepRequested, this, [this] { event(u"browseStepRequested"_s); });
@@ -406,8 +409,9 @@ void ClipboardDisplay::synchronize()
     for (const clipdisplay::Span& span : {spans.head, spans.around}) {
         for (int i = span.from; i < span.to; ++i) {
             QJsonObject row;
+            const auto index = model->index(i);
             for (auto role = roles.cbegin(); role != roles.cend(); ++role)
-                row.insert(QString::fromLatin1(role.value()), jsonValue(model->data(model->index(i), role.key())));
+                row.insert(QLatin1StringView(role.value()), jsonValue(model->data(index, role.key())));
             rows.rows.emplace_back(i, std::move(row));
         }
     }

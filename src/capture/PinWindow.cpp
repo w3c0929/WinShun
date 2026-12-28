@@ -1425,7 +1425,8 @@ bool PinWindow::setTranslationLayout(const TranslatedLayout& layout, const QStri
     return true;
 }
 
-void PinWindow::setTranslationError(const QString& message, const QString& actionLabel, bool isSetup, int revision)
+void PinWindow::setTranslationError(const QString& message, const QString& actionLabel, bool isSetup, int revision,
+    bool hasSource)
 {
     if (!m_hwnd || revision != m_revision)
         return;
@@ -1437,7 +1438,7 @@ void PinWindow::setTranslationError(const QString& message, const QString& actio
     }
     m_translateActive = true;
     m_translateBarState = {TranslateBarState::Mode::Error, m_translationShown, hasOtherSide(), m_translateTarget,
-        message, actionLabel, isSetup};
+        message, actionLabel, isSetup, hasSource};
     m_hoveredTranslateBlock = -1;
     hideTranslateTip();
     clearHint();
@@ -1901,7 +1902,16 @@ void PinWindow::setRecognizedLines(QList<RedactLine> lines, bool announce)
     m_autoScan = false;
     if (std::exchange(m_copyAllWhenReady, false)) {
         copyAllRecognizedText();
+        refreshCursor();
         return;
+    }
+    // TrackPopupMenuEx dispatches OCR replies in its nested loop. Keep the
+    // words, but leave the menu's cursor and stacking order alone (#877).
+    // This also covers a menu on a different pin on the same UI thread.
+    if (!m_textMode) {
+        GUITHREADINFO gui {sizeof gui};
+        if (::GetGUIThreadInfo(::GetCurrentThreadId(), &gui) && (gui.flags & GUI_INMENUMODE))
+            return;
     }
     if (m_textMode) {
         showPill(PillKind::PickHint);
@@ -1946,33 +1956,8 @@ void PinWindow::startReadLines(bool background)
             if (!token || !*token || cancel->load(std::memory_order_acquire) || m_scanCancel != cancel)
                 return;
             m_scanCancel.reset();
-            m_lines = std::move(lines);
             m_readModelKey = modelKey;
-            m_readState = ReadState::Ready;
-            const bool wasAuto = std::exchange(m_autoScan, false);
-            if (std::exchange(m_copyAllWhenReady, false)) {
-                const QString all = ws::capture::pickedText(allPickedLines(m_lines));
-                if (!all.isEmpty() && m_host.copyText) {
-                    copyAllWords(all);
-                    showPill(PillKind::CopiedAll);
-                } else {
-                    showPill(PillKind::NoText);
-                }
-                render();
-                refreshCursor();
-                return;
-            }
-            if (m_textMode) {
-                showPill(PillKind::PickHint); // 拖选文字 · Esc 退出, for a moment
-                render();
-                refreshCursor();
-                return;
-            }
-            if (wasAuto && m_autoOcr && !m_lines.isEmpty() && !m_dragging && !m_picking && m_form == PinForm::Full) {
-                showPill(PillKind::AutoReady);
-                render();
-            }
-            refreshCursor();
+            setRecognizedLines(std::move(lines), m_autoScan && m_autoOcr);
         },
         cancel);
 }

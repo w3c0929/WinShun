@@ -1,0 +1,139 @@
+{
+  "manifest": 1,
+  "id": "winshun.deskbox",
+  "name": {"zh": "桌面盒子", "zh_TW": "桌面盒子", "en": "Desktop Boxes"},
+  "version": "1.12.0",
+  "description": {
+    "zh": "轻量贴壁纸桌面收纳盒：真实文件夹映射、直连 Win顺 索引的智能盒子、一键速览置顶、隐私遮蔽与可撤销自动归类，不注入资源管理器",
+    "zh_TW": "輕量貼桌布桌面收納盒：真實資料夾映射、直連 Win順 索引的智慧盒子、一鍵速覽置頂、隱私遮蔽與可復原自動歸類，不注入檔案總管",
+    "en": "Lightweight wallpaper-layer desktop boxes: real-folder portals, WinShun-indexed smart boxes, instant Peek, privacy shield, and undoable auto-organize with zero Explorer injection"
+  },
+  "author": "LingCore",
+  "homepage": "https://github.com/LingCore/WinShun",
+  "license": "MIT",
+  "minWinShun": "0.60.0",
+  "runtime": {
+    "mode": "resident",
+    "program": "WinShunDeskBox.exe",
+    "start": "eager",
+    "sandbox": "normal",
+    "timeoutMs": 3000,
+    "idleExitSec": 0,
+    "memoryMB": 128
+  },
+  "permissions": ["ui", "winshun:search", "winshun:open", "files:write"],
+  "settingsWindow": true,
+  "trayMenu": {"zh": "桌面盒子", "zh_TW": "桌面盒子", "en": "Desktop Boxes"},
+  "ai": {"expose": true},
+  "commands": [{
+    "id": "desk",
+    "keyword": ["盒子", "桌面", "desk", "box"],
+    "title": {"zh": "桌面盒子", "zh_TW": "桌面盒子", "en": "Desktop Boxes"},
+    "description": {
+      "zh": "速览置顶、隐藏/显示盒子、隐私遮蔽、预览与撤销桌面整理，或直接输入路径新建盒子",
+      "zh_TW": "速覽置頂、隱藏/顯示盒子、隱私遮蔽、預覽與復原桌面整理，或直接輸入路徑新建盒子",
+      "en": "Peek boxes on top, hide/show all, toggle privacy shield, preview or undo auto-organize, or map a folder"
+    },
+    "icon": "ph:squares-four",
+    "hint": {"zh": "选一项按 Enter，或输入盒子名 / 文件夹路径", "en": "Pick an action, box name, or folder path"},
+    "triggers": [{
+      "files": {
+        "kind": "folder",
+        "max": 10,
+        "title": {"zh": "映射为桌面盒子", "zh_TW": "映射為桌面盒子", "en": "Map as Desktop Box"}
+      }
+    }]
+  }],
+  "settings": [
+    {
+      "key": "peekHotkey",
+      "type": "hotkey",
+      "title": {"zh": "速览全部盒子（置顶浮出）", "zh_TW": "速覽全部盒子（置頂浮出）", "en": "Peek all boxes on top"},
+      "hint": {"zh": "全屏工作时一键把桌面盒子浮到最前，操作后或按 Esc 自动退回桌面", "en": "Bring boxes above active windows for quick access; press Esc to dismiss"},
+      "default": "Win+Alt+Space"
+    },
+    {
+      "key": "privacyHotkey",
+      "type": "hotkey",
+      "title": {"zh": "切换隐私遮蔽模式", "zh_TW": "切換隱私遮蔽模式", "en": "Toggle Privacy Shield"},
+      "hint": {"zh": "投屏或录屏时一键隐藏盒子里所有文件名和缩略图", "en": "Instantly mask filenames and thumbnails across every box"},
+      "default": "Win+Alt+P"
+    },
+    {
+      "key": "toggleHotkey",
+      "type": "hotkey",
+      "title": {"zh": "隐藏 / 显示全部盒子", "zh_TW": "隱藏 / 顯示全部盒子", "en": "Hide / show all boxes"},
+      "hint": {"zh": "留空则不占用快捷键", "en": "Leave empty for no shortcut"},
+      "default": ""
+    },
+    {
+      "key": "viewMode",
+      "type": "choice",
+      "title": {"zh": "默认视图模式", "zh_TW": "預設檢視模式", "en": "Default view mode"},
+      "options": [
+        {"value": "grid", "title": {"zh": "图标网格", "zh_TW": "圖示格線", "en": "Icon grid"}},
+        {"value": "list", "title": {"zh": "紧凑列表", "zh_TW": "精簡清單", "en": "Compact list"}}
+      ],
+      "default": "grid"
+    },
+    {
+      "key": "boxOpacity",
+      "type": "number",
+      "title": {"zh": "盒子背景不透明度", "zh_TW": "盒子背景不透明度", "en": "Box surface opacity"},
+      "hint": {"zh": "0% 为纯透/纯毛玻璃，100% 为不透明实底；也可在盒子管理窗口实时拖动预览", "zh_TW": "0% 為純透/純毛玻璃，100% 為不透明實底；也可在盒子管理視窗即時拖動預覽", "en": "0% for pure glass, 100% for solid; live preview is also available in the Manager window"},
+      "default": 72,
+      "min": 0,
+      "max": 100,
+      "step": 1,
+      "unit": "%"
+    },
+    {
+      "key": "boxBlur",
+      "type": "number",
+      "title": {"zh": "毛玻璃背景模糊强度", "zh_TW": "毛玻璃背景模糊強度", "en": "Frosted wallpaper blur"},
+      "hint": {"zh": "采样当前桌面壁纸生成毛玻璃背景，拖动丝滑不掉帧；设为 0% 关闭模糊", "zh_TW": "取樣目前桌面桌布產生毛玻璃背景，拖動流暢不掉幀；設為 0% 關閉模糊", "en": "Wallpaper-sampled frosted glass blur with smooth dragging; set 0% to disable"},
+      "default": 60,
+      "min": 0,
+      "max": 100,
+      "step": 5,
+      "unit": "%"
+    },
+    {
+      "key": "doubleClickHide",
+      "type": "bool",
+      "title": {"zh": "双击桌面空白处隐藏 / 显示盒子", "zh_TW": "雙擊桌面空白處隱藏 / 顯示盒子", "en": "Double-click blank desktop to toggle boxes"},
+      "hint": {"zh": "仅旧布局生效，原生桌面保留 Windows 双击行为；若同时开启 Win顺 的「双击桌面弹出文件夹菜单」，可在 Win顺 设置里改为中键或关闭本项", "zh_TW": "僅舊版配置生效，原生桌面保留 Windows 雙擊行為；若同時開啟 Win順 的「雙擊桌面彈出資料夾選單」，可改為中鍵或關閉本項", "en": "Classic layouts only. If WinShun's desktop folder menu is also set to double-click, switch it to middle-click or disable this"},
+      "default": true
+    },
+    {
+      "key": "desktopContextMenu",
+      "type": "bool",
+      "title": {"zh": "添加到桌面空白处右键菜单（经典菜单）", "zh_TW": "加入桌面空白處右鍵選單（傳統選單）", "en": "Add to desktop right-click menu (classic menu)"},
+      "hint": {"zh": "纯当前用户注册表，不注入资源管理器；Win11 需点「显示更多选项」或 Shift+右键，关闭/退出插件自动清理", "zh_TW": "純目前使用者登錄檔，不注入檔案總管；Win11 需點「顯示更多選項」或 Shift+右鍵，關閉/結束外掛自動清理", "en": "Clean HKCU menu with zero Explorer DLL injection (in Win11 Show More Options / Shift+right-click); removed automatically when disabled"},
+      "default": true
+    },
+    {
+      "key": "snapToGrid",
+      "type": "bool",
+      "title": {"zh": "拖动时自动吸附边缘与网格", "zh_TW": "拖動時自動吸附邊緣與格線", "en": "Snap boxes to edges and grid"},
+      "hint": {"zh": "相邻盒子以紧凑间距自动对齐吸附；拖动时按住 Alt 可临时自由摆放", "zh_TW": "相鄰盒子以緊湊間距自動對齊吸附；拖動時按住 Alt 可暫時自由擺放", "en": "Snaps boxes closely to neighbors and screen edges; hold Alt while dragging to place freely"},
+      "default": true
+    },
+    {
+      "key": "showExtensions",
+      "type": "bool",
+      "title": {"zh": "显示文件扩展名", "zh_TW": "顯示副檔名", "en": "Show file extensions"},
+      "default": false
+    },
+    {
+      "key": "smartRefreshSec",
+      "type": "number",
+      "title": {"zh": "智能盒子自动刷新间隔", "zh_TW": "智慧盒子自動重新整理間隔", "en": "Smart Box refresh interval"},
+      "default": 30,
+      "min": 10,
+      "max": 300,
+      "step": 10,
+      "unit": "s"
+    }
+  ]
+}

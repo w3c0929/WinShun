@@ -530,6 +530,26 @@ private slots:
     }
 
     // A history from before entries had shortcuts: the column is added.
+    void panelLetterSurvivesReopen()
+    {
+        QTemporaryDir dir;
+        ClipStore store(dir.path());
+        QVERIFY(store.open(kStart));
+        const auto id = store.add(text(u"固定电话"_s), kStart);
+        const auto group = store.addGroup(u"报表"_s);
+        store.setGroup(std::span(&id, 1), group);
+        QVERIFY(store.setHotkey(id, u"P"_s));
+        store.close();
+        QVERIFY(store.open(kStart + 1));
+        QCOMPARE(store.hotkeyEntry(u"p"_s), id);
+        QCOMPARE(store.clip(id)->group, group);
+        // An older build must never register P system-wide.
+        QCOMPARE(store.clip(id)->hotkey, u"local:P"_s);
+        QVERIFY(store.setHotkey(id, u"Ctrl+Alt+P"_s));
+        QCOMPARE(store.hotkeyEntry(u"P"_s), 0);
+        QCOMPARE(store.hotkeyEntry(u"Ctrl+Alt+P"_s), id);
+    }
+
     void hotkeyColumnAddedToAnOldHistory()
     {
         QTemporaryDir dir;
@@ -2525,6 +2545,46 @@ private slots:
         store.close();
         QVERIFY(store.open(kStart + 3));
         QVERIFY(!store.clip(imgId)->project);
+    }
+
+    // Moving entries into a group skips those already in it so their existing
+    // order stays intact, while newly moved entries land at the top in order.
+    void setGroupSkipsAlreadyGroupedAndPreservesOrder()
+    {
+        QTemporaryDir dir;
+        ClipStore store(dir.path());
+        QVERIFY(store.open(kStart));
+        const qint64 work = store.addGroup(u"工作"_s);
+        const qint64 a = store.add(text(u"甲"_s), kStart + 1);
+        const qint64 b = store.add(text(u"乙"_s), kStart + 2);
+        const qint64 c = store.add(text(u"丙"_s), kStart + 3);
+        const qint64 d = store.add(text(u"丁"_s), kStart + 4);
+        const qint64 initial[] {a, b};
+        store.setGroup(initial, work);
+        const qint64 rankA = store.clip(a)->rank;
+        const qint64 rankB = store.clip(b)->rank;
+
+        // Re-moving already grouped entries alone is a no-op.
+        store.setGroup(initial, work);
+        QCOMPARE(store.clip(a)->rank, rankA);
+        QCOMPARE(store.clip(b)->rank, rankB);
+
+        // Mixed selection (c ungrouped, b already in work, d ungrouped):
+        // c and d land above a and b, while a and b keep their original ranks.
+        const qint64 mixed[] {c, b, d};
+        store.setGroup(mixed, work);
+        QCOMPARE(store.clip(a)->rank, rankA);
+        QCOMPARE(store.clip(b)->rank, rankB);
+        QCOMPARE(texts(store, store.find({ClipFilter::Category::Group, work, {}})),
+            (QStringList {u"丙"_s, u"丁"_s, u"甲"_s, u"乙"_s}));
+
+        // Moving back to 0 leaves the group.
+        const qint64 leave[] {c, d};
+        store.setGroup(leave, 0);
+        QCOMPARE(store.clip(c)->group, 0);
+        QCOMPARE(store.clip(d)->group, 0);
+        QCOMPARE(texts(store, store.find({ClipFilter::Category::Group, work, {}})),
+            (QStringList {u"甲"_s, u"乙"_s}));
     }
 };
 

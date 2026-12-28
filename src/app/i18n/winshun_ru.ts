@@ -1223,8 +1223,16 @@
         <translation>Встроенный предпросмотр</translation>
     </message>
     <message>
-        <source>每次打开时清空搜索</source>
-        <translation>Очищать поиск при каждом открытии</translation>
+        <source>重新打开时清空搜索</source>
+        <translation>Очищать поиск при повторном открытии</translation>
+    </message>
+    <message>
+        <source>每次打开</source>
+        <translation>Каждый раз</translation>
+    </message>
+    <message>
+        <source>不清空</source>
+        <translation>Не очищать</translation>
     </message>
     <message>
         <source>打开时切换为英文输入</source>
@@ -2397,6 +2405,70 @@
 </context>
 <context>
     <name>ClipboardPage</name>
+    <message>
+        <source>点此用输入法</source>
+        <translation>Ввод текста</translation>
+    </message>
+    <message>
+        <source>搜索</source>
+        <translation>Поиск</translation>
+    </message>
+    <message numerus="yes">
+        <source>拖动 %Ln 条到分组</source>
+        <translation>
+            <numerusform>Перетащите %Ln запись в группу</numerusform>
+            <numerusform>Перетащите %Ln записи в группу</numerusform>
+            <numerusform>Перетащите %Ln записей в группу</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>拖动到分组</source>
+        <translation>Перетащите в группу</translation>
+    </message>
+    <message numerus="yes">
+        <source>移 %Ln 条到新分组…</source>
+        <translation>
+            <numerusform>Переместить %Ln запись в новую группу…</numerusform>
+            <numerusform>Переместить %Ln записи в новую группу…</numerusform>
+            <numerusform>Переместить %Ln записей в новую группу…</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>移到新分组…</source>
+        <translation>Переместить в новую группу…</translation>
+    </message>
+    <message numerus="yes">
+        <source>移出分组（%Ln 条）</source>
+        <translation>
+            <numerusform>Убрать из группы (%Ln запись)</numerusform>
+            <numerusform>Убрать из группы (%Ln записи)</numerusform>
+            <numerusform>Убрать из группы (%Ln записей)</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>移出分组</source>
+        <translation>Убрать из группы</translation>
+    </message>
+    <message numerus="yes">
+        <source>固定 %Ln 条</source>
+        <translation>
+            <numerusform>Закрепить %Ln запись</numerusform>
+            <numerusform>Закрепить %Ln записи</numerusform>
+            <numerusform>Закрепить %Ln записей</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>固定</source>
+        <translation>Закрепить</translation>
+    </message>
+    <message>
+        <source>移 %1 条到“%2”</source>
+        <translation>Переместить (%1) в «%2»</translation>
+    </message>
+    <message>
+        <source>移到“%1”</source>
+        <translation>Переместить в «%1»</translation>
+    </message>
     <message>
         <source>备注，搜它也能找到这一条</source>
         <translation>Заметка; поиск по ней также найдет эту запись</translation>
@@ -5332,8 +5404,8 @@
         <translation>Используется ваша собственная модель (см. строку выше); выбор языка здесь заменит её.</translation>
     </message>
     <message>
-        <source>要认韩文、俄文、泰文等，在这里选一种，下载约 8–14 MB。选了以后中文、日文认不出，随时可以换回来；日文和繁体字用上一行的高精度识别模型。</source>
-        <translation>Чтобы распознавать корейский, русский, тайский и другие языки, выберите один здесь (загрузка около 8–14 МБ). При выборе одного из них китайский и японский не распознаются; вы можете вернуться в любое время. Для японского и традиционного китайского используйте высокоточную модель в строке выше.</translation>
+        <source>截图、剪贴板图片和图片搜索共用。选韩、俄、泰文等（约 8–14 MB）后中文、日文认不出，随时可换回“不用”；日文和繁体字用上一行的高精度模型。</source>
+        <translation>Общая для скриншотов, буфера и поиска по фото. Корейский, русский, тайский и др. (~8–14 МБ); китайский и японский при этом не читаются (вернуть через «Ничего»). Для японского и традиционного китайского — модель выше.</translation>
     </message>
     <message>
         <source>取消</source>
@@ -5732,23 +5804,27 @@
     </message>
     <message>
         <source>%1 项</source>
-        <translation>Выбрано: %1</translation>
+        <translation>%1 из 4</translation>
     </message>
     <message>
         <source>开头是</source>
-        <translation>Начинается с</translation>
+        <translation>Начало</translation>
     </message>
     <message>
         <source>结尾是</source>
-        <translation>Заканчивается на</translation>
+        <translation>Конец</translation>
     </message>
     <message>
-        <source>不包含，空格隔开</source>
-        <translation>Не содержит (через пробел)</translation>
+        <source>包含</source>
+        <translation>Содержит</translation>
     </message>
     <message>
-        <source>按名字的开头、结尾筛选，或者去掉名字里带某些字的；不用记搜索语法</source>
-        <translation>Фильтрация по началу, концу или исключение слов из имени; не нужно запоминать синтаксис поиска</translation>
+        <source>不包含</source>
+        <translation>Исключить</translation>
+    </message>
+    <message>
+        <source>按名称的开头、结尾、包含或不包含的词筛选。多个词用空格隔开，包含的词要全部匹配</source>
+        <translation>Фильтр по началу и концу имени, обязательным и исключённым словам. Разделяйте слова пробелами. Все обязательные слова должны быть в имени.</translation>
     </message>
     <message>
         <source>选择文件夹…</source>
@@ -8874,6 +8950,14 @@
         <translation>Дважды нажмите Ctrl, Alt или Shift, чтобы открыть</translation>
     </message>
     <message>
+        <source>三选一，当前仅双击 %1 生效</source>
+        <translation>Один на выбор — активно только двойное %1</translation>
+    </message>
+    <message>
+        <source>三选一，当前已关闭</source>
+        <translation>Один на выбор — сейчас выкл.</translation>
+    </message>
+    <message>
         <source>双击;连按;呼出;唤出;double ctrl;double alt;double shift</source>
         <translation>двойной нажмит;двойное нажатие;вызов;Ctrl;Alt;Shift</translation>
     </message>
@@ -9226,12 +9310,12 @@
         <translation>Автоматически разворачивает панель поиска при «Искать здесь» или переключении на «Содержимое» (сохраняя полноэкранный режим)</translation>
     </message>
     <message>
-        <source>关闭时保留上次的文字并全选，直接输入就会替换</source>
-        <translation>При выключении сохраняет прошлый запрос выделенным — ввод сразу заменит его</translation>
+        <source>未清空时保留上次的文字并全选，直接输入就会替换；选分钟数会在关闭超过该时间后再打开时清空并回到“全部”</source>
+        <translation>Без очистки прошлый запрос остаётся выделенным и сразу заменяется при вводе; при выборе минут поле очистится и вернётся в «Все», если окно было закрыто дольше этого времени</translation>
     </message>
     <message>
-        <source>关闭“每次打开时清空搜索”后生效</source>
-        <translation>Работает при выключенном «Очищать поиск при открытии»</translation>
+        <source>未设为“每次打开”清空搜索时生效</source>
+        <translation>Работает, если не выбрана очистка при каждом открытии</translation>
     </message>
     <message>
         <source>失焦或打开结果后收起；临时钉住按 Ctrl+T</source>
@@ -10907,12 +10991,40 @@
         <translation>Ничего</translation>
     </message>
     <message>
-        <source>每次打开时清空搜索</source>
-        <translation>Очищать поиск при каждом открытии</translation>
+        <source>重新打开时清空搜索</source>
+        <translation>Очищать поиск при повторном открытии</translation>
     </message>
     <message>
-        <source>清空;清除;上次;保留;隐私;搜索框;clear;privacy</source>
-        <translation>очистить;пусто;последний;сохранить;конфиденциальность;поисковая строка;сброс</translation>
+        <source>清空;清除;上次;保留;闲置;超时;每次打开时清空搜索;隐私;搜索框;clear;idle;privacy</source>
+        <translation>очистить;пусто;последний;сохранить;простой;таймаут;очищать поиск при каждом открытии;каждый раз;конфиденциальность;поисковая строка;сброс</translation>
+    </message>
+    <message>
+        <source>不清空</source>
+        <translation>Не очищать</translation>
+    </message>
+    <message>
+        <source>1 分钟后</source>
+        <translation>Через 1 минуту</translation>
+    </message>
+    <message>
+        <source>5 分钟后</source>
+        <translation>Через 5 минут</translation>
+    </message>
+    <message>
+        <source>10 分钟后</source>
+        <translation>Через 10 минут</translation>
+    </message>
+    <message>
+        <source>30 分钟后</source>
+        <translation>Через 30 минут</translation>
+    </message>
+    <message>
+        <source>%1 分钟后</source>
+        <translation>Через %1 мин</translation>
+    </message>
+    <message>
+        <source>每次打开</source>
+        <translation>Каждый раз</translation>
     </message>
     <message>
         <source>打开时切换为英文输入</source>
@@ -11163,8 +11275,8 @@
         <translation>Горячие клавиши для отдельных записей</translation>
     </message>
     <message>
-        <source>给常用的一条设一个快捷键，在任何程序里按下就直接粘贴它。设了快捷键的会放进“固定”，不会过期。</source>
-        <translation>Присвойте часто используемой записи горячую клавишу: нажмите её в любой программе, чтобы вставить запись. Записи с горячими клавишами попадают в «Закрепленные» и не истекают.</translation>
+        <source>单个字母只在剪贴板里粘贴，点搜索框后可正常打字。组合键和功能键全局生效。设了快捷键的内容不会过期。</source>
+        <translation>Одна буква вставляет запись только в панели буфера обмена. Чтобы ввести текст, щёлкните поле поиска. Сочетания и функциональные клавиши работают везде. Записи с горячими клавишами хранятся бессрочно.</translation>
     </message>
     <message>
         <source>快捷键;热键;单条;条目;一键粘贴;常用语;片段;Ditto;hotkey;snippet</source>
@@ -12012,7 +12124,7 @@
     </message>
     <message>
         <source>按键一览</source>
-        <translation>Клавиатурные сократы на первый взгляд</translation>
+        <translation>Обзор клавиш</translation>
     </message>
     <message>
         <source>类型与筛选</source>
@@ -12414,8 +12526,8 @@
         <translation>Синтаксис поиска · %1</translation>
     </message>
     <message>
-        <source>搜索框、搜索面板和快捷筛选里都能这样写，几种条件可以写在一起，比如 %1。搜索框底栏的 ⓘ 里也有这张表，点一下例子就加到搜索框里。</source>
-        <translation>Введите эти данные в поисковой строке, панель поиска и быстрые фильтры, несколько условий можно писать вместе, например %1. В нижней части поисковой строки есть иконка ⓘ, в ней тоже есть эта таблица: нажмите на пример, и он добавится в строку поиска.</translation>
+        <source>搜索框、搜索面板和快捷筛选里都能这样写，几种条件可以写在一起，比如 %1。点搜索框底栏的圆形 i 按钮，选择“搜索语法”，点一下例子就能填入搜索框。</source>
+        <translation>Введите эти данные в поисковой строке, панель поиска и быстрые фильтры, несколько условий можно писать вместе, например %1. Нажмите круглую кнопку i внизу строки поиска, выберите «Синтаксис поиска» и нажмите на пример, чтобы вставить его в строку поиска.</translation>
     </message>
     <message>
         <source>报告 ext:docx dm:7d</source>
@@ -12820,11 +12932,11 @@
     </message>
     <message>
         <source>全屏;游戏;快捷键;屏蔽;暂停;clipboard;fullscreen</source>
-        <translation>полный экран;игра;горячая клавиза;блокировка;пауза;буфер обмена;полный экран</translation>
+        <translation>полный экран;игра;горячая клавиша;блокировка;пауза;буфер обмена;полный экран</translation>
     </message>
     <message>
         <source>双击修饰键呼出</source>
-        <translation>Двойной нажатие модификатора для вызова</translation>
+        <translation>Двойное нажатие модификатора для вызова</translation>
     </message>
     <message>
         <source>全局组合键与连按行为</source>
@@ -13184,7 +13296,7 @@
     </message>
     <message>
         <source>直接打开搜索面板</source>
-        <translation>Открыть поланель поиска</translation>
+        <translation>Открыть панель поиска</translation>
     </message>
     <message>
         <source>完整窗口;面板;全局;热键;快捷键;full search;panel;hotkey</source>
@@ -13375,8 +13487,8 @@
         <translation>минималистично;чисто;пусто;нижняя панель;недавние;избранное;чисто</translation>
     </message>
     <message>
-        <source>每个双击键只执行一个动作。列表只显示支持此功能的已启用插件；原组合键仍可使用</source>
-        <translation>Каждый жест выполняет одно действие. В списке показаны только включенные плагины, поддерживающие эту функцию. Их оригинальные горячие клавиши все еще работают.</translation>
+        <source>双击仅执行这一个动作。列表只显示支持此功能的已启用插件；原组合键仍可使用</source>
+        <translation>Двойное нажатие выполняет только это действие. В списке показаны только включённые плагины с поддержкой этой функции; их прежние горячие клавиши сохраняются.</translation>
     </message>
     <message>
         <source>右键 Logo 的行为</source>
@@ -13685,6 +13797,18 @@
     <message>
         <source>数据目录;data;日志;剪贴板;设置文件</source>
         <translation>папка данных;data;журналы;буфер обмена;файл настроек</translation>
+    </message>
+    <message>
+        <source>剪贴板 · 字母粘贴</source>
+        <translation>Буфер обмена · Быстрая вставка по букве</translation>
+    </message>
+    <message>
+        <source>仅剪贴板 · %1</source>
+        <translation>Только в буфере обмена · %1</translation>
+    </message>
+    <message>
+        <source>按字母或组合键…</source>
+        <translation>Буква или сочетание…</translation>
     </message>
 </context>
 <context>
@@ -17098,6 +17222,42 @@
         <source>显示“%1”</source>
         <translation>Показать «%1»</translation>
     </message>
+    <message>
+        <source>特殊粘贴</source>
+        <translation>Специальная вставка</translation>
+    </message>
+    <message>
+        <source>返回</source>
+        <translation>Назад</translation>
+    </message>
+    <message>
+        <source>去掉首尾空白</source>
+        <translation>Убрать пробелы по краям</translation>
+    </message>
+    <message>
+        <source>合成一行，用空格分隔</source>
+        <translation>В одну строку через пробел</translation>
+    </message>
+    <message>
+        <source>合成一行，用制表符分隔</source>
+        <translation>В одну строку через табуляцию</translation>
+    </message>
+    <message>
+        <source>删除换行符</source>
+        <translation>Убрать переносы строк</translation>
+    </message>
+    <message>
+        <source>转为大写</source>
+        <translation>В верхний регистр</translation>
+    </message>
+    <message>
+        <source>转为小写</source>
+        <translation>В нижний регистр</translation>
+    </message>
+    <message>
+        <source>处理后没有可粘贴的文字</source>
+        <translation>Нет текста для вставки</translation>
+    </message>
 </context>
 <context>
     <name>ws::ClipboardKeys</name>
@@ -18368,7 +18528,7 @@
     </message>
     <message>
         <source>%1 行</source>
-        <translation>%1 строк</translation>
+        <translation>Строк: %1</translation>
     </message>
     <message>
         <source>类型</source>
@@ -23260,11 +23420,11 @@
     </message>
     <message>
         <source>双击 %1 已经在“快捷键”里用掉了（左右都算，那里可以改成只认一边）</source>
-        <translation>Двойной нажатие %1 уже занято в разделе «Горячие клавиши» (обе стороны; там можно настроить распознавание только с одной стороны).</translation>
+        <translation>Двойное нажатие %1 уже занято в разделе «Горячие клавиши» (обе стороны; там можно настроить распознавание только с одной стороны).</translation>
     </message>
     <message>
         <source>双击 %1 已经在“快捷键”里用掉了，换一个</source>
-        <translation>Двойной нажатие %1 уже занято в разделе «Горячие клавиши». Выберите другую.</translation>
+        <translation>Двойное нажатие %1 уже занято в разделе «Горячие клавиши». Выберите другую.</translation>
     </message>
     <message>
         <source>%1 已经是别处的快捷键，双击会没反应，换一个</source>
