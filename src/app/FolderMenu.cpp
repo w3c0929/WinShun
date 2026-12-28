@@ -853,11 +853,24 @@ void FolderMenu::gatherHere(const folderview::Hit& hit, int ask, const QString& 
     clock.start();
     Found found;
     found.folder = folder;
+    // A window that is no folder (This PC or Home in File Explorer, a browser,
+    // any other program): the folder-scoped actions would leave the icon row
+    // with nothing but its gear. The folder of the folder window used last
+    // stands in for "here"; the desktop is the last resort (show()).
+    const bool fallback = found.folder.isEmpty() && hit.surface != folderview::Surface::Desktop;
     // A group switched off is not gathered at all (GitHub #51).
-    if (m_listWindows) {
+    if (m_listWindows || fallback) {
         for (const filemanager::Folder& f : filemanager::openFolders()) {
             const QString path = QString::fromStdWString(f.path);
-            if (!samePath(path, found.folder) && !found.windows.contains(path, Qt::CaseInsensitive))
+            if (path.isEmpty())
+                continue;
+            if (found.folder.isEmpty() && hit.surface != folderview::Surface::Desktop) {
+                found.folder = path;
+                qInfo().noquote()
+                    << u"Folder menu: no folder in front; here is \"%1\" (a folder window used last)"_s.arg(path);
+                continue;
+            }
+            if (m_listWindows && !samePath(path, found.folder) && !found.windows.contains(path, Qt::CaseInsensitive))
                 found.windows.append(path);
         }
     }
@@ -960,7 +973,7 @@ void FolderMenu::show(const folderview::Hit& hit, const Found& found)
     }
     m_hit = hit;
     m_folder = found.folder;
-    if (m_folder.isEmpty() && hit.surface == folderview::Surface::Desktop)
+    if (m_folder.isEmpty()) // the desktop, or nothing at all in front: its folder
         m_folder = QStandardPaths::writableLocation(QStandardPaths::DesktopLocation);
     populate(m_folder, found.recent, found.windows);
 
