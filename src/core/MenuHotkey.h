@@ -59,6 +59,18 @@ inline bool leftOver(long long sinceChordMs, unsigned long quietMs) noexcept
     return sinceChordMs >= kSettleMs && quietMs >= kQuietMs;
 }
 
+// Whether a hotkey-opened menu goes to the pointer rather than beside the
+// focused control of the window it is for: the pointer is over that window,
+// or over the desktop (also when the window found in front is the taskbar
+// clicked last: MyKeymap's right button is swallowed, so the desktop never
+// got the click that would have put it in front), or that window has no
+// focused control at all (the taskbar's client area starts at the screen's
+// bottom-left corner, where an anchor beside it put the menu).
+inline bool anchorAtPointer(bool pointerOnWindow, bool pointerOnDesktop, bool focusedControl) noexcept
+{
+    return pointerOnWindow || pointerOnDesktop || !focusedControl;
+}
+
 struct Point {
     int x = 0;
     int y = 0;

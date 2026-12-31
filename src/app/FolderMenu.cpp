@@ -814,7 +814,14 @@ POINT FolderMenu::hotkeyAnchor(HWND root) const
     ::GetCursorPos(&cursor);
     // Asked on the GUI thread: only windows of this thread are sent anything by it.
     const HWND under = ::WindowFromPoint(cursor);
-    const bool over = under && folderview::frameOf(under) == root;
+    const HWND underRoot = under ? folderview::frameOf(under) : nullptr;
+    const bool over = underRoot && underRoot == root;
+    // The desktop counts as the window the pointer is on even when another
+    // window is in front: MyKeymap's right button is swallowed, so the
+    // taskbar clicked last stays in front while the pointer is back on the
+    // desktop. Without this (no focused control in the taskbar either) the
+    // anchor fell back to its client area — the screen's bottom-left corner.
+    const bool pointerOnDesktop = underRoot && folderview::desktopHostOf(underRoot) != folderview::DesktopHost::None;
     GUITHREADINFO info {sizeof info};
     HWND focused = nullptr;
     if (::GetGUIThreadInfo(::GetWindowThreadProcessId(root, nullptr), &info) && info.hwndFocus
@@ -832,7 +839,8 @@ POINT FolderMenu::hotkeyAnchor(HWND root) const
     if (FAILED(::GetDpiForMonitor(::MonitorFromPoint(topLeft, MONITOR_DEFAULTTONEAREST), MDT_EFFECTIVE_DPI, &dpiX, &dpiY)))
         dpiX = 96;
     const int inset = static_cast<int>(std::lround(16.0 * dpiX / 96.0)); // 16 logical px
-    const menuhotkey::Point at = menuhotkey::anchor(over, {cursor.x, cursor.y}, {topLeft.x, topLeft.y}, inset);
+    const bool atPointer = menuhotkey::anchorAtPointer(over, pointerOnDesktop, focused != nullptr);
+    const menuhotkey::Point at = menuhotkey::anchor(atPointer, {cursor.x, cursor.y}, {topLeft.x, topLeft.y}, inset);
     return {at.x, at.y};
 }
 

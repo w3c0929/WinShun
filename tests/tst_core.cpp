@@ -21092,6 +21092,13 @@ private slots:
         QVERIFY(!menuhotkey::leftOver(899, 5000)); // first repeat of a hand-held key has not come yet
         QVERIFY(!menuhotkey::leftOver(2000, 799)); // input is still coming: a hand (or a repeat)
         QVERIFY(menuhotkey::leftOver(900, 800)); // quiet: left over, let go
+        // Where a hotkey-opened menu goes: at the pointer over the window or
+        // the desktop, and when the window in front has no focused control
+        // (the taskbar clicked last: its client area is the bottom-left corner).
+        QVERIFY(menuhotkey::anchorAtPointer(true, false, true));
+        QVERIFY(menuhotkey::anchorAtPointer(false, true, true));
+        QVERIFY(menuhotkey::anchorAtPointer(false, false, false));
+        QVERIFY(!menuhotkey::anchorAtPointer(false, false, true));
     }
 
     // The clipboard's hotkey held after it opened the window (GitHub #107):
