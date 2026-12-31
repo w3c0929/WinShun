@@ -99,7 +99,7 @@ QImage referenceMapScRgbToSdr(const std::uint16_t* pixels, int width, int height
         }
     }
 
-    const auto channel = [](std::uint16_t raw) -> double {
+    const auto channel = [kMaxFiniteHalf](std::uint16_t raw) -> double {
         const float v = halfToFloat(raw);
         if (std::isnan(v) || v <= 0.0f)
             return 0.0;

@@ -1,6 +1,6 @@
 winshun_window_starter(WinShunCalendar "Win顺 时钟与日历")
 add_library(WinShunCalendarFace SHARED NativeClock.cpp NativeClock.def ClockLink.h)
-target_link_libraries(WinShunCalendarFace PRIVATE winshun_options ole32 oleaut32 user32)
+target_link_libraries(WinShunCalendarFace PRIVATE winshun_options ole32 oleaut32 user32 windowsapp)
 set_target_properties(WinShunCalendarFace PROPERTIES MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 winshun_window(WinShunCalendarApp
     SOURCES Main.cpp Calendar.h Planner.h Planner.cpp Clock.h Clock.cpp ../capture-plugin/Protocol.cpp
