@@ -49,6 +49,9 @@ public:
     // The preview handler registered for the file's type, if any (the
     // registry; any thread); none once it was given up on for not answering.
     static std::optional<QUuid> handlerFor(const QString& path);
+    // True for Windows' built-in plain-text previewer ({1531d583-...}), which
+    // ignores dark mode and is always superseded by WinShun's built-in text view.
+    static bool isPlainTextHandler(const QUuid& clsid) noexcept;
     static bool gaveUpOn(const QString& path); // ... which is why there is none
     static void tryAgain(const QString& path); // 重试: it is asked once more
 
@@ -100,6 +103,7 @@ public:
         QString hkcuShellex; // CLSID directly under HKCU\Software\Classes\<ext>\shellex
         QString hklmShellex; // CLSID directly under HKLM\Software\Classes\<ext>\shellex
         std::optional<bool> serverFileExists; // local drive target exists; nullopt when bare/remote/absent
+        bool isWps() const;
     };
     static HandlerInfo inspect(const QString& pathOrExtension, const QUuid& knownClsid = {}, bool checkFile = true);
     // Healthy registered alternate preview handlers for `pathOrExtension` besides `primary`
@@ -107,7 +111,9 @@ public:
     static QList<QUuid> alternateHandlers(const QString& pathOrExtension, const QUuid& primary, bool checkFile = true);
     static QString stepName(Failure::Step step);
     static QStringList initAttempts(unsigned detail);
+    static bool missingRegistration(const Failure& failure);
     static QString failureMessage(const Failure& failure, const HandlerInfo& info, bool skippedEarlier = false);
+    static QString noHandlerMessage(const HandlerInfo& info);
     static QJsonObject handlerJson(const HandlerInfo& info);
     static QJsonObject failureJson(const Failure& failure, const HandlerInfo& info, bool elevated);
     // Registered Windows preview handlers under HKLM/HKCU ...\CurrentVersion\PreviewHandlers

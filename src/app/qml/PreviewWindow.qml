@@ -96,6 +96,22 @@ Window {
             anchors.verticalCenter: parent.verticalCenter
             spacing: 4
 
+            // Reserve the file name and every icon first. A translated label
+            // can be wider than the name even before the window is narrow.
+            FontMetrics {
+                id: labels
+                font.pixelSize: Theme.fontBody
+                font.weight: Theme.fontStrong
+            }
+            function labelCost(label: string): int {
+                return Math.ceil(labels.advanceWidth(label)) + 16
+            }
+            readonly property real labelRoom: window.width - 160 - visibleChildren.length * (32 + spacing)
+            readonly property real afterTable: labelRoom - (spreadsheetButton.showLabel ? labelCost(spreadsheetButton.label) : 0)
+                - (hexButton.showLabel ? labelCost(hexButton.label) : 0)
+            readonly property real afterOpen: afterTable - (openButton.text.length ? labelCost(openButton.text) : 0)
+            readonly property real afterAll: afterOpen - (copyAllButton.visible && copyAllButton.text.length ? labelCost(copyAllButton.text) : 0)
+
             // While partial text is picked: copies it whatever window has the
             // keyboard (a pinned preview beside an editor gets no Ctrl+C).
             // Hidden once the whole document is selected (copyAllButton covers it).
@@ -107,7 +123,8 @@ Window {
                 flat: true
                 height: 32
                 glyph: "ph:copy"
-                text: window.width < 580 ? "" : qsTr("复制选中")
+                readonly property string label: qsTr("复制选中")
+                text: window.width >= 580 && buttons.afterAll >= buttons.labelCost(label) ? label : ""
                 Accessible.name: qsTr("复制选中的文字")
                 onClicked: {
                     copyTip.dismiss()
@@ -134,7 +151,8 @@ Window {
                 flat: true
                 height: 32
                 glyph: copied ? "ph:check" : "ph:copy"
-                text: window.width < 520 ? "" : (copied ? qsTr("已复制") : qsTr("复制全部"))
+                readonly property string label: copied ? qsTr("已复制") : qsTr("复制全部")
+                text: window.width >= 520 && buttons.afterOpen >= buttons.labelCost(label) ? label : ""
                 Accessible.name: qsTr("复制全部内容")
                 onClicked: {
                     copyAllTip.dismiss()
@@ -174,7 +192,8 @@ Window {
                 flat: true
                 height: 32
                 glyph: "" // OpenInNewWindow
-                text: window.narrow ? "" : qsTr("打开")
+                readonly property string label: qsTr("打开")
+                text: !window.narrow && buttons.afterTable >= buttons.labelCost(label) ? label : ""
                 Accessible.name: qsTr("打开")
                 onClicked: {
                     openTip.dismiss()
@@ -184,7 +203,7 @@ Window {
 
                 HoverTip {
                     id: openTip
-                    target: window.narrow && openButton.hovered ? openButton : null
+                    target: !openButton.text.length && openButton.hovered ? openButton : null
                     text: openButton.Accessible.name
                     dpr: window.dpr
                     host: window.preview
@@ -238,6 +257,25 @@ Window {
                 width: 32
                 height: 32
                 Component.onCompleted: window.frame.addControl(pdfThumbsButton)
+            }
+            SpreadsheetButton {
+                id: spreadsheetButton
+                dpr: window.dpr
+                preview: window.preview
+                tipFloor: window.tipFloor
+                showLabel: visible && window.width >= 560 && buttons.labelRoom >= buttons.labelCost(label)
+                height: 32
+                Component.onCompleted: window.frame.addControl(spreadsheetButton)
+            }
+            HexButton {
+                id: hexButton
+                dpr: window.dpr
+                preview: window.preview
+                tipHost: window.preview
+                tipFloor: window.tipFloor
+                showLabel: visible && window.width >= 560 && buttons.labelRoom >= buttons.labelCost(label)
+                height: 32
+                Component.onCompleted: window.frame.addControl(hexButton)
             }
             PdfTextButton {
                 id: pdfTextButton

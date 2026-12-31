@@ -69,9 +69,6 @@ Window {
     // actually exist (e.g. a keep-awake status row) so the icon grid gets full room.
     readonly property int reservedRowsBelow: launcher.startList === Launcher.NoStartList
         ? Math.min(minRows, Math.max(0, launcher.results.count - tileRows)) : minRows
-    readonly property int favoriteTileLines: placement.room <= 0 ? launcher.favoriteTileLines
-        : Math.max(1, Math.min(launcher.favoriteTileLines, Math.floor((placement.room - chromeBesideTiles - reservedRowsBelow * rowHeight
-                                                                       - Theme.labelRowHeight - 4) / favoriteTiles.tileHeight)))
     // TypeStrip's animated height sizes this window through the column, so
     // its outer edge, rows and footer follow the same animation. At the
     // taskbar the list gives the strip its room and the window stays full height.
@@ -281,11 +278,21 @@ Window {
     // the search box stays where it is as results come and go.
     readonly property bool fullHeight: placement.atTaskbar && !clipboardBelow
     readonly property int listRows: fullHeight || appsMode ? fitRows : shownRows // the grid keeps its room
+    readonly property int appsGroupBarHeight: appsMode && launcher.appsView === Launcher.FavoriteApps
+                                              && trimmedQuery.length === 0 && launcher.appFavoriteGroups.length > 0
+                                              ? Theme.labelRowHeight : 0
     // The height those rows take. A plugin's rows may have looks of their own
     // (a dictionary's headings are shorter than a row): with all of them on
     // screen, the list ends where they do. Never taller: longer rows scroll.
+    // In 应用 (outside taskbar fullHeight), align to whole tile rows so the
+    // bottom row's labels are never sliced in half.
     readonly property real rowsHeight: {
         const full = listRows * rowHeight
+        if (appsMode && !fullHeight) {
+            const tileH = appsGrid.tileHeight
+            const tileRowsFit = Math.max(2, Math.floor(Math.max(tileH * 2, full - appsGroupBarHeight) / tileH))
+            return appsGroupBarHeight + tileRowsFit * tileH
+        }
         if (panel || appsMode || fullHeight || tileRows > 0 || launcher.pluginKeyword.length === 0
                 || boxList.count !== listRows || boxList.contentHeight <= 0)
             return full
@@ -352,24 +359,48 @@ Window {
         ? qsTr("%1 不在索引里，没法在里面搜").arg(launcher.whereMissing)
         : contentMode && launcher.contentWhere.length > 0 && launcher.contentWords.length === 0
         ? qsTr("在 %1 里搜：接着输入要找的文字").arg(launcher.contentWhere)
+        : contentMode && !launcher.contentFilesLabel ? qsTr("还没选择要搜索的文件类型")
         : contentMode && launcher.contentWhere.length > 0
         ? qsTr("%1 里没有 %2包含“%3”").arg(launcher.contentWhere).arg(launcher.contentFilesLabel)
                                       .arg(launcher.contentWords.replace(/\s+/g, " "))
         : contentMode
         ? qsTr("没有 %1包含“%2”").arg(launcher.contentFilesLabel).arg(shownQuery)
-        : launcher.pluginKeyword.length > 0 ? qsTr("%1 没有找到“%2”").arg(launcher.pluginLabel).arg(shownQuery)
+        : launcher.pluginKeyword.length > 0 && launcher.keywordWords.length > 0
+        ? qsTr("%1 没有找到“%2”").arg(launcher.pluginLabel).arg(launcher.keywordWords.replace(/\s+/g, " "))
+        : launcher.screenshotMode && launcher.screenshotEmptyReason === "clipboardOff"
+        ? qsTr("剪贴板历史未开启，暂无截图历史")
+        : launcher.screenshotMode && launcher.screenshotEmptyReason === "paused"
+        ? qsTr("剪贴板已暂停，暂无截图历史")
+        : launcher.screenshotMode && launcher.screenshotEmptyReason === "screenshotsOff"
+        ? qsTr("未开启“记录截图”，暂无截图历史")
+        : launcher.screenshotMode
+        ? qsTr("还没有截图历史")
+        : launcher.pluginKeyword.length > 0
+        ? qsTr("%1 暂无结果").arg(launcher.pluginLabel)
         : qsTr("没有找到“%1”").arg(shownQuery)
     readonly property string emptyHint: launcher.runPrompt && launcher.runFolder.length > 0
         ? qsTr("例如 mkdir folder01、code .、git status；运行过的命令会列在这里")
         : launcher.runPrompt ? qsTr("例如 ipconfig /all、regedit、shell:startup；运行过的命令会列在这里")
+        : contentMode && !launcher.contentFilesLabel ? qsTr("请到“设置 › 搜索范围 › 文件内容”选择类型")
         : contentMode && launcher.contentWhere.length > 0
         ? qsTr("按 Ctrl+Tab 换个文件夹，Tab 切换范围")
         : contentMode && launcher.folderChips.length > 1 ? qsTr("按 Ctrl+Tab 只搜某个文件夹，Tab 切换范围")
         : contentMode ? qsTr("按 Tab 回到文件名搜索")
         : typeStrip.shown ? qsTr("按 Ctrl+Tab 换个类型，Tab 切换范围")
         // Where Shift+Tab sends the words: the names, or the scope the command was typed in (as the footer says).
-        : launcher.pluginKeyword.length > 0 ? qsTr("按 Shift+Tab %1，Esc 清空关键字后面的文字").arg(launcher.keyHints.tab || qsTranslate("ws::Launcher", "改搜文件名"))
-        : launcher.searchesContent ? qsTr("文件名、%1的内容里都没有").arg(launcher.contentFilesLabel)
+        : launcher.pluginKeyword.length > 0 && launcher.keywordWords.length > 0
+        ? qsTr("按 Shift+Tab %1，Esc 清空关键字后面的文字").arg(launcher.keyHints.tab || qsTranslate("ws::Launcher", "改搜文件名"))
+        : launcher.screenshotMode && launcher.screenshotEmptyReason === "clipboardOff"
+        ? qsTr("在“设置 › 剪贴板”开启后即可记录，也可在“历史贴图”查看最近截图")
+        : launcher.screenshotMode && launcher.screenshotEmptyReason === "paused"
+        ? qsTr("恢复剪贴板记录后，新截图会列在这里")
+        : launcher.screenshotMode && launcher.screenshotEmptyReason === "screenshotsOff"
+        ? qsTr("在“设置 › 剪贴板 › 记录截图”开启，也可在“历史贴图”查看最近截图")
+        : launcher.screenshotMode
+        ? qsTr("截过图后会列在这里，接着输入文字可按图中文字筛选")
+        : launcher.pluginKeyword.length > 0
+        ? qsTr("按 Shift+Tab %1，Esc 清空搜索框").arg(launcher.keyHints.tab || qsTranslate("ws::Launcher", "改搜文件名"))
+        : launcher.searchesContent && launcher.contentFilesLabel ? qsTr("文件名、%1的内容里都没有").arg(launcher.contentFilesLabel)
         : launcher.contentEnabled ? qsTr("按 Tab 切换范围，或搜索文件内容")
         : qsTr("按 Tab 切换范围")
     component EmptyState: Column {
@@ -390,6 +421,8 @@ Window {
         Text {
             width: parent.width
             horizontalAlignment: Text.AlignHCenter
+            wrapMode: Text.Wrap
+            maximumLineCount: 2
             elide: Text.ElideRight
             text: parent.hint
             color: Theme.faint
@@ -560,7 +593,9 @@ Window {
     Timer { interval: 1000; running: window.arriving; onTriggered: window.arriving = false }
     // See-through to Mica, as the settings window (see there).
     color: Theme.backdrop && SystemTheme.materials && (window.active || window.arriving || SystemTheme.uiStyle === "liquid") ? "transparent" : Theme.background
-    flags: Qt.Tool | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint
+    // F11 on a monitor without a taskbar enters full screen. Suppress Qt's
+    // hidden caption and the font scan for it, as in CaptureOverlay (#893).
+    flags: Qt.Tool | Qt.FramelessWindowHint | Qt.CustomizeWindowHint | Qt.WindowStaysOnTopHint
     title: qsTr("Win顺")
 
     Binding {
@@ -679,6 +714,10 @@ Window {
         window.launcher.clearPreviewTextInteracted()
     }
     function extendSelection(delta) {
+        if (appsMode) {
+            moveSelection(delta)
+            return
+        }
         selectionMoved()
         if (view.count > 0)
             selectTo(Math.max(0, Math.min(view.count - 1, view.currentIndex + delta)), false)
@@ -1206,6 +1245,37 @@ Window {
             event.accepted = true
             return
         }
+        // Alt+← / Alt+→ reorders a favorite tile in place (both home FavoriteTiles and 应用 › 收藏).
+        if ((event.modifiers & ~Qt.KeypadModifier) === Qt.AltModifier && hintIndex < 0
+                && searchBar.composition.length === 0) {
+            const altDelta = event.key === Qt.Key_Left ? -1
+                           : event.key === Qt.Key_Right ? 1
+                           : (appsMode && event.key === Qt.Key_Up) ? -gridColumns
+                           : (appsMode && event.key === Qt.Key_Down) ? gridColumns : 0
+            if (altDelta !== 0) {
+                if (isTileRow(view.currentIndex) && tileRows > 1) {
+                    const target = view.currentIndex + altDelta
+                    if (target >= 0 && target < tileRows && window.launcher.moveFavoriteTile(view.currentIndex, target)) {
+                        pointerKeys.keysMoved()
+                        view.currentIndex = target
+                        revealCurrent()
+                        chooseCurrentRow()
+                        event.accepted = true
+                        return
+                    }
+                } else if (appsMode && launcher.appsView === Launcher.FavoriteApps && trimmedQuery.length === 0 && view.count > 1) {
+                    const target = view.currentIndex + altDelta
+                    if (target >= 0 && target < view.count && window.launcher.moveAppFavorite(view.currentIndex, target)) {
+                        pointerKeys.keysMoved()
+                        view.currentIndex = target
+                        revealCurrent()
+                        chooseCurrentRow()
+                        event.accepted = true
+                        return
+                    }
+                }
+            }
+        }
         // On a favorite's tile (nothing typed, so ← → move nothing else): the
         // arrows go along the grid (wrapping at the ends, GitHub #756); ↓ from
         // its last line to the list's first row.
@@ -1302,7 +1372,7 @@ Window {
                 galleryNavigation = true
             selectionMoved()
             hintIndex = -1
-            if (shift) {
+            if (shift && !appsMode) {
                 selectTo(event.key === Qt.Key_Home ? 0 : view.count - 1, false)
             } else {
                 view.currentIndex = event.key === Qt.Key_Home ? 0 : view.count - 1
@@ -1485,7 +1555,7 @@ Window {
     // not all selected yet (the first Ctrl+A selects those), nor on the row
     // of apps or a hint, nor while an input method composes.
     function rowsTakeSelectAll(): bool {
-        if (view.count === 0 || homeIndex >= 0 || hintIndex >= 0 || searchBar.composition.length > 0)
+        if (appsMode || view.count === 0 || homeIndex >= 0 || hintIndex >= 0 || searchBar.composition.length > 0)
             return false
         const field = searchBar.field
         return selectedCount > 0 || field.length === 0 || field.selectedText.length === field.length
@@ -1950,7 +2020,9 @@ Window {
             launcher: window.launcher
             nameTip: nameTip
             dpr: window.dpr
-            maxLines: window.favoriteTileLines
+            availableHeight: window.placement.room <= 0 ? -1
+                : Math.max(0, window.placement.room - window.chromeBesideTiles - window.reservedRowsBelow * window.rowHeight)
+            standalone: boxBar.favoritesAvailable && !window.fullHeight && window.launcher.results.count === window.tileRows
             viewY: layout.y + y
             currentRow: window.isTileRow(view.currentIndex) ? view.currentIndex : -1
             selectedCount: window.selectedCount
@@ -2289,19 +2361,101 @@ Window {
                 }
             }
 
+            Item { // 应用 › 收藏: favorite group strip synced with Favorites groups
+                id: appFavoriteGroupsBar
+                objectName: "appFavoriteGroupsBar"
+                visible: window.appsGroupBarHeight > 0
+                width: parent.width
+                height: window.appsGroupBarHeight
+
+                FavoriteGroupStrip {
+                    id: appFavoriteGroupStrip
+                    objectName: "appFavoriteGroupStrip"
+                    x: 16
+                    y: 0
+                    width: Math.max(0, appFavoriteGroupAdd.x - 8 - x)
+                    height: parent.height
+                    groups: window.launcher.appFavoriteGroups
+                    current: window.launcher.appFavoriteGroup
+                    dropTargetId: appsGrid.dragGroupTarget
+                    dpr: window.dpr
+                    onSelected: (groupId) => {
+                        appsGrid.contentY = appsGrid.originY - appsGrid.topMargin
+                        window.launcher.appFavoriteGroup = groupId
+                    }
+                }
+                Item {
+                    id: appFavoriteGroupAdd
+                    objectName: "appFavoriteGroupAddButton"
+                    anchors.right: parent.right
+                    anchors.rightMargin: 16
+                    y: Theme.snap((parent.height - height) / 2, window.dpr)
+                    width: 24
+                    height: Math.min(24, parent.height)
+                    Accessible.role: Accessible.Button
+                    Accessible.name: qsTr("添加或管理收藏")
+                    Accessible.onPressAction: window.launcher.editFolderChips()
+
+                    Hook {
+                        id: appFavAddKey
+                        anchors.fill: parent
+                        part: Theme.keySurface
+                        hovered: appFavAddArea.containsMouse
+                        pressed: appFavAddArea.pressed
+                        flat: true
+                        corner: Theme.chipRadius
+                        role: "toolbar"
+                        dpr: window.dpr
+                    }
+                    Glyph {
+                        anchors.centerIn: parent
+                        anchors.verticalCenterOffset: appFavAddKey.out("contentOffsetY", 0)
+                        inkScale: appFavAddKey.out("contentScale", 1)
+                        glyph: "ph:plus"
+                        size: 14
+                        color: appFavAddKey.out("foreground", appFavAddArea.containsMouse ? Theme.text : Theme.faint)
+                    }
+                    MouseArea {
+                        id: appFavAddArea
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: window.launcher.editFolderChips()
+                    }
+                    HoverTip {
+                        target: appFavAddArea.containsMouse ? appFavoriteGroupAdd : null
+                        dpr: window.dpr
+                        text: qsTr("添加或管理收藏")
+                    }
+                }
+            }
+
             AppsGrid { // 应用: the rows as tiles
                 id: appsGrid
                 objectName: "appsGrid"
                 anchors.left: parent.left
                 anchors.right: parent.right
+                anchors.rightMargin: appsLetterRail.visible ? appsLetterRail.width + 6 : 0
+                y: appFavoriteGroupsBar.height
                 // As high as it was while another scope is on: cut down with the rows' area, it would let its tiles go.
-                Binding on height { when: window.appsMode; value: listArea.height; restoreMode: Binding.RestoreNone }
+                // In taskbar fullHeight, clamp to whole tile rows so the last visible row's text is never clipped.
+                Binding on height {
+                    when: window.appsMode
+                    value: {
+                        const room = Math.max(0, listArea.height - appFavoriteGroupsBar.height)
+                        if (!window.fullHeight || room <= appsGrid.tileHeight + 8)
+                            return room
+                        return Math.max(1, Math.floor((room - 8) / appsGrid.tileHeight)) * appsGrid.tileHeight + 8
+                    }
+                    restoreMode: Binding.RestoreNone
+                }
                 visible: window.appsMode
                 model: window.launcher.appTiles
                 launcher: window.launcher
                 nameTip: nameTip
                 dpr: window.dpr
-                viewY: layout.y + listArea.y
+                viewY: layout.y + listArea.y + y
+                groupStrip: appFavoriteGroupStrip
                 opacity: window.dimRows ? 0.45 : 1
                 onOpenRequested: (index) => {
                     currentIndex = index
@@ -2309,9 +2463,29 @@ Window {
                 }
                 onMenuRequested: (index, globalPos) => window.openContextMenu(index, globalPos)
             }
+            AppsLetterRail { // 应用 › 全部: A–Z / # index rail along the right edge
+                id: appsLetterRail
+                objectName: "appsLetterRail"
+                visible: window.appsMode && window.launcher.appsView === Launcher.AllApps
+                         && window.trimmedQuery.length === 0 && window.launcher.appLetters.length > 0
+                anchors.right: parent.right
+                anchors.rightMargin: 4
+                y: appsGrid.y
+                height: appsGrid.height
+                letters: window.launcher.appLetters
+                currentIndex: appsGrid.railIndex
+                dpr: window.dpr
+                onLetterSelected: (appIndex) => {
+                    pointerKeys.keysMoved()
+                    appsGrid.jumpToIndex(appIndex)
+                    window.chooseCurrentRow()
+                }
+                Component.onCompleted: window.frame.addControl(appsLetterRail)
+            }
             Text { // 应用 with no tile: why, or what brings one
                 objectName: "appsEmptyText"
-                anchors.centerIn: parent
+                anchors.horizontalCenter: parent.horizontalCenter
+                anchors.verticalCenter: appsGrid.verticalCenter
                 width: parent.width - 80
                 horizontalAlignment: Text.AlignHCenter
                 visible: window.appsMode && appsGrid.count === 0
@@ -2322,7 +2496,10 @@ Window {
                       ? (window.trimmedQuery.length > 0 ? qsTr("没有正在运行的程序叫这个名字。没打开的程序，到“全部”里找")
                                                         : qsTr("没有开着的窗口，托盘里也没有运行的程序"))
                     : window.trimmedQuery.length > 0 ? qsTr("没有找到应用")
-                    : window.launcher.appsView === Launcher.FavoriteApps ? qsTr("点应用图标右上角的星标，它就留在这里")
+                    : window.launcher.appsView === Launcher.FavoriteApps
+                      ? (window.launcher.appFavoriteGroup.length > 0
+                         ? qsTr("这个分组里还没有收藏的应用，可拖动应用图标到分组名")
+                         : qsTr("点应用图标右上角的星标，它就留在这里"))
                     : window.launcher.appsView === Launcher.FrequentApps ? qsTr("打开过的应用会出现在这里")
                     : qsTr("没有找到应用")
                 color: Theme.faint
@@ -2595,9 +2772,10 @@ Window {
                 dpr: window.dpr
                 id: boxScrollBar
                 flickable: window.appsMode ? appsGrid : boxList
+                visible: scrollable && !(window.appsMode && appsLetterRail.visible)
                 anchors.right: parent.right
-                anchors.top: boxList.top
-                anchors.bottom: boxList.bottom
+                anchors.top: window.appsMode ? appsGrid.top : boxList.top
+                anchors.bottom: window.appsMode ? appsGrid.bottom : boxList.bottom
                 // Its own at the window's right edge, not the edge that widens the window.
                 Component.onCompleted: window.frame.addControl(boxScrollBar)
             }
@@ -2734,7 +2912,7 @@ Window {
             compact: window.folderMode
             objectName: "launcherFooter" // the previews read sortMenuOpen
             width: parent.width
-            visible: !window.pureEmpty && !window.clipboardBelow
+            visible: !window.pureEmpty && !window.clipboardBelow && implicitHeight > 0
             launcher: window.launcher
             frame: window.frame
             dpr: window.dpr
@@ -2832,15 +3010,26 @@ Window {
         const inset = item.nameLeft !== undefined ? item.nameLeft - renameBox.textInset : 4
         const at = item.mapToItem(window.contentItem, inset, 0)
         const list = view.mapToItem(window.contentItem, 0, 0)
-        const right = Math.min(item.mapToItem(window.contentItem, item.nameRight ?? item.width - 4, 0).x, list.x + view.width - 12)
         const nameTop = item.nameTop ?? 0 // a panel's row is its name's line
         const nameBottom = item.nameBottom ?? item.height
         const gap = 2
         const below = at.y + nameBottom + gap
         const above = at.y + nameTop - gap - renameBox.height
-        renameBox.x = Math.round(at.x)
-        renameBox.width = Math.round((item.nameRight === undefined ? right // a tile's or a panel row's width
-            : Math.max(right, Math.min(at.x + 240, list.x + view.width - 12))) - at.x) // room to type in a narrow window
+        if (item.nameRight === undefined) {
+            // A tile (AppsGrid / FavoriteTiles) or panel row: give at least 240 px so
+            // the user can read and edit the alias comfortably, centered on the tile
+            // and clamped inside the view.
+            const maxW = Math.max(80, view.width - 24)
+            const boxW = Math.round(Math.min(maxW, Math.max(item.width - 8, 240)))
+            const tileCenter = item.mapToItem(window.contentItem, item.width / 2, 0).x
+            const clampedX = Math.max(list.x + 12, Math.min(list.x + view.width - 12 - boxW, tileCenter - boxW / 2))
+            renameBox.x = Math.round(clampedX)
+            renameBox.width = boxW
+        } else {
+            const right = Math.min(item.mapToItem(window.contentItem, item.nameRight, 0).x, list.x + view.width - 12)
+            renameBox.x = Math.round(at.x)
+            renameBox.width = Math.round(Math.max(right, Math.min(at.x + 240, list.x + view.width - 12)) - at.x)
+        }
         renameBox.y = Math.round(below + renameBox.height <= list.y + view.height || above < list.y ? below : above)
     }
     // A refresh (files changed, the favorites) moves rows under a box open on

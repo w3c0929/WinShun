@@ -165,6 +165,41 @@ QImage frostedBlurPatch(const QImage& source, const QRect& srcRect)
 
 } // namespace
 
+QList<TranslationBatch> translationBatches(const QList<TextBlock>& blocks)
+{
+    constexpr qsizetype budget = 2400; // leave headroom below the translator's 3000 character limit
+    QList<TranslationBatch> batches;
+    for (qsizetype i = 0; i < blocks.size(); ++i) {
+        const QString& text = blocks[i].text;
+        if (batches.isEmpty() || batches.last().text.size() + 1 + text.size() > budget)
+            batches.append(TranslationBatch {i, 0, {}});
+        TranslationBatch& batch = batches.last();
+        if (batch.count > 0)
+            batch.text += u'\n';
+        batch.text += text;
+        ++batch.count;
+    }
+    return batches;
+}
+
+QList<TranslationBatch> TranslationBatch::retry(const QList<TextBlock>& blocks) const
+{
+    if (retried || count <= 1)
+        return {};
+    QList<TranslationBatch> smaller;
+    const qsizetype step = (count + 3) / 4;
+    for (qsizetype i = first; i < first + count; i += step) {
+        TranslationBatch part {i, std::min(step, first + count - i), {}, true};
+        for (qsizetype j = i; j < i + part.count; ++j) {
+            if (j > i)
+                part.text += u'\n';
+            part.text += blocks[j].text;
+        }
+        smaller.append(std::move(part));
+    }
+    return smaller;
+}
+
 QList<TextBlock> ocrBlocks(const QList<RedactLine>& read)
 {
     QList<Line> raw;
@@ -428,33 +463,38 @@ QList<RedactLine> TranslatedLayout::selectableLines() const
 
         const double totalH = std::max(1.0, y);
         const double offsetY = (b.flags & Qt::AlignVCenter) ? std::max(0.0, (b.drawArea.height() - totalH) * 0.5) : 0.0;
-        const QFontMetricsF fm(font);
         for (int i = 0; i < layout.lineCount(); ++i) {
             const QTextLine tl = layout.lineAt(i);
-            const QString lineText = b.translated.mid(tl.textStart(), tl.textLength()).trimmed();
+            const auto raw = QStringView(b.translated).mid(tl.textStart(), tl.textLength());
+            const auto lineText = raw.trimmed();
             if (lineText.isEmpty())
                 continue;
+            const int start = tl.textStart() + static_cast<int>(lineText.data() - raw.data());
             const QRectF nat = tl.naturalTextRect();
             const double left = b.drawArea.left() + nat.left();
             const double top = b.drawArea.top() + offsetY + tl.y();
             const double width = std::max(1.0, nat.width());
             const double height = std::max(1.0, tl.height());
             RedactLine rl;
-            rl.text = lineText;
+            rl.text = lineText.toString();
             rl.quad = QPolygonF({
                 QPointF(left, top),
                 QPointF(left + width, top),
                 QPointF(left + width, top + height),
                 QPointF(left, top + height),
             });
-            // Character x ranges along the line for smooth partial selection.
-            double cx = left;
-            const double scaleX = fm.horizontalAdvance(lineText) > 0 ? width / fm.horizontalAdvance(lineText) : 1.0;
+            // RedactLine uses a UTF-16 index and a relative centre, even for
+            // centred and wrapped lines. Keep each shaped cluster together.
             rl.chars.reserve(lineText.size());
-            for (qsizetype c = 0; c < lineText.size(); ++c) {
-                const double adv = fm.horizontalAdvance(lineText.at(c)) * scaleX;
-                rl.chars.append({cx, cx + std::max(1.0, adv)});
-                cx += adv;
+            const int end = start + static_cast<int>(lineText.size());
+            for (int pos = start; pos < end;) {
+                const int next = std::clamp(layout.nextCursorPosition(pos), pos + 1, end);
+                const double middle = (tl.cursorToX(pos) + tl.cursorToX(next)) * 0.5;
+                const float along = static_cast<float>(std::clamp((middle - nat.left()) / width, 0.0, 1.0));
+                while (pos < next) {
+                    rl.chars.append({pos - start, along});
+                    ++pos;
+                }
             }
             out.append(std::move(rl));
         }
@@ -491,7 +531,7 @@ TranslatedLayout buildTranslatedLayout(const QImage& source, const QList<TextBlo
     for (qsizetype i = 0; i < blocks.size(); ++i) {
         const TextBlock& block = blocks[i];
         const bool isPending = i < pending.size() && pending[i];
-        const QString text = isPending ? QString() : translations[i].simplified();
+        const QString text = translations[i].simplified();
         const QRect box = block.box.intersected(from.rect());
         if (!block.level || box.isEmpty())
             continue;
@@ -529,7 +569,7 @@ TranslatedLayout buildTranslatedLayout(const QImage& source, const QList<TextBlo
                 tb.ink = qGray(tb.paper.rgb()) >= 128 ? QColor(20, 22, 26) : QColor(246, 248, 252);
         }
 
-        if (isPending) {
+        if (isPending && text.isEmpty()) {
             tb.drawArea = box;
             tb.fontPx = std::max(9, static_cast<int>(std::lround(block.lineHeight * 0.78)));
             layout.blocks.append(std::move(tb));
@@ -656,7 +696,7 @@ void paintTranslatedLayout(QPainter& painter, const QImage& source, const Transl
         if (!clipRect.isEmpty() && !dstCover.intersects(clipRect))
             continue;
 
-        if (b.pending) {
+        if (b.pending && b.translated.isEmpty()) {
             // Subtle frosted skeleton pill with a soft shimmer sweep while translating.
             const qreal radius = std::clamp(b.lineHeight * 0.25 * zoom, 3.0, 9.0);
             const QColor base = b.darkCard ? QColor(30, 34, 44, 175) : QColor(242, 245, 250, 195);
@@ -710,7 +750,7 @@ void paintTranslatedLayout(QPainter& painter, const QImage& source, const Transl
     QFont baseFont(layout.fontFamily);
     for (int i = 0; i < layout.blocks.size(); ++i) {
         const TranslatedBlock& b = layout.blocks[i];
-        if (b.pending)
+        if (b.pending && b.translated.isEmpty())
             continue;
         const QRectF dstArea = toDst(b.drawArea);
         const QRectF dstCover = toDst(b.cover);

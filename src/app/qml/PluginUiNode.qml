@@ -64,7 +64,8 @@ Item {
                       || (nodeType === "column" && !inToolbar && !inFooter)
                       || (nodeType === "row" && !inToolbar && !inFooter)
                       || (nodeType === "spacer" && !(node && node.size !== undefined))
-    Layout.fillHeight: nodeFill || nodeType === "split"
+    Layout.fillHeight: controller !== null && node !== null && node !== undefined
+                       && controller.nodeFillsHeight(node, false)
     Layout.preferredWidth: explicitW > 0 ? explicitW : -1
     Layout.preferredHeight: explicitH > 0 ? explicitH : -1
 
@@ -115,13 +116,18 @@ Item {
             id: colWrap
             readonly property int pad: Number(host.node.padding || 0)
             readonly property string alignMode: String(host.node.align || "stretch")
+            readonly property bool hasVerticalFill: host.controller !== null && host.controller.patchSeq >= 0
+                && host.controller.listHasVerticalFill(host.asList(host.node.children), false)
             implicitWidth: col.implicitWidth + pad * 2
             implicitHeight: col.implicitHeight + pad * 2
             Accessible.role: Accessible.Grouping
 
             ColumnLayout {
                 id: col
-                anchors.fill: parent
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.top: parent.top
+                anchors.bottom: colWrap.hasVerticalFill ? parent.bottom : undefined
                 anchors.margins: colWrap.pad
                 spacing: Number(host.node.spacing !== undefined ? host.node.spacing : 10)
 
@@ -374,6 +380,10 @@ Item {
                 return String(host.prop("current", ""))
             }
             property int activeIndex: Math.max(0, tabList.findIndex(t => String(t.id || "") === wantedId))
+            readonly property var activeBody: activeIndex >= 0 && activeIndex < tabList.length
+                ? host.asList(tabList[activeIndex].body) : []
+            readonly property bool hasVerticalFill: host.controller !== null && host.controller.patchSeq >= 0
+                && host.controller.listHasVerticalFill(activeBody, false)
 
             onWantedIdChanged: {
                 const idx = tabList.findIndex(t => String(t.id || "") === wantedId)
@@ -398,22 +408,31 @@ Item {
                 }
             }
 
-            ColumnLayout {
+            Item {
                 Layout.fillWidth: true
                 Layout.fillHeight: host.nodeFill
-                spacing: 10
+                implicitWidth: tabBodyCol.implicitWidth
+                implicitHeight: tabBodyCol.implicitHeight
 
-                Repeater {
-                    model: tabsRoot.activeIndex >= 0 && tabsRoot.activeIndex < tabsRoot.tabList.length
-                           ? (tabsRoot.tabList[tabsRoot.activeIndex].body || []) : []
-                    delegate: PluginUiSlot {
-                        required property var modelData
-                        Layout.fillWidth: true
-                        node: modelData
-                        controller: host.controller
-                        windowFrame: host.windowFrame
-                        dpr: host.dpr
-                        nodeComponent: host.nodeComponent
+                ColumnLayout {
+                    id: tabBodyCol
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.top: parent.top
+                    anchors.bottom: tabsRoot.hasVerticalFill ? parent.bottom : undefined
+                    spacing: 10
+
+                    Repeater {
+                        model: tabsRoot.activeBody
+                        delegate: PluginUiSlot {
+                            required property var modelData
+                            Layout.fillWidth: true
+                            node: modelData
+                            controller: host.controller
+                            windowFrame: host.windowFrame
+                            dpr: host.dpr
+                            nodeComponent: host.nodeComponent
+                        }
                     }
                 }
             }
@@ -869,13 +888,12 @@ Item {
             Accessible.onPressAction: btn.clicked()
             activeFocusOnTab: host.tabFocus
 
-            onClicked: host.controller.clickButton(
-                host.nodeId,
-                String(host.prop("copy", "")),
-                String(host.prop("copyFrom", "")),
-                String(host.prop("openUrl", "")),
-                Boolean(host.node.close)
-            )
+            onClicked: {
+                if (host.node.insertInto)
+                    host.controller.insertRequested(host.node.insertInto, host.node.insertText)
+                host.controller.clickButton(host.nodeId, String(host.prop("copy", "")),
+                    String(host.prop("copyFrom", "")), String(host.prop("openUrl", "")), Boolean(host.node.close))
+            }
 
             HoverHandler { id: btnHover }
             HoverTip {
@@ -942,6 +960,13 @@ Item {
                 }
                 Connections {
                     target: host.controller
+                    function onInsertRequested(target: string, value: string) {
+                        if (target !== host.nodeId || !inp.visible || !inp.enabled || host.node.password || inp.readOnly)
+                            return
+                        inp.insertAtCaret(value)
+                        liveTimer.stop()
+                        host.controller.setValue(host.nodeId, inp.text, true, "change")
+                    }
                     function onValuesChanged() {
                         if (!inp.inputFocused && inp.text !== inpWrap.curVal)
                             inp.text = inpWrap.curVal
@@ -1063,7 +1088,7 @@ Item {
                     contentWidth: width
                     contentHeight: taEdit.implicitHeight
                     boundsBehavior: Flickable.StopAtBounds
-                    interactive: contentHeight > height
+                    interactive: contentHeight > height + 0.5
 
                     ListWheelScroll {
                         view: taFlick

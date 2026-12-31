@@ -39,6 +39,7 @@
 #include <QTemporaryDir>
 #include <QTimer>
 #include <QWheelEvent>
+#include <cmath>
 #include <memory>
 #include <windows.h>
 
@@ -815,12 +816,79 @@ bool checkPreviewInteractions(QQmlEngine* engine, const QDir& output)
             check(whyText && !whyText->property("truncated").toBool()
                     && whyText->mapToScene({whyText->width(), 0}).x() <= diagBtn->mapToScene({0, 0}).x() + 1,
                 u"wide, WPS repair hint fits beside buttons without clipping or overlap"_s);
+            PreviewHost::HandlerInfo pptWpsInfo;
+            pptWpsInfo.extension = u".pptx"_s;
+            pptWpsInfo.progId = u"WPP.PPTX.6"_s;
+            look->setPlainForCheck(FilePreview::HandlerFailed, PreviewHost::failureMessage(notReg, pptWpsInfo));
+            wait(40);
+            lookWindow->grabWindow().save(output.filePath(u"handler-failed-ppt-wps.png"_s));
+            check(whyText && !whyText->property("truncated").toBool()
+                    && whyText->property("text").toString().contains(u"暂不支持内置幻灯片排版预览"_s)
+                    && whyText->mapToScene({whyText->width(), 0}).x() <= diagBtn->mapToScene({0, 0}).x() + 1,
+                u"wide, PPT WPS repair hint explains no built-in slide renderer without clipping"_s);
+            look->setPlainForCheck(FilePreview::NoHandler, PreviewHost::noHandlerMessage(pptWpsInfo));
+            wait(40);
+            lookWindow->grabWindow().save(output.filePath(u"no-handler-ppt-wps.png"_s));
+            check(whyBar && whyBar->isVisible() && whyText && !whyText->property("truncated").toBool()
+                    && whyText->property("text").toString().contains(u"暂不支持内置幻灯片排版预览"_s)
+                    && whyText->property("text").toString().contains(u"系统预览窗格设置"_s),
+                u"NoHandler shows custom PPT WPS plainNote without clipping"_s);
+            look->setPlainForCheck(FilePreview::HandlerFailed, PreviewHost::failureMessage(notReg, pptWpsInfo));
+            wait(40);
             look->exportDiagnostics();
             wait(40);
             check(exported == 1 && whyText && whyText->property("text").toString().contains(u"WinShun-diagnostics.zip"_s),
                 u"导出诊断 runs the exporter and confirms what to send"_s);
             look->setPlainForCheck(FilePreview::Formatted, {});
             FilePreview::setDiagnosticsExporter({});
+        }
+        // GitHub #896: .asm (and other PerceivedType=text files) use WinShun's
+        // built-in text preview instead of the white Windows TXT Previewer, and
+        // mouse-wheel scrolling settles cleanly without runaway flick inertia.
+        {
+            QTemporaryDir asmDir;
+            const QString asmFile = asmDir.filePath(u"startup_stm32f407.asm"_s);
+            QFile out(asmFile);
+            if (out.open(QIODevice::WriteOnly)) {
+                QByteArray body;
+                body.append("; STM32F407 startup assembly\n");
+                for (int i = 1; i <= 240; ++i)
+                    body.append(QStringLiteral("    LDR R0, =0x%1 ; line %2\n").arg(0x20000000 + i * 4, 8, 16, u'0').arg(i).toUtf8());
+                out.write(body);
+                out.close();
+            }
+            lookWindow->resize(720, 460);
+            look->show({.path = asmFile, .name = u"startup_stm32f407.asm"_s});
+            for (int i = 0; i < 120 && (look->reading() || look->kind() == FilePreview::Loading); ++i)
+                wait(15);
+            wait(80);
+            check(look->kind() == FilePreview::Text && look->plain() == FilePreview::Formatted,
+                u".asm opens with built-in Text preview, not COM handler (kind=%1, plain=%2)"_s
+                    .arg(int(look->kind())).arg(int(look->plain())));
+            auto* textList = named(lookWindow->contentItem(), u"previewTextLines"_s);
+            check(textList && textList->isVisible(), u"previewTextLines is visible for .asm"_s);
+            if (textList && textList->isVisible()) {
+                const QPointF at = textList->mapToScene({textList->width() / 2, textList->height() / 2});
+                QElapsedTimer wheelClock;
+                wheelClock.start();
+                for (int i = 0; i < 8; ++i) {
+                    QWheelEvent turn(at, lookWindow->mapToGlobal(at), {}, QPoint(0, -120), Qt::NoButton,
+                        Qt::NoModifier, Qt::NoScrollPhase, false);
+                    turn.setTimestamp(static_cast<quint64>(wheelClock.elapsed()));
+                    QCoreApplication::sendEvent(lookWindow, &turn);
+                    wait(18);
+                }
+                wait(260);
+                const qreal ySettled = textList->property("contentY").toReal();
+                const bool flicking = textList->property("flicking").toBool();
+                wait(320);
+                const qreal yLater = textList->property("contentY").toReal();
+                check(ySettled > 120, u".asm wheel scroll moved down (y=%1)"_s.arg(ySettled));
+                check(!flicking && std::abs(yLater - ySettled) < 1.0,
+                    u".asm wheel scroll settles without runaway inertia (y=%1 -> %2, flicking=%3)"_s
+                        .arg(ySettled).arg(yLater).arg(flicking));
+            }
+            lookWindow->grabWindow().save(output.filePath(u"asm-preview.png"_s));
         }
         look->setWindowFactory({});
     }

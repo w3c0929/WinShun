@@ -160,6 +160,7 @@ int runPlugins(const QStringList& args)
         options.appDir = QDir::toNativeSeparators(appDir);
         options.logPath = Settings::profile() + u"/plugins.log"_s;
         options.version = QStringLiteral(WINSHUN_VERSION);
+        options.locale = previewLanguage(args);
         realHost = std::make_unique<plugin::Host>(options);
         for (const QString& put : valuesAfter(args, u"--plugin-file"_s)) {
             const qsizetype slash = put.indexOf(u'/');
@@ -329,6 +330,42 @@ int runPlugins(const QStringList& args)
             say(u"the x clicked: %1"_s.arg(emptied ? u"all listed again"_s : u"NOT emptied"_s));
             ok = ok && emptied;
         }
+        return finish(window, ok);
+    }
+    // --official: the 插件库 filtered to official plugins only (只看官方):
+    // clicking the chip toggles officialOnly, combines with categories
+    // (showing the empty state when a category has no official plugins), and
+    // clicking again restores every plugin; left on for the saved picture.
+    if (args.contains(u"--official"_s)) {
+        PluginGallery* gallery = editor->plugins()->gallery();
+        QQuickItem* chip = visualNamed(window->contentItem(), u"galleryOfficial"_s);
+        const auto clickItem = [&](QQuickItem* item) {
+            const QPointF at = item->mapToScene(QPointF(item->width() / 2, item->height() / 2));
+            QMouseEvent press(QEvent::MouseButtonPress, at, window->mapToGlobal(at), Qt::LeftButton, Qt::LeftButton, {});
+            QCoreApplication::sendEvent(window, &press);
+            QMouseEvent release(QEvent::MouseButtonRelease, at, window->mapToGlobal(at), Qt::LeftButton, {}, {});
+            QCoreApplication::sendEvent(window, &release);
+            pump(150);
+        };
+        const int total = gallery->count();
+        bool ok = chip != nullptr && chip->isVisible() && gallery->hasOfficial() && !gallery->officialOnly();
+        if (ok) {
+            clickItem(chip);
+            ok = gallery->officialOnly() && gallery->shownCount() == 1 && gallery->shownCount() < total;
+            gallery->setCategory(u"productivity"_s);
+            pump(150);
+            ok = ok && gallery->shownCount() == 0 && !gallery->hasHiddenMatches();
+            gallery->setCategory({});
+            pump(150);
+            ok = ok && gallery->shownCount() == 1;
+            clickItem(chip);
+            ok = ok && !gallery->officialOnly() && gallery->shownCount() == total;
+            clickItem(chip);
+            settle(window);
+            ok = ok && gallery->officialOnly() && gallery->shownCount() == 1;
+        }
+        say(u"official filter: %1 of %2 listed (ok=%3)"_s.arg(gallery->shownCount()).arg(total).arg(ok));
+        ok = saveGrab(window, out) && ok;
         return finish(window, ok);
     }
     // A menu open (DropMenu): 添加插件's ("add"), or the "…" of the first card

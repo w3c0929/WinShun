@@ -2,7 +2,7 @@
   "manifest": 1,
   "id": "winshun.deskbox",
   "name": {"zh": "桌面盒子", "zh_TW": "桌面盒子", "en": "Desktop Boxes"},
-  "version": "1.12.0",
+  "version": "1.16.0",
   "description": {
     "zh": "轻量贴壁纸桌面收纳盒：真实文件夹映射、直连 Win顺 索引的智能盒子、一键速览置顶、隐私遮蔽与可撤销自动归类，不注入资源管理器",
     "zh_TW": "輕量貼桌布桌面收納盒：真實資料夾映射、直連 Win順 索引的智慧盒子、一鍵速覽置頂、隱私遮蔽與可復原自動歸類，不注入檔案總管",
@@ -11,7 +11,7 @@
   "author": "LingCore",
   "homepage": "https://github.com/LingCore/WinShun",
   "license": "MIT",
-  "minWinShun": "0.60.0",
+  "minWinShun": "0.89.0",
   "runtime": {
     "mode": "resident",
     "program": "WinShunDeskBox.exe",
@@ -99,6 +99,28 @@
       "unit": "%"
     },
     {
+      "key": "edgeExpandDelayMs",
+      "type": "number",
+      "title": {"zh": "贴边胶囊悬停多久展开", "zh_TW": "貼邊膠囊懸停多久展開", "en": "Edge capsule hover-to-open delay"},
+      "hint": {"zh": "鼠标停在贴边胶囊上满这么久才展开，防路过误触；设 0 为碰上立刻展开，点击或拖文件上去始终立刻展开", "zh_TW": "滑鼠停在貼邊膠囊上滿這麼久才展開，防路過誤觸；設 0 為碰上立刻展開，點擊或拖曳檔案上去始終立刻展開", "en": "How long to rest on a tucked edge capsule before opening (0 = immediate). Clicking or dragging files onto it always opens right away"},
+      "default": 0,
+      "min": 0,
+      "max": 2000,
+      "step": 50,
+      "unit": "ms"
+    },
+    {
+      "key": "edgeCollapseDelayMs",
+      "type": "number",
+      "title": {"zh": "离开贴边盒子多久收起", "zh_TW": "離開貼邊盒子多久收起", "en": "Edge capsule leave-to-close delay"},
+      "hint": {"zh": "鼠标移出已展开的贴边盒子后等待这么久自动收回边缘；设 0 为离开立刻收起", "zh_TW": "滑鼠移出已展開的貼邊盒子後等待這麼久自動收回邊緣；設 0 為離開立刻收起", "en": "How long to wait after the pointer leaves an expanded edge box before tucking it back (0 = immediate)"},
+      "default": 350,
+      "min": 0,
+      "max": 3000,
+      "step": 50,
+      "unit": "ms"
+    },
+    {
       "key": "doubleClickHide",
       "type": "bool",
       "title": {"zh": "双击桌面空白处隐藏 / 显示盒子", "zh_TW": "雙擊桌面空白處隱藏 / 顯示盒子", "en": "Double-click blank desktop to toggle boxes"},
@@ -116,7 +138,7 @@
       "key": "snapToGrid",
       "type": "bool",
       "title": {"zh": "拖动时自动吸附边缘与网格", "zh_TW": "拖動時自動吸附邊緣與格線", "en": "Snap boxes to edges and grid"},
-      "hint": {"zh": "相邻盒子以紧凑间距自动对齐吸附；拖动时按住 Alt 可临时自由摆放", "zh_TW": "相鄰盒子以緊湊間距自動對齊吸附；拖動時按住 Alt 可暫時自由擺放", "en": "Snaps boxes closely to neighbors and screen edges; hold Alt while dragging to place freely"},
+      "hint": {"zh": "移动或调整大小时，按住 Shift 紧贴相邻盒子，按住 Alt 自由摆放", "zh_TW": "移動或調整大小時，按住 Shift 緊貼相鄰盒子，按住 Alt 自由擺放", "en": "While moving or resizing, hold Shift for no gap or Alt to move freely."},
       "default": true
     },
     {

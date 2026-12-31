@@ -3041,7 +3041,9 @@ private slots:
         QVERIFY(!fresh.doubleClickToOpen);
         QVERIFY(!fresh.clickPreviews);
         QVERIFY(!fresh.defaultSystemMenu);
-        QVERIFY(!fresh.favoriteTiles);
+        QCOMPARE(fresh.favoriteStyle, u"list"_s);
+        QVERIFY(!fresh.favoriteTiles());
+        QVERIFY(!fresh.favoriteIconsOnly());
         QCOMPARE(fresh.favoriteTileLines, 3);
         QVERIFY(fresh.pinnedOnTop);
         QVERIFY(!fresh.keepPinned);
@@ -3063,7 +3065,7 @@ private slots:
             s.doubleClickToOpen = true;
             s.clickPreviews = true;
             s.defaultSystemMenu = true;
-            s.favoriteTiles = true;
+            s.favoriteStyle = u"icons"_s;
             s.favoriteTileLines = 6;
             s.pinnedOnTop = false;
             s.keepPinned = true;
@@ -3084,7 +3086,9 @@ private slots:
             QVERIFY(back.doubleClickToOpen);
             QVERIFY(back.clickPreviews);
             QVERIFY(back.defaultSystemMenu);
-            QVERIFY(back.favoriteTiles);
+            QCOMPARE(back.favoriteStyle, u"icons"_s);
+            QVERIFY(back.favoriteTiles());
+            QVERIFY(back.favoriteIconsOnly());
             QCOMPARE(back.favoriteTileLines, 6);
             QVERIFY(!back.pinnedOnTop);
             QVERIFY(back.keepPinned);
@@ -3598,6 +3602,39 @@ private slots:
         }
     }
 
+    void dialogJumpShortcut()
+    {
+        QTemporaryDir profile;
+        QVERIFY(profile.isValid());
+        ws::Settings::useProfile(profile.path());
+        const QString path = settled(ws::Settings::filePath());
+        const QString key = u"Launcher/DialogJumpHotkey"_s;
+        const auto roundTrip = [&] {
+            ws::Settings settings;
+            settings.load();
+            settings.save();
+            return QSettings(settled(path), QSettings::IniFormat).value(key).toString();
+        };
+        QCOMPARE(roundTrip(), u"Ctrl+G"_s);
+        ws::Settings settings;
+        settings.hotkey = u"Ctrl+Q"_s;
+        QVERIFY(settings.dialogJumpHotkeyTaken(u"control+q"_s));
+        QVERIFY(settings.dialogJumpHotkeyTaken(settings.previewHotkey));
+        QVERIFY(settings.dialogJumpHotkeyTaken(u"Ctrl+1"_s));
+        QVERIFY(!settings.dialogJumpHotkeyTaken(u"Ctrl+G"_s)); // clipboard group search is local
+        {
+            QSettings ini(path, QSettings::IniFormat);
+            ini.setValue(u"Launcher/DialogJump"_s, false);
+            ini.setValue(key, u"Ctrl+Q"_s);
+        }
+        QCOMPARE(roundTrip(), u"Ctrl+Q"_s);
+        QVERIFY(!QSettings(path, QSettings::IniFormat).value(u"Launcher/DialogJump"_s).toBool());
+        for (const auto& invalid : {u""_s, u"A"_s, u"Shift+A"_s, u"Ctrl+V"_s, u"Alt+F4"_s, u"Alt+B"_s, u"Ctrl+Q+G"_s}) {
+            QSettings(path, QSettings::IniFormat).setValue(key, invalid);
+            QCOMPARE(roundTrip(), u"Ctrl+G"_s);
+        }
+    }
+
     // GitHub #438: dialog bar empty-query sources default all on, persist
     // selectively (including all off), and default on when upgrading old INIs.
     void dialogBarSuggestionSourcesPreference()
@@ -3759,6 +3796,60 @@ private slots:
         QVERIFY(ws::Settings::shouldClearSearchOnOpen(10, t0, t0 + 10 * 60'000LL));
         QVERIFY(ws::Settings::shouldClearSearchOnOpen(10, t0, t0 + 2 * 3600'000LL));
         QVERIFY(!ws::Settings::shouldClearSearchOnOpen(10, t0, t0 - 60'000LL)); // clock moved backwards
+    }
+
+    void favoriteStyleMigratesLegacyFlagAndFallbacksCleanly()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        ws::Settings::useProfile(dir.path());
+
+        // Legacy profile with only Results/FavoriteTiles=true migrates to "tiles".
+        {
+            QSettings raw(settled(ws::Settings::filePath()), QSettings::IniFormat);
+            raw.setValue(u"Results/FavoriteTiles"_s, true);
+            raw.sync();
+        }
+        ws::Settings legacy;
+        legacy.load();
+        QCOMPARE(legacy.favoriteStyle, u"tiles"_s);
+        QVERIFY(legacy.favoriteTiles());
+        QVERIFY(!legacy.favoriteIconsOnly());
+
+        // Saving "icons" persists Results/FavoriteStyle=icons and keeps legacy FavoriteTiles=true.
+        legacy.favoriteStyle = u"icons"_s;
+        legacy.save();
+        {
+            QSettings raw(settled(ws::Settings::filePath()), QSettings::IniFormat);
+            QCOMPARE(raw.value(u"Results/FavoriteStyle"_s).toString(), u"icons"_s);
+            QCOMPARE(raw.value(u"Results/FavoriteTiles"_s).toBool(), true);
+        }
+        ws::Settings icons;
+        icons.load();
+        QCOMPARE(icons.favoriteStyle, u"icons"_s);
+        QVERIFY(icons.favoriteTiles());
+        QVERIFY(icons.favoriteIconsOnly());
+
+        // Saving "list" sets legacy FavoriteTiles=false.
+        icons.favoriteStyle = u"list"_s;
+        icons.save();
+        {
+            QSettings raw(settled(ws::Settings::filePath()), QSettings::IniFormat);
+            QCOMPARE(raw.value(u"Results/FavoriteStyle"_s).toString(), u"list"_s);
+            QCOMPARE(raw.value(u"Results/FavoriteTiles"_s).toBool(), false);
+        }
+
+        // Invalid value falls back to "list".
+        {
+            QSettings raw(settled(ws::Settings::filePath()), QSettings::IniFormat);
+            raw.setValue(u"Results/FavoriteStyle"_s, u"grid"_s);
+            raw.sync();
+        }
+        ws::Settings bad;
+        bad.load();
+        QCOMPARE(bad.favoriteStyle, u"list"_s);
+        QVERIFY(!bad.favoriteTiles());
+        QVERIFY(!bad.favoriteIconsOnly());
     }
 };
 

@@ -25,6 +25,8 @@
 #include "platform/WindowSearch.h"
 #include "CommandLine.h"
 #include "FilePreview.h"
+#include "ContentPane.h"
+#include "ThumbnailProvider.h"
 #include "QuickLook.h"
 #include "PluginSettings.h"
 #include "ResultModel.h"
@@ -1902,6 +1904,12 @@ bool checkPreviewReveal(QQmlEngine* engine, const QDir& output)
     if (QFile f(fileB); f.open(QIODevice::WriteOnly))
         f.write("付款凭证编号 2026-12-23\n金额核对无误\n审批人：张明\n");
 
+    // Folder preview samples only the first few direct, visible pictures.
+    for (int i = 0; i < 8; ++i) {
+        QImage sample(i % 2 ? 96 : 144, i % 2 ? 144 : 96, QImage::Format_RGB32);
+        sample.fill(QColor::fromHsv(15 + i * 36, 140, 192));
+        check(sample.save(folder + u"\\色样 %1.png"_s.arg(i + 1)), u"write sample picture"_s);
+    }
     QuickLook quickLook(temp.filePath(u"quicklook-state.ini"_s));
     FilePreview* look = quickLook.preview();
     look->setBuiltInOnly(true);
@@ -1925,6 +1933,8 @@ bool checkPreviewReveal(QQmlEngine* engine, const QDir& output)
     });
 
     QElapsedTimer timeout;
+    const qint64 cachedBefore = ThumbnailProvider::cachedBytes();
+    qint64 addedBytes = 0;
     // 1. Preview file A (folder), wait until drawn & revealed, then close.
     look->show({.path = folder, .name = u"文档目录"_s, .isDir = true});
     timeout.restart();
@@ -1937,9 +1947,71 @@ bool checkPreviewReveal(QQmlEngine* engine, const QDir& output)
     qint64 sameFileRevealMs = -1;
     if (lookWin) {
         settle(lookWin);
+        const auto shownSamples = [](QQuickItem* root) {
+            const auto* row = shownNamed(root, u"folderPictures"_s);
+            if (!row)
+                return 0;
+            int visible = 0;
+            for (auto* child : row->childItems()) {
+                if (child->isVisible() && child->width() > 0)
+                    ++visible;
+            }
+            return visible;
+        };
+        timeout.restart();
+        while (shownSamples(lookWin->contentItem()) < 6 && timeout.elapsed() < 4000)
+            pump(20);
+        addedBytes = ThumbnailProvider::cachedBytes() - cachedBefore;
+        check(shownSamples(lookWin->contentItem()) == 6 && look->folderThumbnails().size() == 6,
+            u"folder shows six loaded thumbnails for eight pictures"_s);
+        check(saveGrab(lookWin, output.filePath(u"folder-pictures.png"_s)), u"save folder preview"_s);
+        lookWin->resize(360, 280);
+        pump(150);
+        check(shownSamples(lookWin->contentItem()) == 6 && shownNamed(lookWin->contentItem(), u"previewArchiveRows"_s),
+            u"narrow preview keeps the pictures and folder tree"_s);
+        check(saveGrab(lookWin, output.filePath(u"folder-narrow.png"_s)), u"save narrow folder preview"_s);
         quickLook.close();
         pump(20);
         check(!lookWin->isVisible() && !isCloaked(lookWin), u"#844: closed preview is hidden and not left cloaked"_s);
+        const auto closed = quickLook.diagnosticStatus().value(u"last_closed"_s).toObject();
+        const auto closedRect = closed.value(u"rect"_s).toArray();
+        check(closed.value(u"visible"_s).toBool() && closed.value(u"on_monitor"_s).toBool()
+                && closed.value(u"topmost"_s).toBool() && !closed.value(u"cloaked"_s).toBool(true)
+                && closed.value(u"cloaked_bits"_s).toInt(-1) == 0 && !closed.value(u"preview_cloaked"_s).toBool(true)
+                && !closed.value(u"reveal_pending"_s).toBool(true) && closed.value(u"reason"_s).toString() == u"asked"_s
+                && closedRect.size() == 4 && closedRect.at(2).toInt() > 0 && closedRect.at(3).toInt() > 0,
+            u"diagnostics retain the preview's display state, topmost, rect and reason from before it was hidden"_s);
+
+        // #875: opening settings changes the foreground, and the second
+        // report falls inside the journal's throttle for the same reason.
+        for (int mask : {1, 8})
+            quickLook.recordIgnored(u"modifiers"_s, {{u"surface"_s, u"opus"_s}, {u"modifiers"_s, mask}});
+        const auto ignored = quickLook.diagnosticStatus().value(u"last_ignored"_s).toObject();
+        check(ignored.value(u"surface"_s).toString() == u"opus" && ignored.value(u"why"_s).toString() == u"modifiers"
+                && ignored.value(u"modifiers"_s).toInt() == 8 && ignored.value(u"ms_ago"_s).toInteger(-1) >= 0,
+            u"diagnostics keep the latest ignored preview even when the journal throttles it"_s);
+
+        // The search panel embeds the same body, without PreviewWindow.
+        {
+            ContentPane pane(nullptr);
+            pane.filePreview()->addImageProviders(engine);
+            QQuickWindow host;
+            host.resize(320, 360);
+            QQmlComponent component(engine, u"WinShun"_s, u"ContentPreviewView"_s);
+            std::unique_ptr<QObject> view(component.createWithInitialProperties({{u"pane"_s, QVariant::fromValue(&pane)}}));
+            auto* item = qobject_cast<QQuickItem*>(view.get());
+            check(item != nullptr, u"create search panel preview"_s);
+            if (item) {
+                item->setParentItem(host.contentItem());
+                item->setSize(host.size());
+                showOffScreen(&host);
+                pane.setResultPreview(true, FilePreview::Item {.path = folder, .name = u"文档目录"_s, .isDir = true});
+                timeout.restart();
+                while (shownSamples(item) < 6 && timeout.elapsed() < 4000)
+                    pump(20);
+                check(shownSamples(item) == 6, u"folder thumbnails in search panel"_s);
+            }
+        }
 
         // 2. Reopen via Arke previewFile on file B (different size & kind): must start cloaked and reveal on frameSwapped.
         WNDCLASSW arkeClass {};
@@ -1970,6 +2042,8 @@ bool checkPreviewReveal(QQmlEngine* engine, const QDir& output)
         QObject::disconnect(watchShow);
         if (sawShow && !isCloaked(lookWin))
             arkeRevealMs = revealClock.elapsed();
+        check(shownSamples(lookWin->contentItem()) == 0 && look->folderThumbnails().isEmpty(),
+            u"switching to text releases folder thumbnails"_s);
         check(sawShow && cloakedOnShow, u"#844: reopening preview for Arke stays cloaked until fresh frame renders"_s);
         check(lookWin->isVisible() && !isCloaked(lookWin), u"#844: reopened preview reveals once fresh frame swaps"_s);
         check(arkeRevealMs >= 0 && arkeRevealMs < 250, u"#844: Arke reopen uncloaks via frameSwapped before 300 ms fallback"_s);
@@ -2111,6 +2185,7 @@ bool checkPreviewReveal(QQmlEngine* engine, const QDir& output)
     if (report.open(QIODevice::WriteOnly)) {
         report.write(QJsonDocument(QJsonObject {
             {u"passed"_s, passed},
+            {u"folder_cache_bytes"_s, addedBytes},
             {u"arke_reveal_ms"_s, arkeRevealMs},
             {u"same_file_reveal_ms"_s, sameFileRevealMs},
             {u"checks"_s, checks},
@@ -2145,8 +2220,9 @@ bool checkShortcutPanels(QQmlEngine* engine, const QDir& output)
     Placement clipPlacement(temporary.filePath(u"clipboard.ini"_s), u"Clipboard"_s);
     WindowFrame frame(false);
     WindowFrame clipFrame(false);
-    int launcherAsked = 0, clipboardAsked = 0; // the last row's requests for the settings
+    int launcherAsked = 0, clipboardAsked = 0, guideAsked = 0; // the last row's requests for the settings
     QObject::connect(&launcher, &Launcher::shortcutSettingsRequested, [&] { ++launcherAsked; });
+    QObject::connect(&launcher, &Launcher::guideRequested, [&] { ++guideAsked; });
     QObject::connect(&clipboard, &Clipboard::shortcutSettingsRequested, [&] { ++clipboardAsked; });
     QJsonArray checks;
     bool passed = true;
@@ -2200,9 +2276,20 @@ bool checkShortcutPanels(QQmlEngine* engine, const QDir& output)
         for (const QString& key : absent)
             check(!keys.contains(key), name + u": leaves out " + key);
         check(visualNamed(tip->contentItem(), u"shortcutLink"_s) != nullptr, name + u": the last row leads to all shortcuts"_s);
-        { // the search syntax (GitHub #516): the launcher's alone
+        { // the search syntax (GitHub #516) and 功能一览 link: the launcher's alone, no overlap
+            const QQuickItem* allLink = visualNamed(tip->contentItem(), u"shortcutLink"_s);
+            const QQuickItem* guideLink = visualNamed(tip->contentItem(), u"shortcutGuideLink"_s);
             const QQuickItem* syntax = visualNamed(tip->contentItem(), u"shortcutSyntaxLink"_s);
             check((syntax && syntax->isVisible()) == (name == u"launcher"), name + u": the search syntax only on the launcher's card"_s);
+            check((guideLink && guideLink->isVisible()) == (name == u"launcher"), name + u": the guide link only on the launcher's card"_s);
+            if (name == u"launcher" && allLink && guideLink && syntax) {
+                const qreal allRight = allLink->mapToScene({allLink->width(), 0}).x();
+                const qreal guideLeft = guideLink->mapToScene({0, 0}).x();
+                const qreal guideRight = guideLink->mapToScene({guideLink->width(), 0}).x();
+                const qreal syntaxLeft = syntax->mapToScene({0, 0}).x();
+                check(guideLeft >= allRight + 8 && syntaxLeft >= guideRight + 8,
+                    name + u": footer links have clean spacing (%1 / %2..%3 / %4)"_s.arg(allRight).arg(guideLeft).arg(guideRight).arg(syntaxLeft));
+            }
         }
         { // what a key does in a menu's words at this 界面大小, as the capture's and the pin's key cards
             const QObject* theme = engine->singletonInstance<QObject*>(u"WinShun"_s, u"Theme"_s);
@@ -2224,6 +2311,13 @@ bool checkShortcutPanels(QQmlEngine* engine, const QDir& output)
         QQuickItem* link = tip ? visualNamed(tip->contentItem(), u"shortcutLink"_s) : nullptr;
         if (link) click(tip, link);
         check(asked == 1 && !tipWindow(), name + u": the last row asks for the settings and closes the panel"_s);
+        if (name == u"launcher") {
+            click(window, button);
+            tip = tipWindow();
+            QQuickItem* guide = tip ? visualNamed(tip->contentItem(), u"shortcutGuideLink"_s) : nullptr;
+            if (guide) click(tip, guide);
+            check(guideAsked == 1 && !tipWindow(), name + u": the guide link asks for 功能一览 and closes the panel"_s);
+        }
     };
 
     {
@@ -2458,7 +2552,7 @@ bool checkShortcutPanels(QQmlEngine* engine, const QDir& output)
         };
         // Programs made up in the temporary folder: no icon of their own is
         // what the log should say of them (madeUpProgramIcon), not a warning to count.
-        g_madeUpPrograms.append(temporary.path());
+        g_madeUpPrograms.append(QDir::toNativeSeparators(temporary.path() + u'/')); // as Windows logs the path
         for (const AdminCase& test : adminCases) {
             SearchResult result;
             result.name = test.name;
@@ -3061,7 +3155,8 @@ bool checkKeywordScope(QQmlEngine* engine, const QDir& output)
             return false;
         }
         manifest.write(R"({"manifest":1,"id":"test.keys","name":"Keys fixture","version":"1.0.0","commands":[
-            {"id":"sum","keyword":"sum","title":"求和","run":{"items":[{"id":"r","title":"3*7 = 21"}]}},
+            {"id":"sum","keyword":"sum","title":"求和","icon":"ph:arrows-clockwise","run":{"items":[{"id":"r","title":"3*7 = 21"}]}},
+            {"id":"empty","keyword":"empty","title":"空列表","run":{"items":[]}},
             {"id":"calc","keyword":"calc","mode":"instant","title":"Calc","run":{"items":[{"id":"r","title":"1+1 = 2"}]}}]})");
     }
     plugin::Host host({.userPluginDir = temporary.filePath(u"plugins"_s)});
@@ -3098,7 +3193,7 @@ bool checkKeywordScope(QQmlEngine* engine, const QDir& output)
     launcher.setWindow(window);
     frame.setWindow(window);
     placement.setWindow(window);
-    placement.rememberWidth(760, 640);
+    placement.rememberWidth(640, 640);
     showOffScreen(window);
     placement.placeOn(window->screen());
 
@@ -3187,8 +3282,24 @@ bool checkKeywordScope(QQmlEngine* engine, const QDir& output)
         const QString wordsGo = start.scope == Launcher::Apps ? QCoreApplication::translate("ws::Launcher", "改搜应用")
                                                               : QCoreApplication::translate("ws::Launcher", "改搜文件名");
         check(launcher.keyHints().value(u"tab"_s).toString() == wordsGo, start.name + u": Shift+Tab says where the words go"_s);
-        if (!pictured)
+        if (!pictured) {
             pictured = saveGrab(window, output.filePath(u"keyword-scope-command.png"_s));
+            // Check the rendered strokes. A white tint can still leave a grey glyph.
+            const auto* slot = visualNamed(tabs, u"pluginIconSlot"_s);
+            int peak = 0;
+            if (slot) {
+                const QImage image = window->grabWindow();
+                const qreal scale = image.devicePixelRatio();
+                const QRect area = QRectF(slot->mapToScene(QPointF()) * scale, slot->size() * scale)
+                                       .toAlignedRect().intersected(image.rect());
+                for (int y = area.top(); y <= area.bottom(); ++y)
+                    for (int x = area.left(); x <= area.right(); ++x) {
+                        const QColor c = image.pixelColor(x, y);
+                        peak = std::max(peak, std::min({c.red(), c.green(), c.blue()}));
+                    }
+            }
+            check(peak >= 220, u"command icon has white strokes (peak %1)"_s.arg(peak));
+        }
         erase(4);
         check(launcher.query() == u"sum" && launcher.scope() == start.scope && launcher.fileType() == fileType
                 && launcher.pluginKeyword().isEmpty() && tabs->property("current").toInt() == start.tab,
@@ -3267,6 +3378,84 @@ bool checkKeywordScope(QQmlEngine* engine, const QDir& output)
         }
         check(foundInside && !leakedOutside, u"#867: folder keyword + space + query searches strictly inside the favorite folder"_s);
         launcher.setFavorites(nullptr);
+    }
+    // #921: empty keyword/screenshot-history states must not say "没有找到“jt”",
+    // non-empty keyword searches must quote only the words after the keyword,
+    // and "jt " must also work inside the search panel's non-All scopes.
+    {
+        std::vector<Launcher::Screenshot> fakeShots;
+        QString reason;
+        Launcher::ScreenshotHooks hooks;
+        hooks.list = [&](const QString& words) {
+            std::vector<Launcher::Screenshot> out;
+            for (const Launcher::Screenshot& s : fakeShots) {
+                if (words.isEmpty() || s.ocr.contains(words, Qt::CaseInsensitive))
+                    out.push_back(s);
+            }
+            return out;
+        };
+        hooks.emptyReason = [&] { return reason; };
+        launcher.setScreenshots(u"jt"_s, std::move(hooks));
+        launcher.setScope(Launcher::All);
+
+        launcher.setQuery(u"jt "_s);
+        settled();
+        const QString blankShotTitle = window->property("emptyTitle").toString();
+        const QString blankShotHint = window->property("emptyHint").toString();
+        check(launcher.screenshotMode() && launcher.results()->count() == 0 && !blankShotTitle.contains(u"jt"_s)
+                && !blankShotHint.isEmpty(),
+            u"#921: empty screenshot history does not claim \"jt\" was not found (got: %1)"_s.arg(blankShotTitle));
+        saveGrab(window, output.filePath(u"keyword-scope-shot-empty.png"_s));
+
+        reason = u"clipboardOff"_s;
+        launcher.refreshScreenshots();
+        settled();
+        const QString clipOffTitle = window->property("emptyTitle").toString();
+        const QString clipOffHint = window->property("emptyHint").toString();
+        check(clipOffTitle != blankShotTitle && clipOffHint != blankShotHint && !clipOffTitle.contains(u"jt"_s),
+            u"#921: clipboardOff screenshot history explains why it is empty (got: %1 | %2)"_s.arg(clipOffTitle, clipOffHint));
+        saveGrab(window, output.filePath(u"keyword-scope-shot-clip-off.png"_s));
+
+        reason = u"paused"_s;
+        launcher.refreshScreenshots();
+        settled();
+        const QString pausedTitle = window->property("emptyTitle").toString();
+        check(pausedTitle != blankShotTitle && pausedTitle != clipOffTitle && !pausedTitle.contains(u"jt"_s),
+            u"#921: paused screenshot history explains clipboard is paused (got: %1)"_s.arg(pausedTitle));
+
+        reason = u"screenshotsOff"_s;
+        launcher.refreshScreenshots();
+        settled();
+        const QString shotsOffTitle = window->property("emptyTitle").toString();
+        check(shotsOffTitle != blankShotTitle && shotsOffTitle != clipOffTitle && !shotsOffTitle.contains(u"jt"_s),
+            u"#921: screenshotsOff screenshot history explains recording is off (got: %1)"_s.arg(shotsOffTitle));
+        saveGrab(window, output.filePath(u"keyword-scope-shot-off.png"_s));
+
+        reason.clear();
+        launcher.setQuery(u"jt 发票"_s);
+        settled();
+        const QString missShotTitle = window->property("emptyTitle").toString();
+        check(launcher.screenshotMode() && launcher.results()->count() == 0 && missShotTitle.contains(u"发票"_s)
+                && !missShotTitle.contains(u"jt"_s),
+            u"#921: screenshot history miss quotes only the search words, not the keyword (got: %1)"_s.arg(missShotTitle));
+
+        launcher.setQuery(u"empty "_s);
+        settled();
+        const QString blankPluginTitle = window->property("emptyTitle").toString();
+        check(launcher.pluginKeyword() == u"empty" && launcher.results()->count() == 0
+                && window->property("showEmptyState").toBool() && !blankPluginTitle.contains(u"empty"_s),
+            u"#921: empty plugin keyword list does not claim the keyword itself was not found (got: %1)"_s.arg(blankPluginTitle));
+
+        fakeShots.push_back({1, {}, u"示例截图文字"_s, 1280, 720, QDateTime::currentMSecsSinceEpoch()});
+        launcher.setPanel(true);
+        launcher.chooseScope(Launcher::Files);
+        launcher.setQuery(u"jt "_s);
+        settled();
+        check(launcher.screenshotMode() && launcher.results()->count() == 1,
+            u"#921: screenshot history keyword \"jt \" works in the search panel's Files scope"_s);
+        launcher.setPanel(false);
+        launcher.setScope(Launcher::All);
+        launcher.setScreenshots({}, {});
     }
     launcher.setQuery({});
     settled();

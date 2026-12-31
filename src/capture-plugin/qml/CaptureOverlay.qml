@@ -24,6 +24,10 @@ Window {
     // The line round what is chosen, in whole screen pixels: the same one a
     // long screenshot and a recording have.
     readonly property int line: session.frameLine(dpr, session.frameWeight)
+    // A square picture still has a soft outline. A chosen image radius
+    // replaces it, in the picture's own pixels. Neither affects hit testing.
+    readonly property real outlineRadius: 8
+    readonly property real selectionRadius: session.cornerRadius > 0 || corners.dragging ? px(session.cornerRadius) : outlineRadius
     readonly property rect selection: screenModel.selection
     readonly property bool selectedHere: selection.width > 0
     readonly property bool hoverMotionOn: SystemTheme.animations && session.hoverAnimation !== "off"
@@ -67,7 +71,9 @@ Window {
         }
     }
 
-    flags: Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Tool
+    // Frameless alone still lets Qt paint a title on entering full screen.
+    // Its thin font can make the first capture wait for every system font (#893).
+    flags: Qt.Tool | Qt.FramelessWindowHint | Qt.CustomizeWindowHint | Qt.WindowStaysOnTopHint
     color: "black"
     title: qsTr("截图")
 
@@ -101,47 +107,13 @@ Window {
 
         readonly property color tint: Qt.rgba(0, 0, 0, 0.45)
         readonly property bool clearHere: overlay.selectedHere || overlay.hoverHere
-        // Within the window: one over several monitors reaches beyond its edges.
-        readonly property real edgeLeft: Math.max(0, Math.min(width, overlay.px(overlay.shown.x)))
-        readonly property real edgeTop: Math.max(0, Math.min(height, overlay.py(overlay.shown.y)))
-        readonly property real edgeRight: Math.max(0, Math.min(width, overlay.px(overlay.shown.x + overlay.shown.width)))
-        readonly property real edgeBottom: Math.max(0, Math.min(height, overlay.py(overlay.shown.y + overlay.shown.height)))
-        // 圆角 (the toolbar's button): the selection's corners are rounded, in logical px
-        // here; none while only a window is hovered. One ring takes the place of the four bars.
-        readonly property real cornerRadius: !overlay.selectedHere ? 0
-            : Math.min(overlay.px(overlay.session.cornerRadius), overlay.px(overlay.selection.width) / 2,
-                       overlay.py(overlay.selection.height) / 2)
-        readonly property bool rounded: cornerRadius > 0
 
         anchors.fill: parent
         visible: overlay.screenModel.dimmed
 
         Rectangle {
-            visible: !shade.rounded || !shade.clearHere
-            width: parent.width
-            height: shade.clearHere ? shade.edgeTop : parent.height
-            color: shade.tint
-        }
-        Rectangle {
-            visible: shade.clearHere && !shade.rounded
-            y: shade.edgeBottom
-            width: parent.width
-            height: parent.height - shade.edgeBottom
-            color: shade.tint
-        }
-        Rectangle {
-            visible: shade.clearHere && !shade.rounded
-            y: shade.edgeTop
-            width: shade.edgeLeft
-            height: shade.edgeBottom - shade.edgeTop
-            color: shade.tint
-        }
-        Rectangle {
-            visible: shade.clearHere && !shade.rounded
-            x: shade.edgeRight
-            y: shade.edgeTop
-            width: parent.width - shade.edgeRight
-            height: shade.edgeBottom - shade.edgeTop
+            visible: !shade.clearHere
+            anchors.fill: parent
             color: shade.tint
         }
         Rectangle { // a ring around the selection, wide enough to reach every corner of the window; its inner edge is the rounded selection
@@ -149,39 +121,37 @@ Window {
 
             readonly property real reach: Math.ceil(Math.hypot(shade.width, shade.height)) + 2
 
-            visible: shade.clearHere && shade.rounded
+            visible: shade.clearHere
             objectName: "captureCornerRing"
             x: overlay.px(overlay.shown.x) - reach
             y: overlay.py(overlay.shown.y) - reach
             width: overlay.px(overlay.shown.width) + 2 * reach
             height: overlay.py(overlay.shown.height) + 2 * reach
-            radius: shade.cornerRadius + reach
+            radius: reach + (overlay.selectedHere ? overlay.selectionRadius : overlay.outlineRadius)
             color: "transparent"
             border.width: reach
+            border.pixelAligned: false
             border.color: shade.tint
             antialiasing: true
         }
     }
 
-    Item { // the window or control a click picks (or Shift+click unions with, #776)
+    component Outline: Rectangle {
+        radius: overlay.outlineRadius
+        color: "transparent"
+        border.width: overlay.px(overlay.line)
+        border.pixelAligned: false
+        border.color: Theme.accent
+        antialiasing: true
+    }
+
+    Outline { // the window or control a click picks (or Shift+click unions with, #776)
         visible: overlay.hoverHere || overlay.addHoverHere
         x: overlay.px(overlay.hover.x)
         y: overlay.py(overlay.hover.y)
         width: overlay.px(overlay.hover.width)
         height: overlay.py(overlay.hover.height)
-
-        readonly property real lineX: overlay.px(overlay.line)
-        readonly property real lineY: overlay.py(overlay.line)
-
-        Rectangle {
-            visible: overlay.addHoverHere
-            anchors.fill: parent
-            color: Qt.rgba(Theme.accent.r, Theme.accent.g, Theme.accent.b, 0.14)
-        }
-        Rectangle { x: 0; y: 0; width: parent.width; height: parent.lineY; color: Theme.accent }
-        Rectangle { x: 0; y: parent.height - parent.lineY; width: parent.width; height: parent.lineY; color: Theme.accent }
-        Rectangle { x: 0; y: parent.lineY; width: parent.lineX; height: Math.max(0, parent.height - 2 * parent.lineY); color: Theme.accent }
-        Rectangle { x: parent.width - parent.lineX; y: parent.lineY; width: parent.lineX; height: Math.max(0, parent.height - 2 * parent.lineY); color: Theme.accent }
+        color: overlay.addHoverHere ? Qt.rgba(Theme.accent.r, Theme.accent.g, Theme.accent.b, 0.14) : "transparent"
     }
 
     Item { // the selection's frame, just outside it, and its eight handles
@@ -195,19 +165,12 @@ Window {
         width: overlay.px(overlay.selection.width)
         height: overlay.py(overlay.selection.height)
 
-        Item { // four solid edges leave the selection uncovered (#498, #824)
-            readonly property real lineX: overlay.px(overlay.line)
-            readonly property real lineY: overlay.py(overlay.line)
-
-            x: -lineX
-            y: -lineY
-            width: parent.width + 2 * lineX
-            height: parent.height + 2 * lineY
-
-            Rectangle { x: 0; y: 0; width: parent.width; height: parent.lineY; color: Theme.accent }
-            Rectangle { x: 0; y: parent.height - parent.lineY; width: parent.width; height: parent.lineY; color: Theme.accent }
-            Rectangle { x: 0; y: parent.lineY; width: parent.lineX; height: Math.max(0, parent.height - 2 * parent.lineY); color: Theme.accent }
-            Rectangle { x: parent.width - parent.lineX; y: parent.lineY; width: parent.lineX; height: Math.max(0, parent.height - 2 * parent.lineY); color: Theme.accent }
+        Outline {
+            x: -overlay.px(overlay.line)
+            y: -overlay.py(overlay.line)
+            width: frame.width - 2 * x
+            height: frame.height - 2 * y
+            radius: overlay.selectionRadius + border.width
         }
 
         Repeater {
@@ -268,6 +231,16 @@ Window {
                 border.color: Theme.accentText
             }
         }
+
+        CaptureCornerHandles {
+            id: corners
+            picture: pictureMouse
+            anchors.fill: parent
+            session: overlay.session
+            screenModel: overlay.screenModel
+            annot: overlay.annotation
+            keyTarget: keys
+        }
     }
 
     AnnotateLayer { // the selected object's handles, the text box, words by the selection
@@ -282,7 +255,7 @@ Window {
         barRect: Qt.rect(toolbar.x + bar.x, toolbar.y + bar.y, bar.width, bar.height)
         blockRect: toolbar.visibleRows
         toolbarSide: toolbar.side
-        toolbarShown: toolbar.visible
+        toolbarShown: toolbar.visible && !toolbar.menuOpen
         keyHintsShowing: keyHints.showing
     }
 
@@ -305,7 +278,7 @@ Window {
         dpr: overlay.dpr
         // With a selection, on its monitor; before one, where the pointer is.
         here: overlay.session.hasSelection ? overlay.homeSelected : overlay.screenModel.cursorHere
-        suppressed: bar.keysOpen
+        suppressed: bar.keysOpen || toolbar.menuOpen
         blockers: overlay.homeSelected
             ? [Qt.rect(overlay.px(overlay.selection.x), overlay.py(overlay.selection.y),
                        overlay.px(overlay.selection.width), overlay.py(overlay.selection.height)),
@@ -373,6 +346,7 @@ Window {
         property bool panelMade: false
         onPanelShownChanged: if (panelShown) panelMade = true
         readonly property AnnotateStylePanel panel: stylePanelLoader.item as AnnotateStylePanel
+        readonly property bool menuOpen: (panel?.sizeMenuOpen ?? false) || (bar.familyMenu?.visible ?? false)
         readonly property AnnotateSmartHint smartHint: smartHintLoader.item as AnnotateSmartHint
         // A drawing, moving or reshaping gesture reaching the rows in view
         // (3.5): the toolbar fades out of the way until it ends. For an
@@ -495,7 +469,8 @@ Window {
                 x: toolbar.rowX(width)
                 y: toolbar.panelY
                 height: toolbar.panelHeight
-                room: overlay.width - 8
+                room: Math.max(0, overlay.px(toolbar.toolbarArea.width) - 8)
+                toolbarRect: toolbar.visibleRows
                 annot: overlay.annotation
                 dpr: overlay.dpr
                 direction: toolbar.side === "below" ? 1 : -1
@@ -629,6 +604,7 @@ Window {
             }
             Text {
                 id: hint
+                objectName: "captureLoupeHint"
                 width: parent.width
                 // With the eyedropper on (I) the magnifier is its: a click takes the colour for the tool.
                 text: overlay.annotation !== null && overlay.annotation.picking ? qsTr("单击取色 · Esc 取消")
@@ -678,6 +654,7 @@ Window {
         brushColor: overlay.screenModel.brushColor
 
         MouseArea {
+            id: pictureMouse
             anchors.fill: parent
             hoverEnabled: true
             cursorShape: undefined // inherit CapturePointer's RGBA crosshair
@@ -703,6 +680,12 @@ Window {
         id: keys
         focus: true
         function handleKey(event) {
+            if (corners.dragging) {
+                if (event.key === Qt.Key_Escape)
+                    corners.cancel()
+                event.accepted = true
+                return
+            }
             if (event.key === Qt.Key_Escape && bar.closeKeys()) { // the key list first
                 event.accepted = true
                 return

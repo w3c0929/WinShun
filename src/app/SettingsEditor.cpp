@@ -1,3 +1,4 @@
+#include "PluginStorage.h"
 #include "SettingsEditor.h"
 #include "DoubleTapAction.h"
 #include "TrayAction.h"
@@ -197,6 +198,7 @@ SettingsEditor::SettingsEditor(const Settings& settings, const QString& runningR
     : QObject(parent)
     , m_settings(settings)
     , m_runningRenderer(runningRenderer)
+    , m_pluginFolder(QDir::toNativeSeparators(pluginstorage::folder(Settings::dataDir())))
     , m_knownShares(unc::knownShares())
     , m_knownWsl(wsl::distributions())
     , m_knownFolders(Settings::knownFolders())
@@ -322,6 +324,7 @@ void SettingsEditor::setSettings(const Settings& settings)
     const bool drives = settings.selectedDrives != m_settings.selectedDrives;
     m_settings = settings;
     m_previewHotkeyError.clear();
+    m_dialogJumpHotkeyError.clear();
     m_openHotkeyError.clear();
     m_fileActionError.clear();
     emit changed();
@@ -676,11 +679,11 @@ void SettingsEditor::setStartPlacesAtBottom(bool on)
     commit();
 }
 
-void SettingsEditor::setFavoriteTiles(bool on)
+void SettingsEditor::setFavoriteStyle(const QString& style)
 {
-    if (m_settings.favoriteTiles == on)
+    if (m_settings.favoriteStyle == style || (style != u"list" && style != u"tiles" && style != u"icons"))
         return;
-    m_settings.favoriteTiles = on;
+    m_settings.favoriteStyle = style;
     commit();
 }
 
@@ -996,6 +999,9 @@ void SettingsEditor::setPreviewHotkey(const QString& shortcut)
         error = tr("这个快捷键已用于全局操作，请换一个");
     if (error.isEmpty() && !value.isEmpty() && value == m_settings.openHotkey)
         error = tr("这个快捷键已用来打开结果，请换一个");
+    if (!value.isEmpty() && m_settings.dialogJump && m_settings.dialogBar
+        && hotkeys::normalized(value) == hotkeys::normalized(m_settings.dialogJumpHotkey))
+        error = tr("这个快捷键用于输入或其他操作，请换一个");
     if (m_settings.fileHotkeyTaken(value))
         error = tr("这个快捷键已用于其他文件操作，请换一个");
     m_previewHotkeyError = error;
@@ -1567,6 +1573,10 @@ void SettingsEditor::setRecordingHotkey(bool recording)
     if (m_recordingHotkey == recording)
         return;
     m_recordingHotkey = recording;
+    if (recording && !m_dialogJumpHotkeyError.isEmpty()) {
+        m_dialogJumpHotkeyError.clear();
+        emit changed();
+    }
     m_capture.reset();
     // The recorder gets its keys from the keyboard itself, ahead of Qt,
     // Windows and other programs (see ShortcutCapture), as ordinary key events.
@@ -1966,105 +1976,6 @@ void SettingsEditor::setRememberAdmin(bool on)
     commit();
 }
 
-void SettingsEditor::setDialogBar(bool on)
-{
-    if (m_settings.dialogBar == on)
-        return;
-    m_settings.dialogBar = on;
-    commit();
-}
-
-void SettingsEditor::setDialogBarPlace(const QString& place)
-{
-    if (m_settings.dialogBarPlace == place)
-        return;
-    m_settings.dialogBarPlace = place;
-    commit();
-}
-
-QString SettingsEditor::dialogBarScope() const
-{
-    if (m_settings.dialogBarFolderOnly)
-        return u"only"_s;
-    return m_settings.dialogBarFolderFirst ? u"first"_s : u"all"_s;
-}
-
-void SettingsEditor::setDialogBarScope(const QString& scope)
-{
-    if (scope != u"all" && scope != u"first" && scope != u"only")
-        return;
-    if (scope == dialogBarScope())
-        return;
-    m_settings.dialogBarFolderOnly = scope == u"only";
-    if (!m_settings.dialogBarFolderOnly)
-        m_settings.dialogBarFolderFirst = scope == u"first";
-    commit();
-}
-
-void SettingsEditor::setDialogBarSuggestions(bool on)
-{
-    if (m_settings.dialogBarSuggestions == on)
-        return;
-    m_settings.dialogBarSuggestions = on;
-    commit();
-}
-
-void SettingsEditor::setDialogBarSuggestOpen(bool on)
-{
-    if (m_settings.dialogBarSuggestOpen == on)
-        return;
-    m_settings.dialogBarSuggestOpen = on;
-    commit();
-}
-
-void SettingsEditor::setDialogBarSuggestClipboard(bool on)
-{
-    if (m_settings.dialogBarSuggestClipboard == on)
-        return;
-    m_settings.dialogBarSuggestClipboard = on;
-    commit();
-}
-
-void SettingsEditor::setDialogBarSuggestFavorites(bool on)
-{
-    if (m_settings.dialogBarSuggestFavorites == on)
-        return;
-    m_settings.dialogBarSuggestFavorites = on;
-    commit();
-}
-
-void SettingsEditor::setDialogBarSuggestRecent(bool on)
-{
-    if (m_settings.dialogBarSuggestRecent == on)
-        return;
-    m_settings.dialogBarSuggestRecent = on;
-    commit();
-}
-
-void SettingsEditor::setDialogBarHover(bool on)
-{
-    if (m_settings.dialogBarHover == on)
-        return;
-    m_settings.dialogBarHover = on;
-    commit();
-}
-
-void SettingsEditor::setDialogTyping(bool on)
-{
-    if (m_settings.dialogTyping == on)
-        return;
-    m_settings.dialogTyping = on;
-    commit();
-}
-
-void SettingsEditor::setDialogJump(bool on)
-{
-    if (m_settings.dialogJump == on)
-        return;
-    m_settings.dialogJump = on;
-    commit();
-}
-
 void SettingsEditor::setFileManager(const QString& manager)
 {
     if (m_settings.fileManager == manager)
@@ -2405,6 +2316,14 @@ void SettingsEditor::setDialogAutoJumpWhen(const QString& when)
     if (m_settings.dialogAutoJumpWhen == when || (when != u"open" && when != u"back"))
         return;
     m_settings.dialogAutoJumpWhen = when;
+    commit();
+}
+
+void SettingsEditor::setDialogRememberFolder(bool on)
+{
+    if (m_settings.dialogRememberFolder == on)
+        return;
+    m_settings.dialogRememberFolder = on;
     commit();
 }
 

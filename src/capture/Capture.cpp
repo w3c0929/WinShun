@@ -173,6 +173,7 @@ QString outcomeName(CaptureSession::Action action)
     case CaptureSession::Action::Cancel: return u"cancelled"_s;
     case CaptureSession::Action::Long: return u"long"_s;
     case CaptureSession::Action::Record: return u"record"_s;
+    case CaptureSession::Action::OpenQrLink:
     case CaptureSession::Action::Qr: return u"qr"_s;
     case CaptureSession::Action::Formula: return u"formula"_s;
     case CaptureSession::Action::Delay: return u"delay"_s;
@@ -344,6 +345,7 @@ bool needsDesktopBand(CaptureSession::Action action, bool readsWords)
     case Action::OcrTranslate:
     case Action::Formula:
     case Action::Qr:
+    case Action::OpenQrLink:
     case Action::Long:
     case Action::Record:
     case Action::Collage: // its window
@@ -828,12 +830,8 @@ void Capture::destroyOverlays()
     m_standby.Reset(); // the monitors changed, the graphics card with them perhaps
 }
 
-void Capture::trigger()
+void Capture::trigger(HotkeyTiming timing)
 {
-    if (m_recorder && m_recorder->active()) {
-        m_recorder->finish();
-        return;
-    }
     if (m_countdown) { // the hotkey again: the wait is over, nothing is taken
         cancelCountdown();
         return;
@@ -844,7 +842,7 @@ void Capture::trigger()
     }
     switch (m_state) {
     case State::Idle:
-        start();
+        start(QuickPurpose::None, timing);
         break;
     case State::Waiting:
     case State::Showing:
@@ -856,27 +854,27 @@ void Capture::trigger()
     }
 }
 
-void Capture::triggerOcr(OcrPurpose purpose)
+void Capture::triggerOcr(OcrPurpose purpose, HotkeyTiming timing)
 {
     triggerQuick(purpose == OcrPurpose::Translate ? QuickPurpose::Translate
         : purpose == OcrPurpose::ReadTable        ? QuickPurpose::ReadTable
-                                                  : QuickPurpose::ReadText);
+                                                  : QuickPurpose::ReadText, timing);
 }
 
-void Capture::triggerPin()
+void Capture::triggerPin(HotkeyTiming timing)
 {
-    triggerQuick(QuickPurpose::Pin);
+    triggerQuick(QuickPurpose::Pin, timing);
 }
 
-void Capture::triggerCopy()
+void Capture::triggerCopy(HotkeyTiming timing)
 {
-    triggerQuick(QuickPurpose::Copy);
+    triggerQuick(QuickPurpose::Copy, timing);
 }
 
 void Capture::triggerRecord()
 {
-    if (m_recorder && m_recorder->active())
-        m_recorder->finish(); // asked again while it records: it stops, as by the hotkey
+    if (recordingActive())
+        m_recorder->finish(); // asked again while recording: stop and save
     else
         triggerQuick(QuickPurpose::Record);
 }
@@ -932,8 +930,7 @@ std::optional<CaptureSession::Action> Capture::pictureAction(QuickPurpose purpos
 
 void Capture::triggerWhole(Whole what, const QString& after)
 {
-    if (what == Whole::None || m_state != State::Idle || (m_recorder && m_recorder->active()) || m_countdown
-        || (m_long && m_long->running()))
+    if (what == Whole::None || m_state != State::Idle || m_countdown || (m_long && m_long->running()))
         return;
     m_whole = what;
     m_wholeAfter = after == u"copy" ? std::optional(CaptureSession::Action::Copy)
@@ -975,14 +972,14 @@ void Capture::selectAgain(const QRect& region)
     m_again = {}; // a start that gave up before choosing does not leave it to the next capture
 }
 
-void Capture::triggerQuick(QuickPurpose purpose)
+void Capture::triggerQuick(QuickPurpose purpose, HotkeyTiming timing)
 {
     if (purpose == QuickPurpose::None)
         return;
-    if ((m_recorder && m_recorder->active()) || m_countdown || (m_long && m_long->running()))
+    if ((purpose == QuickPurpose::Record && recordingActive()) || m_countdown || (m_long && m_long->running()))
         return;
     if (m_state == State::Idle) {
-        start(purpose);
+        start(purpose, timing);
         return;
     }
     if (m_state != State::Waiting && m_state != State::Showing)
@@ -1029,7 +1026,7 @@ QString Capture::quickNotice() const
     return {};
 }
 
-void Capture::start(QuickPurpose purpose)
+void Capture::start(QuickPurpose purpose, HotkeyTiming timing)
 {
     const bool quiet = std::exchange(m_quietStart, false);
     if (QGuiApplication::screens().isEmpty())
@@ -1039,6 +1036,8 @@ void Capture::start(QuickPurpose purpose)
     m_quickPurpose = purpose;
     m_openingNotice.clear();
     const bool ocrOnly = purpose == QuickPurpose::ReadText || purpose == QuickPurpose::ReadTable || purpose == QuickPurpose::Translate;
+    m_hotkey = timing;
+    m_startedAt = static_cast<qint64>(::GetTickCount64());
     m_clock.start();
     m_faultsBefore = pageFaults();
     m_reported = false;
@@ -1049,6 +1048,7 @@ void Capture::start(QuickPurpose purpose)
     }
     m_session.setStyles(annot::StyleMemory::fromJson(m_callbacks.annotateStyles ? m_callbacks.annotateStyles() : QString()));
     m_session.setLastTools(m_callbacks.lastTools ? m_callbacks.lastTools() : QStringList());
+    m_session.setRecordingActive(recordingActive());
     // Read before anything of ours shows: the Start menu, search or a shell
     // flyout in front stays in the picture (wanted), and is closed after.
     const HWND foreground = ::GetForegroundWindow();
@@ -1093,6 +1093,10 @@ void Capture::start(QuickPurpose purpose)
     for (const Overlay& overlay : m_overlays)
         if (overlay.window)
             overlayWindows.push_back(reinterpret_cast<HWND>(overlay.window->winId()));
+    if (recordingActive()) {
+        if (const HWND panel = m_recorder->panelHwnd())
+            overlayWindows.push_back(panel);
+    }
     m_snapshot = WindowSnapshot::take(overlayWindows);
     m_listMs = m_clock.elapsed();
 
@@ -1122,7 +1126,9 @@ void Capture::start(QuickPurpose purpose)
             overlay.model->setToolbarBounds({});
         const HMONITOR monitor = overlay.monitor();
         const auto shot = std::ranges::find(m_shots, monitor, &Grabber::Shot::monitor);
-        if (shot == m_shots.end() || !overlay.window) {
+        // A failed BitBlt still leaves a monitor in the list. show() cannot
+        // reveal an empty image, so it must not start a selection either.
+        if (shot == m_shots.end() || shot->image.isNull() || !overlay.window) {
             overlay.model->setImage({});
             continue;
         }
@@ -1132,11 +1138,24 @@ void Capture::start(QuickPurpose purpose)
         screens.push_back(overlay.model);
     }
     if (screens.empty()) {
-        qWarning() << "Screen capture: no monitor matched the overlays; made again";
+        const bool noImage = std::ranges::none_of(m_shots, [](const Grabber::Shot& shot) { return !shot.image.isNull(); });
+        const QString stage = noImage ? u"grab"_s : u"monitor-match"_s;
+        qWarning().noquote() << "Screen capture: no usable screen at" << stage << "after" << m_grabMs << "ms";
+        QJsonObject details {{u"stage"_s, stage}, {u"grab_ms"_s, m_grabMs},
+            {u"monitors"_s, static_cast<qint64>(m_shots.size())}, {u"rebuilding"_s, !noImage}};
+        m_hotkey.report(details, m_startedAt, -1);
+        diagnostics::record(u"capture-start-failed"_s, details);
         m_shots.clear();
         m_cursorPatches.clear();
         m_snapshot.clear();
-        screensChanged();
+        if (!noImage)
+            screensChanged();
+        else
+            m_trim.start();
+        if (m_callbacks.ended)
+            m_callbacks.ended();
+        if (m_callbacks.cannotShow)
+            m_callbacks.cannotShow(tr("没有可用的屏幕画面。请确认桌面已解锁、远程连接正常，切换显示器后稍等再试。若仍异常，请在“设置 › 常规 › 诊断日志”导出 WinShun-diagnostics.zip。"));
         return;
     }
     // The models keep their overlay's index: the session addresses them by it.
@@ -1411,7 +1430,7 @@ void Capture::onSurfaceReady(const std::vector<HWND>&)
     m_reported = true;
     m_upClock.start();
     m_upFaults = static_cast<qint64>(pageFaults() - m_faultsBefore);
-    qInfo().noquote() << u"Screen capture: overlay up %1 ms after the hotkey (grab %2 ms: %3; %4 windows listed in %5 ms; session begun at %7 ms, windows shown at %8 ms; %9 page faults; over full-screen %10 via UIAccess surface in %6 ms)"_s
+    qInfo().noquote() << u"Screen capture: overlay up %1 ms after preparation (grab %2 ms: %3; %4 windows listed in %5 ms; session begun at %7 ms, windows shown at %8 ms; %9 page faults; over full-screen %10 via UIAccess surface in %6 ms)"_s
                              .arg(m_clock.elapsed())
                              .arg(m_grabMs)
                              .arg(m_grabReport)
@@ -1570,7 +1589,7 @@ void Capture::shellViewTick()
     const bool front = window && win::bringToFront(window) != win::Front::Refused;
     if (window)
         window->requestActivate();
-    qInfo().noquote() << u"Screen capture: %1 closed%2, the overlay in front %3 ms after the hotkey%4"_s
+    qInfo().noquote() << u"Screen capture: %1 closed%2, the overlay in front %3 ms after preparation%4"_s
                              .arg(QString::fromWCharArray(name))
                              .arg(m_shellViewEscMs >= 0 ? u" with Esc at %1 ms"_s.arg(m_shellViewEscMs) : QString())
                              .arg(m_shellViewMs)
@@ -1796,7 +1815,8 @@ void Capture::recordCapture(CaptureSession::Action action, const QRect& rect)
     }
     const bool software = QQuickWindow::sceneGraphBackend() == "software"_L1; // graphicsApi() says Direct3D then too
     const QRect selected = !rect.isEmpty() ? rect : m_session.hasSelection() ? m_session.selectionRect() : QRect();
-    QJsonObject details {{u"overlay_up_ms"_s, m_reported && m_upClock.isValid() ? m_clock.elapsed() - m_upClock.elapsed() : -1},
+    const qint64 overlayMs = m_reported && m_upClock.isValid() ? m_clock.msecsTo(m_upClock) : -1;
+    QJsonObject details {{u"overlay_up_ms"_s, overlayMs},
         {u"grab_ms"_s, m_grabMs}, {u"begun_ms"_s, m_beginMs}, {u"shown_ms"_s, m_showMs},
         {u"page_faults"_s, m_reported ? m_upFaults : -1}, {u"refresh_hz"_s, refresh}, {u"graphics"_s, cards},
         {u"presented"_s, software ? u"software"_s : qEnvironmentVariableIsSet("WINSHUN_CAPTURE_FLIP") ? u"flip"_s : u"copy"_s},
@@ -1813,6 +1833,7 @@ void Capture::recordCapture(CaptureSession::Action action, const QRect& rect)
         {u"session_ms"_s, m_upClock.isValid() ? m_upClock.elapsed() : -1}, {u"outcome"_s, outcomeName(action)},
         {u"selection"_s, sizeText(selected.size())}, {u"stalls"_s, m_stalls.summary()}, {u"pointer"_s, m_pointerFacts},
         {u"cursor_shown"_s, m_cursorShown}};
+    m_hotkey.report(details, m_startedAt, overlayMs);
     if (!m_allGestureFrames.empty())
         details[u"gesture_frames"_s] = diag::frameStats(m_allGestureFrames);
     if (m_prescanMs >= 0)
@@ -1909,7 +1930,7 @@ void Capture::frameDrawn(QQuickWindow* window)
         m_reported = true;
         m_upClock.start();
         m_upFaults = static_cast<qint64>(pageFaults() - m_faultsBefore);
-        qInfo().noquote() << u"Screen capture: overlay up %1 ms after the hotkey (grab %2 ms: %3; %4 windows listed in %5 ms; session begun at %7 ms, windows shown at %8 ms; %9 page faults%6)"_s
+        qInfo().noquote() << u"Screen capture: overlay up %1 ms after preparation (grab %2 ms: %3; %4 windows listed in %5 ms; session begun at %7 ms, windows shown at %8 ms; %9 page faults%6)"_s
                                  .arg(m_clock.elapsed())
                                  .arg(m_grabMs)
                                  .arg(m_grabReport)
@@ -1955,7 +1976,68 @@ void Capture::finish(CaptureSession::Action action, int screen, const QRect& rec
 {
     if (m_state != State::Showing && m_state != State::Waiting)
         return;
-    QString savePath;
+    const QuickPurpose quickPurpose = m_quickPurpose;
+    const bool ocrOnly = quickPurpose == QuickPurpose::ReadText || quickPurpose == QuickPurpose::ReadTable
+        || quickPurpose == QuickPurpose::Translate;
+    const int cornerRadius = CaptureSession::roundsPicture(action) ? m_session.cornerRadius() : 0;
+    QImage picture;
+    std::optional<annot::Project> packedProject;
+    QByteArray project;
+    std::optional<QList<RedactLine>> prescanned;
+    std::shared_ptr<HdrPixels> hdr; // saved from an HDR monitor: the picture as it showed it
+    QPoint origin; // the picture's top left on the screen, physical
+    double dpr = 1.0;
+    AnnotationModel* annotation = m_session.annotation();
+    const bool takePicture = action != CaptureSession::Action::Long && action != CaptureSession::Action::Record
+        && action != CaptureSession::Action::Cancel && action != CaptureSession::Action::Delay;
+    if (takePicture) {
+        if (screen == CaptureSession::kDesktop) {
+            // Over several monitors (#409): from their pictures put together, as
+            // the overlays show them; no HDR file (each monitor has its own).
+            picture = m_session.desktopPicture().copy(rect);
+            origin = m_session.virtualRect(screen, rect).topLeft();
+            const int home = m_session.homeOf(screen, rect);
+            for (const Overlay& overlay : m_overlays) {
+                if (overlay.model->index() == home)
+                    dpr = overlay.model->dpr();
+            }
+        }
+        for (const Overlay& overlay : m_overlays) {
+            if (overlay.model->index() == screen) {
+                picture = overlay.model->image().copy(rect);
+                origin = overlay.model->rect().topLeft() + rect.topLeft();
+                dpr = overlay.model->dpr();
+                const auto shot = std::ranges::find(m_shots, overlay.monitor(), &Grabber::Shot::monitor);
+                const bool wantsHdr = action == CaptureSession::Action::Save
+                    || action == CaptureSession::Action::SavePrevious
+                    || (m_autoSave && CaptureSession::autoSavesPicture(action, ocrOnly));
+                if (!cornerRadius && wantsHdr
+                    && m_historyAt < 0 && shot != m_shots.end() && shot->hdrPixels) {
+                    if (HdrPixels region = shot->hdrPixels->copy(rect); !region.isNull())
+                        hdr = std::make_shared<HdrPixels>(std::move(region));
+                }
+            }
+        }
+        // Annotated: the picture is the composition, and the project goes with
+        // it. Not annotated: the plain copy above, as fast as before; reuse any
+        // completed smart-redaction prescan so pinning needs no duplicate OCR.
+        if (!picture.isNull() && m_session.hasAnnotations() && m_session.annotationScreen() == screen
+            && annotation->selectionRect() == rect) {
+            const QImage composed = annotation->composed();
+            if (composed.size() == picture.size()) {
+                if (hdr)
+                    paintSdrOver(*hdr, picture, composed); // the annotations in the HDR file too
+                picture = composed;
+                if (!ocrOnly)
+                    packedProject = annotation->project();
+            }
+        } else if (!picture.isNull() && !m_session.hasAnnotations() && m_session.annotationScreen() == screen) {
+            prescanned = annotation->prescannedLines(rect);
+        }
+        if (cornerRadius)
+            picture = roundedCorners(std::move(picture), cornerRadius);
+    }
+    PictureTarget target;
     if (action == CaptureSession::Action::Save || action == CaptureSession::Action::SavePdf) {
         // The picker over the monitor of the toolbar (one over several monitors has it on one, #409).
         const int home = m_session.homeOf(screen, rect);
@@ -1998,20 +2080,18 @@ void Capture::finish(CaptureSession::Action action, int screen, const QRect& rec
         }
         const SavePrefs prefs = m_callbacks.savePrefs ? m_callbacks.savePrefs() : SavePrefs();
         const SaveFormat format = action == CaptureSession::Action::SavePdf ? SaveFormat::Pdf : prefs.format;
-        savePath = chooseScreenshotSavePath(selected->window, format, {}, prefs.nameFormat, rect.size(), m_sourceApp);
+        target = chooseScreenshotSavePath(selected->window, format, {}, prefs.nameFormat, picture, m_sourceApp);
         for (HWND hwnd : disabled)
             if (::IsWindow(hwnd))
                 ::EnableWindow(hwnd, TRUE);
         m_state = before;
-        if (savePath.isEmpty()) {
+        if (target.path.isEmpty()) {
             selected->window->requestActivate();
             return;
         }
         m_session.rememberSelection(m_session.virtualRect(screen, rect));
     }
-    const QuickPurpose quickPurpose = std::exchange(m_quickPurpose, QuickPurpose::None);
-    const bool ocrOnly = quickPurpose == QuickPurpose::ReadText || quickPurpose == QuickPurpose::ReadTable
-        || quickPurpose == QuickPurpose::Translate;
+    m_quickPurpose = QuickPurpose::None;
     const bool wasSurface = m_usingSurface;
     // Close the Band-2 mirror BEFORE clearing overlay images so the DWM
     // thumbnail never flashes a cleared frame over the full-screen video.
@@ -2027,14 +2107,6 @@ void Capture::finish(CaptureSession::Action action, int screen, const QRect& rec
         && needsDesktopBand(action, ocrOnly);
     if (!m_putBack && !m_exitFullScreenOnHide)
         m_fullScreen = nullptr;
-    const int cornerRadius = CaptureSession::roundsPicture(action) ? m_session.cornerRadius() : 0;
-    QImage picture;
-    QByteArray project;
-    std::optional<QList<RedactLine>> prescanned;
-    std::shared_ptr<HdrPixels> hdr; // saved from an HDR monitor: the picture as it showed it
-    QPoint origin; // the picture's top left on the screen, physical
-    double dpr = 1.0;
-    AnnotationModel* annotation = m_session.annotation();
     if (action == CaptureSession::Action::Long || action == CaptureSession::Action::Record) {
         // The selection scrolls once the overlays are gone (hideAll); no picture now.
         for (const Overlay& overlay : m_overlays) {
@@ -2051,53 +2123,7 @@ void Capture::finish(CaptureSession::Action action, int screen, const QRect& rec
             if (const HWND under = m_snapshot.windowAt(region.center()); under && !::SetForegroundWindow(under))
                 qWarning() << "Long screenshot: the window under the region did not come to the front";
         }
-    } else if (action != CaptureSession::Action::Cancel && action != CaptureSession::Action::Delay) {
-        if (screen == CaptureSession::kDesktop) {
-            // Over several monitors (#409): from their pictures put together, as
-            // the overlays show them; no HDR file (each monitor has its own).
-            picture = m_session.desktopPicture().copy(rect);
-            origin = m_session.virtualRect(screen, rect).topLeft();
-            const int home = m_session.homeOf(screen, rect);
-            for (const Overlay& overlay : m_overlays) {
-                if (overlay.model->index() == home)
-                    dpr = overlay.model->dpr();
-            }
-        }
-        for (const Overlay& overlay : m_overlays) {
-            if (overlay.model->index() == screen) {
-                picture = overlay.model->image().copy(rect);
-                origin = overlay.model->rect().topLeft() + rect.topLeft();
-                dpr = overlay.model->dpr();
-                const auto shot = std::ranges::find(m_shots, overlay.monitor(), &Grabber::Shot::monitor);
-                const bool wantsHdr = action == CaptureSession::Action::Save
-                    || action == CaptureSession::Action::SavePrevious
-                    || (m_autoSave && CaptureSession::autoSavesPicture(action, ocrOnly));
-                if (!cornerRadius && wantsHdr
-                    && !isPdfExtension(savePath) && m_historyAt < 0 && shot != m_shots.end() && shot->hdrPixels) {
-                    if (HdrPixels region = shot->hdrPixels->copy(rect); !region.isNull())
-                        hdr = std::make_shared<HdrPixels>(std::move(region));
-                }
-            }
-        }
-        // Annotated: the picture is the composition, and the project goes with
-        // it. Not annotated: the plain copy above, as fast as before; reuse any
-        // completed smart-redaction prescan so pinning needs no duplicate OCR.
-        if (!picture.isNull() && m_session.hasAnnotations() && m_session.annotationScreen() == screen
-            && annotation->selectionRect() == rect) {
-            const QImage composed = annotation->composed();
-            if (composed.size() == picture.size()) {
-                if (hdr)
-                    paintSdrOver(*hdr, picture, composed); // the annotations in the HDR file too
-                picture = composed;
-                const annot::Project packed = annotation->project();
-                project = annot::writeProject(packed.doc, packed.base);
-            }
-        } else if (!picture.isNull() && !m_session.hasAnnotations() && m_session.annotationScreen() == screen) {
-            prescanned = annotation->prescannedLines(rect);
-        }
-        if (cornerRadius)
-            picture = roundedCorners(std::move(picture), cornerRadius);
-    } else {
+    } else if (!takePicture) {
         // Ended on a capture brought back from the history: that one stays in
         // the history, and the draft is what was drawn on the live screens.
         if (m_historyAt >= 0)
@@ -2195,6 +2221,8 @@ void Capture::finish(CaptureSession::Action action, int screen, const QRect& rec
         }
         return;
     }
+    if (packedProject)
+        project = annot::writeProject(packedProject->doc, packedProject->base);
     if (m_keepLast) {
         m_last = picture;
         m_lastOrigin = origin;
@@ -2219,7 +2247,7 @@ void Capture::finish(CaptureSession::Action action, int screen, const QRect& rec
     case CaptureSession::Action::Save:
     case CaptureSession::Action::SavePrevious:
     case CaptureSession::Action::SavePdf:
-        save(picture, savePath, std::move(hdr));
+        save(picture, target, std::move(hdr));
         if (m_callbacks.record)
             m_callbacks.record(picture, project, read);
         break;
@@ -2252,6 +2280,10 @@ void Capture::finish(CaptureSession::Action action, int screen, const QRect& rec
     case CaptureSession::Action::Formula:
         if (m_callbacks.formula)
             m_callbacks.formula(picture, QRect(origin, picture.size()));
+        break;
+    case CaptureSession::Action::OpenQrLink:
+        if (const QString link = m_session.takePickedCode(); !link.isEmpty() && m_callbacks.openQrLink)
+            m_callbacks.openQrLink(link, QRect(origin, picture.size()));
         break;
     case CaptureSession::Action::Qr: {
         // Read off the GUI thread (a whole screen takes a few hundred ms); the
@@ -2561,8 +2593,8 @@ LongCapture& Capture::longCapture()
         LongCapture::Hooks hooks;
         // Written, it goes into the history; not written (a JPEG too long, a
         // full disk), it opens for editing: the scrolling cannot be done again.
-        const auto write = [this](const QImage& picture, const QString& path, const QString& sourceApp) {
-            saveImage(m_saver, this, picture, path,
+        const auto write = [this](const QImage& picture, const PictureTarget& target, const QString& sourceApp) {
+            saveImage(m_saver, this, picture, target,
                 [this, picture](const QString& saved, const QString& error) {
                     if (error.isEmpty() && m_callbacks.record)
                         m_callbacks.record(picture, {}, {});
@@ -2593,15 +2625,15 @@ LongCapture& Capture::longCapture()
                 // picker waits in an event loop of its own.
                 QMetaObject::invokeMethod(this, [this, write, picture, sourceApp = m_sourceApp] {
                     const SavePrefs prefs = m_callbacks.savePrefs ? m_callbacks.savePrefs() : SavePrefs();
-                    const QString path = chooseScreenshotSavePath(nullptr, prefs.format, {}, prefs.nameFormat, picture.size(), sourceApp);
-                    if (path.isEmpty()) {
+                    const auto target = chooseScreenshotSavePath(nullptr, prefs.format, {}, prefs.nameFormat, picture, sourceApp);
+                    if (target.path.isEmpty()) {
                         // Kept in the editing window, where every other way out is.
                         qInfo() << "Long screenshot: save as cancelled, opened for editing";
                         if (m_callbacks.longCapture)
                             m_callbacks.longCapture(picture);
                         return;
                     }
-                    write(picture, path, sourceApp);
+                    write(picture, target, sourceApp);
                 }, Qt::QueuedConnection);
                 break;
             case LongCapture::Output::Pin:
@@ -2815,9 +2847,9 @@ void Capture::cancelCountdown()
     qInfo() << "Screen capture: delayed capture cancelled";
 }
 
-void Capture::save(const QImage& image, const QString& path, std::shared_ptr<const HdrPixels> hdr)
+void Capture::save(const QImage& image, const PictureTarget& target, std::shared_ptr<const HdrPixels> hdr)
 {
-    saveImage(m_saver, this, image, path, m_callbacks.saved, m_callbacks.savePrefs ? m_callbacks.savePrefs() : SavePrefs(),
+    saveImage(m_saver, this, image, target, m_callbacks.saved, m_callbacks.savePrefs ? m_callbacks.savePrefs() : SavePrefs(),
         std::move(hdr), m_sourceApp);
 }
 
@@ -2842,23 +2874,23 @@ void Capture::enqueueAutoSave(const QImage& image, std::shared_ptr<const HdrPixe
     });
 }
 
-QString chooseScreenshotSavePath(QQuickWindow* owner, SaveFormat defaultFormat, const QString& suggestedBaseName,
-    const QString& nameFormat, QSize imageSize, const QString& sourceApp)
+PictureTarget chooseScreenshotSavePath(QQuickWindow* owner, SaveFormat defaultFormat, const QString& suggestedBaseName,
+    const QString& nameFormat, const QImage& image, const QString& sourceApp)
 {
     const QString title = defaultFormat == SaveFormat::Pdf ? Capture::tr("保存为 PDF") : Capture::tr("保存截图");
     return choosePictureSavePath(owner ? reinterpret_cast<HWND>(owner->winId()) : nullptr, title, defaultFormat,
-        suggestedBaseName, nameFormat, imageSize, sourceApp);
+        suggestedBaseName, nameFormat, image, sourceApp);
 }
 
-void saveImage(std::jthread& thread, QObject* context, const QImage& image, const QString& path,
+void saveImage(std::jthread& thread, QObject* context, const QImage& image, const PictureTarget& target,
     std::function<void(const QString& path, const QString& error)> done, const SavePrefs& prefs,
     std::shared_ptr<const HdrPixels> hdr, const QString& sourceApp)
 {
     if (thread.joinable())
         thread.join(); // the last one, done by now
     // Encoding a whole screen takes a moment: not on the GUI thread.
-    thread = std::jthread([context, done = std::move(done), image, chosen = path, hdr = std::move(hdr), prefs, sourceApp] {
-        QString path = chosen;
+    thread = std::jthread([context, done = std::move(done), image, target, hdr = std::move(hdr), prefs, sourceApp] {
+        QString path = target.path;
         QString error;
         try {
             if (path.isEmpty()) {
@@ -2873,7 +2905,8 @@ void saveImage(std::jthread& thread, QObject* context, const QImage& image, cons
                     else if (!writeJxr(path, *hdr))
                         error = Capture::tr("无法保存到 %1").arg(QDir::toNativeSeparators(path));
                 } else { // 另存为… or direct save-back (#427)
-                    error = writeImageFile(image, path);
+                    const QByteArray bytes = target.preview.valid() ? target.preview.get() : QByteArray();
+                    error = writeImageFile(image, path, target.quality, bytes);
                 }
                 if (!jxrChosen && hdr && error.isEmpty() && !isPdfExtension(path) && !writeJxr(companionHdrPath(path), *hdr))
                     error = Capture::tr("截图已保存，但 HDR 图片没能保存到 %1").arg(companionHdrPath(path));

@@ -346,6 +346,16 @@ std::optional<QJsonObject> parseButtonNode(const QJsonObject& o, const QString& 
         node.insert(u"tabFocus"_s, o.value(u"tabFocus"_s).toBool(true));
     node.insert(u"fill"_s, o.value(u"fill"_s).toBool(false));
     node.insert(u"tooltip"_s, cleanOneLine(o.value(u"tooltip"_s).toString(), 200));
+    if (o.contains(u"insertInto"_s) || o.contains(u"insertText"_s)) {
+        const auto target = o.value(u"insertInto"_s).toString();
+        const auto text = cleanOneLine(o.value(u"insertText"_s).toString(), kMaxShortTextChars);
+        if (!isValidId(target) || text.isEmpty()) {
+            fail(error, where + u" 插入文字需要 insertInto 和 insertText"_s);
+            return std::nullopt;
+        }
+        node.insert(u"insertInto"_s, target);
+        node.insert(u"insertText"_s, text);
+    }
     if (o.contains(u"copy"_s) && o.value(u"copy"_s).isString())
         node.insert(u"copy"_s, cleanMultiline(o.value(u"copy"_s).toString(), kMaxLongTextChars));
     if (o.contains(u"copyFrom"_s) && o.value(u"copyFrom"_s).isString()) {
@@ -1353,6 +1363,8 @@ std::optional<UpdateSpec> parseUpdate(const QJsonObject& arguments, const Contex
         u.collapsed = arguments.value(u"collapsed"_s).toBool(false);
     if (arguments.contains(u"alwaysOnTop"_s))
         u.alwaysOnTop = arguments.value(u"alwaysOnTop"_s).toBool(false);
+    if (arguments.contains(u"scrollable"_s))
+        u.scrollable = arguments.value(u"scrollable"_s).toBool(true);
 
     ParseState state {0, ctx};
     if (arguments.contains(u"toolbar"_s)) {
@@ -1442,6 +1454,8 @@ bool applyUpdate(WindowSpec& spec, const UpdateSpec& update, const Context& ctx,
         spec.alwaysOnTop = *update.alwaysOnTop;
         spec.hasAlwaysOnTop = true;
     }
+    if (update.scrollable)
+        spec.scrollable = *update.scrollable;
     if (update.toolbar) {
         spec.toolbar = *update.toolbar;
         changed = true;

@@ -75,6 +75,8 @@ class SettingsEditor : public QObject {
     // The launcher is wider or narrower than at first (dragged at its edge; Placement).
     Q_PROPERTY(bool launcherWidthSet READ launcherWidthSet NOTIFY launcherWidthSetChanged FINAL)
     Q_PROPERTY(bool dialogJump READ dialogJump WRITE setDialogJump NOTIFY changed FINAL)
+    Q_PROPERTY(QString dialogJumpHotkey READ dialogJumpHotkey WRITE setDialogJumpHotkey NOTIFY changed FINAL)
+    Q_PROPERTY(QString dialogJumpHotkeyError READ dialogJumpHotkeyError NOTIFY changed FINAL)
     Q_PROPERTY(bool dialogBar READ dialogBar WRITE setDialogBar NOTIFY changed FINAL)
     Q_PROPERTY(QString dialogBarPlace READ dialogBarPlace WRITE setDialogBarPlace NOTIFY changed FINAL)
     // What the dialog bar searches: "all" (the whole PC), "first" (the
@@ -90,6 +92,7 @@ class SettingsEditor : public QObject {
     Q_PROPERTY(bool dialogTyping READ dialogTyping WRITE setDialogTyping NOTIFY changed FINAL)
     Q_PROPERTY(bool dialogAutoJump READ dialogAutoJump WRITE setDialogAutoJump NOTIFY changed FINAL)
     Q_PROPERTY(QString dialogAutoJumpWhen READ dialogAutoJumpWhen WRITE setDialogAutoJumpWhen NOTIFY changed FINAL)
+    Q_PROPERTY(bool dialogRememberFolder READ dialogRememberFolder WRITE setDialogRememberFolder NOTIFY changed FINAL)
     Q_PROPERTY(QStringList dialogBarExcludedApps READ dialogBarExcludedApps NOTIFY changed FINAL)
     // Where folders open (Settings::fileManager), and what there is to choose
     // from: "explorer" and the others installed, looked for again as the
@@ -310,7 +313,9 @@ class SettingsEditor : public QObject {
     Q_PROPERTY(bool startPlaceComputer READ startPlaceComputer WRITE setStartPlaceComputer NOTIFY changed FINAL)
     Q_PROPERTY(bool startPlaceDocuments READ startPlaceDocuments WRITE setStartPlaceDocuments NOTIFY changed FINAL)
     Q_PROPERTY(bool startPlacesAtBottom READ startPlacesAtBottom WRITE setStartPlacesAtBottom NOTIFY changed FINAL)
-    Q_PROPERTY(bool favoriteTiles READ favoriteTiles WRITE setFavoriteTiles NOTIFY changed FINAL)
+    Q_PROPERTY(QString favoriteStyle READ favoriteStyle WRITE setFavoriteStyle NOTIFY changed FINAL) // list | tiles | icons
+    Q_PROPERTY(bool favoriteTiles READ favoriteTiles NOTIFY changed FINAL)
+    Q_PROPERTY(bool favoriteIconsOnly READ favoriteIconsOnly NOTIFY changed FINAL)
     Q_PROPERTY(int favoriteTileLines READ favoriteTileLines WRITE setFavoriteTileLines NOTIFY changed FINAL) // 1..10
     Q_PROPERTY(int clearAfterMinutes READ clearAfterMinutes WRITE setClearAfterMinutes NOTIFY changed FINAL) // -1=never, 0=every open, 1..1440=minutes closed
     Q_PROPERTY(QString openMode READ openMode WRITE setOpenMode NOTIFY changed FINAL) // box | panel | fullscreen
@@ -515,6 +520,10 @@ class SettingsEditor : public QObject {
     Q_PROPERTY(int backupKeep READ backupKeep WRITE setBackupKeep NOTIFY changed FINAL) // 保留几份: 3, 5, 10
     Q_PROPERTY(bool restartRequired READ restartRequired NOTIFY changed FINAL)
     Q_PROPERTY(bool isDefault READ isDefault NOTIFY changed FINAL)
+    Q_PROPERTY(QString pluginFolder MEMBER m_pluginFolder NOTIFY pluginStorageChanged FINAL)
+    Q_PROPERTY(QString pluginSize MEMBER m_pluginSize NOTIFY pluginStorageChanged FINAL)
+    Q_PROPERTY(QString pluginTarget MEMBER m_pluginTarget NOTIFY pluginStorageChanged FINAL)
+    Q_PROPERTY(QString pluginProblem MEMBER m_pluginProblem NOTIFY pluginStorageChanged FINAL)
     Q_PROPERTY(QString dataFolder READ dataFolder CONSTANT FINAL)
     Q_PROPERTY(QString diagnosticsStatus READ diagnosticsStatus NOTIFY diagnosticsChanged FINAL)
     Q_PROPERTY(bool diagnosticsBusy READ diagnosticsBusy NOTIFY diagnosticsChanged FINAL)
@@ -614,6 +623,9 @@ public:
     void setLauncherWidthSet(bool set); // ... too
     bool dialogJump() const { return m_settings.dialogJump; }
     void setDialogJump(bool on);
+    QString dialogJumpHotkey() const { return m_settings.dialogJumpHotkey; }
+    void setDialogJumpHotkey(const QString& shortcut);
+    QString dialogJumpHotkeyError() const;
     bool dialogBar() const { return m_settings.dialogBar; }
     void setDialogBar(bool on);
     QString dialogBarPlace() const { return m_settings.dialogBarPlace; }
@@ -637,7 +649,9 @@ public:
     bool dialogAutoJump() const { return m_settings.dialogAutoJump; }
     void setDialogAutoJump(bool on);
     QString dialogAutoJumpWhen() const { return m_settings.dialogAutoJumpWhen; }
-    void setDialogAutoJumpWhen(const QString& when); // "open", "back"
+    void setDialogAutoJumpWhen(const QString& when);
+    bool dialogRememberFolder() const { return m_settings.dialogRememberFolder; }
+    void setDialogRememberFolder(bool on); // "open", "back"
     QStringList dialogBarExcludedApps() const { return m_settings.dialogBarExcludedApps; }
     QString fileManager() const { return m_settings.fileManager; }
     void setFileManager(const QString& manager);
@@ -976,6 +990,7 @@ public:
     void setUsageReport(bool on);
     bool restartRequired() const { return Settings::resolveRenderer(m_settings.renderer) != m_runningRenderer; }
     bool isDefault() const;
+    QString pluginFolder() const { return m_pluginFolder; }
     QString dataFolder() const { return Settings::dataDir(); }
     QString diagnosticsStatus() const { return m_diagnosticsStatus; }
     bool diagnosticsBusy() const { return m_diagnosticsBusy; }
@@ -1205,8 +1220,10 @@ public:
     void setStartPlaceDocuments(bool on);
     bool startPlacesAtBottom() const { return m_settings.startPlacesAtBottom; }
     void setStartPlacesAtBottom(bool on);
-    bool favoriteTiles() const { return m_settings.favoriteTiles; }
-    void setFavoriteTiles(bool on);
+    QString favoriteStyle() const { return m_settings.favoriteStyle; }
+    void setFavoriteStyle(const QString& style);
+    bool favoriteTiles() const { return m_settings.favoriteTiles(); }
+    bool favoriteIconsOnly() const { return m_settings.favoriteIconsOnly(); }
     int favoriteTileLines() const { return m_settings.favoriteTileLines; }
     void setFavoriteTileLines(int lines);
     int clearAfterMinutes() const { return m_settings.clearAfterMinutes; }
@@ -1515,6 +1532,9 @@ public:
     Q_INVOKABLE void clearHistory() { emit historyClearRequested(); }
     Q_INVOKABLE void resetLauncherWidth() { emit launcherWidthResetRequested(); }
     Q_INVOKABLE void openDataFolder();
+    Q_INVOKABLE void measurePlugins();
+    Q_INVOKABLE void choosePluginFolder(bool reset);
+    Q_INVOKABLE void finishPluginMove(bool confirmed);
     Q_INVOKABLE void exportDiagnostics();
     Q_INVOKABLE void learnDialogRule(); // a rule for the window the user brings to the front next
     Q_INVOKABLE void openDialogRules(); // dialogs.json in the editor
@@ -1631,6 +1651,8 @@ signals:
     void monitorChanged();
     void giveBackMemoryRequested();
     void pagesWentAway();
+    void pluginStorageChanged();
+    void pluginMoveRequested(const QString& target);
     void indexFolderChanged();
     void recordingHotkeyChanged(); // the app suspends its hotkeys meanwhile
     void autostartChanged();
@@ -1726,6 +1748,7 @@ private:
     QString m_dropPieHotkeyError;
     QString m_settingsHotkeyError;
     QString m_previewHotkeyError;
+    QString m_dialogJumpHotkeyError;
     QString m_openHotkeyError;
     QString m_fileActionError;
     QString m_numberKeysNote;
@@ -1753,6 +1776,10 @@ private:
     QString m_contentIndexTone = QStringLiteral("ok");
     double m_contentIndexProgress = -1;
     HealthMonitor* m_monitor = nullptr; // App's
+    QString m_pluginFolder;
+    QString m_pluginSize, m_pluginTarget, m_pluginProblem;
+    int m_pluginCheck = 0;
+    bool m_measuringPlugins = false;
     IndexFolderState m_indexFolderState;
     IndexAccessState m_indexAccessState;
     QStringList m_fileManagers {QStringLiteral("explorer")};

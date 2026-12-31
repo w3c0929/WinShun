@@ -1,3 +1,6 @@
+#include "PluginStorage.h"
+#include "UiLanguage.h"
+#include <QScopeGuard>
 #include "UiFont.h"
 #include "App.h"
 #include "ClipboardDisplay.h"
@@ -52,6 +55,7 @@
 
 #include <windows.h>
 #include <shellapi.h>
+#include <shlobj.h>
 
 #include <chrono>
 #include <cstdio>
@@ -63,6 +67,56 @@ using namespace Qt::StringLiterals;
 namespace {
 
 QtMessageHandler g_defaultHandler = nullptr;
+// After App (including the runners and backup worker) has stopped, still
+// holding the single-instance mutex. The shell owns the progress window's
+// message loop since the Qt event loop has already returned.
+void movePlugins(const QString& target, const QString& language)
+{
+    using ws::pluginstorage::Result;
+    QTranslator translator;
+    ws::uiLanguage::apply(translator, u"winshun"_s, language);
+    const bool initialized = SUCCEEDED(::CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED));
+    const auto release = qScopeGuard([&] { if (initialized) ::CoUninitialize(); });
+    IProgressDialog* dialog = nullptr;
+    const QString title = QCoreApplication::translate("PluginStorage", "正在迁移并校验插件和数据…");
+    if (SUCCEEDED(::CoCreateInstance(CLSID_ProgressDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&dialog)))) {
+        dialog->SetTitle(L"Win顺");
+        dialog->SetLine(1, qUtf16Printable(title), FALSE, nullptr);
+        dialog->StartProgressDialog(nullptr, nullptr, PROGDLG_NOCANCEL | PROGDLG_NOTIME, nullptr);
+    }
+    const auto result = ws::pluginstorage::move(ws::Settings::dataDir(), target, [&](int progress) {
+        if (dialog)
+            dialog->SetProgress(progress, 100);
+    });
+    if (dialog) {
+        dialog->StopProgressDialog();
+        dialog->Release();
+    }
+    ws::diagnostics::record(u"plugin-storage-move"_s, {{u"result"_s, int(result)}});
+    if (result == Result::Ok)
+        return;
+    qWarning("Plugin storage move: stage %d", int(result));
+    QString reason;
+    switch (result) {
+    case Result::Conflict:
+        reason = QCoreApplication::translate("PluginStorage", "目标位置冲突。请选择其他文件夹。");
+        break;
+    case Result::Space:
+        reason = QCoreApplication::translate("PluginStorage", "目标磁盘空间不足。");
+        break;
+    case Result::Cleanup:
+        reason = QCoreApplication::translate("PluginStorage", "已迁移，但原目录有文件未能清理。请检查文件占用和权限。");
+        break;
+    default:
+        reason = QCoreApplication::translate("PluginStorage", "无法复制或校验。请检查文件占用、目录链接和写入权限。");
+        break;
+    }
+    if (result != Result::Cleanup)
+        reason += u'\n' + QCoreApplication::translate("PluginStorage", "已保留原位置，重启后继续使用。");
+    reason += u'\n' + QCoreApplication::translate("PluginStorage", "如需帮助，请导出 WinShun-diagnostics.zip（阶段 %1）。").arg(int(result));
+    ::MessageBoxW(nullptr, qUtf16Printable(reason), L"Win顺", MB_OK | MB_ICONWARNING);
+}
+
 std::mutex g_logMutex; // messages come from every thread
 // A message that comes again and again: its first copies and a count
 // (GitHub #96, see RepeatFilter). Under g_logMutex.
@@ -326,6 +380,23 @@ int main(int argc, char* argv[])
     if (ws::Settings::profile().isEmpty())
         ws::migrateFromQuickFind(); // before anything reads the settings
 
+    // Deployed copies ship their own Qt platform plugin beside WinShun.exe:
+    // clear inherited QT_PLUGIN_PATH / QT_QPA_PLATFORM_PLUGIN_PATH and pin
+    // library paths so a third-party Qt 5 installation (emulators, Python,
+    // CAD tools) cannot hijack qwindows.dll at logon or manual start.
+    {
+        std::wstring module(MAX_PATH * 4, L'\0');
+        const DWORD len = ::GetModuleFileNameW(nullptr, module.data(), static_cast<DWORD>(module.size()));
+        if (len > 0 && len < module.size()) {
+            const QString exeDir = QFileInfo(QString::fromWCharArray(module.data(), static_cast<qsizetype>(len))).absolutePath();
+            if (QFileInfo::exists(exeDir + u"/platforms/qwindows.dll"_s)) {
+                qunsetenv("QT_PLUGIN_PATH");
+                qunsetenv("QT_QPA_PLATFORM_PLUGIN_PATH");
+                QCoreApplication::setLibraryPaths({exeDir});
+            }
+        }
+    }
+
     // Font engine. The UI font (Alibaba PuHuiTi, below) has no hinting, so GDI
     // and DirectWrite smear its horizontal strokes across two pixel rows;
     // FreeType with vertical hinting snaps them to the grid. But the software
@@ -571,6 +642,7 @@ int main(int argc, char* argv[])
     ws::diagnostics::watchDisplay();
 
     int code = 1;
+    QString pluginTarget, language;
     std::optional<QStringList> restart;
     ws::App::Elevation elevation = ws::App::Elevation::Same;
     ws::qos::keepCurrentThreadResponsive(); // resident tray GUI thread: stay off EcoQoS after long idle
@@ -589,6 +661,8 @@ int main(int argc, char* argv[])
             code = QGuiApplication::exec();
         }
         restart = application.restartArguments();
+        pluginTarget = application.pluginMoveTarget();
+        language = application.runningLanguage();
         elevation = application.restartElevation();
         if (restart && !ws::Settings::profile().isEmpty())
             *restart << u"--profile"_s << ws::Settings::profile();
@@ -617,6 +691,8 @@ int main(int argc, char* argv[])
     // someone else keeps would hold Setup up, which waits for this to end.
     if (!ws::ini::flush(std::chrono::seconds(10)))
         qWarning("Settings: not all written at the end (an INI file's lock still held)");
+    if (restart && !pluginTarget.isEmpty())
+        movePlugins(pluginTarget, language);
     ws::diagnostics::flush(); // the journal too, before a new copy writes to it
     if (instanceMutex)
         ::CloseHandle(instanceMutex);

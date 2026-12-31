@@ -19,18 +19,24 @@ Window {
     readonly property int padding: 16
     readonly property int cardGap: 10
     readonly property bool hasItems: history.count > 0
+    readonly property bool hasAnyItems: history.totalCount > 0
+    readonly property bool searching: history.searchText.trim().length > 0
     property bool confirmingClear: false
     property string notice: ""
     property bool noticeFailed: false
 
-    width: 760
-    height: 560
+    width: 780
+    height: 580
+    readonly property real headerLeftWidth: summaryText.implicitWidth
+        + (orderBadge.visible ? orderBadge.implicitWidth + 8 : 0)
+        + (scopeBadge.visible ? scopeBadge.implicitWidth + 8 : 0)
     minimumWidth: Math.ceil(Math.max(540,
-        headerActions.implicitWidth + 240 + 2 * padding,
+        headerLeftWidth + (clearButton.visible ? clearButton.implicitWidth + 12 : 0) + 2 * padding + 12,
+        filterTabs.implicitWidth + 12 + 180 + 2 * padding,
         footerLinks.implicitWidth + 2 * padding + 24))
-    minimumHeight: 420
+    minimumHeight: 440
     color: Theme.backdrop && SystemTheme.materials && window.active ? "transparent" : Theme.page
-    title: qsTr("历史贴图") // shown as "历史贴图 - Win顺"
+    title: qsTr("截图与贴图历史") // shown as "截图与贴图历史 - Win顺"
     flags: Qt.Window | Qt.FramelessWindowHint // the title bar is ours (see WindowFrame)
 
     Timer {
@@ -68,13 +74,28 @@ Window {
         anchors.fill: parent
         focus: true
         Keys.onPressed: (event) => {
+            if ((event.modifiers & Qt.ControlModifier) && event.key === Qt.Key_F) {
+                searchBox.takeFocus()
+                event.accepted = true
+                return
+            }
             if (event.key === Qt.Key_Escape) {
                 if (window.confirmingClear) {
                     window.confirmingClear = false
+                } else if (window.history.searchText.length > 0) {
+                    window.history.searchText = ""
+                    keys.forceActiveFocus()
                 } else {
                     window.history.close()
                 }
                 event.accepted = true
+                return
+            }
+            if (searchBox.inputFocused) {
+                if (event.key === Qt.Key_Down && window.hasItems) {
+                    keys.forceActiveFocus()
+                    event.accepted = true
+                }
                 return
             }
             if (!window.hasItems)
@@ -137,19 +158,21 @@ Window {
             spacing: 8
 
             Text {
+                id: summaryText
                 objectName: "pinHistorySummary"
                 Layout.fillWidth: false
-                text: !window.history.historyEnabled
+                text: !window.history.historyEnabled && !window.hasAnyItems
                     ? qsTr("贴图历史已关闭")
-                    : window.hasItems
+                    : window.hasAnyItems
                         ? window.history.usageText
-                        : qsTr("暂无历史贴图")
+                        : qsTr("暂无记录")
                 color: Theme.text
                 font.pixelSize: Theme.fontBody
                 font.weight: Theme.fontStrong
             }
 
             Rectangle {
+                id: orderBadge
                 objectName: "pinHistoryOrderBadge"
                 visible: window.history.historyEnabled && window.history.orderLabel.length > 0
                 implicitWidth: orderText.implicitWidth + 14
@@ -167,19 +190,41 @@ Window {
             }
 
             Rectangle {
-                objectName: "pinHistoryPinsOnlyBadge"
-                visible: window.history.historyEnabled && window.history.pinsOnly
-                implicitWidth: pinsOnlyText.implicitWidth + 14
+                id: scopeBadge
+                objectName: "pinHistoryScopeBadge"
+                visible: window.history.historyEnabled
+                implicitWidth: scopeText.implicitWidth + 14
                 implicitHeight: 22
                 radius: Theme.smallRadius
-                color: Theme.badge
+                color: scopeArea.pressed ? Theme.pressed
+                     : scopeArea.containsMouse ? Theme.hover
+                     : Theme.badge
+                border.width: Theme.edge(window.dpr)
+                border.color: scopeArea.containsMouse ? Theme.controlBorder : "transparent"
+                Accessible.role: Accessible.Button
+                Accessible.name: scopeText.text
+                Accessible.description: window.history.pinsOnly
+                    ? qsTr("当前只收集贴到屏幕上过的图；点击可前往截图设置调整")
+                    : qsTr("当前同时包含未贴过的截图；点击前往“截图设置 › 贴图 › 贴图快捷键内容”可改为仅历史贴图")
+                Accessible.onPressAction: window.history.openSettings()
 
                 Text {
-                    id: pinsOnlyText
+                    id: scopeText
                     anchors.centerIn: parent
-                    text: qsTr("仅历史贴图")
-                    color: Theme.subtext
+                    text: window.history.pinsOnly ? qsTr("仅历史贴图") : qsTr("含未贴截图")
+                    color: scopeArea.containsMouse ? Theme.text : Theme.subtext
                     font.pixelSize: Theme.uiCaption
+                }
+
+                MouseArea {
+                    id: scopeArea
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: {
+                        panelTip.dismiss()
+                        window.history.openSettings()
+                    }
                 }
             }
 
@@ -196,7 +241,7 @@ Window {
                 id: clearButton
                 objectName: "pinHistoryClear"
                 dpr: window.dpr
-                visible: window.hasItems
+                visible: window.hasAnyItems
                 danger: window.confirmingClear
                 glyph: "ph:trash"
                 text: window.confirmingClear ? qsTr("确认清空？") : qsTr("清空历史")
@@ -214,9 +259,64 @@ Window {
         }
     }
 
+    // ---- filter tabs (全部 / 仅截图 / 仅贴图) & live OCR/text search ----------------------------
+
+    Item {
+        id: filterBar
+        anchors.top: headerBar.bottom
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.leftMargin: window.padding
+        anchors.rightMargin: window.padding
+        height: 40
+        Accessible.role: Accessible.Pane
+
+        RowLayout {
+            anchors.fill: parent
+            spacing: 12
+
+            ScopeTabs {
+                id: filterTabs
+                objectName: "pinHistoryFilterTabs"
+                dpr: window.dpr
+                readonly property var modes: ["all", "screenshots", "pins"]
+                labels: [qsTr("全部"), qsTr("仅截图"), qsTr("仅贴图")]
+                current: Math.max(0, modes.indexOf(window.history.filterMode))
+                onActivated: (index) => {
+                    window.confirmingClear = false
+                    window.history.filterMode = modes[index]
+                }
+            }
+
+            InputBox {
+                id: searchBox
+                objectName: "pinHistorySearch"
+                dpr: window.dpr
+                Layout.fillWidth: true
+                Layout.minimumWidth: 160
+                clearable: true
+                placeholder: qsTr("搜索图中文字或贴图文字…")
+                text: window.history.searchText
+                onTextChanged: {
+                    if (window.history.searchText !== text)
+                        window.history.searchText = text
+                }
+                onAccepted: {
+                    if (window.hasItems)
+                        window.history.restore(grid.currentIndex >= 0 ? grid.currentIndex : 0)
+                }
+                onCleared: {
+                    window.history.searchText = ""
+                    keys.forceActiveFocus()
+                }
+            }
+        }
+    }
+
     Rectangle {
         id: headerDivider
-        anchors.top: headerBar.bottom
+        anchors.top: filterBar.bottom
+        anchors.topMargin: 4
         anchors.left: parent.left
         anchors.right: parent.right
         height: Theme.edge(window.dpr)
@@ -245,7 +345,7 @@ Window {
             visible: window.hasItems
             clip: true
             boundsBehavior: Flickable.StopAtBounds
-            interactive: false // wheel & scrollbar drive scrolling cleanly
+            acceptedButtons: Qt.NoButton // Leave clicks to cards. ListWheelScroll needs an interactive view.
             currentIndex: window.hasItems ? 0 : -1
             Accessible.role: Accessible.List
 
@@ -263,9 +363,13 @@ Window {
                 required property string pixels
                 required property string timeText
                 required property string copiedText
+                required property string ocrText
                 required property bool onScreen
                 required property bool annotated
                 required property bool diskOnly
+                required property bool clipOnly
+                required property bool pinned
+                required property bool isScreenshot
                 required property int restoreRank
 
                 readonly property bool selected: grid.currentIndex === index
@@ -277,7 +381,9 @@ Window {
                 Accessible.role: Accessible.ListItem
                 Accessible.name: isTextPin
                     ? qsTr("文字贴图：%1，%2").arg(copiedText).arg(timeText)
-                    : qsTr("贴图 %1，%2").arg(pixels).arg(timeText)
+                    : pinned
+                        ? qsTr("贴图 %1，%2").arg(pixels).arg(timeText)
+                        : qsTr("截图 %1，%2").arg(pixels).arg(timeText)
 
                 Rectangle {
                     id: card
@@ -402,7 +508,9 @@ Window {
 
                             Text {
                                 width: parent.width
-                                text: cell.isTextPin ? cell.copiedText : (cell.pixels.length > 0 ? cell.pixels : qsTr("截图"))
+                                text: cell.isTextPin ? cell.copiedText
+                                    : (window.searching && cell.ocrText.length > 0) ? cell.ocrText
+                                    : (cell.pixels.length > 0 ? cell.pixels : qsTr("截图"))
                                 color: Theme.text
                                 font.pixelSize: Theme.uiCaption
                                 font.weight: Theme.fontStrong
@@ -413,7 +521,9 @@ Window {
                                 text: {
                                     const parts = []
                                     if (cell.timeText.length > 0) parts.push(cell.timeText)
-                                    if (cell.diskOnly) parts.push(qsTr("磁盘"))
+                                    if (cell.clipOnly) parts.push(qsTr("历史截图"))
+                                    else if (cell.diskOnly) parts.push(qsTr("磁盘截图"))
+                                    else if (!cell.pinned && !cell.isTextPin) parts.push(qsTr("未贴截图"))
                                     return parts.join(" · ")
                                 }
                                 color: Theme.subtext
@@ -494,9 +604,13 @@ Window {
                 width: parent.width
                 horizontalAlignment: Text.AlignHCenter
                 wrapMode: Text.WordWrap
-                text: !window.history.historyEnabled
+                text: !window.history.historyEnabled && !window.hasAnyItems
                     ? qsTr("贴图历史记录当前已关闭")
-                    : qsTr("还没有历史贴图")
+                    : window.searching
+                        ? qsTr("没有找到包含“%1”的记录").arg(window.history.searchText.trim())
+                        : window.hasAnyItems
+                            ? qsTr("当前筛选下暂无记录")
+                            : qsTr("还没有截图或贴图记录")
                 color: Theme.text
                 font.pixelSize: Theme.fontBody
                 font.weight: Theme.fontStrong
@@ -505,17 +619,35 @@ Window {
                 width: parent.width
                 horizontalAlignment: Text.AlignHCenter
                 wrapMode: Text.WordWrap
-                text: !window.history.historyEnabled
+                text: !window.history.historyEnabled && !window.hasAnyItems
                     ? qsTr("在“截图设置 › 贴图”里开启保留张数后，关掉的贴图和截图会列在这里，方便直接找回或删除。")
-                    : window.history.pinsOnly
-                        ? qsTr("当前为“仅历史贴图”模式，贴到屏幕后再关闭的贴图会列在这里，可点击贴回或单条删除。")
-                        : qsTr("完成截图或关闭贴图后会按恢复顺序列在这里，点击即可贴回屏幕，不必盲按快捷键。")
+                    : window.searching
+                        ? qsTr("换个关键词试试，或切换到“全部”查看所有记录。")
+                        : window.hasAnyItems
+                            ? qsTr("可以切换到“全部”查看其余截图与贴图。")
+                            : window.history.pinsOnly
+                                ? qsTr("当前为“仅历史贴图”模式，贴到屏幕后再关闭的贴图会列在这里，可点击贴回或单条删除。")
+                                : qsTr("完成截图或关闭贴图后会列在这里，支持点击贴回、复制、编辑或按图中文字搜索。")
                 color: Theme.subtext
                 font.pixelSize: Theme.uiCaption
             }
             FlatButton {
+                objectName: "pinHistoryResetFilter"
+                visible: window.searching || (window.hasAnyItems && window.history.filterMode !== "all")
+                anchors.horizontalCenter: parent.horizontalCenter
+                dpr: window.dpr
+                highlighted: true
+                text: window.searching ? qsTr("清空搜索") : qsTr("查看全部")
+                onClicked: {
+                    if (window.searching)
+                        window.history.searchText = ""
+                    else
+                        window.history.filterMode = "all"
+                }
+            }
+            FlatButton {
                 objectName: "pinHistoryOpenSettings"
-                visible: !window.history.historyEnabled
+                visible: !window.history.historyEnabled && !window.hasAnyItems
                 anchors.horizontalCenter: parent.horizontalCenter
                 dpr: window.dpr
                 highlighted: true
@@ -594,8 +726,8 @@ Window {
             FlatButton {
                 objectName: "pinHistoryScreenshots"
                 dpr: window.dpr
-                glyph: "ph:images"
-                text: qsTr("截图历史")
+                glyph: "ph:magnifying-glass"
+                text: qsTr("搜索框查找")
                 Accessible.description: qsTr("在搜索框里打开截图历史（支持按图中文字搜索）")
                 onClicked: window.history.openScreenshotHistory()
             }
@@ -636,6 +768,15 @@ Window {
 
     WindowEdge {
         fill: Theme.page
+    }
+
+    HoverTip {
+        id: panelTip
+        dpr: window.dpr
+        target: scopeArea.containsMouse ? scopeBadge : null
+        text: window.history.pinsOnly
+            ? qsTr("当前只收集贴到屏幕上过的图；点击可前往截图设置调整")
+            : qsTr("当前同时包含未贴过的截图；点击前往“截图设置 › 贴图 › 贴图快捷键内容”可改为仅历史贴图")
     }
 
     // ---- compact card icon button --------------------------------------------------------------

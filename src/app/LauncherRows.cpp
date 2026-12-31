@@ -842,6 +842,8 @@ QVariantList Launcher::menuItems(int row) const
     if (r->isWindow()) {
         items.append(entry(Open, tr("切换到窗口"), u"Enter"_s, u"\uE8A7"_s));
         items.append(entry(CopyName, tr("复制窗口标题"), u"Ctrl+C"_s, u"\uE8AC"_s));
+        items.append(separator);
+        items.append(entry(CloseWindow, tr("关闭窗口"), QString(), u"ph:x"_s, true));
         return items;
     }
     if (r->clipId > 0) { // a screenshot of the history
@@ -869,11 +871,14 @@ QVariantList Launcher::menuItems(int row) const
         if (p.valid) {
             // A row that drills (setQuery/searchQuery) keeps that as its Enter
             // even when it also carries actions: the menu names it first.
-            if (!p.setQuery.isEmpty() || !p.searchQuery.isEmpty()) {
-                const QString text = !p.searchQuery.isEmpty() ? tr("搜索") : tr("填入搜索框");
+            const bool drills = !p.setQuery.isEmpty() || !p.searchQuery.isEmpty();
+            if (drills) {
+                const QString text = !p.searchQuery.isEmpty() ? tr("搜索")
+                    : plugin::isHintRow(*r)                   ? tr("进入")
+                    : plugin::isSuggestRow(*r)                ? tr("执行")
+                                                              : tr("填入搜索框");
                 items.append(entry(Open, text, u"Enter"_s, u"\uE8A7"_s));
             }
-            const bool drills = !p.setQuery.isEmpty() || !p.searchQuery.isEmpty(); // Enter is that row's, not its first action's
             for (int i = 0; i < p.actions.size(); ++i) {
                 const QString key = !p.actions[i].key.isEmpty() ? p.actions[i].key
                     : i < 3 && !(drills && i == 0)              ? kKeys[i].toString()
@@ -881,11 +886,8 @@ QVariantList Launcher::menuItems(int row) const
                 items.append(entry(static_cast<Action>(PluginAction + i), p.actions[i].title, key,
                     i == 0 ? u"\uE8A7"_s : u"\uE768"_s));
             }
-            if (p.actions.isEmpty()) {
-                const QString text = p.openKind == PluginRow::OpenKind::Url ? tr("打开网址")
-                    : !p.searchQuery.isEmpty()                              ? tr("搜索")
-                    : !p.setQuery.isEmpty()                                 ? tr("填入搜索框")
-                                                                            : tr("打开");
+            if (p.actions.isEmpty() && !drills) {
+                const QString text = p.openKind == PluginRow::OpenKind::Url ? tr("打开网址") : tr("打开");
                 items.append(entry(Open, text, u"Enter"_s, u"\uE8A7"_s));
             }
             if (!file.isEmpty() && p.actions.size() < 2) // Ctrl+Enter: else the plugin's second action
@@ -926,6 +928,10 @@ QVariantList Launcher::menuItems(int row) const
         items.append(separator);
         items.append(entry(CopyName, tr("复制名称"), QString(), u"\uE8AC"_s));
         favoriteItems();
+        if (m_scope == Apps && m_appsView == FrequentApps) {
+            items.append(separator);
+            items.append(entry(HideFrequentApp, tr("不在常用应用里显示"), QString(), u"ph:eye-slash"_s));
+        }
         if (r->recent) {
             items.append(separator);
             items.append(entry(ForgetRecent, tr("从最近使用中移除"), QString(), u"\uE711"_s));
@@ -939,6 +945,10 @@ QVariantList Launcher::menuItems(int row) const
         items.append(entry(CopyPath, tr("复制链接"), u"Ctrl+Shift+C"_s, u"copyPath"_s));
         items.append(entry(CopyName, tr("复制名称"), QString(), u"\uE8AC"_s));
         favoriteItems();
+        if (m_scope == Apps && m_appsView == FrequentApps) {
+            items.append(separator);
+            items.append(entry(HideFrequentApp, tr("不在常用应用里显示"), QString(), u"ph:eye-slash"_s));
+        }
         if (r->recent) {
             items.append(separator);
             items.append(entry(ForgetRecent, tr("从最近使用中移除"), QString(), u"\uE711"_s));
@@ -967,6 +977,10 @@ QVariantList Launcher::menuItems(int row) const
         items.append(entry(CopyPath, tr("复制网址"), u"Ctrl+Shift+C"_s, u"copyPath"_s));
         items.append(entry(CopyName, tr("复制名称"), QString(), u"\uE8AC"_s));
         favoriteItems();
+        if (m_scope == Apps && m_appsView == FrequentApps) {
+            items.append(separator);
+            items.append(entry(HideFrequentApp, tr("不在常用应用里显示"), QString(), u"ph:eye-slash"_s));
+        }
         if (r->recent) {
             items.append(separator);
             items.append(entry(ForgetRecent, tr("从最近使用中移除"), QString(), u"\uE711"_s));
@@ -979,6 +993,10 @@ QVariantList Launcher::menuItems(int row) const
         items.append(entry(CopyPath, tr("复制打开命令"), u"Ctrl+Shift+C"_s, u"copyPath"_s));
         items.append(entry(CopyName, tr("复制名称"), QString(), u"\uE8AC"_s));
         favoriteItems();
+        if (m_scope == Apps && m_appsView == FrequentApps) {
+            items.append(separator);
+            items.append(entry(HideFrequentApp, tr("不在常用应用里显示"), QString(), u"ph:eye-slash"_s));
+        }
         if (r->recent) {
             items.append(separator);
             items.append(entry(ForgetRecent, tr("从最近使用中移除"), QString(), u"\uE711"_s));
@@ -1012,6 +1030,10 @@ QVariantList Launcher::menuItems(int row) const
             items.append(entry(CopyPath, tr("复制完整路径"), u"Ctrl+Shift+C"_s, u"copyPath"_s));
         items.append(entry(CopyName, tr("复制名称"), QString(), u"\uE8AC"_s));
         favoriteItems();
+        if (m_scope == Apps && m_appsView == FrequentApps) {
+            items.append(separator);
+            items.append(entry(HideFrequentApp, tr("不在常用应用里显示"), QString(), u"ph:eye-slash"_s));
+        }
         if (r->recent) {
             items.append(separator);
             items.append(entry(ForgetRecent, tr("从最近使用中移除"), QString(), u"\uE711"_s));

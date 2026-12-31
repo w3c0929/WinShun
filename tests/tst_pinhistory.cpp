@@ -1,5 +1,6 @@
 #include "AnnotationFormat.h"
 #include "CaptureHistory.h"
+#include "CapturePinHistory.h"
 #include "PinHistory.h"
 
 #include <QJsonDocument>
@@ -484,6 +485,130 @@ private slots:
         history.clear();
         QVERIFY(history.ids().isEmpty());
         QVERIFY(history.enabled());
+    }
+
+    void visibleBytesExcludesHiddenUnpinnedEntriesInPinsOnlyMode()
+    {
+        PinHistory history;
+        history.setLimit(10);
+
+        const quint64 rawId = history.record({.png = QByteArray(4000, 'r'), .pinned = false, .createdMs = 100});
+        const quint64 pinId = history.record({.png = QByteArray(1200, 'p'), .pinned = true, .createdMs = 200, .closedMs = 250});
+        QVERIFY(rawId != 0 && pinId != 0);
+        QCOMPARE(history.totalBytes(), std::size_t {5200});
+        QCOMPARE(history.visibleBytes(), std::size_t {5200});
+
+        history.setPinsOnly(true);
+        QCOMPARE(history.totalBytes(), std::size_t {5200});
+        QCOMPARE(history.visibleBytes(), std::size_t {1200});
+
+        history.setLimit(0);
+        QCOMPARE(history.visibleBytes(), std::size_t {0});
+    }
+
+    void panelModelMarksPinnedVsUnpinnedAndSkipsDecodeWhenInactive()
+    {
+        QTemporaryDir temp;
+        QVERIFY(temp.isValid());
+        const QString folder = temp.filePath(u"capture-history"_s);
+
+        CaptureHistory disk;
+        disk.setFolder(folder);
+        disk.setLimit(10);
+        HistoryShot diskShot;
+        diskShot.id = u"1700000003000"_s;
+        diskShot.screens.push_back({QRect(0, 0, 120, 90), 1.0, solidImage({120, 90}, Qt::darkCyan)});
+        diskShot.screen = 0;
+        diskShot.selection = QRect(10, 10, 60, 40);
+        disk.add(std::move(diskShot));
+        disk.flush();
+
+        PinHistory history;
+        history.setLimit(10);
+        const QByteArray rawPng = PinHistory::encodePng(solidImage({80, 60}, Qt::red));
+        const QByteArray pinPng = PinHistory::encodePng(solidImage({100, 70}, Qt::blue));
+        QVERIFY(!rawPng.isEmpty() && !pinPng.isEmpty());
+        const quint64 rawId = history.record({.png = rawPng, .pinned = false, .createdMs = 100});
+        const quint64 pinId = history.record({.png = pinPng, .pinned = true, .createdMs = 200, .closedMs = 250});
+        QVERIFY(rawId != 0 && pinId != 0);
+
+        ws::captureplugin::CapturePinHistory model;
+        const auto noneOpen = [](quint64) { return false; };
+        model.refresh(history, noneOpen, folder, disk.ids(), u"F3"_s);
+        QCOMPARE(model.count(), 3);
+        QTRY_VERIFY(model.cachedThumbnails() == 3);
+
+        // Order: closed pin (t=250), unpinned capture (t=100), disk-only capture.
+        QCOMPARE(model.data(model.index(0), ws::captureplugin::CapturePinHistory::PinnedRole).toBool(), true);
+        QCOMPARE(model.data(model.index(0), ws::captureplugin::CapturePinHistory::DiskOnlyRole).toBool(), false);
+        QCOMPARE(model.data(model.index(1), ws::captureplugin::CapturePinHistory::PinnedRole).toBool(), false);
+        QCOMPARE(model.data(model.index(1), ws::captureplugin::CapturePinHistory::DiskOnlyRole).toBool(), false);
+        QCOMPARE(model.data(model.index(2), ws::captureplugin::CapturePinHistory::PinnedRole).toBool(), false);
+        QCOMPARE(model.data(model.index(2), ws::captureplugin::CapturePinHistory::DiskOnlyRole).toBool(), true);
+
+        // Switching to pins-only hides unpinned & disk entries and reports only visible bytes.
+        history.setPinsOnly(true);
+        model.refresh(history, noneOpen, folder, disk.ids(), u"F3"_s);
+        QCOMPARE(model.count(), 1);
+        QVERIFY(model.pinsOnly());
+        QCOMPARE(model.data(model.index(0), ws::captureplugin::CapturePinHistory::PinnedRole).toBool(), true);
+        QVERIFY(model.usageText().contains(u"1 "_s));
+
+        // Closing the window marks the model inactive, frees cached thumbnails, and ignores
+        // subsequent passive refreshes so background decoding stays at zero while hidden.
+        model.setActive(false);
+        QCOMPARE(model.count(), 0);
+        QCOMPARE(model.cachedThumbnails(), 0);
+
+        history.setPinsOnly(false);
+        model.refresh(history, noneOpen, folder, disk.ids(), u"F3"_s);
+        QCoreApplication::processEvents();
+        QCOMPARE(model.count(), 0);
+        QCOMPARE(model.cachedThumbnails(), 0);
+
+        // Reopening re-enables refresh and populates thumbnails again.
+        model.setActive(true);
+        model.refresh(history, noneOpen, folder, disk.ids(), u"F3"_s);
+        QCOMPARE(model.count(), 3);
+        QTRY_VERIFY(model.cachedThumbnails() == 3);
+
+        // #921: host clipboard screenshots merge with OCR text, deduplicate matching local entries,
+        // and filter cleanly by mode ("all" / "screenshots" / "pins") and search terms.
+        const QString clipFile1 = temp.filePath(u"clip-match.png"_s);
+        const QString clipFile2 = temp.filePath(u"clip-older.png"_s);
+        QVERIFY(solidImage({100, 70}, Qt::blue).save(clipFile1, "PNG"));
+        QVERIFY(solidImage({90, 50}, Qt::darkGreen).save(clipFile2, "PNG"));
+        std::vector<ws::captureplugin::CapturePinHistory::ClipScreenshot> clips {
+            {42, clipFile1, u"发票编号 INV-9001"_s, {100, 70}, 200}, // matches pinId (100x70, t=200) -> attaches OCR, no duplicate
+            {99, clipFile2, u"订单详情 ORDER-7788"_s, {90, 50}, 50}, // older clipboard-only screenshot
+        };
+        model.refresh(history, noneOpen, folder, disk.ids(), u"F3"_s, clips);
+        QCOMPARE(model.totalCount(), 4);
+        QCOMPARE(model.count(), 4);
+        QCOMPARE(model.data(model.index(0), ws::captureplugin::CapturePinHistory::OcrTextRole).toString(), u"发票编号 INV-9001"_s);
+        QCOMPARE(model.data(model.index(3), ws::captureplugin::CapturePinHistory::ClipOnlyRole).toBool(), true);
+        QTRY_VERIFY(model.cachedThumbnails() == 4);
+
+        model.setFilterMode(u"pins"_s);
+        QCOMPARE(model.count(), 1);
+        model.setFilterMode(u"screenshots"_s);
+        QCOMPARE(model.count(), 4);
+        model.setSearchText(u"ORDER-7788"_s);
+        QCOMPARE(model.count(), 1);
+        QCOMPARE(model.data(model.index(0), ws::captureplugin::CapturePinHistory::ClipOnlyRole).toBool(), true);
+        qint64 removedClip = 0;
+        QObject::connect(&model, &ws::captureplugin::CapturePinHistory::removeRequested, &model,
+            [&](quint64, const QString&, qint64 clipId) { removedClip = clipId; });
+        model.remove(0);
+        QCOMPARE(removedClip, qint64(99));
+
+        model.setSearchText(u"INV-9001"_s);
+        QCOMPARE(model.count(), 1);
+        QCOMPARE(model.data(model.index(0), ws::captureplugin::CapturePinHistory::PinnedRole).toBool(), true);
+
+        model.setSearchText({});
+        model.setFilterMode(u"all"_s);
+        QCOMPARE(model.count(), 4);
     }
 };
 

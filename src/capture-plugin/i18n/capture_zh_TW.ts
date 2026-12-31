@@ -4,6 +4,10 @@
 <context>
     <name>AnnotateLayer</name>
     <message>
+        <source>点数字选字号 · 点箭头看更多 · 滚轮微调</source>
+        <translation>點數字選字級 · 點箭頭看更多 · 滾輪微調</translation>
+    </message>
+    <message>
         <source>再按一次关掉 · 滚轮或 [ ] 改粗细 · H 隐藏工具条</source>
         <translation>再按一次關掉 · 滾輪或 [ ] 改粗細 · H 隱藏工具條</translation>
     </message>
@@ -129,12 +133,20 @@
         <translation>字級 %1</translation>
     </message>
     <message>
+        <source>更多字号，滚轮微调</source>
+        <translation>更多字級，滾輪微調</translation>
+    </message>
+    <message>
         <source>粗体</source>
         <translation>粗體</translation>
     </message>
     <message>
-        <source>底框</source>
-        <translation>底框</translation>
+        <source>底框：已开启，色块改底框颜色；关闭后改文字颜色</source>
+        <translation>底框：已開啟，色塊改底框顏色；關閉後改文字顏色</translation>
+    </message>
+    <message>
+        <source>底框：给文字加背景框（开启后色块改底框颜色）</source>
+        <translation>底框：給文字加背景框（開啟後色塊改底框顏色）</translation>
     </message>
     <message>
         <source>描边</source>
@@ -432,12 +444,8 @@
         <translation>顯示 / 隱藏畫面裡的滑鼠游標（只管這次截圖）</translation>
     </message>
     <message>
-        <source>圆角 %1 像素：再点一下换下一档，右键改回直角</source>
-        <translation>圓角 %1 畫素：再點一下換下一檔，右鍵改回直角</translation>
-    </message>
-    <message>
-        <source>圆角：点一下，复制、保存、贴图的图片四角变圆（6、12、20 像素三档）；默认圆角可在截图设置里固定</source>
-        <translation>圓角：點一下，複製、儲存、貼圖的圖片四角變圓（6、12、20 畫素三檔）；預設圓角可在截圖設定裡固定</translation>
+        <source>点击换档，滚轮微调，右键恢复直角</source>
+        <translation>點選換檔，滾輪微調，右鍵恢復直角</translation>
     </message>
     <message>
         <source>另存为：选择保存位置</source>
@@ -816,10 +824,6 @@
         <translation>辨識文字：開啟辨識結果視窗</translation>
     </message>
     <message>
-        <source>识别文字：打开识别结果窗口（按 Shift+C 直接识别并复制）</source>
-        <translation>辨識文字：開啟辨識結果視窗（按 Shift+C 直接辨識並複製）</translation>
-    </message>
-    <message>
         <source>识别表格</source>
         <translation>辨識表格</translation>
     </message>
@@ -969,6 +973,10 @@
 </context>
 <context>
     <name>CaptureCodeMarks</name>
+    <message>
+        <source>Ctrl + 单击直接打开</source>
+        <translation>Ctrl + 按一下直接開啟</translation>
+    </message>
     <message>
         <source>二维码里的链接：%1</source>
         <translation>QR Code裡的連結：%1</translation>
@@ -1529,8 +1537,8 @@
         <translation>也適用於「選好就複製」。只想偶爾使用時，可在「滑鼠」分類裡配置「複製並貼圖」</translation>
     </message>
     <message>
-        <source>复制、保存、贴图均生效；截图时仍可在工具条临时换档或右键改回直角</source>
-        <translation>複製、儲存、貼圖均生效；截圖時仍可在工具條臨時換檔或右鍵改回直角</translation>
+        <source>0 为直角。复制、保存、贴图时生效，截图时可在工具条上临时调整</source>
+        <translation>0 為直角。複製、儲存、貼圖時生效，截圖時可在工具列上暫時調整</translation>
     </message>
     <message>
         <source>复制、贴图、挂到晾衣绳或完成长截图时自动存一份</source>
@@ -1601,8 +1609,8 @@
         <translation>恢復之前螢幕截圖時的整屏畫面、選區和標註以便重框或續改；關閉不影響用關鍵詞搜尋截過的圖</translation>
     </message>
     <message>
-        <source>复位：恢复原大小；收起：缩成小方块，单击再展开。贴图快捷键见“按键”分类</source>
-        <translation>復位：恢復原大小；收起：縮成小方塊，單擊再展開。貼圖快捷鍵見「按鍵」分類</translation>
+        <source>复位会恢复原大小，收起会缩成小块。开启下方的自动识别后，“不做”变为“选整行”，双击文字以外的地方仍无动作</source>
+        <translation>復位會恢復原大小，收起會縮成小塊。開啟下方的自動辨識後，「不做」變為「選整行」，雙擊文字以外的地方仍無動作</translation>
     </message>
     <message>
         <source>可在贴图上直接拖选复制文字，拖空白处或按住 Alt 仍可移动；关闭后可按选取文字键或右键开启</source>
@@ -1797,8 +1805,8 @@
         <translation>點一下貼圖再按。清除後仍可從貼圖的右鍵選單操作</translation>
     </message>
     <message>
-        <source>打开图片编辑时。贴图按“编辑”就在贴图上编辑：Enter 完成，Esc 关闭编辑、贴图保持原样。撤销、打码等和截图时一样</source>
-        <translation>開啟圖片編輯時。貼圖按「編輯」就在貼圖上編輯：Enter 完成，Esc 關閉編輯、貼圖保持原樣。復原、打碼等和截圖時一樣</translation>
+        <source>贴图上右键选“编辑与裁剪”，拖动图片的边或角就能裁剪。Enter 完成，Esc 退出编辑。撤销、打码等和截图时一样</source>
+        <translation>在貼圖上按右鍵選「編輯與裁剪」，拖動圖片的邊或角就能裁剪。Enter 完成，Esc 結束編輯。復原、打碼等和截圖時一樣</translation>
     </message>
     <message>
         <source>贴图窗口里的其他按键</source>
@@ -2017,22 +2025,6 @@
         <translation>圓角;直角;方角;畫素;預設;固定;corner;rounded;radius</translation>
     </message>
     <message>
-        <source>直角</source>
-        <translation>直角</translation>
-    </message>
-    <message>
-        <source>6 像素</source>
-        <translation>6 畫素</translation>
-    </message>
-    <message>
-        <source>12 像素</source>
-        <translation>12 畫素</translation>
-    </message>
-    <message>
-        <source>20 像素</source>
-        <translation>20 畫素</translation>
-    </message>
-    <message>
         <source>HDR 屏幕上同时保存 HDR 图片</source>
         <translation>HDR 螢幕上同時儲存 HDR 圖片</translation>
     </message>
@@ -2175,6 +2167,10 @@
         <translation>不做</translation>
     </message>
     <message>
+        <source>选整行</source>
+        <translation>選整行</translation>
+    </message>
+    <message>
         <source>保留原位置、大小、分组和标注；贴图图片存放在本机插件数据里，关闭贴图后立即删除</source>
         <translation>保留原位置、大小、分組和標註；貼圖圖片存放在本機外掛資料裡，關閉貼圖後立即刪除</translation>
     </message>
@@ -2305,8 +2301,8 @@
         <translation>剪貼簿未變時，連按貼圖快捷鍵按順序恢復歷史截圖/貼圖及標註；關閉則只貼目前內容</translation>
     </message>
     <message>
-        <source>全部：贴剪贴板图片/文字并找回历史；不贴文字：忽略剪贴板文字；仅历史贴图：只找回已关闭的贴图。托盘和 cap 的“贴图”同步生效，截图时按它仍贴选区</source>
-        <translation>全部：貼剪貼簿圖片/文字並找回歷史；不貼文字：忽略剪貼簿文字；僅歷史貼圖：只找回已關閉的貼圖。系統匣和 cap 的「貼圖」同步生效，截圖時按它仍貼選區</translation>
+        <source>全部：贴剪贴板图片/文字并找回历史贴图与最近截图；不贴文字：忽略剪贴板文字；仅历史贴图：只保留并找回真正贴到屏幕上的图。托盘、cap 的“贴图”和历史贴图窗口同步生效，截图时按它仍贴选区</source>
+        <translation>全部：貼剪貼簿圖片/文字並找回歷史貼圖與最近截圖；不貼文字：忽略剪貼簿文字；僅歷史貼圖：只保留並找回真正貼到螢幕上的圖。系統匣、cap 的「貼圖」和歷史貼圖視窗同步生效，截圖時按它仍貼選區</translation>
     </message>
     <message>
         <source>切换分组仅显示当前组贴图；删组后贴图归入“默认”</source>
@@ -2722,8 +2718,8 @@
         <translation>拼圖</translation>
     </message>
     <message>
-        <source>%1 张，拖动调整顺序</source>
-        <translation>%1 張，拖動調整順序</translation>
+        <source>%1 张，拖动缩略图排序</source>
+        <translation>%1 張，拖動縮圖排序</translation>
     </message>
     <message>
         <source>图片</source>
@@ -2886,6 +2882,14 @@
     <message>
         <source>拖动边或角，裁剪图片</source>
         <translation>拖動邊或角，裁剪圖片</translation>
+    </message>
+    <message>
+        <source>拖动边或角裁剪 · 按 %1 更新回晾衣绳</source>
+        <translation>拖動邊或角裁剪 · 按 %1 更新回晾衣繩</translation>
+    </message>
+    <message>
+        <source>拖动边或角裁剪 · 点衣架更新回晾衣绳</source>
+        <translation>拖動邊或角裁剪 · 點衣架更新回晾衣繩</translation>
     </message>
     <message>
         <source>编辑图片</source>
@@ -3183,8 +3187,10 @@
         <translation>回到截圖介面，選區還在：拖邊框改好後重新開始，已擷取的部分不保留</translation>
     </message>
     <message>
-        <source>滚过头了？停在想要的位置，点“截到这里”去掉多出来的那段</source>
-        <translation>滾過頭了？停在想要的位置，點「截到這裡」去掉多出來的那段</translation>
+        <source>停在想要的位置，点“截到这里”去掉多出的部分。
+滚轮停不准？点“编辑”，拖动图片边缘裁剪。</source>
+        <translation>停在想要的位置，點「截到這裡」去掉多出的部分。
+滾輪停不準？點「編輯」，拖動圖片邊緣裁剪。</translation>
     </message>
     <message>
         <source>预览里变暗的那段会去掉，长图以选区里这一屏为界；要找回就再滚过去</source>
@@ -3431,6 +3437,10 @@
         <translation>歷史貼圖</translation>
     </message>
     <message>
+        <source>截图与贴图历史</source>
+        <translation>截圖與貼圖歷史</translation>
+    </message>
+    <message>
         <source>贴图历史已关闭</source>
         <translation>貼圖歷史已關閉</translation>
     </message>
@@ -3439,8 +3449,40 @@
         <translation>暫無歷史貼圖</translation>
     </message>
     <message>
+        <source>暂无记录</source>
+        <translation>暫無記錄</translation>
+    </message>
+    <message>
+        <source>全部</source>
+        <translation>全部</translation>
+    </message>
+    <message>
+        <source>仅截图</source>
+        <translation>僅截圖</translation>
+    </message>
+    <message>
+        <source>仅贴图</source>
+        <translation>僅貼圖</translation>
+    </message>
+    <message>
+        <source>搜索图中文字或贴图文字…</source>
+        <translation>搜尋圖中文字或貼圖文字…</translation>
+    </message>
+    <message>
         <source>仅历史贴图</source>
         <translation>僅歷史貼圖</translation>
+    </message>
+    <message>
+        <source>含未贴截图</source>
+        <translation>含未貼截圖</translation>
+    </message>
+    <message>
+        <source>当前只收集贴到屏幕上过的图；点击可前往截图设置调整</source>
+        <translation>目前只收集貼到螢幕上過的圖；點選可前往截圖設定調整</translation>
+    </message>
+    <message>
+        <source>当前同时包含未贴过的截图；点击前往“截图设置 › 贴图 › 贴图快捷键内容”可改为仅历史贴图</source>
+        <translation>目前同時包含未貼過的截圖；點選前往「截圖設定 › 貼圖 › 貼圖快捷鍵內容」可改為僅歷史貼圖</translation>
     </message>
     <message>
         <source>确认清空？</source>
@@ -3459,6 +3501,14 @@
         <translation>貼圖 %1，%2</translation>
     </message>
     <message>
+        <source>未贴截图 %1，%2</source>
+        <translation>未貼截圖 %1，%2</translation>
+    </message>
+    <message>
+        <source>截图 %1，%2</source>
+        <translation>截圖 %1，%2</translation>
+    </message>
+    <message>
         <source>显示中</source>
         <translation>顯示中</translation>
     </message>
@@ -3475,8 +3525,16 @@
         <translation>截圖</translation>
     </message>
     <message>
-        <source>磁盘</source>
-        <translation>磁碟</translation>
+        <source>历史截图</source>
+        <translation>歷史截圖</translation>
+    </message>
+    <message>
+        <source>磁盘截图</source>
+        <translation>磁碟截圖</translation>
+    </message>
+    <message>
+        <source>未贴截图</source>
+        <translation>未貼截圖</translation>
     </message>
     <message>
         <source>复制</source>
@@ -3499,8 +3557,28 @@
         <translation>還沒有歷史貼圖</translation>
     </message>
     <message>
+        <source>没有找到包含“%1”的记录</source>
+        <translation>沒有找到包含「%1」的記錄</translation>
+    </message>
+    <message>
+        <source>当前筛选下暂无记录</source>
+        <translation>目前篩選下暫無記錄</translation>
+    </message>
+    <message>
+        <source>还没有截图或贴图记录</source>
+        <translation>還沒有截圖或貼圖記錄</translation>
+    </message>
+    <message>
         <source>在“截图设置 › 贴图”里开启保留张数后，关掉的贴图和截图会列在这里，方便直接找回或删除。</source>
         <translation>在「截圖設定 › 貼圖」裡開啟保留張數後，關掉的貼圖和截圖會列在這裡，方便直接找回或刪除。</translation>
+    </message>
+    <message>
+        <source>换个关键词试试，或切换到“全部”查看所有记录。</source>
+        <translation>換個關鍵詞試試，或切換到「全部」檢視所有記錄。</translation>
+    </message>
+    <message>
+        <source>可以切换到“全部”查看其余截图与贴图。</source>
+        <translation>可以切換到「全部」檢視其餘截圖與貼圖。</translation>
     </message>
     <message>
         <source>当前为“仅历史贴图”模式，贴到屏幕后再关闭的贴图会列在这里，可点击贴回或单条删除。</source>
@@ -3511,12 +3589,28 @@
         <translation>完成截圖或關閉貼圖後會按恢復順序列在這裡，點選即可貼回螢幕，不必盲按快捷鍵。</translation>
     </message>
     <message>
+        <source>完成截图或关闭贴图后会列在这里，支持点击贴回、复制、编辑或按图中文字搜索。</source>
+        <translation>完成截圖或關閉貼圖後會列在這裡，支援點選貼回、複製、編輯或按圖中文字搜尋。</translation>
+    </message>
+    <message>
+        <source>清空搜索</source>
+        <translation>清空搜尋</translation>
+    </message>
+    <message>
+        <source>查看全部</source>
+        <translation>檢視全部</translation>
+    </message>
+    <message>
         <source>前往截图设置</source>
         <translation>前往截圖設定</translation>
     </message>
     <message>
         <source>截图历史</source>
         <translation>截圖歷史</translation>
+    </message>
+    <message>
+        <source>搜索框查找</source>
+        <translation>搜尋框尋找</translation>
     </message>
     <message>
         <source>在搜索框里打开截图历史（支持按图中文字搜索）</source>
@@ -3952,8 +4046,8 @@
         <translation>停止並儲存</translation>
     </message>
     <message>
-        <source>按 Enter 开始；再次按截图快捷键停止。控制条不会录入视频。</source>
-        <translation>按 Enter 開始；再次按截圖快捷鍵停止。控制條不會錄入影片。</translation>
+        <source>按 Enter 开始；可点此按钮或在托盘“截图 › 停止录屏”结束。控制条不会录入视频。</source>
+        <translation>按 Enter 開始；可點此按鈕或在系統匣「截圖 › 停止錄影」結束。控制條不會錄入影片。</translation>
     </message>
     <message>
         <source>再录一段</source>
@@ -4118,6 +4212,10 @@
         <translation>截圖翻譯：拖選區域，或單擊視窗 · Esc 取消</translation>
     </message>
     <message>
+        <source>没有可用的屏幕画面。请确认桌面已解锁、远程连接正常，切换显示器后稍等再试。若仍异常，请在“设置 › 常规 › 诊断日志”导出 WinShun-diagnostics.zip。</source>
+        <translation>沒有可用的螢幕畫面。請確認桌面已解鎖、遠端連線正常，切換顯示器後稍候再試。若仍異常，請在「設定 › 一般 › 診斷記錄」匯出 WinShun-diagnostics.zip。</translation>
+    </message>
+    <message>
         <source>全屏的应用挡住了截图，请先退出全屏再截图</source>
         <translation>全螢幕的應用擋住了截圖，請先退出全螢幕再截圖</translation>
     </message>
@@ -4275,8 +4373,8 @@
         <translation>關閉貼圖</translation>
     </message>
     <message>
-        <source>编辑</source>
-        <translation>編輯</translation>
+        <source>编辑与裁剪</source>
+        <translation>編輯與裁剪</translation>
     </message>
     <message>
         <source>识别文字</source>
@@ -4473,6 +4571,10 @@
         <translation>截圖晾衣繩已關閉，在截圖設定裡開啟後才能掛</translation>
     </message>
     <message>
+        <source>正在录屏，请先结束当前录屏</source>
+        <translation>正在錄影，請先結束目前錄影</translation>
+    </message>
+    <message>
         <source>%1 : %2</source>
         <translation>%1 : %2</translation>
     </message>
@@ -4529,20 +4631,28 @@
 <context>
     <name>ws::capture::LongCapture</name>
     <message>
-        <source>正在自动滚动，移动鼠标可暂停。Ctrl+C 复制，Enter 编辑（可裁剪、打码），Esc 取消</source>
-        <translation>正在自動捲動，移動滑鼠可暫停。Ctrl+C 複製，Enter 編輯（可裁剪、打碼），Esc 取消</translation>
+        <source>正在自动滚动，移动鼠标可暂停。Ctrl+C 复制，Esc 取消。
+点“编辑”（Enter）后，可拖动图片边缘裁剪，也能打码。</source>
+        <translation>正在自動捲動，移動滑鼠可暫停。Ctrl+C 複製，Esc 取消。
+點「編輯」（Enter）後，可拖動圖片邊緣裁剪，也能打碼。</translation>
     </message>
     <message>
-        <source>在区域内左右滚动（Shift+滚轮），滚完按 Ctrl+C 复制，Enter 编辑（可裁剪、打码）</source>
-        <translation>在區域內左右捲動（Shift+滾輪），滾完按 Ctrl+C 複製，Enter 編輯（可裁剪、打碼）</translation>
+        <source>在区域内左右滚动（Shift+滚轮）。Ctrl+C 复制，Esc 取消。
+点“编辑”（Enter）后，可拖动图片边缘裁剪，也能打码。</source>
+        <translation>在區域內左右捲動（Shift+滾輪）。Ctrl+C 複製，Esc 取消。
+點「編輯」（Enter）後，可拖動圖片邊緣裁剪，也能打碼。</translation>
     </message>
     <message>
-        <source>在区域内上下滚动，滚完按 Ctrl+C 复制，Enter 编辑（可裁剪、打码），Esc 取消</source>
-        <translation>在區域內上下捲動，滾完按 Ctrl+C 複製，Enter 編輯（可裁剪、打碼），Esc 取消</translation>
+        <source>在区域内上下滚动。Ctrl+C 复制，Esc 取消。
+点“编辑”（Enter）后，可拖动图片边缘裁剪，也能打码。</source>
+        <translation>在區域內上下捲動。Ctrl+C 複製，Esc 取消。
+點「編輯」（Enter）後，可拖動圖片邊緣裁剪，也能打碼。</translation>
     </message>
     <message>
-        <source>已暂停：把鼠标移回要滚动的区域继续，截够了就点“编辑”或“复制”</source>
-        <translation>已暫停：把滑鼠移回要捲動的區域繼續，截夠了就點「編輯」或「複製」</translation>
+        <source>已暂停，把鼠标移回选区继续滚动。截够了可点“复制”。
+点“编辑”（Enter）后，可拖动图片边缘裁剪，也能打码。</source>
+        <translation>已暫停，把滑鼠移回選取區域繼續捲動。截夠了可點「複製」。
+點「編輯」（Enter）後，可拖動圖片邊緣裁剪，也能打碼。</translation>
     </message>
     <message>
         <source>这个程序以管理员身份运行，请手动滚动，滚完点“编辑”或“复制”</source>
@@ -4575,6 +4685,18 @@
 </context>
 <context>
     <name>ws::capture::PictureWrite</name>
+    <message>
+        <source>画质</source>
+        <translation>畫質</translation>
+    </message>
+    <message>
+        <source>自动</source>
+        <translation>自動</translation>
+    </message>
+    <message>
+        <source>文件大小</source>
+        <translation>檔案大小</translation>
+    </message>
     <message>
         <source>PNG 图片</source>
         <translation>PNG 圖片</translation>
@@ -4686,12 +4808,28 @@
         <translation>縮放 / 透明度</translation>
     </message>
     <message>
+        <source>中键拖动</source>
+        <translation>中鍵拖動</translation>
+    </message>
+    <message>
+        <source>Shift+拖动</source>
+        <translation>Shift+拖動</translation>
+    </message>
+    <message>
+        <source>平移图片</source>
+        <translation>平移圖片</translation>
+    </message>
+    <message>
         <source>Alt+滚轮</source>
         <translation>Alt+滾輪</translation>
     </message>
     <message>
-        <source>滚动浏览</source>
-        <translation>捲動瀏覽</translation>
+        <source>Shift+滚轮</source>
+        <translation>Shift+滾輪</translation>
+    </message>
+    <message>
+        <source>上下 / 左右滚动</source>
+        <translation>上下 / 左右捲動</translation>
     </message>
     <message>
         <source>截图设置里可关闭</source>
@@ -4889,6 +5027,30 @@
         <translation>複製文字</translation>
     </message>
     <message>
+        <source>标注文字</source>
+        <translation>標註文字</translation>
+    </message>
+    <message>
+        <source>高亮</source>
+        <translation>螢光標記</translation>
+    </message>
+    <message>
+        <source>下划线</source>
+        <translation>底線</translation>
+    </message>
+    <message>
+        <source>波浪线</source>
+        <translation>波浪線</translation>
+    </message>
+    <message>
+        <source>撤销标注</source>
+        <translation>復原標註</translation>
+    </message>
+    <message>
+        <source>重做标注</source>
+        <translation>重做標註</translation>
+    </message>
+    <message>
         <source>复制选中文字</source>
         <translation>複製選中文字</translation>
     </message>
@@ -4977,8 +5139,8 @@
         <translation>儲存為 PDF</translation>
     </message>
     <message>
-        <source>编辑</source>
-        <translation>編輯</translation>
+        <source>编辑与裁剪</source>
+        <translation>編輯與裁剪</translation>
     </message>
     <message>
         <source>识别文字（安装增强识别…）</source>
@@ -4987,6 +5149,77 @@
     <message>
         <source>加入拼图</source>
         <translation>加入拼圖</translation>
+    </message>
+</context>
+<context>
+    <name>ws::capture::PinTranslateBar</name>
+    <message>
+        <source>自动</source>
+        <translation>自動</translation>
+    </message>
+    <message>
+        <source>中文</source>
+        <translation>中文</translation>
+    </message>
+    <message>
+        <source>英文</source>
+        <translation>英文</translation>
+    </message>
+    <message>
+        <source>日文</source>
+        <translation>日文</translation>
+    </message>
+    <message>
+        <source>韩文</source>
+        <translation>韓文</translation>
+    </message>
+    <message>
+        <source>法文</source>
+        <translation>法文</translation>
+    </message>
+    <message>
+        <source>德文</source>
+        <translation>德文</translation>
+    </message>
+    <message>
+        <source>西文</source>
+        <translation>西文</translation>
+    </message>
+    <message>
+        <source>俄文</source>
+        <translation>俄文</translation>
+    </message>
+    <message>
+        <source>原文</source>
+        <translation>原文</translation>
+    </message>
+    <message>
+        <source>译文</source>
+        <translation>譯文</translation>
+    </message>
+    <message>
+        <source>正在翻译…</source>
+        <translation>正在翻譯…</translation>
+    </message>
+    <message>
+        <source>翻译失败</source>
+        <translation>翻譯失敗</translation>
+    </message>
+    <message>
+        <source>设置翻译…</source>
+        <translation>設定翻譯…</translation>
+    </message>
+    <message>
+        <source>重试</source>
+        <translation>重試</translation>
+    </message>
+    <message>
+        <source>复制</source>
+        <translation>複製</translation>
+    </message>
+    <message>
+        <source>对照</source>
+        <translation>對照</translation>
     </message>
 </context>
 <context>
@@ -5020,8 +5253,8 @@
         <translation>已複製文字 · Esc 退出</translation>
     </message>
     <message>
-        <source>拖选文字 · Esc 退出</source>
-        <translation>拖選文字 · Esc 退出</translation>
+        <source>拖选复制 · 双击复制整行 · Esc 退出</source>
+        <translation>拖選複製 · 雙擊複製整行 · Esc 結束</translation>
     </message>
     <message>
         <source>识别文字中…</source>
@@ -5036,8 +5269,12 @@
         <translation>編輯後不再是透明底</translation>
     </message>
     <message>
-        <source>Alt+滚轮 滚动 · PgUp/PgDn 翻页</source>
-        <translation>Alt+滾輪 捲動 · PgUp/PgDn 翻頁</translation>
+        <source>中键或 Shift+拖动 平移 · Alt+滚轮 滚动</source>
+        <translation>中鍵或 Shift+拖動 平移 · Alt+滾輪 捲動</translation>
+    </message>
+    <message>
+        <source>%1% · 中键或 Shift+拖动 平移 · Alt+滚轮 滚动</source>
+        <translation>%1% · 中鍵或 Shift+拖動 平移 · Alt+滾輪 捲動</translation>
     </message>
 </context>
 <context>
@@ -5209,6 +5446,14 @@
     <message>
         <source>框选区域录成 MP4 或 GIF</source>
         <translation>框選區域錄成 MP4 或 GIF</translation>
+    </message>
+    <message>
+        <source>停止录屏</source>
+        <translation>停止錄影</translation>
+    </message>
+    <message>
+        <source>结束当前录屏并保存</source>
+        <translation>結束目前錄影並儲存</translation>
     </message>
     <message>
         <source>截下来直接复制</source>
@@ -5818,12 +6063,20 @@
         <translation>直觀檢視、恢復或刪除歷史貼圖</translation>
     </message>
     <message>
+        <source>查看、恢复或删除历史贴图与最近截图</source>
+        <translation>檢視、恢復或刪除歷史貼圖與最近截圖</translation>
+    </message>
+    <message>
         <source>截图历史</source>
         <translation>截圖歷史</translation>
     </message>
     <message>
         <source>在搜索框列出截过的图，支持按图中文字查找与删除</source>
         <translation>在搜尋框列出截過的圖，支援按圖中文字查詢與刪除</translation>
+    </message>
+    <message>
+        <source>直观查看全部截图与贴图，支持按图中文字搜索</source>
+        <translation>直觀檢視全部截圖與貼圖，支援按圖中文字搜尋</translation>
     </message>
     <message>
         <source>打开录屏文件夹</source>
@@ -5848,6 +6101,14 @@
     <message>
         <source>没能打开历史贴图窗口。</source>
         <translation>沒能開啟歷史貼圖視窗。</translation>
+    </message>
+    <message>
+        <source>截图与贴图历史</source>
+        <translation>截圖與貼圖歷史</translation>
+    </message>
+    <message>
+        <source>没能打开截图与贴图历史窗口。</source>
+        <translation>沒能開啟截圖與貼圖歷史視窗。</translation>
     </message>
     <message>
         <source>已定位到屏幕上的贴图</source>

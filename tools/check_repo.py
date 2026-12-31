@@ -43,6 +43,7 @@ API_USERS = {
         {
             "src/app/platform/HoldWatch.cpp": "while a shortcut is held",
             "src/app/platform/KeyRouter.cpp": "while the clipboard window shows without the focus",
+            "src/app/platform/CopilotKey.cpp": "only for the launcher when Windows holds the dedicated key",
             "src/app/platform/NumberKeys.cpp": "while the number keys are taken",
             "src/app/platform/ShortcutCapture.cpp": "while a shortcut is recorded",
             "src/app/platform/TypeToSearch.cpp": "while Explorer is in front",
@@ -563,6 +564,21 @@ def small_canvases_hold_no_graphics_device(repo):
             continue
         for m in re.finditer(r"\bRenderTargetProperties\s*\((?!\s*D2D1_RENDER_TARGET_TYPE_SOFTWARE\b)", code):
             yield f, line_of(code, m.start()), "D2D1_RENDER_TARGET_TYPE_SOFTWARE: faster for a picture fetched back each frame, and a device costs memory, threads and 65 wake-ups a second while idle"
+
+
+@rule
+def cross_screen_window_size(repo):
+    """setScreen followed by setPosition can keep the old monitor's pixel size on Windows"""
+    for f in repo.under("src/", ".cpp"):
+        if "setScreen(" not in repo.text(f) or "Preview" in f or "/probes/" in f:
+            continue
+        code = without_comments(repo.text(f))
+        for m in re.finditer(r"\b(\w+)->setScreen\(", code):
+            # Only the next placement of this window in the same block.
+            block = code[m.end():].split("}", 1)[0]
+            move = re.search(rf"\b{m[1]}->(setGeometry|setPosition)\(", block)
+            if move and move[1] == "setPosition":
+                yield f, line_of(code, m.start()), "moveToMonitorOf before measuring, or setGeometry with the logical size"
 
 
 @rule

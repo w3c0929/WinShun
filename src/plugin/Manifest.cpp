@@ -393,15 +393,39 @@ Trigger readTrigger(const QJsonValue& value, const QString& where, Check& check)
         t.title = readText(files.value(u"title"_s), where + u".files.title"_s, check).value_or(Text {});
         if (files.contains(u"if"_s))
             t.setting = stringField(files, u"if"_s, where + u".files"_s, check);
-    } else if (o.contains(u"clipboard"_s)) {
-        t.kind = Trigger::Kind::Clipboard;
-        const QJsonObject clip = o.value(u"clipboard"_s).toObject();
-        t.regex = stringField(clip, u"regex"_s, where + u".clipboard"_s, check);
-        if (!t.regex.isEmpty() && !QRegularExpression(t.regex).isValid())
-            check.fail(where + u".clipboard.regex 不是有效的正则表达式"_s);
     } else
-        check.fail(where + u" 要是 regex、push、files 或 clipboard 之一"_s);
+        check.fail(where + u" 要是 regex、push 或 files 之一"_s);
     return t;
+}
+
+Suggest readSuggest(const QJsonValue& value, const QString& where, Check& check)
+{
+    Suggest s;
+    if (!value.isObject()) {
+        check.fail(where + u" 要是对象"_s);
+        return s;
+    }
+    const QJsonObject o = value.toObject();
+    s.regex = stringField(o, u"regex"_s, where, check);
+    if (s.regex.isEmpty())
+        check.fail(where + u".regex 不能为空"_s);
+    else if (!QRegularExpression(s.regex).isValid())
+        check.fail(where + u".regex 不是有效的正则表达式"_s);
+    s.minLength = intField(o, u"minLength"_s, 1, 1, 4096, where, check);
+    s.maxLength = intField(o, u"maxLength"_s, 4096, 1, 4096, where, check);
+    if (s.maxLength < s.minLength)
+        check.fail(where + u".maxLength 不能小于 minLength"_s);
+    if (o.contains(u"whenEmpty"_s)) {
+        if (!o.value(u"whenEmpty"_s).isBool())
+            check.fail(where + u".whenEmpty 要是布尔值"_s);
+        else
+            s.whenEmpty = o.value(u"whenEmpty"_s).toBool();
+    }
+    if (o.contains(u"title"_s))
+        s.title = readText(o.value(u"title"_s), where + u".title"_s, check).value_or(Text {});
+    if (o.contains(u"subtitle"_s))
+        s.subtitle = readText(o.value(u"subtitle"_s), where + u".subtitle"_s, check).value_or(Text {});
+    return s;
 }
 
 Run readRun(const QJsonValue& value, const QString& where, Check& check)
@@ -535,6 +559,16 @@ Command readCommand(const QJsonValue& value, int index, bool hasRuntime, Check& 
         int i = 0;
         for (const QJsonValue& t : triggers.toArray())
             c.triggers.push_back(readTrigger(t, where + u".triggers[%1]"_s.arg(i++), check));
+    }
+    if (o.contains(u"suggest"_s)) {
+        const QJsonValue suggest = o.value(u"suggest"_s);
+        if (!suggest.isArray())
+            check.fail(where + u".suggest 要是数组"_s);
+        int i = 0;
+        for (const QJsonValue& s : suggest.toArray())
+            c.suggest.push_back(readSuggest(s, where + u".suggest[%1]"_s.arg(i++), check));
+        if (!c.suggest.isEmpty() && c.keywords.isEmpty())
+            check.fail(where + u".suggest 要搭配 keyword 使用"_s);
     }
     const QString mode = stringField(o, u"mode"_s, where, check);
     if (mode.isEmpty() || mode == u"list")
@@ -882,6 +916,11 @@ std::optional<Manifest> Manifest::parse(const QByteArray& json, QString* error)
         }
     }
     m.settingsWindow = o.value(u"settingsWindow"_s).toBool();
+    if (o.contains(u"searchPlaceholder"_s) && !o.value(u"searchPlaceholder"_s).isBool())
+        check.fail(u"searchPlaceholder 要是布尔值"_s);
+    m.searchPlaceholder = o.value(u"searchPlaceholder"_s).toBool();
+    if (m.searchPlaceholder && (!m.resident() || m.runtime->start != StartWhen::Eager || m.runtime->idleExitSec != 0))
+        check.fail(u"searchPlaceholder 要常驻，start eager 和 idleExitSec 0"_s);
     if (o.contains(u"systemSwitches"_s) && !o.value(u"systemSwitches"_s).isBool())
         check.fail(u"systemSwitches 要是布尔值"_s);
     m.systemSwitches = o.value(u"systemSwitches"_s).toBool();

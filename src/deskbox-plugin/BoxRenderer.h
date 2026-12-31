@@ -75,6 +75,12 @@ struct HitZone {
     RECT rect {}; // physical pixels inside window
     int index = -1; // tab index or visible item index
     RECT icon {}; // unclipped physical icon bounds, without label or selection
+    bool truncated = false;
+};
+
+struct TabDrop {
+    int slot = -1; // gap in the original order, before removal
+    int scroll = 0;
 };
 
 // A wrapped gap has two visual positions: end of one row or start of the next.
@@ -101,6 +107,7 @@ struct RenderState {
     std::wstring noteText;
     std::wstring statusNotice; // e.g. missing folder or loading
     bool globalPrivacy = false;
+    bool externalFolders = false;
     bool peekActive = false;
     bool snapActive = false;
     bool capsuleMode = false; // tucked against screen edge as a slim hover-expand pill
@@ -120,6 +127,8 @@ struct RenderState {
     RECT itemViewport {};
     HitKind hoverButton = HitKind::None;
     int hoverTab = -1;
+    int dragFirstTab = -1;
+    int tabInsert = -1;
     int scrollY = 0; // physical pixels
     int maxScrollY = 0; // output populated by render()
     int itemsPerRow = 1;
@@ -131,7 +140,16 @@ struct RenderState {
     RECT windowScreenRect {}; // physical screen rect for wallpaper blur slicing
     std::shared_ptr<const BlurredBackdrop> backdrop; // optional blurred monitor wallpaper
     std::int64_t nowSec = 0;
+    // Pin only icons drawn in this window's viewport, not the entire directory.
+    std::vector<std::shared_ptr<const IconBitmap>> displayedIcons;
     std::function<std::shared_ptr<const IconBitmap>(const FileEntry&, int pixelSize)> iconProvider;
+
+    bool isSubfolder(const FileEntry& entry) const
+    {
+        const Tab* tab = box.currentTab();
+        return !desktopIcon && entry.isFolder && tab && tab->kind == BoxKind::Folder;
+    }
+    bool opensInsideBox(const FileEntry& entry) const { return !externalFolders && isSubfolder(entry); }
 };
 
 // Computes the next mouse-wheel scroll target matching Win顺's ListWheelScroll:
@@ -163,6 +181,7 @@ public:
 
     // Hit-tests a physical window-relative point against the last rendered zones.
     static Insertion insertionSlot(const std::vector<HitZone>& hits, POINT pt, bool list);
+    static TabDrop tabDrop(const std::vector<HitZone>& hits, POINT pt, int count);
     static HitZone hitTest(const std::vector<HitZone>& hits, int px, int py);
     // True for controls that execute on every single click (so WM_LBUTTONDBLCLK
     // must dispatch as another single click rather than being swallowed).
@@ -188,7 +207,7 @@ private:
     float measureTabWidth(const std::wstring& title, bool active, const Look& look, float scale, IDWriteTextFormat* fmt);
     IDWriteTextFormat* textFormat(const std::wstring& family, DWRITE_FONT_WEIGHT weight, float px, Lang lang,
         DWRITE_TEXT_ALIGNMENT align = DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_WORD_WRAPPING wrap = DWRITE_WORD_WRAPPING_NO_WRAP);
-    void drawFileIcon(const RenderState& state, const FileEntry& entry, const Look& look, const D2D1_RECT_F& rect, int size);
+    std::shared_ptr<const IconBitmap> drawFileIcon(const RenderState& state, const FileEntry& entry, const Look& look, const D2D1_RECT_F& rect, int size);
     void drawFallbackIcon(ID2D1RenderTarget* rt, const D2D1_RECT_F& iconRect, const FileEntry& entry, const Look& look);
 
     ID2D1Factory* m_d2d = nullptr;

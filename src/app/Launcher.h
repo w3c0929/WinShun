@@ -97,6 +97,7 @@ class Launcher : public QObject {
     // (Main.qml), which leaves them out; favoriteTiles holds their copies.
     Q_PROPERTY(ws::ResultModel* favoriteTiles READ favoriteTiles CONSTANT FINAL)
     Q_PROPERTY(bool favoriteTilesOn READ favoriteTilesOn NOTIFY resultOptionsChanged FINAL)
+    Q_PROPERTY(bool favoriteIconsOnly READ favoriteIconsOnly NOTIFY resultOptionsChanged FINAL)
     Q_PROPERTY(bool favoritesOnStart READ favoritesOnStart NOTIFY resultOptionsChanged FINAL)
     Q_PROPERTY(int tileRows READ tileRows NOTIFY tileRowsChanged FINAL)
     // How many lines of those tiles show at once (Settings::favoriteTileLines).
@@ -105,6 +106,9 @@ class Launcher : public QObject {
     // user has not created any groups (zero visual footprint).
     Q_PROPERTY(QVariantList favoriteGroups READ favoriteGroups NOTIFY favoriteGroupsChanged FINAL)
     Q_PROPERTY(QString favoriteGroup READ favoriteGroup WRITE setFavoriteGroup NOTIFY favoriteGroupChanged FINAL)
+    // Favorite groups scoped to apps (for 应用 › 收藏), synced with the same Favorites data.
+    Q_PROPERTY(QVariantList appFavoriteGroups READ appFavoriteGroups NOTIFY favoriteGroupsChanged FINAL)
+    Q_PROPERTY(QString appFavoriteGroup READ appFavoriteGroup WRITE setAppFavoriteGroup NOTIFY appFavoriteGroupChanged FINAL)
     Q_PROPERTY(QString ungroupedFavoriteKey READ ungroupedFavoriteKey CONSTANT FINAL)
     Q_PROPERTY(ws::PanelColumns* panelColumns READ panelColumns CONSTANT FINAL)
     Q_PROPERTY(ws::ContentPane* contentPane READ contentPane CONSTANT FINAL)
@@ -154,6 +158,7 @@ class Launcher : public QObject {
     // (awaitTyping): nothing is listed, and nothing is "not found" either.
     Q_PROPERTY(bool typingAwaited READ typingAwaited NOTIFY typingAwaitedChanged FINAL)
     Q_PROPERTY(bool stale READ stale NOTIFY statusChanged FINAL)
+    Q_PROPERTY(QString pluginPlaceholder READ pluginPlaceholder NOTIFY pluginPlaceholderChanged FINAL)
     Q_PROPERTY(QString placeholder READ placeholder NOTIFY scopeChanged FINAL)
     Q_PROPERTY(QString contentFilesLabel READ contentFilesLabel NOTIFY scopeChanged FINAL)
     // File content search is on (Settings::contentSearch): the 内容 tab is there.
@@ -180,6 +185,8 @@ class Launcher : public QObject {
     // the ones chosen, matched as 全部 matches apps.
     Q_PROPERTY(AppsView appsView READ appsView WRITE setAppsView NOTIFY appsViewChanged FINAL)
     Q_PROPERTY(QList<int> appCounts READ appCounts NOTIFY appCountsChanged FINAL)
+    // A–Z / # index buckets for 应用 › 全部 (empty while filtering or when few apps): [{letter, index, count}].
+    Q_PROPERTY(QVariantList appLetters READ appLetters NOTIFY appLettersChanged FINAL)
     // What the grid draws: copies of 应用's rows. They stay while another
     // scope is on, so its tiles are there to come back to. rowsAreApps: the
     // rows in `results` are 应用's, so it is the grid that shows them and the
@@ -282,6 +289,7 @@ class Launcher : public QObject {
     // empty otherwise; the command's title and icon for the chip in the
     // scope tabs; its hint, shown after the keyword while nothing follows it.
     Q_PROPERTY(QString pluginKeyword READ pluginKeyword NOTIFY pluginChanged FINAL)
+    Q_PROPERTY(QString keywordWords READ keywordWords NOTIFY pluginChanged FINAL)
     Q_PROPERTY(QString pluginLabel READ pluginLabel NOTIFY pluginChanged FINAL)
     Q_PROPERTY(QString pluginIcon READ pluginIcon NOTIFY pluginChanged FINAL)
     Q_PROPERTY(QString pluginHint READ pluginHint NOTIFY pluginChanged FINAL)
@@ -291,6 +299,7 @@ class Launcher : public QObject {
     // The screenshot history's keyword mode (jt, setScreenshots): Delete
     // removes the row, Ctrl+Z puts it back (Main.qml).
     Q_PROPERTY(bool screenshotMode READ screenshotMode NOTIFY pluginChanged FINAL)
+    Q_PROPERTY(QString screenshotEmptyReason READ screenshotEmptyReason NOTIFY pluginChanged FINAL)
     // Its user keeps favorites (Favorites): listed first with nothing typed.
     Q_PROPERTY(bool hasFavorites READ hasFavorites NOTIFY favoritesChanged FINAL)
     // 内容 in some folders, as the strip under the search box shows it (in
@@ -455,6 +464,8 @@ public:
         OpenWithProgram,
         SetHotkey, // 设置全局快捷键: its keys recorded over the row (GitHub #678; Main.qml's box, beginHotkey)
         ExcludeFolder, // 不再搜索此文件夹: a file's or folder's row; the app adds the folder to the excluded ones (excludeFolderRequested)
+        HideFrequentApp, // 不在常用应用里显示: an app in 应用 › 常用 (adds to m_homeHidden, same as the home row)
+        CloseWindow, // 关闭窗口: an open window in 应用 › 运行 (WM_CLOSE)
         PluginAction = 100,
         PluginFileAction = 200
     };
@@ -480,6 +491,7 @@ public:
     // The plugins (may be none): every query goes to them too (全部).
     void setPluginHost(plugin::Host* host);
     QString pluginKeyword() const;
+    QString keywordWords() const;
     QString pluginLabel() const;
     QString pluginIcon() const;
     QString pluginHint() const;
@@ -529,6 +541,7 @@ public:
         std::function<void(qint64 id)> edit; // Shift+Enter: in the editing window
         std::function<void(qint64 id)> remove; // Delete
         std::function<bool()> undo; // Ctrl+Z: false when there is nothing to put back
+        std::function<QString()> emptyReason; // "clipboardOff", "paused", "screenshotsOff", or empty
     };
     // `keyword` empty: no keyword (the capture off, or the word another's).
     void setScreenshots(const QString& keyword, ScreenshotHooks hooks);
@@ -537,6 +550,7 @@ public:
     void setPictureVerbs(bool pin, bool edit) { m_pictureVerbs = {pin, edit}; }
     QString screenshotKeyword() const { return m_shotKeyword; }
     bool screenshotMode() const;
+    QString screenshotEmptyReason() const;
     void refreshScreenshots(); // the history changed: listed again while shown
     Q_INVOKABLE bool undoScreenshotRemoval(); // Ctrl+Z in screenshotMode
 
@@ -596,20 +610,25 @@ public:
     ResultModel* results() { return &m_results; }
     ResultModel* favoriteTiles() { return &m_tiles; }
     bool favoriteTilesOn() const { return m_favoriteTilesOn; }
+    bool favoriteIconsOnly() const { return m_favoriteIconsOnly; }
     bool favoritesOnStart() const { return m_favoritesOnStart; }
-    void setFavoriteTiles(bool on);
+    void setFavoriteTiles(bool on, bool iconsOnly = false);
     int favoriteTileLines() const { return m_favoriteTileLines; }
     void setFavoriteTileLines(int lines);
     int tileRows() const { return m_tileRows; }
     QVariantList favoriteGroups() const;
     QString favoriteGroup() const { return m_favoriteGroup; }
     void setFavoriteGroup(const QString& groupId);
+    QVariantList appFavoriteGroups() const;
+    QString appFavoriteGroup() const { return m_appFavoriteGroup; }
+    void setAppFavoriteGroup(const QString& groupId);
     QString ungroupedFavoriteKey() const { return kUngroupedFavoriteFilter.toString(); }
     Q_INVOKABLE bool assignFavoriteGroup(const QString& path, const QString& groupId);
     Q_INVOKABLE void cycleFavoriteGroup(int delta);
     // A tile held and dropped on another's place: the favorites' order
     // changed so (Favorites::move).
-    Q_INVOKABLE void moveFavoriteTile(int from, int to);
+    Q_INVOKABLE bool moveFavoriteTile(int from, int to);
+    Q_INVOKABLE bool moveAppFavorite(int from, int to);
     QString statusText() const;
     QString statusActionText() const;
     Q_INVOKABLE void takeStatusAction();
@@ -709,6 +728,7 @@ public:
     // waits for it, see App::showLauncher). Never for a plugin's answer.
     bool waitingForNames() const { return m_pending && !m_contentRunning; }
     QString placeholder() const;
+    QString pluginPlaceholder() const { return m_pluginPlaceholder; }
     QString contentFilesLabel() const; // ".txt / .md / .log 等文件"
     // Whether the current query also looks inside files: always in 内容,
     // and in 全部 unless the query is name syntax or starts with a web
@@ -884,7 +904,9 @@ public:
     AppsView appsView() const { return m_appsView; }
     void setAppsView(AppsView view);
     Q_INVOKABLE void cycleAppsView(int delta); // Ctrl+Tab in 程序
+    Q_INVOKABLE void editUserApps(); // the apps strip's settings button: userAppsSettingsRequested
     QList<int> appCounts() const { return m_appCounts; }
+    QVariantList appLetters() const { return m_appLetters; }
     ResultModel* appTiles() { return &m_appTiles; }
     bool rowsAreApps() const { return m_rowsAreApps; }
     bool canClearHistory() const;
@@ -997,6 +1019,7 @@ public:
     // screen area around a point, and the native styling of its window.
     Q_INVOKABLE QVariantList menuItems(int row) const;
     Q_INVOKABLE bool clipboardHasText() const;
+    Q_INVOKABLE QString clipboardPasteText() const;
     Q_INVOKABLE QRectF screenArea(QPointF globalPos) const;
     Q_INVOKABLE void prepareMenuWindow(QWindow* menu) const;
     // The shell's own context menu (platform/ShellContextMenu) for a file's
@@ -1229,6 +1252,7 @@ public:
     // the settings window (settingsRequested).
     Q_INVOKABLE void openSettings() { emit settingsRequested(); }
     Q_INVOKABLE void openShortcutSettings() { emit shortcutSettingsRequested(); } // the shortcut panel's last row
+    Q_INVOKABLE void openGuide() { emit guideRequested(); } // the shortcut panel's 功能一览 link
     Q_INVOKABLE void openUpdate() { emit updateRequested(); } // the footer's 新版本: what is new, and the update
     // Ctrl++ / Ctrl+- / Ctrl+0: request a step of 界面大小 (+1 larger, -1 smaller, 0 reset).
     Q_INVOKABLE void adjustUiSize(int delta) { emit uiSizeStepRequested(delta); }
@@ -1289,11 +1313,13 @@ signals:
     void queryChanged();
     void scopeChanged();
     void statusChanged();
+    void pluginPlaceholderChanged();
     void shown();
     void broughtForward(); // handleBroughtForward: the keyboard in the field, nothing else touched
     void resultsReplaced(); // results for a new query: select the first row
     void namesShown(); // a name search finished and its rows are in the model
     void typingAwaitedChanged();
+    void launchingExternal(); // before dispatching a single file, app or command to the shell
     void dismissRequested();
     void escaped(); // Esc closed it (dismiss), before dismissRequested: nothing opened
     // Not started: it would have needed administrator rights to start at all
@@ -1319,6 +1345,9 @@ signals:
     void rowsAreAppsChanged();
     void appCountsChanged();
     void trayAppsChanged();
+    void appLettersChanged();
+    void appFavoriteGroupChanged();
+    void userAppsSettingsRequested(); // the settings window, on 搜索范围 › 便携软件与别名
     void webSettingsRequested(); // the settings window, on its 网页搜索 page
     void fileTypeSettingsRequested(); // ... on its 结果列表 page, at the file types
     void fileChipMoveRequested(int from, int to);
@@ -1397,6 +1426,7 @@ signals:
     void seasonalPromptDismissed();
     void settingsRequested();
     void shortcutSettingsRequested(); // the settings' overview of all shortcuts
+    void guideRequested(); // the settings' 功能一览 page
     void updateVersionChanged();
     void updateRequested(); // the update dialog (App::showUpdate)
     void uiSizeStepRequested(int delta); // Ctrl++ / Ctrl+- / Ctrl+0 (App::stepUiSize)
@@ -1691,7 +1721,7 @@ private:
     void finishLeftOut(bool stopped); // the one running is over: the hint goes, the footer says what came of it
     void refreshStatus();
     void refreshFrequentApps(bool refreshWindows = true);
-    std::vector<std::size_t> favoriteApps(const AppList& apps) const; // indexes into `apps`
+    std::vector<std::size_t> favoriteApps(const AppList& apps, QStringView groupFilter = {}) const; // indexes into `apps`
     bool matchesShownRows() const;
     void followPreview(); // the current row's file into the open preview
     // The search panel's details on show (内容, the panel, the pane open):
@@ -1756,11 +1786,14 @@ private:
     ResultModel m_results;
     ResultModel m_tiles; // the favorites as tiles (setFavoriteTiles); empty otherwise
     bool m_favoriteTilesOn = false;
+    bool m_favoriteIconsOnly = false;
     int m_favoriteTileLines = 3;
     int m_tileRows = 0;
     QString m_favoriteGroup;
     QString m_shownFavoriteGroup;
+    QString m_appFavoriteGroup;
     void normalizeFavoriteGroup();
+    void normalizeAppFavoriteGroup();
     QString activeEmptyAddGroup() const;
     std::unique_ptr<ContentPane> m_contentPane;
     QPointer<QWindow> m_window;
@@ -2129,6 +2162,7 @@ private:
     AppsView m_appsView = FrequentApps; // kept in the state file (Search/AppsView)
     AppsView m_shownAppsView = FrequentApps; // of the rows on screen, as m_shownText
     QList<int> m_appCounts {0, 0, 0, 0};
+    QVariantList m_appLetters;
     QTimer m_runningTick; // while 运行 is on screen: have the windows changed?
     QStringList m_runningShown; // the windows and tray apps 运行 was last made from (windowKeys)
     QStringList m_trayAllNames; // the icons the old tray list was last made from
@@ -2342,6 +2376,13 @@ private:
     // Plugins. The query ids are the launcher's own (keyword mode has no
     // engine request); the merge places their rows (plugin::Merge).
     QPointer<plugin::Host> m_plugins;
+    void updatePlaceholderProvider();
+    void requestPlaceholder(bool opened);
+    void setPluginPlaceholder(QString text);
+    QString m_placeholderProvider;
+    QString m_pluginPlaceholder;
+    QTimer m_placeholderTimer;
+    quint64 m_placeholderRequest = 0;
     std::unique_ptr<ModelSink> m_sink;
     std::unique_ptr<plugin::Merge> m_merge;
     std::uint64_t m_pluginQueryId = 0;

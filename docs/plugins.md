@@ -142,7 +142,7 @@ effects 的辅助：Python `winshun.hide() / keep() / notify(text) / copy(text) 
 | `trayMenu` | 否 | 托盘菜单里一个子菜单的标题（文字），见下面"有自己窗口的常驻插件" |
 | `pictures` | 否 | `["pin", "edit"]`：剪贴板历史里的图片、结果里的图片文件，右键菜单的"贴到屏幕""编辑"交给这个插件，见下面"有自己窗口的常驻插件" |
 | `settingsWindow` | 否 | `true`：插件有自己的设置窗口，卡片上多一个"设置"按钮，见下面"有自己窗口的常驻插件" |
-| `translate` | 否 | 本插件哪个命令能翻译（写它的 `id`，如 `"tr"`）。截图的"翻译"（`translate_text`）会把文字当作这个命令的输入交给它：第一行的 `copy` 是译文（多行原文时一行对一行交回）；第一行 `id` 为 `setup` 表示还没设好翻译服务（或者服务不认密钥），它的标题就是要用户去设的事，换下一个翻译插件试。命令要由插件自己的程序回答，不能是零代码命令。0.32.0 起 |
+| `translate` | 否 | 本插件哪个命令能翻译（写它的 `id`，如 `"tr"`）。截图的"翻译"（`translate_text`）会把文字当作这个命令的输入交给它：第一行的 `copy` 是译文（多行原文时一行对一行交回）；第一行 `id` 为 `setup` 表示还没设好翻译服务（或者服务不认密钥），它的标题就是要用户去设的事，换下一个翻译插件试。调用方提供非空的 `previewToken`（每次调用唯一，最多 64 个字符）时，常驻翻译插件收到的 `query` 带 `acceptPartial: true`。此时可用 `query/partial`（`replace: true`）把目前的译文放在第一行的 `copy` 中。宿主只向调用实例发 `translationPreview` 通知（`token` 和 `text`），最后仍以工具的正式回答为准。命令要由插件自己的程序回答，不能是零代码命令。0.32.0 起 |
 
 `runtime`：
 
@@ -171,6 +171,7 @@ effects 的辅助：Python `winshun.hide() / keep() / notify(text) / copy(text) 
 | `icon` | 见"图标" |
 | `keyword` | 字符串或数组。输入**关键字 + 空格**进入关键字模式；单独输入关键字时列表第一行是这条命令的提示行（Enter 或 Tab 进入，↓ 到名字结果）；输入两个字以上、是关键字开头的（`uu` 对 `uuid`），也在应用之后、文件之前多一行（光标不动，按 Tab 就补全成 `uuid `；最多两行，候选太多就不出）；提示行只在“全部”范围出，“文件”“文件夹”“内容”“应用”里只打关键字仍按名字搜；在这些范围里打**关键字 + 空格**，搜索框临时转到“全部”执行，删掉关键字回到原来的范围；用户可以在设置里改，还可以在卡片上给命令设一个自己的快捷键（0.49.0 起）：在任何程序里按下，搜索框打开并填好这条命令的第一个关键字，插件不用做任何事。整个输入正好是命令的 `title`（或插件的 `name`，指向第一个命令）时也会出它的提示行，用户不用知道关键字，所以 `title` 起成人会打的叫法；自己用 `triggers.regex` 匹配了这个词的命令不再出这一行 |
 | `triggers` | 关键字以外的触发方式：`{"regex": "…", "minLength": 1, "maxLength": 64}`（整个输入匹配时，结果推进"全部"；`match` 是捕获组）、`{"push": {"minLength": 2, "maxItems": 3}}`（每键都发，常驻 + eager 才合适）、`{"files": {"kind": "any", "max": 1000, "extensions": ["jpg"], "title": {"zh": "用局域网发送…", "en": "Send over LAN…"}}}`（文件、文件夹结果的右键菜单里多一项 `title`，多选时对整个选择；`kind` 是 `file` / `folder` / `any`，`max` 默认 20、最多 1000，`extensions` 只管文件；还可以有 `"if"`：一个 `bool` 设置项的 key，设置开着这项才出现在菜单里，见"设置项"。选了它：一次 `action`，`trigger` 是 `files`、`action` 是 `files`、`files` 是这些完整路径，没有 item） |
+| `suggest` | 按输入内容推荐命令入口（数组，须搭配 `keyword`）：每项 `{"regex": "…", "minLength": 1, "maxLength": 4096, "whenEmpty": true, "title": …, "subtitle": …}`。由 Win顺 直接按正则匹配，**不启动插件进程、不发请求**，在“全部”列表里放一条建议行（默认 `whenEmpty: true`，只在本地没有直接命中的文件或应用时出现，不打扰日常搜文件；设 `false` 则始终按普通建议分值排在应用之后、文件之前）；用户按 Enter（或 Tab）才把 `<关键字> <原文>` 填入搜索框并执行。适合翻译、词典、Base64、两步验证码链接等按输入特征直达的功能；更早的 Win顺 忽略这个字段 |
 | `mode` | `list`（默认）或 `instant`：单独输入关键字、不用加空格，就向插件发 `query`，它返回的结果排在列表最前面，后面照常是按这个词找到的文件和程序（关键字后面加了空格，列表才只剩这个命令的结果；GitHub #242）。打开窗口、改东西这类动作仍然放在 `action` 里（用户按 Enter 时）：`query` 在用户打字时就会来，他可能只是想找名字里有这几个字母的文件 |
 | `contentSearch` | `true`：作为内容检索提供者，必须有 `runtime`；收到 `trigger: "content"`，见下面“内容检索提供者” |
 | `history` | `false`：关键字后面输入的字不记入用户的搜索历史，给常有人输入密码、令牌的命令用（官方小工具的 `md5`、`b64` 就是）。不写就记入（0.39.0 起；之前的版本插件命令都不记） |
@@ -276,6 +277,8 @@ Win顺 → 插件：
 
 `winshun/status`（0.46.0 起）：插件在后台干一件久的事（建索引、同步）时，用它把进展显示在 **设置 → 插件** 里自己的卡片上，用户不用打关键字也看得到。`text` 是一行话（最多 200 个字，换行会并成空格）；`progress` 是 0～1 的数，写了就在这行下面画进度条，不写不画；`tone` 是这行前面圆点的颜色：`busy`（正在做，圆点会闪）、`ok`（做完了）、`idle`（停着）、`warn`、`error`，不写时有进度条算 `busy`、没有算 `ok`；`actions` 是最多两个按钮 `{"id", "title"}`（`title` 最多 16 个字），用户点了，插件收到一次 `action`：`params.action` 是按钮的 `id`，`params.trigger` 是 `"status"`，`command` 是空的、`item` 是 `{}`；回的 effects 里 `notify` 显示在底栏；0.54.0 起，`open` 一个 http/https 网址会在浏览器打开（比如“获取密钥”按钮把用户带到服务的密钥页），`setQuery` 会打开搜索框并填上那段文字（比如云备份的“查看备份”填 `cloud `，列出云端的备份）；`initialize` 的 `capabilities.statusLinks` 为 true 时才这样，旧版 Win顺 不做，插件可以按它决定给不给这个按钮。0.57.0 起，`open` 网址 `winshun:settings/plugin/<别的插件 id>` 会在设置里打开那个插件的卡片（比如翻译的“打开本地模型”，`capabilities.statusCards`；指向自己的不做），`copy` 把那段文字放进剪贴板（比如本地模型的“复制接口地址”，`capabilities.statusCopy`）。别的不起作用。只能点当前显示着的按钮。状态变了再发，干活途中最多一秒一条；`text` 给空字符串就把这行拿掉，进程退出时 Win顺 也会自己拿掉。点开的卡片上整段显示（按钮在右边，话超过两行时排到下面），磁贴上最多两行，只带进度条、不带按钮。更早的 Win顺 不认识这条通知，不碍事。C++ SDK 是 `status(text, progress, tone, actions)`，Python 是 `plugin.status(text, progress=None, tone=None, actions=None)`。
 
+`winshun/status` 可附带整数 `badge`（0–99，默认 0），用于报告待处理数量。剪贴板历史的同步按钮会显示剪贴板同步插件报告的待收批数，0 时隐藏。旧版宿主忽略该字段。
+
 `capabilities.statusChoiceAction` 为 true 时，`winshun/status` 还可以带一个 `choiceAction`，例如 `{"key":"model","value":"qwen3.5-2b","id":"chat:qwen3.5-2b","title":"开始对话"}`。按钮显示在对应的 `choice` 选择框旁，独立于状态行的两个按钮。只有设置项可见且仍选中这个值时才能触发。`id` 最长 32 个字符，须与状态行按钮不同，`title` 最长 40 个字符。点击同样收到 `trigger: "status"` 的 `action`。旧版宿主忽略该字段。
 
 `winshun/refresh`：显示着的列表自己变了（比如来了一个请求、一次传输结束了），不必等 `rerun` 的秒数，Win顺 马上再问一次同样的查询；两次查询之间至少隔 0.1 秒，连着发几条只多问一次（正在回答时来的，答完再问）。只在上一次回答要了 `rerun`、列表还开着时起作用，别的时候什么都不做；旧版 Win顺 不认识它，也不碍事。先写好下一次查询要读的状态，再发它。C++ SDK 是 `refresh()`，Python 是 `plugin.refresh()`。
@@ -332,7 +335,9 @@ def on_ui_event(ev, plugin):
 | 展示 | `text`、`code`、`badge`、`banner`、`progress`、`kv`、`image`、`empty` | `text`、`variant`（`display`/`title`/`body`/`caption`/`mono`）、`tone`（`default`/`muted`/`faint`/`accent`/`ok`/`warn`/`error`）、`selectable`、`language`、`copyable`、`value`（0–1）、`items`（`[{label, value, mono, tone, copyable}]`）、`source`、`fit`、`icon`、`action` |
 | 交互 | `button`、`input`、`textarea`、`toggle`、`checkbox`、`choice`、`slider`、`file`、`folder`、`settingRow`、`list` | `id`、`label`/`title`/`description`、`value`、`placeholder`、`disabled`、`visible`、`live`、`variant`（`default`/`primary`/`danger`/`subtle`）、`options`、`min`/`max`/`step`/`decimals`/`unit`、`extensions`、`control`（`settingRow` 右侧控件）、`items`/`searchable`/`selected`（虚拟化列表，支持行 `badge` 与行内 `actions`） |
 
+- **缩放填充（`fill`）**：在 `row` 中设为 `fill: true` 表示平分或占满剩余宽度；在纵向容器（`body`、`column`、`tabs`）中，仅 `list`、`textarea`、`code`、`split`、`tabs`、`column`、`image` 与 `spacer` 会按 `fill: true` 纵向拉伸，单行或固定高度控件（`input`、`choice`、`text`、`button` 等）只横向铺满、不会被拉高撕开；没有可见的纵向拉伸项时，内容始终紧凑靠顶排列。
 - **键盘**（0.84.0 起，#640）：`Tab` / `Shift+Tab` 按节点书写顺序在控件间移动，要去的控件不在可见范围时自动滚过去。`textarea` 里按 `Tab` 同样跳到下一个控件；`mono: true`（用来写代码）时 `Tab` 输入制表符，`Ctrl+Tab` 跳走。
+- **在光标处插入文字**。给 `button` 写 `"insertInto": "format", "insertText": "{日期}"`，点击后把文字插进同一窗口中 id 为 `format` 的可编辑单行 `input`，有选区就替换，并发送 `change`。不会修改密码、只读、隐藏或停用的输入框。
 - **零往返本地按钮动作**：`button` 支持 `copy`（复制固定文本）、`copyFrom`（复制窗口内指定 `id` 控件的当前值或 `code`/`text` 内容）、`openUrl`（打开 `http`/`https`/`mailto` 链接）和 `close: true`（关闭当前窗口），点击由主程序立即执行；若同时给了 `id`，仍会照常通知插件。
 - **原位更新（不丢滚动与焦点）**：推荐用 `ui_update` 的 `patch`（`{"节点id": {"text": …, "disabled": …, "items": …, "visible": …}}`）和 `values`（`{"控件id": 新值}`）更新界面，只在界面结构变化时传 `body` / `toolbar`。`notice` 可在底栏短暂显示 `{"text", "tone", "durationMs"}` 提示。
 - **键盘导航**：按钮、单行输入、多行输入和复选框可用 `tabFocus: false` 跳过 Tab 导航。多行输入设为 `tabMovesFocus: true` 时，Tab 和 Shift+Tab 分别移向下一个和上一个控件，不插入制表符。
@@ -382,12 +387,12 @@ def on_ui_event(ev, plugin):
 
 另有只给插件、不给 AI 的工具（照样用 `winshun/tool` 调，按权限放行）：
 
-支持宿主代注册热键时，`initialize.capabilities.hostHotkeys` 为 true。有 `ui` 权限的常驻插件可先用 `winshun/hotkeys` 报告希望保留的键，再调用 `register_hotkeys`，以全部 `keys` 替换本插件的注册（最多 32 项，`[]` 释放）。返回 `{errors: {快捷键: Windows错误码}}`；成功项不在 errors 中，不支持的键记为 87（`ERROR_INVALID_PARAMETER`），不影响其余键注册。占着某个键的是 Win顺 自己时，返回里另有 `reasons: {快捷键: 一句说明}`（写明被哪一项占着，Win顺 的界面语言），插件自己显示错误时可直接用；旧版 Win顺 没有这一项。按下后收到 `hotkey` 通知 `{key}`，宿主同时允许插件激活自己的窗口。没注册上的键，宿主把原因（被占用或无法识别）用红字写在插件设置页里值为该键的 `hotkey` 类设置下面，插件不必自己再提示一遍。录制快捷键期间释放，结束后重新注册；停用、退出和崩溃由宿主清理。未声明该能力的旧宿主继续走插件自行注册的路径。这样截图插件保持普通权限，F1 等单键的注册可沿用主程序已有的权限级别；不会把插件提权，也不能让普通权限宿主越过更高权限的前台窗口。 C++ SDK 用 `Plugin::registerHotkeys(keys)` 做这两步（先报告、再注册，返回没注册上的键和错误码），按下时调 `hotkey(key)`；`capabilities()` 是 `initialize` 给的能力表。Python SDK 是 `plugin.register_hotkeys(keys)`（同样两步、同样的返回，哪个线程都能调）、`on_hotkey(key, plugin)` 和 `plugin.capabilities`。
+支持宿主代注册热键时，`initialize.capabilities.hostHotkeys` 为 true。有 `ui` 权限的常驻插件可先用 `winshun/hotkeys` 报告希望保留的键，再调用 `register_hotkeys`，以全部 `keys` 替换本插件的注册（最多 32 项，`[]` 释放）。返回 `{errors: {快捷键: Windows错误码}}`；成功项不在 errors 中，不支持的键记为 87（`ERROR_INVALID_PARAMETER`），不影响其余键注册。占着某个键的是 Win顺 自己时，返回里另有 `reasons: {快捷键: 一句说明}`（写明被哪一项占着，Win顺 的界面语言），插件自己显示错误时可直接用；旧版 Win顺 没有这一项。按下后收到 `hotkey` 通知，宿主同时允许插件激活自己的窗口。除 `key` 外，通知可带 `pressedAtMs`（触发消息时间，双击用第二次松键）和 `sentAtMs`（宿主开始转发），均按 Windows `GetTickCount64()` 计毫秒。只用于诊断耗时，缺省时照常处理，不把缺失时间当成零。没注册上的键，宿主把原因（被占用或无法识别）用红字写在插件设置页里值为该键的 `hotkey` 类设置下面，插件不必自己再提示一遍。录制快捷键期间释放，结束后重新注册；停用、退出和崩溃由宿主清理。未声明该能力的旧宿主继续走插件自行注册的路径。这样截图插件保持普通权限，F1 等单键的注册可沿用主程序已有的权限级别；不会把插件提权，也不能让普通权限宿主越过更高权限的前台窗口。 C++ SDK 用 `Plugin::registerHotkeys(keys)` 做这两步（先报告、再注册，返回没注册上的键和错误码），按下时调 `hotkey(key)`；`capabilities()` 是 `initialize` 给的能力表。Python SDK 是 `plugin.register_hotkeys(keys)`（同样两步、同样的返回，哪个线程都能调）、`on_hotkey(key, plugin)` 和 `plugin.capabilities`。
 
 | 工具 | 权限 | 参数 | 做什么 |
 |---|---|---|---|
 | `ui_open` | `ui` | `id`（默认 `"main"`）、`title`、`body`，可选 `subtitle`、`icon`、`width`、`height`、`minWidth`、`minHeight`、`resizable`、`scrollable`、`padding`、`closeOnEscape`、`closeOnCtrlD`、`collapsible`、`collapsed`、`collapsedHeight`、`alwaysOnTop`、`toggleTopmostOnCtrlT`、`titleBarActions`、`titleBarDoubleClickAction`、`closeOnTitleBarMiddleClick`、`shortcuts`、`toolbar`、`footer`、`focus` | 打开或替换由 Win顺 主程序直接渲染的原生窗口（见下面“使用主程序原生界面”），返回 `{windowId, open}`。可折叠窗口用 `ui_update` 的 `collapsed` 切换状态；标题栏动作通过 `ui/event` 发送 `chromeAction` 事件。`shortcuts` 是 `{id, sequence}` 数组，按下后发送 `shortcut` 事件。 |
-| `ui_update` | `ui` | `id`（默认 `"main"`），可选 `patch`、`values`、`title`、`subtitle`、`icon`、`collapsed`、`alwaysOnTop`、`toolbar`、`body`、`footer`、`notice`、`focus`、`activate` | 原位更新已打开的宿主界面窗口：`patch`（按节点 `id` 局部更新属性）与 `values` 不重建界面树、不打断滚动和焦点；常规内容更新保留窗口尺寸；折叠/展开切换时恢复展开尺寸；`notice` 在底栏短暂提示 |
+| `ui_update` | `ui` | `id`（默认 `"main"`），可选 `patch`、`values`、`title`、`subtitle`、`icon`、`collapsed`、`alwaysOnTop`、`scrollable`、`toolbar`、`body`、`footer`、`notice`、`focus`、`activate` | 原位更新已打开的宿主界面窗口：`patch`（按节点 `id` 局部更新属性）与 `values` 不重建界面树、不打断滚动和焦点；常规内容更新保留窗口尺寸；折叠/展开切换时恢复展开尺寸；`notice` 在底栏短暂提示 |
 | `ui_close` | `ui` | `id`（默认 `"main"`）或 `all: true` | 关闭指定或全部本插件的宿主界面窗口，返回 `{closed}` |
 | `register_hotkeys` | `ui` | `keys` | 代注册本插件的全局快捷键；支持录制器接受的组合及 PrintScreen，返回逐键的注册错误 |
 | `picture_edit` | `ui` | `file`、`project`（可选）、`result`（可选）、`resultProject`（可选） | 0.76.0 起（`capabilities.pictureEdit`）。把插件数据文件夹里的一张图交给 Win顺 的标注编辑器（要截图插件 1.1.66 以上并开着）：`file` 是现在的图，`project` 是它的标注工程（`.wsedit`，有就接着改）。这两个文件只读、不删。马上回 `{session}`。用户点“完成”（或 `Enter`、`Ctrl+S`）后，Win顺 把成品图写到 `result`（`.png` / `.jpg` / `.jpeg` / `.bmp`；不写就是 `file` 本身，`file` 是别的格式时必须写）、把标注工程写到 `resultProject`（不写就是 `project`；两个都没有就不写工程），然后发 `pictureEdited` 通知：`{session, saved: true, file, project, width, height}`；没点完成就关了（`Esc`、关窗口、又打开了别的图、截图插件退出）是 `{session, saved: false}`。不管图改没改，“完成”都会交回，工程也总是完整的一份（底图 + 标注，没画东西时标注为空）。四个路径都必须在插件自己的数据文件夹里；全程不经过剪贴板，也不进剪贴板历史。同一时间编辑器只开一张图，再调一次会顶掉上一张（上一张收到 `saved: false`）。`winshun.py` 里是 `plugin.edit_picture(file, project=None, result=None, result_project=None)` 和 `serve(..., on_picture_edited=...)`；`winshun.h` 是 `editPicture(spec)` 和虚函数 `pictureEdited(result)`；`WinShun.psm1` 是 `-OnPictureEdited`写不出结果时通知是 `{session, saved: false, error}`；工程没写出时通知里没有 `project`。 |
@@ -395,8 +400,8 @@ def on_ui_event(ev, plugin):
 | `clipboard_copy` | `clipboard:write` | `text`，可选 `formula`、`look` | 文字放到剪贴板（最多 100 万字），像平常复制一样进历史。`formula`（`latex`、`markdown`、`word`、`typst`，0.56.0 起）说明这段文字是哪种格式的公式：`word` 是 MathML，同时放成 Word 认的公式格式；`look` 是画好的公式（PNG 的 base64，按 3 倍大小画、每边不超过 4096 像素），历史里这一条就显示这张图并写明格式（只在记录图片时保存）。认得 `formula` 的 Win顺 回复 `{"formula": true}`，更早的版本只复制文字 |
 | `clipboard_copy_entry` | `clipboard:write` | `id` | 剪贴板历史里的一条重新放到剪贴板，并移到最前 |
 | `show_launcher` | `ui` | `text`，或 `toggle: true` | 打开搜索框并填上这段文字。`toggle: true`（0.74.0 起）不填文字，像托盘图标那样开关搜索框：没开就在平常的位置打开，开着且在最前就收起；更早的版本不认这个参数，只会打开 |
-| `web_search` | `winshun:open` | `text` | 用 Win顺 的默认网页搜索搜这段文字；文字本身是网址时直接打开它（0.98.0，#742） |
-| `translate_text` | `ui` | `text`（可加 `dictionary: true`），或 `setup: true` | 用翻译插件翻译这段文字（保留换行，最多 4000 字），结果交回给调用的插件自己显示：`state` 为 `ok`（译文在 `text`）、`service`（翻译插件还没设服务，或服务不认密钥；`message` 是它 `setup` 行的标题，说要设什么）、`plugin`（没装翻译插件；装了但关着时还带 `off: true`）、`failed`（原因在 `message`）。清单声明了 `translate` 的插件都算翻译插件（0.32.0 起），官方“翻译”在前；一个没设好或失败就换下一个，都不行时回第一个的结果。`dictionary: true`：译成了（`state` 为 `ok`）之后，再问翻译这段文字的那个插件的 `wordLookup` 命令，词典里有这段文字时，答案里多一个 `dictionary`：几行文字（词和读音在前，然后是释义，最多 6 行，每行最多 110 字），给气泡显示（鼠标手势的划词翻译）；等词典最多 1.5 秒，没有、没装或慢了就不带，译文照常。0.97.0 起。`setup: true` 不翻译，打开设置里第一个翻译插件的卡片（一个都没装就打开插件库里官方“翻译”那一项）。0.30.0 起 |
+| `web_search` | `winshun:open` | `text`、`site`（可选）、`truncated`（可选） | 未指定网站时，完整网址直接打开（0.98.0，#742），其他文字用默认网站搜索。插件只传了部分文字时应设 `truncated: true`，避免把开头一段误当成完整网址。指定 `site` 时始终在该网站搜索。搜索词最多 1000 字。 |
+| `translate_text` | `ui` | `text`（可加 `dictionary: true` 或 `previewToken`），或 `setup: true` | 用翻译插件翻译这段文字（保留换行，最多 4000 字），结果交回给调用的插件自己显示：`state` 为 `ok`（译文在 `text`）、`service`（翻译插件还没设服务，或服务不认密钥；`message` 是它 `setup` 行的标题，说要设什么）、`plugin`（没装翻译插件；装了但关着时还带 `off: true`）、`failed`（原因在 `message`）。清单声明了 `translate` 的插件都算翻译插件（0.32.0 起），官方“翻译”在前；一个没设好或失败就换下一个，都不行时回第一个的结果。`dictionary: true`：译成了（`state` 为 `ok`）之后，再问翻译这段文字的那个插件的 `wordLookup` 命令，词典里有这段文字时，答案里多一个 `dictionary`：几行文字（词和读音在前，然后是释义，最多 6 行，每行最多 110 字），给气泡显示（鼠标手势的划词翻译）；等词典最多 1.5 秒，没有、没装或慢了就不带，译文照常。0.97.0 起。`setup: true` 不翻译，打开设置里第一个翻译插件的卡片（一个都没装就打开插件库里官方“翻译”那一项）。0.30.0 起 |
 | `open_url` | `winshun:open` | `url` | 用默认浏览器（或邮件程序）以用户的普通权限打开一个 `http`、`https` 或 `mailto` 链接；`open_item` 只开文件和文件夹。0.21.0 起 |
 | `run_line` | `processes` | `line`、`query`（可选）、`hidden`（可选）、`admin`（可选） | 像“运行”框（Win+R）那样运行一行，以用户的普通权限，工作文件夹是用户主目录：带窗口的程序、文档、文件夹、`shell:` 位置和网址直接打开；控制台程序、批处理和只有命令提示符认识的命令在一个开着的命令提示符里运行，`.ps1` 在 PowerShell 里。`hidden`：后一类不显示窗口，运行完就结束。`admin`：以管理员身份（Windows 先询问）。行里的 `{query}` 换成 `query`，作为一个参数（和自定义命令一样自动处理空格和引号）；要经过 cmd.exe 而 `query` 里有 `& \| < > ^ % !`、引号或换行时什么都不运行。回 `{state}`：`ok`、`failed`，或 `words`（因为上面这条没有运行）。只运行用户自己设好的命令。0.85.0 起 |
 | `screenshot` | `winshun:open` | `item` | 开始截图插件的一项功能，和在 `cap` 列表里那一行上按 Enter 一样：`item` 是那一项的 id，比如 `start`（开始截图）、`last`（贴图）、`ocr`（识别屏幕文字）。回 `{state}`：`ok`；`missing`（没装截图插件，已打开插件库里它那一项）；`off`（装了没打开，已打开它的卡片）。0.85.0 起 |
@@ -623,6 +628,10 @@ wsbench --mcp-host --plugins D:\plugins --app-dir "C:\Program Files\WinShun"  # 
 - **图标不显示。** 只认 PNG / JPG / ICO，路径要在插件文件夹里；SVG 不支持。
 - **关键字被占。** 和设置里"网页搜索"的关键字或别的插件撞了，用户设的赢，卡片上写明；改一个或让用户改。
 - **插件目录能被改吗。** `normal` 插件就是以你的身份运行，你能改的它都能改——这是开发者模式"改了脚本自动重载"的前提。要防插件改自己，用 `strict`。
+
+### 搜索框占位文字
+
+清单声明 `"searchPlaceholder": true`，需常驻、`start: "eager"`、`idleExitSec: 0`。启用多个时使用目录列表里的第一个。宿主在唤出和刷新时异步请求 `placeholder`，参数只有 `opened`（是否新唤出）和 `locale`，不传搜索词。返回 `{"text":"…","refreshMs":60000}`，单行纯文本，最多 512 个 UTF-16 单元。空值、超长或请求失败恢复默认。可省略刷新间隔，正值限于 1000–60000 毫秒，隐藏时停止。先返回本地内容，网络请求放后台。示例见 [一言](../src/yiyan-plugin/package/README.md)。
 
 ### 网页搜索宿主能力
 

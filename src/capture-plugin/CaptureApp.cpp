@@ -53,6 +53,7 @@
 #include "platform/Integrity.h"
 
 #include <QTimer>
+#include <QUuid>
 #include <QClipboard>
 #include <QCoreApplication>
 #include <QDateTime>
@@ -536,8 +537,13 @@ void CaptureApp::requested(const QJsonValue& id, const QString& method, const QJ
             u"全屏截图 截全屏 整个屏幕 当前屏幕 显示器 fullscreen screen monitor capture"_s);
         add(u"long"_s, tr("长截图"), tr("框选要滚动的区域，一边滚一边拼成长图"), u"EC8F"_s,
             u"长截图 滚动截图 长图 网页 聊天记录 scroll scrolling long screenshot"_s);
-        add(u"record"_s, tr("录屏"), tr("框选区域录成 MP4 或 GIF"), u"E714"_s,
-            u"录屏 录制 录像 屏幕录制 视频 动图 gif mp4 record recording video"_s);
+        if (m_capture && m_capture->recordingActive()) {
+            add(u"record"_s, tr("停止录屏"), tr("结束当前录屏并保存"), u"E714"_s,
+                u"停止录屏 结束录屏 停止录制 结束录制 录屏 录制 record stop recording"_s);
+        } else {
+            add(u"record"_s, tr("录屏"), tr("框选区域录成 MP4 或 GIF"), u"E714"_s,
+                u"录屏 录制 录像 屏幕录制 视频 动图 gif mp4 record recording video"_s);
+        }
         add(u"ocr"_s, tr("识别屏幕文字"),
             m_settings.options().ocrHotkey.isEmpty() ? tr("框选一块屏幕，识别出的文字直接复制") : tr("快捷键 %1").arg(m_settings.options().ocrHotkey),
             u"E8D2"_s, u"取字 识别 文字 提取文字 复制文字 ocr text recognize extract"_s);
@@ -556,11 +562,14 @@ void CaptureApp::requested(const QJsonValue& id, const QString& method, const QJ
             ? tr("优先贴剪贴板图片或复制的图片文件（不贴文字），否则贴回历史截图")
             : tr("优先贴剪贴板图片、复制的图片文件或文字，否则贴回最近截图");
         add(u"last"_s, tr("贴图"), pinDesc, u"E718"_s, u"贴 钉 贴图 pin paste sticker"_s);
-        add(u"pinHistory"_s, tr("历史贴图"),
-            m_settings.options().pinHistoryHotkey.isEmpty() ? tr("直观查看、恢复或删除历史贴图")
-                                                            : tr("快捷键 %1").arg(m_settings.options().pinHistoryHotkey),
+        const QString historyDesc = !m_settings.options().pinHistoryHotkey.isEmpty()
+            ? tr("快捷键 %1").arg(m_settings.options().pinHistoryHotkey)
+            : m_settings.options().pinSource == u"pins"_s
+                ? tr("直观查看、恢复或删除历史贴图")
+                : tr("查看、恢复或删除历史贴图与最近截图");
+        add(u"pinHistory"_s, tr("历史贴图"), historyDesc,
             u"E81C"_s, u"历史贴图 贴图历史 恢复贴图 找回贴图 贴图总览 pin history recall"_s);
-        add(u"screenshotHistory"_s, tr("截图历史"), tr("在搜索框列出截过的图，支持按图中文字查找与删除"), u"E8B9"_s,
+        add(u"screenshotHistory"_s, tr("截图历史"), tr("直观查看全部截图与贴图，支持按图中文字搜索"), u"E8B9"_s,
             u"截图历史 历史截图 jt screenshot history"_s);
         add(u"openRecordingFolder"_s, tr("打开录屏文件夹"), tr("查看或管理录屏保存的 MP4 / GIF 文件"), u"E714"_s,
             u"录屏历史 录屏文件夹 录像文件夹 视频文件夹 recording folder video history"_s);
@@ -609,12 +618,6 @@ void CaptureApp::requested(const QJsonValue& id, const QString& method, const QJ
         m_protocol.respond(id, QJsonObject {{u"items"_s, items}});
     } else if (method == u"action") {
         const QString item = params.value(u"item"_s).toObject().value(u"id"_s).toString();
-        if (item == u"screenshotHistory") {
-            // Keep the launcher visible and switch straight into the screenshot history keyword.
-            m_protocol.respond(id, QJsonObject {{u"effects"_s, QJsonArray {}}});
-            openScreenshotHistory();
-            return;
-        }
         m_protocol.respond(id, QJsonObject {{u"effects"_s, QJsonArray {QJsonObject {{u"type"_s, u"hide"_s}}}}});
         const auto run = [this, item] {
             if (item == u"settings")
@@ -641,7 +644,9 @@ void CaptureApp::requested(const QJsonValue& id, const QString& method, const QJ
             else if (item == u"last")
                 pinCurrentImage();
             else if (item == u"pinHistory")
-                showPinHistory();
+                showPinHistory(m_settings.options().pinSource == u"pins"_s ? u"pins"_s : u"all"_s);
+            else if (item == u"screenshotHistory")
+                showPinHistory(u"screenshots"_s);
             else if (item == u"openRecordingFolder")
                 openRecordingFolder();
             else if (item == u"openSaveFolder")
@@ -719,7 +724,14 @@ void CaptureApp::requested(const QJsonValue& id, const QString& method, const QJ
 
 void CaptureApp::notified(const QString& method, const QJsonObject& params)
 {
+    if (method == u"translationPreview") {
+        const auto it = m_translationPreviews.find(params.value(u"token"_s).toString());
+        if (it != m_translationPreviews.end())
+            it->second(params.value(u"text"_s).toString());
+        return;
+    }
     if (method == u"hotkey" && m_hostHotkeys && !m_settings.recordingHotkey()) {
+        const auto timing = HotkeyTiming::received(params, static_cast<qint64>(::GetTickCount64()));
         const QString key = hotkeys::normalized(params.value(u"key"_s).toString());
         const auto& o = m_settings.options();
         const std::pair<int, QString> shortcuts[] {{CaptureKey, o.hotkey}, {PinsKey, o.pinsHotkey},
@@ -729,7 +741,7 @@ void CaptureApp::notified(const QString& method, const QJsonObject& params)
             {PinGroupKey, o.pinGroupHotkey}, {CopyCaptureKey, o.copyCaptureHotkey}, {PinHistoryKey, o.pinHistoryHotkey}};
         for (const auto& [id, shortcut] : shortcuts) {
             if (!key.isEmpty() && key == hotkeys::normalized(shortcut)) {
-                hotkey(id);
+                hotkey(id, timing);
                 break;
             }
         }
@@ -957,6 +969,15 @@ void CaptureApp::apply()
             if (!editor || !editor->openImage(picture))
                 notify(tr("长截图"), tr("没能打开编辑窗口。"));
         };
+        callbacks.openQrLink = [this](const QString& url, const QRect& where) {
+            // Keep the text available to copy if the host rejects the request.
+            m_protocol.tool(u"open_url"_s, {{u"url"_s, url}}, [this, url, where](const QJsonValue&, const QString& error) {
+                if (!error.isEmpty()) {
+                    const QStringList codes {url};
+                    showCaptureOcr(QImage(), 1.0, where, &codes);
+                }
+            });
+        };
         callbacks.qr = [this](const QStringList& codes, const QRect& where) { showCaptureOcr(QImage(), 1.0, where, &codes); };
         callbacks.colorFormatChanged = [this](const QString& name) {
             if (name != m_settings.options().colorFormat)
@@ -1006,18 +1027,9 @@ void CaptureApp::apply()
                 m_clicks.reset();
             return m_clicks != nullptr;
         };
-        // The screenshot's hotkey and PrtScn (taken over) end a recording
-        // (Capture::trigger): their keys are not shown in it (GitHub #98).
-        callbacks.recording.ownKeys = [this] {
-            std::vector<capture::keycaps::Hotkey> keys;
-            UINT modifiers = 0;
-            UINT vk = 0;
-            if (hotkeys::parse(m_settings.options().hotkey, &modifiers, &vk))
-                keys.push_back(capture::keycaps::fromRegistered(modifiers, vk));
-            if (m_settings.options().printScreen)
-                keys.push_back({0, VK_SNAPSHOT});
-            return keys;
-        };
+        // Screenshot hotkeys start a capture during recording instead of ending it,
+        // so they stay visible in keycaps when the user records a capture flow.
+        callbacks.recording.ownKeys = [] { return std::vector<capture::keycaps::Hotkey> {}; };
         callbacks.accent = [this] {
             ensureTheme();
             return SystemTheme::nativeColor("accentFill", SystemTheme::accentColor());
@@ -1230,10 +1242,12 @@ void CaptureApp::applyHotkeys()
     if (!guardedKeysListened(guarding, m_keysLetGo))
         m_rawKeys.reset();
     else if (!m_rawKeys) {
-        m_rawKeys = std::make_unique<RawKeys>([this](int id) {
+        m_rawKeys = std::make_unique<RawKeys>([this](int id, DWORD time) {
             // Not from inside the window's procedure: a capture started there, or
             // this ended, would be pulled from under it.
-            QMetaObject::invokeMethod(this, [this, id] { hotkey(id, true); }, Qt::QueuedConnection);
+            QMetaObject::invokeMethod(this, [this, id, time] {
+                hotkey(id, HotkeyTiming::local(time, ::GetTickCount64()), true);
+            }, Qt::QueuedConnection);
         });
         if (!m_rawKeys->active()) {
             diagnostics::record(u"capture-raw-keys-unavailable"_s, {{u"active"_s, false}});
@@ -1577,8 +1591,7 @@ capture::CaptureOcr& CaptureApp::captureOcr()
         });
         connect(m_captureOcr.get(), &capture::CaptureOcr::closeRequested, this, [this] { closeCaptureOcr(); });
         connect(m_captureOcr.get(), &capture::CaptureOcr::openLinkRequested, this, [this](const QString& url) {
-            // Only ever from a click on 打开链接; opened by Win顺 (no programs started
-            // here). open_item takes files and folders only (GitHub #225).
+            // As for Ctrl+click, Win顺 opens it. open_item takes files and folders only (#225).
             m_protocol.tool(u"open_url"_s, {{u"url"_s, url}});
         });
         connect(m_captureOcr.get(), &capture::CaptureOcr::modelUnloaded, this, [this] { reclaimMemory(); });
@@ -1727,7 +1740,8 @@ void CaptureApp::placeNear(QQuickWindow* window, const QRect& where, QSize pictu
     if (screen && ::GetMonitorInfoW(monitor, &info)) {
         const qreal ratio = screen->devicePixelRatio();
         const QRect work(info.rcWork.left, info.rcWork.top, info.rcWork.right - info.rcWork.left, info.rcWork.bottom - info.rcWork.top);
-        window->setScreen(screen); // first: what it measures depends on it
+        // OCR's picture bounds depend on the target screen's scale.
+        win::moveToMonitorOf(window, screen->geometry().center());
         const QSize box(qRound(window->width() * ratio), qRound(window->height() * ratio));
         const QPointF corner = picture == where.size() ? window->property("pictureCorner").toPointF() : QPointF(-1, -1);
         const QPoint at = corner.x() >= 0 ? capture::placeOver(where, box, (corner * ratio).toPoint(), work)
@@ -1932,11 +1946,10 @@ void CaptureApp::addToCollage(const QImage& image, const QRect& where)
                                                                  - QPoint(info.rcMonitor.left, info.rcMonitor.top)) / ratio,
                 QSize(qRound((info.rcWork.right - info.rcWork.left) / ratio), qRound((info.rcWork.bottom - info.rcWork.top) / ratio)));
             const int margin = 16;
-            m_collageWindow->setScreen(screen);
-            m_collageWindow->resize(std::min(m_collageWindow->width(), work.width() - 2 * margin),
-                std::min(m_collageWindow->height(), work.height() - 2 * margin));
-            m_collageWindow->setPosition(work.right() + 1 - margin - m_collageWindow->width(),
-                work.bottom() + 1 - margin - m_collageWindow->height());
+            const QSize size = m_collageWindow->size().boundedTo(work.size() - QSize(2 * margin, 2 * margin))
+                .expandedTo(m_collageWindow->minimumSize());
+            m_collageWindow->setGeometry(work.right() + 1 - margin - size.width(),
+                work.bottom() + 1 - margin - size.height(), size.width(), size.height());
         }
     }
     if (m_collageWindow->windowStates() & Qt::WindowMinimized)
@@ -2013,13 +2026,13 @@ void CaptureApp::pasteIntoCollage()
 void CaptureApp::saveCollage(const QImage& whole, bool ask)
 {
     const CaptureOptions& o = m_settings.options();
-    QString path;
+    capture::PictureTarget target;
     if (ask) {
-        path = capture::chooseScreenshotSavePath(m_collageWindow, o.savePrefs().format, {}, o.saveNameFormat, whole.size());
-        if (path.isEmpty())
+        target = capture::chooseScreenshotSavePath(m_collageWindow, o.savePrefs().format, {}, o.saveNameFormat, whole);
+        if (target.path.isEmpty())
             return;
     }
-    capture::saveImage(m_pinSaver, this, whole, path,
+    capture::saveImage(m_pinSaver, this, whole, target,
         [this, whole](const QString& saved, const QString& error) {
             notifySaved(saved, error);
             if (error.isEmpty())
@@ -2073,14 +2086,7 @@ void CaptureApp::translateInPlace(const QImage& image, double dpr, const QRect& 
 
 namespace {
 
-// Per-batch character budget when splitting large screenshots so they never hit
-// the 3000-character single-request limit.
-constexpr qsizetype kBatchCharBudget = 2400;
-// Bounded concurrency for multi-batch and per-block fallback requests.
 constexpr int kMaxTranslateConcurrent = 3;
-// Maximum number of blocks in a batch that may fall back to per-block calls
-// when a chat model joins or splits lines.
-constexpr qsizetype kOneByOne = 36;
 
 QStringList splitTranslationLines(const QString& text, qsizetype expected)
 {
@@ -2117,6 +2123,8 @@ void CaptureApp::translatePin(capture::PinWindow* pin, bool own, const QString& 
         return;
     }
 
+    QElapsedTimer elapsed;
+    elapsed.start();
     const int ticket = ++m_translateTicket;
     const int revision = pin->revision();
     m_pinTranslateTickets[pin] = ticket;
@@ -2132,7 +2140,7 @@ void CaptureApp::translatePin(capture::PinWindow* pin, bool own, const QString& 
     if (!pin->translateBlocks().isEmpty() && pin->translateModelKey() == modelKey) {
         const QList<capture::TextBlock> cached = pin->translateBlocks();
         pin->setTranslating(tr("正在翻译…"), normTarget);
-        translatePinBlocks(pin, ticket, revision, image, cached, normTarget);
+        translatePinBlocks(pin, ticket, revision, image, cached, normTarget, elapsed);
         return;
     }
 
@@ -2152,13 +2160,13 @@ void CaptureApp::translatePin(capture::PinWindow* pin, bool own, const QString& 
             return;
         }
         pin->setTranslationPending(*knownLines, blocks, normTarget, tr("正在翻译…"), revision, modelKey);
-        translatePinBlocks(pin, ticket, revision, image, blocks, normTarget);
+        translatePinBlocks(pin, ticket, revision, image, blocks, normTarget, elapsed);
         return;
     }
 
     pin->setTranslating(tr("正在识别文字…"), normTarget);
     QPointer<CaptureApp> self(this);
-    captureOcr().scan(image, dpr, [self, pin, ticket, revision, image, normTarget, modelKey](QList<capture::RedactLine> lines) {
+    captureOcr().scan(image, dpr, [self, pin, ticket, revision, image, normTarget, modelKey, elapsed](QList<capture::RedactLine> lines) {
         if (!self)
             return;
         auto it = self->m_pinTranslateTickets.find(pin);
@@ -2172,55 +2180,34 @@ void CaptureApp::translatePin(capture::PinWindow* pin, bool own, const QString& 
             return;
         }
         pin->setTranslationPending(lines, blocks, normTarget, CaptureApp::tr("正在翻译…"), revision, modelKey);
-        self->translatePinBlocks(pin, ticket, revision, image, blocks, normTarget);
+        self->translatePinBlocks(pin, ticket, revision, image, blocks, normTarget, elapsed);
     }, cancel);
 }
 
 void CaptureApp::translatePinBlocks(capture::PinWindow* pin, int ticket, int revision, const QImage& image,
-    const QList<capture::TextBlock>& blocks, const QString& target)
+    const QList<capture::TextBlock>& blocks, const QString& target, QElapsedTimer elapsed)
 {
-    // Split blocks into batches within kBatchCharBudget so huge screenshots translate in place too.
-    struct Batch {
-        QList<qsizetype> indices;
-        QString text;
-    };
-    QList<Batch> batches;
-    Batch cur;
-    for (qsizetype i = 0; i < blocks.size(); ++i) {
-        const QString& w = blocks[i].text;
-        const qsizetype add = cur.text.isEmpty() ? w.size() : w.size() + 1;
-        if (!cur.indices.isEmpty() && cur.text.size() + add > kBatchCharBudget) {
-            batches.append(std::move(cur));
-            cur = {};
-        }
-        if (!cur.text.isEmpty())
-            cur.text += u'\n';
-        cur.text += w;
-        cur.indices.append(i);
-    }
-    if (!cur.indices.isEmpty())
-        batches.append(std::move(cur));
-
     struct Run {
         QList<capture::TextBlock> blocks;
         QStringList translations;
         QList<bool> pending;
-        QList<Batch> batches;
-        QList<qsizetype> singleQueue;
+        QList<capture::TranslationBatch> batches;
         qsizetype nextBatch = 0;
-        qsizetype nextSingle = 0;
         int inFlight = 0;
-        int doneBlocks = 0;
+        qint64 ocrMs = 0;
+        qint64 firstMs = -1;
+        qint64 lastPaintMs = -1;
         bool aborted = false;
         QString firstError;
         QString firstAction;
         bool firstIsSetup = false;
     };
     auto run = std::make_shared<Run>();
+    run->ocrMs = elapsed.elapsed();
     run->blocks = blocks;
     run->translations = QStringList(blocks.size());
     run->pending = QList<bool>(blocks.size(), true);
-    run->batches = std::move(batches);
+    run->batches = capture::translationBatches(blocks);
 
     QPointer<CaptureApp> self(this);
     const auto stillValid = [self, pin, ticket, revision]() -> capture::PinWindow* {
@@ -2232,16 +2219,30 @@ void CaptureApp::translatePinBlocks(capture::PinWindow* pin, int ticket, int rev
         return pin;
     };
 
-    const auto pushProgress = [self, stillValid, run, image, target, revision](bool finalUpdate) {
+    const auto pushProgress = [self, stillValid, run, image, target, revision, elapsed](bool finalUpdate) {
         capture::PinWindow* p = stillValid();
         if (!p)
             return;
+        const auto now = elapsed.elapsed();
+        if (!finalUpdate && run->lastPaintMs >= 0 && now - run->lastPaintMs < 100)
+            return;
+        run->lastPaintMs = now;
         if (finalUpdate) {
-            for (qsizetype i = 0; i < run->pending.size(); ++i)
+            // A setup failure may have stopped other batches mid-stream.
+            for (qsizetype i = 0; i < run->pending.size(); ++i) {
+                if (run->pending[i])
+                    run->translations[i].clear();
                 run->pending[i] = false;
+            }
         }
-        const bool anyTranslated = std::ranges::any_of(run->translations, [](const QString& s) { return !s.isEmpty(); });
-        if (finalUpdate && !anyTranslated && !run->firstError.isEmpty()) {
+        const auto visible = std::ranges::count_if(run->translations, [](const QString& s) { return !s.isEmpty(); });
+        if (visible && run->firstMs < 0)
+            run->firstMs = now;
+        if (finalUpdate) {
+            self->m_protocol.log(u"info"_s, u"translate blocks=%1 batches=%2 ocrMs=%3 firstMs=%4 totalMs=%5"_s
+                .arg(run->blocks.size()).arg(run->nextBatch).arg(run->ocrMs).arg(run->firstMs).arg(now));
+        }
+        if (finalUpdate && !visible && !run->firstError.isEmpty()) {
             p->setTranslationError(run->firstError, run->firstAction, run->firstIsSetup, revision);
             self->m_idleTrim->poke();
             return;
@@ -2250,7 +2251,8 @@ void CaptureApp::translatePinBlocks(capture::PinWindow* pin, int ticket, int rev
         const capture::TranslatedLayout layout = capture::buildTranslatedLayout(
             image, run->blocks, run->translations, QGuiApplication::font(), run->pending);
         const QString progress = (!finalUpdate && layout.hasPending())
-            ? CaptureApp::tr("正在翻译 %1/%2…").arg(run->doneBlocks).arg(run->blocks.size())
+            ? (run->blocks.size() == 1 ? CaptureApp::tr("正在翻译…")
+                                       : CaptureApp::tr("正在翻译 %1/%2…").arg(visible).arg(run->blocks.size()))
             : QString();
         p->setTranslationLayout(layout, target, progress, revision);
         if (finalUpdate)
@@ -2279,99 +2281,63 @@ void CaptureApp::translatePinBlocks(capture::PinWindow* pin, int ticket, int rev
     };
 
     auto pump = std::make_shared<std::function<void()>>();
-    *pump = [self, stillValid, run, target, pushProgress, recordFailure, pump] {
-        if (run->aborted || !stillValid()) {
-            *pump = nullptr;
+    *pump = [self, stillValid, run, target, pushProgress, recordFailure, weak = std::weak_ptr(pump)] {
+        const auto next = weak.lock();
+        if (!next || run->aborted || !stillValid())
             return;
-        }
-        const auto makeArgs = [&](const QString& text) {
-            QJsonObject args {{u"text"_s, text}};
+        while (run->inFlight < kMaxTranslateConcurrent && run->nextBatch < run->batches.size()) {
+            const auto batch = run->batches[run->nextBatch++];
+            const QString token = QUuid::createUuid().toString(QUuid::WithoutBraces);
+            QJsonObject args {{u"text"_s, batch.text}, {u"previewToken"_s, token}};
             if (!target.isEmpty())
                 args.insert(u"target"_s, target);
-            return args;
-        };
-        while (run->inFlight < kMaxTranslateConcurrent && run->nextBatch < run->batches.size()) {
-            const qsizetype bIdx = run->nextBatch++;
-            const Batch& batch = run->batches[bIdx];
             ++run->inFlight;
-            self->m_protocol.tool(u"translate_text"_s, makeArgs(batch.text),
-                [stillValid, run, batch, pushProgress, recordFailure, pump](const QJsonValue& result, const QString& error) {
+            self->m_translationPreviews[token] = [stillValid, run, batch, pushProgress](const QString& prefix) {
+                if (run->aborted || !stillValid() || prefix.isEmpty())
+                    return;
+                const QStringList lines = batch.count == 1 ? QStringList {prefix} : prefix.split(u'\n');
+                if (lines.size() > batch.count)
+                    return;
+                // Previews are provisional until the final line count checks out.
+                for (qsizetype i = 0; i < batch.count; ++i)
+                    run->translations[batch.first + i] = lines.value(i).simplified();
+                pushProgress(false);
+            };
+            self->m_protocol.tool(u"translate_text"_s, args,
+                [self, token, stillValid, run, batch, pushProgress, recordFailure, next](const QJsonValue& result, const QString& error) {
+                    if (self)
+                        self->m_translationPreviews.erase(token);
                     --run->inFlight;
-                    if (run->aborted || !stillValid()) {
-                        if (run->inFlight == 0)
-                            *pump = nullptr;
+                    if (run->aborted || !stillValid())
                         return;
-                    }
                     const QJsonObject answer = result.toObject();
-                    if (answer.value(u"state"_s).toString() != u"ok"_s) {
-                        recordFailure(answer, error);
-                        const bool fatalSetup = answer.value(u"state"_s).toString() == u"plugin"_s
-                            || answer.value(u"state"_s).toString() == u"service"_s;
-                        if (fatalSetup) {
-                            run->aborted = true;
-                            pushProgress(true);
-                            *pump = nullptr;
-                            return;
-                        }
-                        for (qsizetype idx : batch.indices) {
-                            run->pending[idx] = false;
-                            ++run->doneBlocks;
+                    const QString state = answer.value(u"state"_s).toString();
+                    QStringList lines;
+                    bool retry = false;
+                    if (state == u"ok"_s) {
+                        const QString text = answer.value(u"text"_s).toString();
+                        lines = batch.count == 1 ? QStringList {text} : splitTranslationLines(text, batch.count);
+                        if (lines.size() != batch.count) {
+                            lines.clear();
+                            const auto smaller = batch.retry(run->blocks);
+                            retry = !smaller.isEmpty();
+                            if (retry)
+                                run->batches.append(smaller);
+                            else
+                                recordFailure({}, CaptureApp::tr("翻译失败"));
                         }
                     } else {
-                        const QStringList lines = splitTranslationLines(answer.value(u"text"_s).toString(), batch.indices.size());
-                        if (lines.size() == batch.indices.size()) {
-                            for (qsizetype k = 0; k < batch.indices.size(); ++k) {
-                                const qsizetype idx = batch.indices[k];
-                                run->translations[idx] = lines[k].simplified();
-                                run->pending[idx] = false;
-                                ++run->doneBlocks;
-                            }
-                        } else if (batch.indices.size() <= kOneByOne) {
-                            // Model joined/split lines in this batch: fall back to bounded-concurrent per-block calls.
-                            for (qsizetype idx : batch.indices)
-                                run->singleQueue.append(idx);
-                        } else {
-                            // Too many blocks for per-block fallback: keep original for this batch.
-                            for (qsizetype idx : batch.indices) {
-                                run->pending[idx] = false;
-                                ++run->doneBlocks;
-                            }
-                        }
+                        recordFailure(answer, error);
+                        run->aborted = state == u"plugin"_s || state == u"service"_s;
                     }
-                    const bool done = run->inFlight == 0 && run->nextBatch >= run->batches.size()
-                        && run->nextSingle >= run->singleQueue.size();
-                    pushProgress(done);
-                    if (done)
-                        *pump = nullptr;
-                    else if (*pump)
-                        (*pump)();
-                });
-        }
-        while (run->inFlight < kMaxTranslateConcurrent && run->nextSingle < run->singleQueue.size()) {
-            const qsizetype idx = run->singleQueue[run->nextSingle++];
-            ++run->inFlight;
-            self->m_protocol.tool(u"translate_text"_s, makeArgs(run->blocks[idx].text),
-                [stillValid, run, idx, pushProgress, recordFailure, pump](const QJsonValue& result, const QString& error) {
-                    --run->inFlight;
-                    if (run->aborted || !stillValid()) {
-                        if (run->inFlight == 0)
-                            *pump = nullptr;
-                        return;
+                    for (qsizetype i = 0; i < batch.count; ++i) {
+                        run->translations[batch.first + i] = lines.value(i).simplified();
+                        run->pending[batch.first + i] = retry;
                     }
-                    const QJsonObject o = result.toObject();
-                    if (o.value(u"state"_s).toString() == u"ok"_s)
-                        run->translations[idx] = o.value(u"text"_s).toString().simplified();
-                    else
-                        recordFailure(o, error);
-                    run->pending[idx] = false;
-                    ++run->doneBlocks;
-                    const bool done = run->inFlight == 0 && run->nextBatch >= run->batches.size()
-                        && run->nextSingle >= run->singleQueue.size();
+                    const bool done = run->aborted || (!run->inFlight && run->nextBatch == run->batches.size());
                     pushProgress(done);
-                    if (done)
-                        *pump = nullptr;
-                    else if (*pump)
-                        (*pump)();
+                    if (!done)
+                        (*next)();
                 });
         }
     };
@@ -2419,7 +2385,7 @@ void CaptureApp::captureOcrThen(const QImage& image, double dpr, const QRect& wh
         if (then == OcrThen::Search)
             self->searchText(capture::CaptureOcr::oneLine(text), false);
         else if (then == OcrThen::Web)
-            self->searchText(capture::CaptureOcr::oneLine(text), true);
+            self->searchText(text, true);
     });
 }
 
@@ -2428,26 +2394,26 @@ void CaptureApp::captureOcrThen(const QImage& image, double dpr, const QRect& wh
 // screenshot's hotkey is, when the user asked for that (the hotkey only).
 // 截图翻译 (#356) is the same picking: its region goes to translateInPlace
 // when the mouse is let go, the toolbar's 翻译 pressed for the user.
-void CaptureApp::startOcr(OcrMode mode)
+void CaptureApp::startOcr(OcrMode mode, HotkeyTiming timing)
 {
     if (!m_capture)
         return;
     using Purpose = capture::Capture::OcrPurpose;
     m_capture->triggerOcr(mode == OcrMode::Translate ? Purpose::Translate
         : mode == OcrMode::ReadTable                 ? Purpose::ReadTable
-                                                     : Purpose::Read);
+                                                     : Purpose::Read, timing);
 }
 
-void CaptureApp::startPinCapture()
+void CaptureApp::startPinCapture(HotkeyTiming timing)
 {
     if (m_capture)
-        m_capture->triggerPin();
+        m_capture->triggerPin(timing);
 }
 
-void CaptureApp::startCopyCapture()
+void CaptureApp::startCopyCapture(HotkeyTiming timing)
 {
     if (m_capture)
-        m_capture->triggerCopy();
+        m_capture->triggerCopy(timing);
 }
 
 void CaptureApp::startWholeCapture(bool window)
@@ -2588,8 +2554,8 @@ void CaptureApp::showKeyAgainHint(int id)
     }
     if (screen) {
         const QRect area = screen->geometry();
-        m_keyHintWindow->setScreen(screen);
-        m_keyHintWindow->setPosition(area.x() + (area.width() - m_keyHintWindow->width()) / 2, area.y() + 48);
+        const QPoint at(area.x() + (area.width() - m_keyHintWindow->width()) / 2, area.y() + 48);
+        m_keyHintWindow->setGeometry(QRect(at, m_keyHintWindow->size()));
     }
     m_keyHintWindow->show(); // never raised or activated: the game keeps the keyboard
     m_keyHintTimer.start();
@@ -2742,7 +2708,7 @@ void CaptureApp::saveToSource(capture::PinWindow* pin, const QImage& image, cons
         return;
     QPointer<CaptureApp> self(this);
     capture::saveImage(
-        m_pinSaver, this, image, path,
+        m_pinSaver, this, image, {path},
         [self, pin](const QString& saved, const QString& error) {
             if (!self)
                 return;
@@ -2768,8 +2734,8 @@ capture::PinManager& CaptureApp::pins()
                     notify(tr("没能复制为文件"), tr("图片没能写到磁盘，或剪贴板正被别的程序占用"), {}, {});
             });
         };
-        callbacks.save = [this](const QImage& image, const QString& path) {
-            capture::saveImage(m_pinSaver, this, image, path,
+        callbacks.save = [this](const QImage& image, const capture::PictureTarget& target) {
+            capture::saveImage(m_pinSaver, this, image, target,
                 [this](const QString& saved, const QString& error) {
                     notifySaved(saved, error);
                     if (m_idleTrim)
@@ -2996,11 +2962,11 @@ void CaptureApp::applyLine()
         callbacks.ocr = [this](const QImage& image, double dpr, const QRect& where) { ocrPressed(image, dpr, where); };
         callbacks.collage = [this](const QImage& image, const QRect& where) { addToCollage(image, where); };
         callbacks.saveAs = [this](const QImage& image) {
-            const QString path = capture::chooseScreenshotSavePath(
-                nullptr, m_settings.options().savePrefs().format, {}, m_settings.options().saveNameFormat, image.size());
-            if (path.isEmpty())
+            const auto target = capture::chooseScreenshotSavePath(
+                nullptr, m_settings.options().savePrefs().format, {}, m_settings.options().saveNameFormat, image);
+            if (target.path.isEmpty())
                 return;
-            capture::saveImage(m_pinSaver, this, image, path,
+            capture::saveImage(m_pinSaver, this, image, target,
                 [this](const QString& saved, const QString& error) {
                     notifySaved(saved, error);
                     if (m_idleTrim)
@@ -3009,11 +2975,11 @@ void CaptureApp::applyLine()
                 m_settings.options().savePrefs());
         };
         callbacks.savePdf = [this](const QImage& image) {
-            const QString path = capture::chooseScreenshotSavePath(
-                nullptr, capture::SaveFormat::Pdf, {}, m_settings.options().saveNameFormat, image.size());
-            if (path.isEmpty())
+            const auto target = capture::chooseScreenshotSavePath(
+                nullptr, capture::SaveFormat::Pdf, {}, m_settings.options().saveNameFormat, image);
+            if (target.path.isEmpty())
                 return;
-            capture::saveImage(m_pinSaver, this, image, path,
+            capture::saveImage(m_pinSaver, this, image, target,
                 [this](const QString& saved, const QString& error) {
                     notifySaved(saved, error);
                     if (m_idleTrim)
@@ -3123,8 +3089,8 @@ capture::CaptureEditor* CaptureApp::editor()
         hangByUser(image, project);
     };
     hooks.collage = [this](const QImage& image, const QRect& where) { addToCollage(image, where); };
-    hooks.save = [this](const QImage& image, const QString& path) {
-        capture::saveImage(m_pinSaver, this, image, path,
+    hooks.save = [this](const QImage& image, const capture::PictureTarget& target) {
+        capture::saveImage(m_pinSaver, this, image, target,
             [this](const QString& saved, const QString& error) {
                 notifySaved(saved, error);
                 if (m_idleTrim)
@@ -3133,11 +3099,11 @@ capture::CaptureEditor* CaptureApp::editor()
             m_settings.options().savePrefs());
     };
     hooks.saveSource = [this](const QImage& image, const QString& path) { saveToSource(nullptr, image, path); };
-    hooks.chooseSavePath = [this](QQuickWindow* owner, QSize picture) {
+    hooks.chooseSavePath = [this](QQuickWindow* owner, const QImage& picture) {
         const capture::SavePrefs prefs = m_settings.options().savePrefs();
         return capture::chooseScreenshotSavePath(owner, prefs.format, {}, prefs.nameFormat, picture);
     };
-    hooks.chooseSavePdfPath = [this](QQuickWindow* owner, const QString& base, QSize picture) {
+    hooks.chooseSavePdfPath = [this](QQuickWindow* owner, const QString& base, const QImage& picture) {
         return capture::chooseScreenshotSavePath(owner, capture::SaveFormat::Pdf, base, m_settings.options().saveNameFormat, picture);
     };
     hooks.pin = [this](const QImage& image, const QByteArray& project, QPoint origin) {
@@ -3309,8 +3275,6 @@ void CaptureApp::editPin(capture::PinWindow* pin)
         return;
     // The pin is lent for as long as the window is open; it may be closed meanwhile.
     capture::CaptureEditor::PinTarget target;
-    target.image = pin->readableImage(); // a see-through picture is edited on its page
-    target.project = pin->project();
     target.picture = pin->pictureRect();
     target.zoom = pin->zoom();
     target.sourcePath = pin->sourcePath();
@@ -3338,7 +3302,7 @@ void CaptureApp::editPin(capture::PinWindow* pin)
     target.saveSource = [this, alive, pin](const QImage& image, const QString& path) {
         saveToSource(alive() ? pin : nullptr, image, path);
     };
-    if (!editor->openPin(std::move(target)))
+    if (!editor->openPin(std::move(target), pin->editingProject()))
         notify(tr("没能编辑这张图片"), tr("读不出这张图。"));
 }
 
@@ -3614,6 +3578,7 @@ void CaptureApp::encodeHistoryAsync(quint64 id, quint64 generation, QImage image
             if (!self)
                 return;
             self->m_pinHistory.setEncodedPng(id, generation, std::move(png));
+            self->refreshPinHistoryWindow();
             self->m_idleTrim->poke();
         }, Qt::QueuedConnection);
     });
@@ -4107,7 +4072,7 @@ QJsonArray CaptureApp::trayMenu() const
                 menuItem(u"captureWindow"_s, tr("截当前窗口")), menuItem(u"captureScreen"_s, tr("截当前屏幕")),
                 menuItem(u"long"_s, tr("长截图")), separator(), menuItem(u"delay3"_s, tr("3 秒后截图"), o.delay == 3),
                 menuItem(u"delay5"_s, tr("5 秒后截图"), o.delay == 5), menuItem(u"delay10"_s, tr("10 秒后截图"), o.delay == 10)}));
-        items.append(menuItem(u"record"_s, tr("录屏")));
+        items.append(menuItem(u"record"_s, m_capture->recordingActive() ? tr("停止录屏") : tr("录屏")));
         items.append(submenu(tr("识别和翻译"),
             {menuItem(u"ocr"_s, withKey(tr("识别屏幕文字"), o.ocrHotkey)),
                 menuItem(u"ocrTable"_s, withKey(tr("识别屏幕表格"), o.ocrTableHotkey)),
@@ -4193,9 +4158,9 @@ void CaptureApp::menuChosen(const QString& id)
     } else if (id == u"pinLast") {
         pinCurrentImage();
     } else if (id == u"pinHistory") {
-        showPinHistory();
+        showPinHistory(m_settings.options().pinSource == u"pins"_s ? u"pins"_s : u"all"_s);
     } else if (id == u"screenshotHistory") {
-        openScreenshotHistory();
+        showPinHistory(u"screenshots"_s);
     } else if (id == u"openRecordingFolder") {
         openRecordingFolder();
     } else if (id == u"line") {
@@ -4361,8 +4326,14 @@ void CaptureApp::notify(const QString& title, const QString& text, const QString
 
 void CaptureApp::searchText(const QString& text, bool web)
 {
-    if (!text.trimmed().isEmpty())
-        m_protocol.tool(web ? u"web_search"_s : u"show_launcher"_s, {{u"text"_s, text}});
+    if (text.trimmed().isEmpty())
+        return;
+    if (!web) {
+        m_protocol.tool(u"show_launcher"_s, {{u"text"_s, text}});
+        return;
+    }
+    const auto query = capture::CaptureOcr::webQuery(text);
+    m_protocol.tool(u"web_search"_s, {{u"text"_s, query.text}, {u"truncated"_s, query.truncated}});
 }
 
 // ---- the message window -----------------------------------------------------------
@@ -4371,13 +4342,14 @@ LRESULT CALLBACK CaptureApp::windowProc(HWND hwnd, UINT message, WPARAM w, LPARA
 {
     auto* self = reinterpret_cast<CaptureApp*>(::GetWindowLongPtrW(hwnd, GWLP_USERDATA));
     if (self && message == WM_HOTKEY) {
-        self->hotkey(static_cast<int>(w));
+        const auto time = static_cast<std::uint32_t>(::GetMessageTime());
+        self->hotkey(static_cast<int>(w), HotkeyTiming::local(time, ::GetTickCount64()));
         return 0;
     }
     return ::DefWindowProcW(hwnd, message, w, l);
 }
 
-void CaptureApp::hotkey(int id, bool listened)
+void CaptureApp::hotkey(int id, HotkeyTiming timing, bool listened)
 {
     if (listened && m_settings.recordingHotkey())
         return; // a key box is recording: what is pressed is its shortcut, not ours
@@ -4411,7 +4383,7 @@ void CaptureApp::hotkey(int id, bool listened)
         if (heldInFullScreen())
             break;
         if (m_capture)
-            m_capture->trigger();
+            m_capture->trigger(timing);
         break;
     case OcrKey: // held back in full screen as the screenshot's
     case OcrTableKey:
@@ -4421,13 +4393,13 @@ void CaptureApp::hotkey(int id, bool listened)
         if (heldInFullScreen())
             break;
         if (id == PinCaptureKey)
-            startPinCapture();
+            startPinCapture(timing);
         else if (id == CopyCaptureKey)
-            startCopyCapture();
+            startCopyCapture(timing);
         else
             startOcr(id == TranslateKey ? OcrMode::Translate
                 : id == OcrTableKey     ? OcrMode::ReadTable
-                                        : OcrMode::Read);
+                                        : OcrMode::Read, timing);
         break;
     case LastPinKey:
         // One key for both (#469): while capturing it pins the selection, in
@@ -4456,7 +4428,7 @@ void CaptureApp::hotkey(int id, bool listened)
         cyclePinGroup();
         break;
     case PinHistoryKey:
-        showPinHistory();
+        showPinHistory(m_settings.options().pinSource == u"pins"_s ? u"pins"_s : u"all"_s);
         break;
     default:
         break;

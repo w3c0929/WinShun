@@ -755,8 +755,8 @@
         <translation>用快捷鍵彈出資料夾選單</translation>
     </message>
     <message>
-        <source>Ctrl+G 转到文件管理器的文件夹</source>
-        <translation>Ctrl+G 轉到檔案管理器的資料夾</translation>
+        <source>转到文件管理器的文件夹</source>
+        <translation>轉到檔案管理器的資料夾</translation>
     </message>
     <message>
         <source>对话框旁的搜索框</source>
@@ -825,6 +825,18 @@
     <message>
         <source>对话框自动转到文件管理器的文件夹</source>
         <translation>對話方塊自動轉到檔案管理器的資料夾</translation>
+    </message>
+    <message>
+        <source>按程序记住上次打开的文件夹</source>
+        <translation>按程式記住上次開啟的資料夾</translation>
+    </message>
+    <message>
+        <source>记住;记忆;上次;文件夹;目录;程序;对话框;另存为;自动定位;Listary</source>
+        <translation>記住;記憶;上次;資料夾;目錄;程式;對話方塊;另存新檔;自動定位;Listary</translation>
+    </message>
+    <message>
+        <source>每个程序下次弹出打开/保存对话框时自动定位到它上次用过的文件夹；已开启上方自动跟随且有文件管理器打开时优先跟随文件管理器</source>
+        <translation>每個程式下次彈出開啟/儲存對話方塊時自動定位到它上次用過的資料夾；已開啟上方自動跟隨且有檔案管理器開啟時優先跟隨檔案管理器</translation>
     </message>
     <message>
         <source>什么时候转</source>
@@ -1159,8 +1171,16 @@
         <translation>最近修改</translation>
     </message>
     <message>
-        <source>收藏显示为图标</source>
-        <translation>收藏顯示為圖示</translation>
+        <source>收藏的样式</source>
+        <translation>收藏的樣式</translation>
+    </message>
+    <message>
+        <source>列表</source>
+        <translation>清單</translation>
+    </message>
+    <message>
+        <source>图标</source>
+        <translation>圖示</translation>
     </message>
     <message>
         <source>收藏图标最多显示行数</source>
@@ -1351,8 +1371,8 @@
         <translation>搜尋文件</translation>
     </message>
     <message>
-        <source>搜索这些类型的文本文件</source>
-        <translation>搜尋這些類型的文字檔案</translation>
+        <source>搜索这些文件类型</source>
+        <translation>搜尋這些檔案類型</translation>
     </message>
     <message>
         <source>也搜索系统和程序文件夹</source>
@@ -1960,6 +1980,130 @@
         <source>也搜索 Win顺 自己的数据文件夹</source>
         <translation>也搜尋 Win順 自己的資料目錄</translation>
     </message>
+    <message>
+        <source>按空格快速预览文件</source>
+        <translation>按空白鍵快速預覽檔案</translation>
+    </message>
+    <message>
+        <source>在资源管理器、桌面或对话框选中文件按空格预览，搜索框里按 Alt+P</source>
+        <translation>在檔案總管、桌面或對話方塊選取檔案按空白鍵預覽，搜尋框裡按 Alt+P</translation>
+    </message>
+    <message>
+        <source>展开完整搜索面板（Ctrl+E）</source>
+        <translation>展開完整搜尋面板（Ctrl+E）</translation>
+    </message>
+    <message>
+        <source>搜索框按 Ctrl+E 展开，按类型、时间、大小、位置筛选，支持分栏预览和大图浏览</source>
+        <translation>搜尋框按 Ctrl+E 展開，依類型、時間、大小、位置篩選，支援分欄預覽與大圖瀏覽</translation>
+    </message>
+    <message>
+        <source>搜索语法与精确筛选</source>
+        <translation>搜尋語法與精確篩選</translation>
+    </message>
+    <message>
+        <source>支持 ext:pdf、dm:7d、size:&gt;10mb、:folder、拼音与同音字、正则等组合条件</source>
+        <translation>支援 ext:pdf、dm:7d、size:&gt;10mb、:folder、拼音與同音字、正規表示式等組合條件</translation>
+    </message>
+    <message>
+        <source>搜文件里的文字（全文搜索）</source>
+        <translation>搜尋檔案裡的文字（全文搜尋）</translation>
+    </message>
+    <message>
+        <source>在搜索框按 Tab 切到“内容”，搜索 Word、Excel、PDF、代码和文本里的字</source>
+        <translation>在搜尋框按 Tab 切到「內容」，搜尋 Word、Excel、PDF、程式碼與文字裡的字</translation>
+    </message>
+    <message>
+        <source>剪贴板历史</source>
+        <translation>剪貼簿歷史</translation>
+    </message>
+    <message>
+        <source>保存复制过的文字、图片和文件，支持分组、固定、拼音搜索和纯文本粘贴</source>
+        <translation>儲存複製過的文字、圖片與檔案，支援分組、釘選、拼音搜尋與純文字貼上</translation>
+    </message>
+    <message>
+        <source>“打开 / 另存为”对话框快速跳转</source>
+        <translation>「開啟 / 另存新檔」對話方塊快速跳轉</translation>
+    </message>
+    <message>
+        <source>对话框旁多一个搜索框，直接打字搜路径，按 Ctrl+G 跳到资源管理器正开着的文件夹</source>
+        <translation>對話方塊旁多一個搜尋框，直接打字搜路徑，按 Ctrl+G 跳到檔案總管正開著的資料夾</translation>
+    </message>
+    <message>
+        <source>双击空白处弹出常用文件夹菜单</source>
+        <translation>雙擊空白處彈出常用資料夾選單</translation>
+    </message>
+    <message>
+        <source>在资源管理器或桌面空白处双击，快速打开收藏、最近和已打开的文件夹</source>
+        <translation>在檔案總管或桌面空白處雙擊，快速開啟收藏、最近與已開啟的資料夾</translation>
+    </message>
+    <message>
+        <source>在文件夹窗口的文件列表里直接打拼音或关键词定位并搜索文件</source>
+        <translation>在資料夾視窗的檔案清單裡直接打拼音或關鍵字定位並搜尋檔案</translation>
+    </message>
+    <message>
+        <source>拖文件时弹出收藏圆盘</source>
+        <translation>拖曳檔案時彈出收藏圓盤</translation>
+    </message>
+    <message>
+        <source>拖动文件时按 ` 键或点中键，松手即可移动或复制到收藏文件夹</source>
+        <translation>拖曳檔案時按 ` 鍵或點中鍵，放開即可移動或複製到收藏資料夾</translation>
+    </message>
+    <message>
+        <source>收藏夹与自定义命令</source>
+        <translation>收藏夾與自訂命令</translation>
+    </message>
+    <message>
+        <source>点搜索框星标或按 Alt+B 管理收藏，可给文件、文件夹和命令设关键词或快捷键</source>
+        <translation>點搜尋框星號或按 Alt+B 管理收藏，可幫檔案、資料夾與命令設關鍵字或快速鍵</translation>
+    </message>
+    <message>
+        <source>任务栏搜索框与 Win+S</source>
+        <translation>工作列搜尋框與 Win+S</translation>
+    </message>
+    <message>
+        <source>在 Windows 任务栏放一个 Win顺 搜索框，或用 Win+S 直接唤出</source>
+        <translation>在 Windows 工作列放一個 Win順 搜尋框，或用 Win+S 直接喚出</translation>
+    </message>
+    <message>
+        <source>修改快捷键与按键一览</source>
+        <translation>修改快速鍵與按鍵一覽</translation>
+    </message>
+    <message>
+        <source>修改双击 Ctrl / Alt / Shift 或组合键，查看所有快捷键和搜索语法</source>
+        <translation>修改雙擊 Ctrl / Alt / Shift 或組合鍵，檢視所有快速鍵與搜尋語法</translation>
+    </message>
+    <message>
+        <source>截图、长截图、录屏、贴图与识字</source>
+        <translation>截圖、長截圖、錄影、貼圖與辨識文字</translation>
+    </message>
+    <message>
+        <source>安装“截图与录屏”插件即可截图、标注打码、长截图、录屏、贴图、OCR 与翻译</source>
+        <translation>安裝「截圖與錄影」外掛即可截圖、標註打碼、長截圖、錄影、貼圖、OCR 與翻譯</translation>
+    </message>
+    <message>
+        <source>插件库（翻译、桌面盒子、手势、验证码等）</source>
+        <translation>外掛庫（翻譯、桌面盒子、手勢、驗證碼等）</translation>
+    </message>
+    <message>
+        <source>在插件库按需安装官方与社区插件：翻译、桌面盒子、鼠标手势、日历、压缩包搜索等</source>
+        <translation>在外掛庫依需求安裝官方與社群外掛：翻譯、桌面盒子、滑鼠手勢、日曆、壓縮檔搜尋等</translation>
+    </message>
+    <message>
+        <source>AI 助手（MCP）与命令行 ws</source>
+        <translation>AI 助手（MCP）與命令列 ws</translation>
+    </message>
+    <message>
+        <source>让 Claude、Cursor 等 AI 助手搜你的文件，或在终端里用 ws 命令搜索</source>
+        <translation>讓 Claude、Cursor 等 AI 助手搜尋你的檔案，或在終端機裡用 ws 命令搜尋</translation>
+    </message>
+    <message>
+        <source>设置备份、迁移与换电脑</source>
+        <translation>設定備份、移轉與換電腦</translation>
+    </message>
+    <message>
+        <source>自动备份设置与收藏，一键导出迁移，或配合云备份插件同步到 WebDAV / GitHub</source>
+        <translation>自動備份設定與收藏，一鍵匯出移轉，或搭配雲端備份外掛同步到 WebDAV / GitHub</translation>
+    </message>
 </context>
 <context>
     <name>AppearancePreview</name>
@@ -1993,6 +2137,17 @@
     <message>
         <source>%1，在托盘里</source>
         <translation>%1，在系統匣裡</translation>
+    </message>
+    <message>
+        <source>应用</source>
+        <translation>應用</translation>
+    </message>
+</context>
+<context>
+    <name>AppsLetterRail</name>
+    <message>
+        <source>按字母快速定位</source>
+        <translation>按字母快速定位</translation>
     </message>
 </context>
 <context>
@@ -2356,8 +2511,8 @@
         <translation>檔案</translation>
     </message>
     <message>
-        <source>全部类型</source>
-        <translation>全部類型</translation>
+        <source>类型</source>
+        <translation>類型</translation>
     </message>
     <message>
         <source>类型筛选：%1</source>
@@ -2397,6 +2552,14 @@
 </context>
 <context>
     <name>ClipboardPage</name>
+    <message>
+        <source>开启跨设备剪贴板同步</source>
+        <translation>開啟跨裝置剪貼簿同步</translation>
+    </message>
+    <message>
+        <source>剪贴板同步 · %1</source>
+        <translation>剪貼簿同步 · %1</translation>
+    </message>
     <message>
         <source>点此用输入法</source>
         <translation>點此用輸入法</translation>
@@ -3083,6 +3246,10 @@
         <source>选择左侧文件查看详情</source>
         <translation>選擇左側檔案檢視詳情</translation>
     </message>
+    <message>
+        <source>这张工作表没有可复制的单元格</source>
+        <translation>此工作表沒有可複製的儲存格</translation>
+    </message>
 </context>
 <context>
     <name>CopyLinkButton</name>
@@ -3143,6 +3310,10 @@
     <message>
         <source>管理员窗口：搜索后复制路径再手动粘贴（服务属于另一份 Win顺）</source>
         <translation>系統管理員視窗：搜尋後複製路徑再手動貼上（服務屬於另一份 Win順）</translation>
+    </message>
+    <message>
+        <source>搜索或输入路径</source>
+        <translation>搜尋或輸入路徑</translation>
     </message>
     <message>
         <source>搜索文件夹，或输入路径</source>
@@ -3765,6 +3936,10 @@
     <message>
         <source>搜索框中的收藏显示</source>
         <translation>搜尋框中的收藏顯示</translation>
+    </message>
+    <message>
+        <source>不输入时仅显示图标（最多 %1 行）· 选中收藏文件夹按 Tab %2</source>
+        <translation>不輸入時僅顯示圖示（最多 %1 行）· 選中收藏資料夾按 Tab %2</translation>
     </message>
     <message>
         <source>不输入时以图标平铺显示（最多 %1 行）· 选中收藏文件夹按 Tab %2</source>
@@ -4697,8 +4872,8 @@
         <translation>把畫面裡的字複製出來</translation>
     </message>
     <message>
-        <source>打“识别文字”，框一下，图片、视频里的字就复制好了</source>
-        <translation>打「辨識文字」，框一下，圖片、影片裡的字就複製好了</translation>
+        <source>打“识别文字”，或在截图设置里录快捷键；框一下，图片、视频里的字就复制好了</source>
+        <translation>打「辨識文字」，或在截圖設定裡錄快捷鍵；框一下，圖片、影片裡的字就複製好了</translation>
     </message>
     <message>
         <source>把图钉在屏幕上对照着看</source>
@@ -4747,6 +4922,198 @@
     <message>
         <source>键就是 Esc 下面那个。弹出一圈文件夹，往哪个方向松手就放进哪个</source>
         <translation>鍵就是 Esc 下面那個。彈出一圈資料夾，往哪個方向鬆手就放進哪個</translation>
+    </message>
+    <message>
+        <source>打开搜索框：%1。直接打字搜索；打“帮助 关键词”（如“帮助 预览”）可直接找功能和设置。</source>
+        <translation>開啟搜尋框：%1。直接打字搜尋；輸入「幫助 關鍵字」（如「幫助 預覽」）可直接找功能與設定。</translation>
+    </message>
+    <message>
+        <source>点托盘图标打开搜索框，直接打字搜索；打“帮助 关键词”（如“帮助 预览”）可直接找功能和设置。</source>
+        <translation>點擊系統匣圖示開啟搜尋框，直接打字搜尋；輸入「幫助 關鍵字」（如「幫助 預覽」）可直接找功能與設定。</translation>
+    </message>
+    <message>
+        <source>打名字里的几个字、拼音首字母或同音字就行，比如 ndbg 能找到“年度报告”</source>
+        <translation>打名稱裡的幾個字、拼音首字母或同音字就行，例如 ndbg 能找到「年度報告」</translation>
+    </message>
+    <message>
+        <source>搜索;搜文件;拼音;首字母;同音字;找程序;search;pinyin</source>
+        <translation>搜尋;搜檔案;拼音;首字母;同音字;找程式;search;pinyin</translation>
+    </message>
+    <message>
+        <source>展开完整搜索面板筛选和看大图</source>
+        <translation>展開完整搜尋面板篩選與檢視大圖</translation>
+    </message>
+    <message>
+        <source>搜索框里按 Ctrl+E（或 %1）展开，按类型、时间、大小、位置筛选，支持分栏预览和大图浏览</source>
+        <translation>搜尋框裡按 Ctrl+E（或 %1）展開，依類型、時間、大小、位置篩選，支援分欄預覽與大圖瀏覽</translation>
+    </message>
+    <message>
+        <source>搜索框里按 Ctrl+E 展开，按类型、时间、大小、位置筛选，支持分栏预览和大图浏览</source>
+        <translation>搜尋框裡按 Ctrl+E 展開，依類型、時間、大小、位置篩選，支援分欄預覽與大圖瀏覽</translation>
+    </message>
+    <message>
+        <source>搜索面板;大面板;展开;筛选;大图;分栏;预览;快捷筛选;Ctrl+E;F11;panel;filter</source>
+        <translation>搜尋面板;大面板;展開;篩選;大圖;分欄;預覽;快捷篩選;Ctrl+E;F11;panel;filter</translation>
+    </message>
+    <message>
+        <source>在搜索框里按 Tab 切到“内容”，打记得的那句话，搜 Word、Excel、PDF 和代码</source>
+        <translation>在搜尋框裡按 Tab 切到「內容」，打記得的那句話，搜尋 Word、Excel、PDF 與程式碼</translation>
+    </message>
+    <message>
+        <source>内容搜索;全文搜索;正文;文档;Word;Excel;PDF;WPS;content;fulltext</source>
+        <translation>內容搜尋;全文搜尋;內文;文件;Word;Excel;PDF;WPS;content;fulltext</translation>
+    </message>
+    <message>
+        <source>用搜索语法精确缩小范围</source>
+        <translation>用搜尋語法精確縮小範圍</translation>
+    </message>
+    <message>
+        <source>比如 ext:pdf、dm:7d、size:&gt;10mb、:folder 或正则，点搜索框底栏 i 按钮随时填入例子</source>
+        <translation>例如 ext:pdf、dm:7d、size:&gt;10mb、:folder 或正規表示式，點搜尋框底欄 i 按鈕隨時填入範例</translation>
+    </message>
+    <message>
+        <source>搜索语法;筛选;条件;扩展名;后缀;时间;大小;正则;ext;dm;size;regex;syntax</source>
+        <translation>搜尋語法;篩選;條件;副檔名;時間;大小;正規;ext;dm;size;regex;syntax</translation>
+    </message>
+    <message>
+        <source>查看语法</source>
+        <translation>檢視語法</translation>
+    </message>
+    <message>
+        <source>把常用文件、文件夹和命令放进收藏夹</source>
+        <translation>把常用檔案、資料夾與命令放進收藏夾</translation>
+    </message>
+    <message>
+        <source>点搜索框星标或按 Alt+B 管理收藏，可设关键词或全局快捷键一键打开</source>
+        <translation>點搜尋框星號或按 Alt+B 管理收藏，可設關鍵字或全域快速鍵一鍵開啟</translation>
+    </message>
+    <message>
+        <source>收藏;收藏夹;星标;常用;快捷启动;Alt+B;favorites;bookmarks</source>
+        <translation>收藏;收藏夾;星號;常用;快捷啟動;Alt+B;favorites;bookmarks</translation>
+    </message>
+    <message>
+        <source>去管理</source>
+        <translation>去管理</translation>
+    </message>
+    <message>
+        <source>打“蓝牙”“网络”“卸载程序”，回车直接到那一页；打“xx设置”直达 Win顺 对应设置</source>
+        <translation>打「藍牙」「網路」「解除安裝程式」，Enter 直接到那一頁；打「xx設定」直達 Win順 對應設定</translation>
+    </message>
+    <message>
+        <source>系统设置;控制面板;蓝牙;网卡;卸载;Windows;settings</source>
+        <translation>系統設定;控制台;藍牙;網卡;解除安裝;Windows;settings</translation>
+    </message>
+    <message>
+        <source>自定义命令;关键词;命令行;启动程序;command</source>
+        <translation>自訂命令;關鍵字;命令列;啟動程式;command</translation>
+    </message>
+    <message>
+        <source>剪贴板;剪切板;粘贴板;历史;纯文本;分组;Win+V;clipboard;paste</source>
+        <translation>剪貼簿;歷史;純文字;分組;Win+V;clipboard;paste</translation>
+    </message>
+    <message>
+        <source>截图;标注;打码;马赛克;圆角;screenshot;capture;annotate</source>
+        <translation>截圖;標註;打碼;馬賽克;圓角;screenshot;capture;annotate</translation>
+    </message>
+    <message>
+        <source>长截图;滚动截图;拼图;聊天记录;long screenshot;scroll</source>
+        <translation>長截圖;捲動截圖;拼圖;聊天紀錄;long screenshot;scroll</translation>
+    </message>
+    <message>
+        <source>录屏;录像;动图;GIF;MP4;record;screen recording</source>
+        <translation>錄影;錄屏;動圖;GIF;MP4;record;screen recording</translation>
+    </message>
+    <message>
+        <source>识别文字;OCR;提取文字;二维码;翻译;截图翻译;text recognition</source>
+        <translation>辨識文字;OCR;擷取文字;QR Code;翻譯;截圖翻譯;text recognition</translation>
+    </message>
+    <message>
+        <source>贴图;置顶;浮窗;对照;pin;overlay</source>
+        <translation>貼圖;置頂;浮窗;對照;pin;overlay</translation>
+    </message>
+    <message>
+        <source>截图;长截图;录屏;贴图;识别文字;OCR;screenshot;capture</source>
+        <translation>截圖;長截圖;錄影;貼圖;辨識文字;OCR;screenshot;capture</translation>
+    </message>
+    <message>
+        <source>资源管理器和桌面里都行：图片、文档、代码、PDF、视频直接看，再按一次空格关掉</source>
+        <translation>檔案總管與桌面裡都行：圖片、文件、程式碼、PDF、影片直接看，再按一次空白鍵關閉</translation>
+    </message>
+    <message>
+        <source>空格预览;预览;不打开;看文件;QuickLook;space;preview</source>
+        <translation>空白鍵預覽;預覽;不開啟;看檔案;QuickLook;space;preview</translation>
+    </message>
+    <message>
+        <source>“打开”“另存为”窗口下面多一个搜索框，打文件夹名字，回车就过去；Ctrl+G 跳到已打开的文件夹</source>
+        <translation>「開啟」「另存新檔」視窗下方多一個搜尋框，打資料夾名稱 Enter 就過去；Ctrl+G 跳到已開啟的資料夾</translation>
+    </message>
+    <message>
+        <source>对话框;打开;另存为;保存;跳转;Ctrl+G;dialog;save;open</source>
+        <translation>對話方塊;開啟;另存新檔;儲存;跳轉;Ctrl+G;dialog;save;open</translation>
+    </message>
+    <message>
+        <source>双击空白处;文件夹菜单;中键;常用文件夹;folder menu;double click</source>
+        <translation>雙擊空白處;資料夾選單;中鍵;常用資料夾;folder menu;double click</translation>
+    </message>
+    <message>
+        <source>` 键就是 Esc 下面那个。弹出一圈文件夹，往哪个方向松手就放进哪个</source>
+        <translation>` 鍵就是 Esc 下面那個。彈出一圈資料夾，往哪個方向放開就放進哪個</translation>
+    </message>
+    <message>
+        <source>收藏圆盘;拖放;拖拽;归档;移动文件;drop pie;drag</source>
+        <translation>收藏圓盤;拖放;拖曳;歸檔;移動檔案;drop pie;drag</translation>
+    </message>
+    <message>
+        <source>在任务栏上放一个 Win顺 搜索框</source>
+        <translation>在工作列上放一個 Win順 搜尋框</translation>
+    </message>
+    <message>
+        <source>直接在 Windows 任务栏上点击或打字搜索，也可接管 Win+S</source>
+        <translation>直接在 Windows 工作列上點擊或打字搜尋，也可接管 Win+S</translation>
+    </message>
+    <message>
+        <source>任务栏;搜索框;Win+S;托盘;taskbar</source>
+        <translation>工作列;搜尋框;Win+S;系統匣;taskbar</translation>
+    </message>
+    <message>
+        <source>更多功能（插件库）</source>
+        <translation>更多功能（外掛庫）</translation>
+    </message>
+    <message>
+        <source>需要时再安装，不占多余内存。在左上角直接搜功能名也能找到插件库里的插件。</source>
+        <translation>需要時再安裝，不佔多餘記憶體。在左上角直接搜功能名稱也能找到外掛庫裡的外掛。</translation>
+    </message>
+    <message>
+        <source>翻译、查词、离线本地模型与按意思找</source>
+        <translation>翻譯、查詞、離線本地模型與依意思找</translation>
+    </message>
+    <message>
+        <source>tr 翻译、dict 离线词典、? 按意思找文档，本地模型可完全离线运行</source>
+        <translation>tr 翻譯、dict 離線詞典、? 依意思找文件，本地模型可完全離線執行</translation>
+    </message>
+    <message>
+        <source>翻译;词典;本地模型;AI;按意思找;语义搜索;translate;dict;llm;semantic</source>
+        <translation>翻譯;詞典;本地模型;AI;依意思找;語意搜尋;translate;dict;llm;semantic</translation>
+    </message>
+    <message>
+        <source>查看插件</source>
+        <translation>檢視外掛</translation>
+    </message>
+    <message>
+        <source>桌面盒子、鼠标手势、两步验证码、日历与压缩包搜索</source>
+        <translation>桌面盒子、滑鼠手勢、兩步驗證碼、日曆與壓縮檔搜尋</translation>
+    </message>
+    <message>
+        <source>还有剪贴板多设备同步、云备份、窗内定位、窗口置顶、资源管理器标签页等官方插件</source>
+        <translation>還有剪貼簿多裝置同步、雲端備份、窗內定位、視窗置頂、檔案總管分頁等官方外掛</translation>
+    </message>
+    <message>
+        <source>插件库;桌面盒子;鼠标手势;两步验证码;OTP;农历;日历;压缩包;同步;云备份;窗内定位;置顶;标签页;plugins;gallery</source>
+        <translation>外掛庫;桌面盒子;滑鼠手勢;兩步驗證碼;OTP;農曆;日曆;壓縮檔;同步;雲端備份;窗內定位;置頂;分頁;plugins;gallery</translation>
+    </message>
+    <message>
+        <source>浏览插件库</source>
+        <translation>瀏覽外掛庫</translation>
     </message>
 </context>
 <context>
@@ -4905,6 +5272,10 @@
         <translation>點應用圖示右上角的星標，它就留在這裡</translation>
     </message>
     <message>
+        <source>这个分组里还没有收藏的应用，可拖动应用图标到分组名</source>
+        <translation>這個分組裡還沒有收藏的應用，可拖動應用圖示到分組名</translation>
+    </message>
+    <message>
         <source>添加或管理收藏</source>
         <translation>新增或管理收藏</translation>
     </message>
@@ -4927,6 +5298,14 @@
     <message>
         <source>正在搜索文件内容…</source>
         <translation>正在搜尋檔案內容…</translation>
+    </message>
+    <message>
+        <source>还没选择要搜索的文件类型</source>
+        <translation>還沒選擇要搜尋的檔案類型</translation>
+    </message>
+    <message>
+        <source>请到“设置 › 搜索范围 › 文件内容”选择类型</source>
+        <translation>請到「設定 › 搜尋範圍 › 檔案內容」選擇類型</translation>
     </message>
     <message>
         <source>没有 %1包含“%2”</source>
@@ -4967,6 +5346,46 @@
     <message>
         <source>按 Shift+Tab %1，Esc 清空关键字后面的文字</source>
         <translation>按 Shift+Tab %1，Esc 清空關鍵字後面的文字</translation>
+    </message>
+    <message>
+        <source>按 Shift+Tab %1，Esc 清空搜索框</source>
+        <translation>按 Shift+Tab %1，Esc 清空搜尋框</translation>
+    </message>
+    <message>
+        <source>剪贴板历史未开启，暂无截图历史</source>
+        <translation>剪貼簿歷史未開啟，暫無截圖歷史</translation>
+    </message>
+    <message>
+        <source>在“设置 › 剪贴板”开启后即可记录，也可在“历史贴图”查看最近截图</source>
+        <translation>在「設定 › 剪貼簿」開啟後即可記錄，也可在「歷史貼圖」檢視最近截圖</translation>
+    </message>
+    <message>
+        <source>剪贴板已暂停，暂无截图历史</source>
+        <translation>剪貼簿已暫停，暫無截圖歷史</translation>
+    </message>
+    <message>
+        <source>恢复剪贴板记录后，新截图会列在这里</source>
+        <translation>恢復剪貼簿記錄後，新截圖會列在這裡</translation>
+    </message>
+    <message>
+        <source>未开启“记录截图”，暂无截图历史</source>
+        <translation>未開啟「記錄截圖」，暫無截圖歷史</translation>
+    </message>
+    <message>
+        <source>在“设置 › 剪贴板 › 记录截图”开启，也可在“历史贴图”查看最近截图</source>
+        <translation>在「設定 › 剪貼簿 › 記錄截圖」開啟，也可在「歷史貼圖」檢視最近截圖</translation>
+    </message>
+    <message>
+        <source>还没有截图历史</source>
+        <translation>還沒有截圖歷史</translation>
+    </message>
+    <message>
+        <source>截过图后会列在这里，接着输入文字可按图中文字筛选</source>
+        <translation>截過圖後會列在這裡，接著輸入文字可依圖中文字篩選</translation>
+    </message>
+    <message>
+        <source>%1 暂无结果</source>
+        <translation>%1 暫無結果</translation>
     </message>
     <message>
         <source>文件名、%1的内容里都没有</source>
@@ -6505,6 +6924,26 @@
         <translation>全部</translation>
     </message>
     <message>
+        <source>只看官方</source>
+        <translation>只看官方</translation>
+    </message>
+    <message>
+        <source>这一类的官方插件都标了不感兴趣</source>
+        <translation>這一類的官方外掛都標了不感興趣</translation>
+    </message>
+    <message>
+        <source>这一类里没有官方插件</source>
+        <translation>這一類裡沒有官方外掛</translation>
+    </message>
+    <message>
+        <source>官方插件都标了不感兴趣</source>
+        <translation>官方外掛都標了不感興趣</translation>
+    </message>
+    <message>
+        <source>没有找到官方插件</source>
+        <translation>沒有找到官方外掛</translation>
+    </message>
+    <message>
         <source>这一类的插件都标了不感兴趣</source>
         <translation>這一類的外掛都標了不感興趣</translation>
     </message>
@@ -6561,8 +7000,8 @@
         <translation>外掛庫</translation>
     </message>
     <message>
-        <source>下载插件;安装插件;更新插件;商店;市场;store;gallery;download</source>
-        <translation>下載外掛;安裝外掛;更新外掛;商店;市場;store;gallery;download</translation>
+        <source>下载插件;安装插件;更新插件;官方插件;商店;市场;store;gallery;download;official</source>
+        <translation>下載外掛;安裝外掛;更新外掛;官方外掛;商店;市場;store;gallery;download;official</translation>
     </message>
     <message>
         <source>刷新</source>
@@ -6870,6 +7309,88 @@
     <message>
         <source>晃动找鼠标</source>
         <translation>晃動找滑鼠</translation>
+    </message>
+</context>
+<context>
+    <name>PluginStorage</name>
+    <message>
+        <source>正在迁移并校验插件和数据…</source>
+        <translation>正在遷移並校驗外掛和資料…</translation>
+    </message>
+    <message>
+        <source>目标位置冲突。请选择其他文件夹。</source>
+        <translation>目標位置衝突。請選擇其他資料夾。</translation>
+    </message>
+    <message>
+        <source>目标磁盘空间不足。</source>
+        <translation>目標磁碟空間不足。</translation>
+    </message>
+    <message>
+        <source>已迁移，但原目录有文件未能清理。请检查文件占用和权限。</source>
+        <translation>已遷移，但原目錄有檔案未能清理。請檢查檔案佔用和權限。</translation>
+    </message>
+    <message>
+        <source>无法复制或校验。请检查文件占用、目录链接和写入权限。</source>
+        <translation>無法複製或校驗。請檢查檔案佔用、目錄連結和寫入權限。</translation>
+    </message>
+    <message>
+        <source>已保留原位置，重启后继续使用。</source>
+        <translation>已保留原位置，重啟後繼續使用。</translation>
+    </message>
+    <message>
+        <source>如需帮助，请导出 WinShun-diagnostics.zip（阶段 %1）。</source>
+        <translation>如需幫助，請匯出 WinShun-diagnostics.zip（階段 %1）。</translation>
+    </message>
+</context>
+<context>
+    <name>PluginStorageRow</name>
+    <message>
+        <source>插件存储位置</source>
+        <translation>外掛儲存位置</translation>
+    </message>
+    <message>
+        <source>随插件下载的语音和本地大模型会一起迁移。共享的文字识别和公式识别组件、自己选择的外部模型文件留在原处。</source>
+        <translation>隨外掛下載的語音和本機大模型會一起移轉。共用的文字辨識和公式辨識元件、自己選擇的外部模型檔案留在原處。</translation>
+    </message>
+    <message>
+        <source>插件安装位置;迁移插件;模型;磁盘空间;C盘;D盘</source>
+        <translation>外掛安裝位置;遷移外掛;模型;磁碟空間;C盤;D盤</translation>
+    </message>
+    <message>
+        <source>位置不可用，请检查磁盘和权限后重启 Win顺</source>
+        <translation>位置不可用，請檢查磁碟和權限後重啟 Win順</translation>
+    </message>
+    <message>
+        <source>插件、模型和数据，共 %1</source>
+        <translation>外掛、模型和資料，共 %1</translation>
+    </message>
+    <message>
+        <source>插件、模型和数据</source>
+        <translation>外掛、模型和資料</translation>
+    </message>
+    <message>
+        <source>打开</source>
+        <translation>開啟</translation>
+    </message>
+    <message>
+        <source>更改</source>
+        <translation>更改</translation>
+    </message>
+    <message>
+        <source>恢复默认</source>
+        <translation>恢復預設</translation>
+    </message>
+    <message>
+        <source>将插件、模型和数据移到 %1，完成后重启 Win顺。</source>
+        <translation>將外掛、模型和資料移到 %1，完成後重啟 Win順。</translation>
+    </message>
+    <message>
+        <source>迁移并重启</source>
+        <translation>遷移並重啟</translation>
+    </message>
+    <message>
+        <source>取消</source>
+        <translation>取消</translation>
     </message>
 </context>
 <context>
@@ -7182,9 +7703,25 @@
         <source>不限</source>
         <translation>不限</translation>
     </message>
+    <message>
+        <source>插件存储位置</source>
+        <translation>外掛儲存位置</translation>
+    </message>
 </context>
 <context>
     <name>PreviewBody</name>
+    <message>
+        <source>十六进制预览</source>
+        <translation>十六進位預覽</translation>
+    </message>
+    <message>
+        <source>偏移</source>
+        <translation>位移</translation>
+    </message>
+    <message>
+        <source>十六进制内容</source>
+        <translation>十六進位內容</translation>
+    </message>
     <message>
         <source>文档目录</source>
         <translation>文件目錄</translation>
@@ -8247,6 +8784,25 @@
         <source>换个说法、少输几个字，或者用拼音首字母试试，例如 jtb 找“剪贴板”</source>
         <translation>換個說法、少輸幾個字，或者用拼音首字母試試，例如 jtb 找「剪貼簿」</translation>
     </message>
+    <message>
+        <source>要找的功能可能在插件库里：</source>
+        <translation>要找的功能可能在外掛庫裡：</translation>
+    </message>
+</context>
+<context>
+    <name>SettingsPluginMatches</name>
+    <message>
+        <source>插件库里的相关功能</source>
+        <translation>外掛庫裡的相關功能</translation>
+    </message>
+    <message>
+        <source>官方</source>
+        <translation>官方</translation>
+    </message>
+    <message>
+        <source>去插件库查看</source>
+        <translation>前往外掛庫查看</translation>
+    </message>
 </context>
 <context>
     <name>SettingsNotice</name>
@@ -8484,12 +9040,12 @@
         <translation>資料夾選單快捷鍵</translation>
     </message>
     <message>
-        <source>当前为 %1 · 在文件管理器或对话框中弹出常用文件夹菜单</source>
-        <translation>目前為 %1 · 在檔案管理器或對話方塊中彈出常用資料夾選單</translation>
+        <source>%1 · 在任意窗口打开文件夹菜单</source>
+        <translation>%1 · 在任意視窗開啟資料夾選單</translation>
     </message>
     <message>
-        <source>未设置；也可在资源管理器或桌面空白处双击或按中键弹出</source>
-        <translation>未設定；也可在檔案總管或桌面空白處雙擊或按中鍵彈出</translation>
+        <source>设好后，在任意窗口都能打开收藏的应用和文件夹</source>
+        <translation>設好後，在任意視窗都能開啟收藏的應用和資料夾</translation>
     </message>
     <message>
         <source>系统整合 › 文件夹菜单</source>
@@ -8568,8 +9124,8 @@
         <translation>顯示「應用」標籤</translation>
     </message>
     <message>
-        <source>程序;应用;图标;网格;启动台;apps;grid;launchpad</source>
-        <translation>程式;應用;圖示;網格;啟動臺;apps;grid;launchpad</translation>
+        <source>程序;应用;图标;网格;启动台;只搜应用;只搜程序;快速启动程序;应用启动器;apps;grid;launchpad</source>
+        <translation>程式;應用;圖示;網格;啟動臺;只搜尋應用程式;只搜應用;快速啟動程式;應用程式啟動器;apps;grid;launchpad</translation>
     </message>
     <message>
         <source>打开时填入刚复制的文字</source>
@@ -9132,8 +9688,8 @@
         <translation>留空時沿用檔名搜尋的本地範圍</translation>
     </message>
     <message>
-        <source>Word、Excel、PPT、PDF、WPS、RTF 和 epub（不含图片内文字）</source>
-        <translation>Word、Excel、PPT、PDF、WPS、RTF 和 epub（不含圖片內文字）</translation>
+        <source>Word、Excel、PPT、PDF、OFD、WPS、RTF 和 epub（不含图片内文字）</source>
+        <translation>Word、Excel、PPT、PDF、OFD、WPS、RTF 和 epub（不含圖片內文字）</translation>
     </message>
     <message>
         <source>后台建立索引可大幅提速，约占一两百 MB；关闭会清空索引</source>
@@ -9176,8 +9732,8 @@
         <translation>在「全部」下常駐檔案類型篩選，應用仍優先顯示</translation>
     </message>
     <message>
-        <source>在范围标签末尾增加应用图标网格页</source>
-        <translation>在範圍標籤末尾增加應用圖示網格頁</translation>
+        <source>只搜应用。从“全部”按 Shift+Tab 切换。要看所有应用，选下方的“全部”</source>
+        <translation>只搜尋應用程式。在「全部」按 Shift+Tab 切換，選下方的「全部」可查看所有應用程式</translation>
     </message>
     <message>
         <source>底栏也可按 Ctrl+S 切换；收藏由下面的开关单独控制</source>
@@ -9196,8 +9752,8 @@
         <translation>關閉後仍可透過名稱或關鍵詞找到</translation>
     </message>
     <message>
-        <source>图标模式可一屏放更多收藏，按住图标稍等再拖动可调整顺序</source>
-        <translation>圖示模式可一屏放更多收藏，按住圖示稍等再拖動可調整順序</translation>
+        <source>图标模式可一屏放更多收藏，按住图标稍等再拖动可调整顺序；仅图标模式不常显名称，鼠标悬停时查看</source>
+        <translation>圖示模式可一屏放更多收藏，按住圖示稍等再拖動可調整順序；僅圖示模式不常顯名稱，滑鼠懸停時檢視</translation>
     </message>
     <message>
         <source>可填 1–10 行，默认 3 行</source>
@@ -9476,8 +10032,8 @@
         <translation>開啟/儲存對話方塊中仍只列資料夾</translation>
     </message>
     <message>
-        <source>在“打开/另存为”对话框按 Ctrl+G 转到文件管理器当前文件夹。支持资源管理器、Total Commander、Directory Opus、XYplorer、Pulse、OneCommander、Arke（0.11+）、Tessoa（0.22+）和 Rustyfiles；多个窗口或标签时连按 Ctrl+G 切换</source>
-        <translation>在「開啟/另存新檔」對話方塊按 Ctrl+G 轉到檔案管理器目前資料夾。支援檔案總管、Total Commander、Directory Opus、XYplorer、Pulse、OneCommander、Arke（0.11+）、Tessoa（0.22+）和 Rustyfiles；多個視窗或標籤時連按 Ctrl+G 切換</translation>
+        <source>在“打开/另存为”对话框按 %1 转到文件管理器当前文件夹，连按可切换窗口或标签。录制时按退格键恢复 Ctrl+G，按 Esc 取消。</source>
+        <translation>在「開啟/另存新檔」對話方塊按 %1 轉到檔案管理器目前的資料夾，連按可切換視窗或分頁。錄製時按退格鍵還原 Ctrl+G，按 Esc 取消。</translation>
     </message>
     <message>
         <source>对话框旁的搜索框</source>
@@ -9542,6 +10098,14 @@
     <message>
         <source>开机时自动启动</source>
         <translation>開機時自動啟動</translation>
+    </message>
+    <message>
+        <source>登录 Windows 后在后台运行，不弹出搜索框</source>
+        <translation>登入 Windows 後在背景執行，不彈出搜尋框</translation>
+    </message>
+    <message>
+        <source>完成首次引导后，如需手动静默启动，在快捷方式的“目标”末尾加一个空格和 --background，参数放在引号外。</source>
+        <translation>完成首次引導後，如需手動靜默啟動，在捷徑的「目標」末尾加一個空格和 --background，引數放在引號外。</translation>
     </message>
     <message>
         <source>历史;最近;记录;history;recent</source>
@@ -9792,8 +10356,12 @@
         <translation>在搜尋框按 Tab 切換到「內容」，可以查詢檔案裡的文字。</translation>
     </message>
     <message>
-        <source>还没有选择任何类型，内容搜索将找不到结果</source>
-        <translation>還沒有選擇任何類型，內容搜尋將找不到結果</translation>
+        <source>只搜部分文档格式时，关闭“搜索文档”，在这里添加需要的扩展名，如 docx、xlsx。</source>
+        <translation>若只想搜尋部分文件格式，請關閉「搜尋文件」，在這裡新增需要的副檔名，例如 docx、xlsx。</translation>
+    </message>
+    <message>
+        <source>请添加要搜索的文件扩展名</source>
+        <translation>請新增要搜尋的副檔名。</translation>
     </message>
     <message>
         <source>例如 md, log</source>
@@ -9868,16 +10436,28 @@
         <translation>原分頁;目前分頁;回到來源視窗;檔案管理器;原地跳轉;雙擊 Ctrl;快捷鍵;檔案總管;Total Commander;Directory Opus;XYplorer;Pulse;OneCommander;Arke;Tessoa;Rustyfiles;origin;tab;in place</translation>
     </message>
     <message>
-        <source>Ctrl+G 转到文件管理器的文件夹</source>
-        <translation>Ctrl+G 轉到檔案管理器的資料夾</translation>
+        <source>转到文件管理器的文件夹</source>
+        <translation>轉到檔案管理器的資料夾</translation>
     </message>
     <message>
-        <source>跳转;转到;对话框;另存为;打开文件;资源管理器;Total Commander;Directory Opus;XYplorer;Pulse;OneCommander;Arke;Tessoa;Rustyfiles;jump</source>
-        <translation>跳轉;轉到;對話方塊;另存新檔;開啟檔案;檔案總管;Total Commander;Directory Opus;XYplorer;Pulse;OneCommander;Arke;Tessoa;Rustyfiles;jump</translation>
+        <source>跳转;转到;快捷键;对话框;另存为;打开文件;资源管理器;Total Commander;Directory Opus;XYplorer;Pulse;OneCommander;Arke;Tessoa;Rustyfiles;jump</source>
+        <translation>快捷鍵;跳轉;轉到;對話方塊;另存新檔;開啟檔案;檔案總管;Total Commander;Directory Opus;XYplorer;Pulse;OneCommander;Arke;Tessoa;Rustyfiles;jump</translation>
     </message>
     <message>
         <source>对话框自动转到文件管理器的文件夹</source>
         <translation>對話方塊自動轉到檔案管理器的資料夾</translation>
+    </message>
+    <message>
+        <source>按程序记住上次打开的文件夹</source>
+        <translation>按程式記住上次開啟的資料夾</translation>
+    </message>
+    <message>
+        <source>记住;记忆;上次;文件夹;目录;程序;对话框;另存为;自动定位;Listary</source>
+        <translation>記住;記憶;上次;資料夾;目錄;程式;對話方塊;另存新檔;自動定位;Listary</translation>
+    </message>
+    <message>
+        <source>每个程序下次弹出打开/保存对话框时自动定位到它上次用过的文件夹；已开启上方自动跟随且有文件管理器打开时优先跟随文件管理器</source>
+        <translation>每個程式下次彈出開啟/儲存對話方塊時自動定位到它上次用過的資料夾；已開啟上方自動跟隨且有檔案管理器開啟時優先跟隨檔案管理器</translation>
     </message>
     <message>
         <source>自动跳转;跟随;对话框;另存为;资源管理器;Total Commander;Directory Opus;XYplorer;Pulse;OneCommander;Arke;Tessoa;Rustyfiles</source>
@@ -10036,8 +10616,8 @@
         <translation>關閉</translation>
     </message>
     <message>
-        <source>Word;Excel;PowerPoint;PPT;PDF;WPS;RTF;epub;电子书;docx;xlsx</source>
-        <translation>Word;Excel;PowerPoint;PPT;PDF;WPS;RTF;epub;電子書;docx;xlsx</translation>
+        <source>Word;Excel;PowerPoint;PPT;PDF;OFD;WPS;RTF;epub;电子书;发票;公文;docx;xlsx</source>
+        <translation>Word;Excel;PowerPoint;PPT;PDF;OFD;WPS;RTF;epub;電子書;發票;公文;docx;xlsx</translation>
     </message>
     <message>
         <source>扩展名;后缀;文件类型;txt;md;extension</source>
@@ -10290,8 +10870,12 @@
         <translation>用快捷鍵彈出資料夾選單</translation>
     </message>
     <message>
-        <source>快捷键;热键;组合键;文件夹菜单;收藏;最近;对话框;Directory Opus;Total Commander;XYplorer;Pulse;OneCommander;Arke;hotkey;folder menu</source>
-        <translation>快捷鍵;熱鍵;組合鍵;資料夾選單;收藏;最近;對話方塊;Directory Opus;Total Commander;XYplorer;Pulse;OneCommander;Arke;hotkey;folder menu</translation>
+        <source>在其他窗口也能打开收藏的应用和文件夹，再按一次收起菜单</source>
+        <translation>在其他視窗也能開啟收藏的應用和資料夾，再按一次收起選單</translation>
+    </message>
+    <message>
+        <source>快捷键;热键;组合键;文件夹菜单;收藏;最近;对话框;Directory Opus;Total Commander;XYplorer;Pulse;OneCommander;Arke;hotkey;folder menu;快速启动;快捷启动;收藏菜单</source>
+        <translation>快捷鍵;熱鍵;組合鍵;資料夾選單;收藏;最近;對話方塊;Directory Opus;Total Commander;XYplorer;Pulse;OneCommander;Arke;hotkey;folder menu;快速啟動;快捷啟動;收藏選單</translation>
     </message>
     <message>
         <source>圆角</source>
@@ -10423,8 +11007,8 @@
         <translation>向 lcstp.com 上報匿名活躍計數，僅用於統計使用者數</translation>
     </message>
     <message>
-        <source>自启;开机启动;启动;后台;登录;autostart;startup</source>
-        <translation>自啟;開機啟動;啟動;背景;登入;autostart;startup</translation>
+        <source>自启;开机启动;启动;后台;登录;autostart;startup;静默启动;后台启动;--background</source>
+        <translation>自啟;開機啟動;啟動;背景;登入;autostart;startup;靜默啟動;背景啟動;--background</translation>
     </message>
     <message>
         <source>导出一份 ZIP 备份，便于迁移到新电脑</source>
@@ -10507,6 +11091,10 @@
         <translation>熱鍵;組合鍵;搜尋框;hotkey;shortcut</translation>
     </message>
     <message>
+        <source>清除快捷键后，Copilot 键恢复原来的功能</source>
+        <translation>清除快速鍵後，Copilot 鍵會恢復原來的功能</translation>
+    </message>
+    <message>
         <source>打开搜索框的组合键，例如 Alt+Space</source>
         <translation>開啟搜尋框的組合鍵，例如 Alt+Space</translation>
     </message>
@@ -10519,12 +11107,12 @@
         <translation>截圖外掛未開啟，請先在外掛頁啟用</translation>
     </message>
     <message>
-        <source>当前为 %1，在插件卡片中修改</source>
-        <translation>目前為 %1，在外掛卡片中修改</translation>
+        <source>当前为 %1，可在截图设置里修改截图、识别屏幕文字、翻译和贴图快捷键</source>
+        <translation>目前為 %1，可在截圖設定裡修改截圖、辨識螢幕文字、翻譯和貼圖快捷鍵</translation>
     </message>
     <message>
-        <source>未设置，在插件卡片中录制</source>
-        <translation>未設定，在外掛卡片中錄製</translation>
+        <source>未设置，可在截图设置里录制截图、识别屏幕文字、翻译和贴图快捷键</source>
+        <translation>未設定，可在截圖設定裡錄製截圖、辨識螢幕文字、翻譯和貼圖快捷鍵</translation>
     </message>
     <message>
         <source>搜索框已打开时再按一次呼出键（组合键或双击修饰键）：可直接关闭，或展开为搜索面板并保留已输入的字；面板里再按一次才关闭</source>
@@ -10979,12 +11567,12 @@
         <translation>擴充套件;指令碼;PowerShell;Python;內建功能;模組;網頁搜尋;搜尋引擎;網址;web;plugin;extension;module</translation>
     </message>
     <message>
-        <source>截图的快捷键</source>
-        <translation>截圖的快捷鍵</translation>
+        <source>截图与识别文字快捷键</source>
+        <translation>截圖與辨識文字快捷鍵</translation>
     </message>
     <message>
-        <source>截图;截屏;快捷键;热键;F1;PrtScn;PixPin;Snipaste;screenshot</source>
-        <translation>截圖;螢幕截圖;快捷鍵;熱鍵;F1;PrtScn;PixPin;Snipaste;screenshot</translation>
+        <source>截图;截屏;识别文字;文字识别;识别屏幕文字;OCR;识别表格;截图翻译;贴图;录屏;白板;快捷键;热键;F1;PrtScn;PixPin;Snipaste;screenshot;ocr;text recognition;translate;pin</source>
+        <translation>截圖;螢幕截圖;辨識文字;文字辨識;辨識螢幕文字;OCR;辨識表格;截圖翻譯;貼圖;錄影;白板;快捷鍵;熱鍵;F1;PrtScn;PixPin;Snipaste;screenshot;ocr;text recognition;translate;pin</translation>
     </message>
     <message>
         <source>去设置</source>
@@ -11255,8 +11843,12 @@
         <translation>取消</translation>
     </message>
     <message>
-        <source>不显示搜索框也不自动跳转，Ctrl+G 照常可用</source>
-        <translation>不顯示搜尋框也不自動跳轉，Ctrl+G 照常可用</translation>
+        <source>不显示搜索框也不自动跳转，%1 照常可用</source>
+        <translation>不顯示搜尋框也不自動跳轉，%1 照常可用</translation>
+    </message>
+    <message>
+        <source>不显示搜索框也不自动跳转</source>
+        <translation>不顯示搜尋框也不自動跳轉</translation>
     </message>
     <message>
         <source>打开自绘选文件窗口后回来点“识别窗口”即可适配</source>
@@ -11675,8 +12267,8 @@
         <translation>搜尋文件</translation>
     </message>
     <message>
-        <source>搜索这些类型的文本文件</source>
-        <translation>搜尋這些類型的文字檔案</translation>
+        <source>搜索这些文件类型</source>
+        <translation>搜尋這些檔案類型</translation>
     </message>
     <message>
         <source>更改</source>
@@ -11751,8 +12343,8 @@
         <translation>文件的大小上限</translation>
     </message>
     <message>
-        <source>Word、Excel、PowerPoint、PDF、WPS、RTF 和 epub 文件</source>
-        <translation>Word、Excel、PowerPoint、PDF、WPS、RTF 和 epub 檔案</translation>
+        <source>Word、Excel、PowerPoint、PDF、OFD、WPS、RTF 和 epub 文件</source>
+        <translation>Word、Excel、PowerPoint、PDF、OFD、WPS、RTF 和 epub 檔案</translation>
     </message>
     <message>
         <source>列表里没有这类文件</source>
@@ -12440,8 +13032,8 @@
         <translation>全部恢復</translation>
     </message>
     <message>
-        <source>收藏;图标;平铺;网格;多行;排序;拖动;favorite;icon;grid</source>
-        <translation>收藏;圖示;平鋪;網格;多行;排序;拖動;favorite;icon;grid</translation>
+        <source>收藏;图标;仅图标;无字;隐藏名称;纯图标;平铺;网格;多行;排序;拖动;favorite;icon;grid</source>
+        <translation>收藏;圖示;僅圖示;無字;隱藏名稱;純圖示;平鋪;網格;多行;排序;拖動;favorite;icon;grid</translation>
     </message>
     <message>
         <source>收藏图标最多显示行数</source>
@@ -13063,8 +13655,8 @@
         <translation>命令裡的 {path} 會替換為完整路徑（自動加引號）</translation>
     </message>
     <message>
-        <source>自定义文件管理器不支持读取当前正在显示的文件夹：对话框 Ctrl+G 与搜索框建议仅支持资源管理器、Total Commander、Directory Opus、XYplorer、Pulse、OneCommander、Arke、Tessoa 和 Rustyfiles</source>
-        <translation>自定義檔案管理器不支援讀取目前正在顯示的資料夾：對話方塊 Ctrl+G 與搜尋框建議僅支援檔案總管、Total Commander、Directory Opus、XYplorer、Pulse、OneCommander、Arke、Tessoa 和 Rustyfiles</translation>
+        <source>自定义文件管理器不支持读取当前正在显示的文件夹：对话框跳转与搜索框建议仅支持资源管理器、Total Commander、Directory Opus、XYplorer、Pulse、OneCommander、Arke、Tessoa 和 Rustyfiles</source>
+        <translation>自定義檔案管理器不支援讀取目前正在顯示的資料夾：對話方塊跳轉與搜尋框建議僅支援檔案總管、Total Commander、Directory Opus、XYplorer、Pulse、OneCommander、Arke、Tessoa 和 Rustyfiles</translation>
     </message>
     <message>
         <source>搜索时可按 Ctrl+Shift+D 临时切换范围</source>
@@ -13746,6 +14338,10 @@
         <source>按字母或组合键…</source>
         <translation>按字母或組合鍵…</translation>
     </message>
+    <message>
+        <source>插件库里的相关功能</source>
+        <translation>外掛庫裡的相關功能</translation>
+    </message>
 </context>
 <context>
     <name>ShareCard</name>
@@ -13902,6 +14498,10 @@
         <source>搜索语法</source>
         <translation>搜尋語法</translation>
     </message>
+    <message>
+        <source>功能一览</source>
+        <translation>功能一覽</translation>
+    </message>
 </context>
 <context>
     <name>Shortcuts</name>
@@ -13942,8 +14542,8 @@
         <translation>開啟剪貼簿</translation>
     </message>
     <message>
-        <source>截图</source>
-        <translation>截圖</translation>
+        <source>截图与识别文字</source>
+        <translation>截圖與辨識文字</translation>
     </message>
     <message>
         <source>移动</source>
@@ -13982,8 +14582,16 @@
         <translation>切換到上一個範圍；外掛關鍵字後面：改搜檔名</translation>
     </message>
     <message>
-        <source>在“文件”里切换类型，在“内容”里换个文件夹</source>
-        <translation>在「檔案」裡切換類型，在「內容」裡換個資料夾</translation>
+        <source>在“文件”里切换类型，在“内容”里换个文件夹，在“应用”里切换视图</source>
+        <translation>在「檔案」裡切換類型，在「內容」裡換個資料夾，在「應用」裡切換視圖</translation>
+    </message>
+    <message>
+        <source>重命名文件或文件夹，或为应用设置别名</source>
+        <translation>重新命名檔案或資料夾，或為應用設定別名</translation>
+    </message>
+    <message>
+        <source>在收藏磁贴和“应用 › 收藏”里调整顺序</source>
+        <translation>在收藏磁磚和「應用 › 收藏」裡調整順序</translation>
     </message>
     <message>
         <source>切换排序；不输入时切换最近打开、最近修改</source>
@@ -14194,6 +14802,44 @@
     </message>
 </context>
 <context>
+    <name>HexButton</name>
+    <message>
+        <source>信息</source>
+        <translation>資訊</translation>
+    </message>
+    <message>
+        <source>十六进制</source>
+        <translation>十六進位</translation>
+    </message>
+    <message>
+        <source>返回文件信息</source>
+        <translation>返回檔案資訊</translation>
+    </message>
+    <message>
+        <source>以十六进制查看文件内容</source>
+        <translation>以十六進位檢視檔案內容</translation>
+    </message>
+</context>
+<context>
+    <name>SpreadsheetButton</name>
+    <message>
+        <source>返回预览</source>
+        <translation>返回預覽</translation>
+    </message>
+    <message>
+        <source>表格</source>
+        <translation>表格</translation>
+    </message>
+    <message>
+        <source>返回文件预览</source>
+        <translation>返回檔案預覽</translation>
+    </message>
+    <message>
+        <source>以表格查看，可选中和复制单元格</source>
+        <translation>以表格檢視，可選取並複製儲存格</translation>
+    </message>
+</context>
+<context>
     <name>SyntaxSheet</name>
     <message>
         <source>点一下例子，就加到搜索框里</source>
@@ -14254,8 +14900,12 @@
         <translation>收藏夾裡的應用</translation>
     </message>
     <message>
-        <source>开始菜单里的所有应用</source>
-        <translation>開始選單裡的所有應用</translation>
+        <source>所有已安装、便携和桌面应用</source>
+        <translation>所有已安裝、可攜式和桌面應用</translation>
+    </message>
+    <message>
+        <source>管理便携软件与别名</source>
+        <translation>管理可攜式軟體與別名</translation>
     </message>
     <message>
         <source>%1 个</source>
@@ -14814,6 +15464,10 @@
 <context>
     <name>ws::App</name>
     <message>
+        <source>打开剪贴板同步</source>
+        <translation>開啟剪貼簿同步</translation>
+    </message>
+    <message>
         <source>“呼出搜索框”</source>
         <translation>「喚出搜尋框」</translation>
     </message>
@@ -15014,6 +15668,10 @@
     <message>
         <source>Win顺</source>
         <translation>Win順</translation>
+    </message>
+    <message>
+        <source>无法监听 Copilot 键（错误 %1）。请重新录制或换一个快捷键。若仍有问题，请导出 WinShun-diagnostics.zip。</source>
+        <translation>無法監聽 Copilot 鍵（錯誤 %1）。請重新錄製或換一個快速鍵。若仍有問題，請匯出 WinShun-diagnostics.zip。</translation>
     </message>
     <message>
         <source>“%1” 已被其他程序或系统占用，请换一个。</source>
@@ -15456,8 +16114,8 @@
         <translation>讀取 Rustyfiles 開啟的資料夾</translation>
     </message>
     <message>
-        <source>在 Rustyfiles 的“设置 › 高级”里打开“Let scripts read the open folders”，Ctrl+G 和对话框的建议就能用上它打开的文件夹。</source>
-        <translation>在 Rustyfiles 的「設定 › 高階」裡開啟「Let scripts read the open folders」，Ctrl+G 和對話方塊的建議就能用上它開啟的資料夾。</translation>
+        <source>在 Rustyfiles 的“设置 › 高级”里打开“Let scripts read the open folders”，对话框跳转和建议就能用上它打开的文件夹。</source>
+        <translation>在 Rustyfiles 的「設定 › 高階」裡開啟「Let scripts read the open folders」，對話方塊跳轉和建議就能用上它開啟的資料夾。</translation>
     </message>
     <message>
         <source>这台电脑没有装显卡驱动</source>
@@ -16140,6 +16798,18 @@
         <source>已启用：呼出键再按一次展开，Esc 关闭（设置里可改回）</source>
         <translation>已啟用：喚出鍵再按一次展開，Esc 關閉（設定裡可改回）</translation>
     </message>
+    <message>
+        <source>插件存储位置不可用。请检查磁盘连接和文件夹权限，然后重启 Win顺。</source>
+        <translation>外掛儲存位置不可用。請檢查磁碟連線和資料夾權限，然後重啟 Win順。</translation>
+    </message>
+    <message>
+        <source>插件库</source>
+        <translation>外掛庫</translation>
+    </message>
+    <message>
+        <source>插件库 · %1</source>
+        <translation>外掛庫 · %1</translation>
+    </message>
 </context>
 <context>
     <name>ws::BackgroundStatus</name>
@@ -16428,6 +17098,14 @@
 </context>
 <context>
     <name>ws::Clipboard</name>
+    <message>
+        <source>翻译</source>
+        <translation>翻譯</translation>
+    </message>
+    <message>
+        <source>发送到同步设备…</source>
+        <translation>傳送到同步裝置…</translation>
+    </message>
     <message>
         <source>贴首帧到屏幕</source>
         <translation>貼首幀到螢幕</translation>
@@ -17767,6 +18445,34 @@
 <context>
     <name>ws::DropPie</name>
     <message>
+        <source>最近</source>
+        <translation>最近</translation>
+    </message>
+    <message>
+        <source>最近用过的文件夹</source>
+        <translation>最近用過的資料夾</translation>
+    </message>
+    <message>
+        <source>还没有最近用过的文件夹</source>
+        <translation>還沒有最近用過的資料夾</translation>
+    </message>
+    <message>
+        <source>从旁边列表点选文件夹放进去</source>
+        <translation>從旁邊清單點選資料夾放進去</translation>
+    </message>
+    <message>
+        <source>移到旁边列表，松开就放进去</source>
+        <translation>移到旁邊清單，鬆開就放進去</translation>
+    </message>
+    <message>
+        <source>点“收藏”加进来，或从“最近”选择</source>
+        <translation>點「收藏」加進來，或從「最近」選擇</translation>
+    </message>
+    <message>
+        <source>拖到“收藏”加进来，或从“最近”选择</source>
+        <translation>拖到「收藏」加進來，或從「最近」選擇</translation>
+    </message>
+    <message>
         <source>点中间或按 Esc 取消</source>
         <translation>點中間或按 Esc 取消</translation>
     </message>
@@ -18263,6 +18969,34 @@
 <context>
     <name>ws::FilePreview</name>
     <message>
+        <source>文件正被其他程序占用，暂时读不到字节内容。请关闭占用程序后重试</source>
+        <translation>檔案正被其他程式占用，暫時讀不到位元組內容。請關閉占用程式後重試</translation>
+    </message>
+    <message>
+        <source>没有读取这个文件的权限</source>
+        <translation>沒有讀取這個檔案的權限</translation>
+    </message>
+    <message>
+        <source>读取二进制内容失败（错误 %1）。请稍后再试；若仍失败，请到「设置 › 常规 › 诊断日志」导出 WinShun-diagnostics.zip 发给开发者</source>
+        <translation>讀取二進位內容失敗（錯誤 %1）。請稍後再試；若仍失敗，請到「設定 › 一般 › 診斷記錄」匯出 WinShun-diagnostics.zip 傳給開發者</translation>
+    </message>
+    <message>
+        <source>前 %1</source>
+        <translation>前 %1</translation>
+    </message>
+    <message>
+        <source>十六进制</source>
+        <translation>十六進位</translation>
+    </message>
+    <message>
+        <source>十六进制 · 前 %1</source>
+        <translation>十六進位 · 前 %1</translation>
+    </message>
+    <message>
+        <source>十六进制 · %1</source>
+        <translation>十六進位 · %1</translation>
+    </message>
+    <message>
         <source>%1 文件</source>
         <translation>%1 檔案</translation>
     </message>
@@ -18274,13 +19008,17 @@
         <source>插件没有提供内容</source>
         <translation>外掛沒有提供內容</translation>
     </message>
-    <message>
-        <source>插件提供的文字 · 前 %1 行</source>
-        <translation>外掛提供的文字 · 前 %1 行</translation>
+    <message numerus="yes">
+        <source>插件提供的文字 · 前 %n 行</source>
+        <translation>
+            <numerusform>外掛提供的文字 · 前 %n 行</numerusform>
+        </translation>
     </message>
-    <message>
-        <source>插件提供的文字 · %1 行</source>
-        <translation>外掛提供的文字 · %1 行</translation>
+    <message numerus="yes">
+        <source>插件提供的文字 · %n 行</source>
+        <translation>
+            <numerusform>外掛提供的文字 · %n 行</numerusform>
+        </translation>
     </message>
     <message>
         <source>找不到这个文件，可能已被移动或删除</source>
@@ -18344,13 +19082,17 @@
         <source>只显示文字</source>
         <translation>只顯示文字</translation>
     </message>
-    <message>
-        <source>前 %1 行</source>
-        <translation>前 %1 行</translation>
+    <message numerus="yes">
+        <source>前 %n 行</source>
+        <translation>
+            <numerusform>前 %n 行</numerusform>
+        </translation>
     </message>
-    <message>
-        <source>%1 行</source>
-        <translation>%1 行</translation>
+    <message numerus="yes">
+        <source>%n 行</source>
+        <translation>
+            <numerusform>%n 行</numerusform>
+        </translation>
     </message>
     <message>
         <source>类型</source>
@@ -18527,8 +19269,64 @@
         <translation>（%1）</translation>
     </message>
     <message>
-        <source>WPS 的预览组件未注册或已失效%1。可在开始菜单打开「WPS Office 配置工具 › 高级 › 重置修复」重新注册组件后再点“重试”；仍有问题请导出诊断包发给开发者</source>
-        <translation>WPS 的預覽元件未註冊或已失效%1。可在開始選單開啟「WPS Office 配置工具 › 高階 › 重置修復」重新註冊元件後再點「重試」；仍有問題請匯出診斷包發給開發者</translation>
+        <source>WPS 预览不可用%1。请在 WPS 首页「设置 › 系统预览窗格设置」开启该格式的预览。若已开启，请在「配置和修复工具 › 高级 › 重置修复」点“重新注册组件”。仍有问题请导出诊断发给开发者</source>
+        <translation>WPS 預覽無法使用%1。請在 WPS「設定 › 系統預覽窗格設定」開啟此格式。若已開啟，請在「設定和修復工具 › 進階 › 重設修復」按「重新註冊元件」。若仍有問題，請匯出診斷給開發者</translation>
+    </message>
+    <message>
+        <source>WPS 预览不可用%1，暂不支持内置幻灯片排版预览。请在 WPS 首页「设置 › 系统预览窗格设置」开启该格式的预览。若已开启，请在「配置和修复工具 › 高级 › 重置修复」点“重新注册组件”。仍有问题请导出诊断发给开发者</source>
+        <translation>WPS 預覽無法使用%1，暫不支援內建投影片排版預覽。請在 WPS「設定 › 系統預覽窗格設定」開啟此格式。若已開啟，請在「設定和修復工具 › 進階 › 重設修復」按「重新註冊元件」。若仍有問題，請匯出診斷給開發者</translation>
+    </message>
+    <message>
+        <source>Microsoft Office 的预览组件未注册或已失效%1，暂不支持内置幻灯片排版预览。可在系统「已安装的应用」里对 Office 执行“快速修复”后再点“重试”；仍有问题请导出诊断包发给开发者</source>
+        <translation>Microsoft Office 的預覽元件未註冊或已失效%1，暫不支援內建投影片排版預覽。可在系統「已安裝的應用」裡對 Office 執行「快速修復」後再點「重試」；仍有問題請匯出診斷包給開發者</translation>
+    </message>
+    <message>
+        <source>系统的 Office / WPS 预览组件未注册或已失效%1，暂不支持内置幻灯片排版预览。可在「WPS 配置工具 › 重置修复」或系统「已安装的应用 › Office 快速修复」修复后再点“重试”；仍有问题请导出诊断包发给开发者</source>
+        <translation>系統的 Office / WPS 預覽元件未註冊或已失效%1，暫不支援內建投影片排版預覽。可在「WPS 配置工具 › 重置修復」或系統「已安裝的應用 › Office 快速修復」修復後再點「重試」；仍有問題請匯出診斷包給開發者</translation>
+    </message>
+    <message>
+        <source>暂不支持内置幻灯片排版预览。请在 WPS 首页「设置 › 系统预览窗格设置」开启该格式的预览；若已开启，请在「配置和修复工具 › 高级 › 重置修复」点“重新注册组件”</source>
+        <translation>暫不支援內建投影片排版預覽。請在 WPS 首頁「設定 › 系統預覽窗格設定」開啟此格式的預覽；若已開啟，請在「設定和修復工具 › 進階 › 重設修復」按「重新註冊元件」</translation>
+    </message>
+    <message>
+        <source>WPS 未开启该格式的预览，不能按原样显示。请在 WPS 首页「设置 › 系统预览窗格设置」开启；若已开启，请在「配置和修复工具 › 高级 › 重置修复」点“重新注册组件”</source>
+        <translation>WPS 未開啟此格式的預覽，無法按原樣顯示。請在 WPS 首頁「設定 › 系統預覽窗格設定」開啟；若已開啟，請在「設定和修復工具 › 進階 › 重設修復」按「重新註冊元件」</translation>
+    </message>
+    <message>
+        <source>暂不支持内置幻灯片排版预览，Microsoft Office 预览组件未注册。可在系统「已安装的应用」里对 Office 执行“快速修复”</source>
+        <translation>暫不支援內建投影片排版預覽，Microsoft Office 預覽元件未註冊。可在系統「已安裝的應用」裡對 Office 執行「快速修復」</translation>
+    </message>
+    <message>
+        <source>Microsoft Office 预览组件未注册，不能按原样显示。可在系统「已安装的应用」里对 Office 执行“快速修复”</source>
+        <translation>Microsoft Office 預覽元件未註冊，無法按原樣顯示。可在系統「已安裝的應用」裡對 Office 執行「快速修復」</translation>
+    </message>
+    <message>
+        <source>电脑上没有它的预览程序，暂不支持内置幻灯片排版预览（WPS 演示文件请安装较新的 WPS Office 并开启系统预览窗格）</source>
+        <translation>電腦上沒有它的預覽程式，暫不支援內建投影片排版預覽（WPS 簡報檔請安裝較新的 WPS Office 並開啟系統預覽窗格）</translation>
+    </message>
+    <message>
+        <source>电脑上没有它的预览程序，暂不支持内置幻灯片排版预览（请安装 Microsoft Office 或较新的 WPS Office 并开启预览）</source>
+        <translation>電腦上沒有它的預覽程式，暫不支援內建投影片排版預覽（請安裝 Microsoft Office 或較新的 WPS Office 並開啟預覽）</translation>
+    </message>
+    <message>
+        <source>超过 64 MB，没有读取里面的文字，请直接打开查看</source>
+        <translation>超過 64 MB，沒有讀取裡面的文字，請直接開啟檢視</translation>
+    </message>
+    <message>
+        <source>文档已加密，请打开并输入密码查看</source>
+        <translation>文件已加密，請開啟並輸入密碼檢視</translation>
+    </message>
+    <message>
+        <source>没有可提取的文字（可能主要是图片），暂不支持内置幻灯片排版预览，请直接打开查看</source>
+        <translation>沒有可擷取的文字（可能主要是圖片），暫不支援內建投影片排版預覽，請直接開啟檢視</translation>
+    </message>
+    <message>
+        <source>没有可提取的文字，请直接打开查看</source>
+        <translation>沒有可擷取的文字，請直接開啟檢視</translation>
+    </message>
+    <message>
+        <source>没能读出里面的文字（格式不支持、文件被占用或已损坏），请直接打开查看</source>
+        <translation>無法讀出裡面的文字（格式不支援、檔案被佔用或已損壞），請直接開啟檢視</translation>
     </message>
     <message>
         <source>Microsoft Office 的预览组件未注册或已失效%1。可在系统「已安装的应用」里对 Office 执行“快速修复”后再点“重试”；仍有问题请导出诊断包发给开发者</source>
@@ -18597,6 +19395,34 @@
     <message>
         <source>诊断包已生成，把 WinShun-diagnostics.zip 发给开发者即可</source>
         <translation>診斷包已生成，把 WinShun-diagnostics.zip 發給開發者即可</translation>
+    </message>
+    <message>
+        <source>文件超过 64 MB，请用 Excel 或 WPS 打开后复制</source>
+        <translation>檔案超過 64 MB，請用 Excel 或 WPS 開啟後複製</translation>
+    </message>
+    <message>
+        <source>表格已加密，请用 Excel 或 WPS 打开并输入密码</source>
+        <translation>表格已加密，請用 Excel 或 WPS 開啟並輸入密碼</translation>
+    </message>
+    <message>
+        <source>没有可复制的单元格</source>
+        <translation>沒有可複製的儲存格</translation>
+    </message>
+    <message>
+        <source>读取单元格时出错，文件可能被占用。请稍后重试，仍有问题请从设置导出 WinShun-diagnostics.zip</source>
+        <translation>讀取儲存格時發生錯誤，檔案可能被佔用。請稍後重試，仍有問題請從設定匯出 WinShun-diagnostics.zip</translation>
+    </message>
+    <message>
+        <source>表格格式不支持或文件已损坏，请用 Excel 或 WPS 打开后另存为 .xlsx</source>
+        <translation>表格格式不支援或檔案已損壞，請用 Excel 或 WPS 開啟後另存新檔 .xlsx</translation>
+    </message>
+    <message>
+        <source>仅显示部分单元格</source>
+        <translation>僅顯示部分儲存格</translation>
+    </message>
+    <message>
+        <source>内置表格</source>
+        <translation>內建表格</translation>
     </message>
 </context>
 <context>
@@ -19548,6 +20374,10 @@
         <translation>、</translation>
     </message>
     <message>
+        <source>文档</source>
+        <translation>文件</translation>
+    </message>
+    <message>
         <source>文档和 %1 等文件</source>
         <translation>文件和 %1 等檔案</translation>
     </message>
@@ -19566,6 +20396,10 @@
     <message>
         <source>按 Tab 补全；Enter 直接进入</source>
         <translation>按 Tab 補全；Enter 直接進入</translation>
+    </message>
+    <message>
+        <source>Enter 执行 · 关键词 %1</source>
+        <translation>Enter 執行 · 關鍵詞 %1</translation>
     </message>
     <message>
         <source>索引尚未建完</source>
@@ -20398,6 +21232,18 @@
     <message>
         <source>唤起窗口</source>
         <translation>喚起視窗</translation>
+    </message>
+    <message>
+        <source>关闭窗口</source>
+        <translation>關閉視窗</translation>
+    </message>
+    <message>
+        <source>已请求关闭“%1”</source>
+        <translation>已請求關閉「%1」</translation>
+    </message>
+    <message>
+        <source>一次最多打开 %1 项，请减少选中数量</source>
+        <translation>一次最多開啟 %1 項，請減少選取數量</translation>
     </message>
     <message>
         <source>新开一个</source>
@@ -22965,6 +23811,10 @@
         <translation>這個快捷鍵用於輸入或其他操作，請換一個</translation>
     </message>
     <message>
+        <source>%1 不可用，仍使用 %2。请换一个组合键。</source>
+        <translation>%1 無法使用，仍使用 %2。請換一個組合鍵。</translation>
+    </message>
+    <message>
         <source>这个快捷键已用于全局操作，请换一个</source>
         <translation>這個快捷鍵已用於全域操作，請換一個</translation>
     </message>
@@ -23111,6 +23961,14 @@
     <message>
         <source>这个快捷键已用于其他文件操作，请换一个</source>
         <translation>這個快捷鍵已用於其他檔案操作，請換一個</translation>
+    </message>
+    <message>
+        <source>选择存放插件的文件夹（将在里面创建 WinShun\plugins）</source>
+        <translation>選擇存放外掛的資料夾（將在裡面建立 WinShun\plugins）</translation>
+    </message>
+    <message>
+        <source>请选择本机固定 NTFS 磁盘上的新位置，不能使用已有目录或原目录的子目录。</source>
+        <translation>請選擇本機固定 NTFS 磁碟上的新位置，不能使用已有目錄或原目錄的子目錄。</translation>
     </message>
 </context>
 <context>
@@ -23536,6 +24394,14 @@
 </context>
 <context>
     <name>ws::VideoView</name>
+    <message>
+        <source>Windows 未识别 %1 音轨。请在「设置 › 插件」中安装或启用「媒体预览增强」。</source>
+        <translation>Windows 未辨識出 %1 音軌。請在「設定 › 外掛」安裝或啟用「媒體預覽增強」。</translation>
+    </message>
+    <message>
+        <source>请重装「媒体预览增强」（%1）。若仍无声，请导出 WinShun-diagnostics.zip 发给开发者。</source>
+        <translation>請重新安裝「媒體預覽增強」（%1）。若仍沒有聲音，請匯出 WinShun-diagnostics.zip 傳給開發人員。</translation>
+    </message>
     <message>
         <source>系统解码器不支持这个视频（%1）。在「设置 › 插件 › 插件库」安装「媒体预览增强」插件即可预览。</source>
         <translation>系統解碼器不支援這個影片（%1）。在「設定 › 外掛 › 外掛庫」安裝「媒體預覽增強」外掛即可預覽。</translation>

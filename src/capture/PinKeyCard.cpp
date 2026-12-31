@@ -110,7 +110,7 @@ std::vector<PinKeyRow> pinKeyRows(const CaptureKeys& keys, bool ocr, bool otherS
         if (!caps.isEmpty())
             rows.push_back({caps, text});
     };
-    add({KeyAction::PinEdit}, menu(QT_TRANSLATE_NOOP("ws::capture::PinManager", "编辑")));
+    add({KeyAction::PinEdit}, menu(QT_TRANSLATE_NOOP("ws::capture::PinManager", "编辑与裁剪")));
     add({KeyAction::PinCopy}, menu(QT_TRANSLATE_NOOP("ws::capture::PinManager", "复制")));
     add({KeyAction::PinSave}, menu(QT_TRANSLATE_NOOP("ws::capture::PinManager", "保存到“屏幕截图”")));
     if (line)
@@ -132,8 +132,10 @@ std::vector<PinKeyRow> pinKeyRows(const CaptureKeys& keys, bool ocr, bool otherS
     const QString wheel = QCoreApplication::translate("CaptureKeyHints", "滚轮"); // the capture card's word
     const QString ctrlWheel = PinKeyCard::tr("Ctrl+滚轮");
     rows.push_back({{wheel, ctrlWheel}, PinKeyCard::tr("缩放 / 透明度")});
-    if (scrollable)
-        rows.push_back({{PinKeyCard::tr("Alt+滚轮"), u"PgUp / PgDn"_s}, PinKeyCard::tr("滚动浏览")});
+    if (scrollable) {
+        rows.push_back({{PinKeyCard::tr("中键拖动"), PinKeyCard::tr("Shift+拖动")}, PinKeyCard::tr("平移图片")});
+        rows.push_back({{PinKeyCard::tr("Alt+滚轮"), PinKeyCard::tr("Shift+滚轮")}, PinKeyCard::tr("上下 / 左右滚动")});
+    }
     add({KeyAction::PinCollapse}, menu(QT_TRANSLATE_NOOP("ws::capture::PinManager", "收成小块")));
     add({KeyAction::PinClose}, menu(QT_TRANSLATE_NOOP("ws::capture::PinManager", "关闭")));
     return rows;

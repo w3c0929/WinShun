@@ -59,9 +59,23 @@ public:
         if (box == AddressBox::Hidden)
             makeAddressBox(false);
         m_nameBox = editOf(make(L"ComboBox", make(L"ComboBoxEx32", m_dialog, 0, kFileNameCombo), CBS_DROPDOWN));
+        if (m_nameBox) {
+            ::SetPropW(m_nameBox, kSelf, this);
+            m_nameBoxProc = reinterpret_cast<WNDPROC>(
+                ::SetWindowLongPtrW(m_nameBox, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(&nameBoxProc)));
+        }
     }
     ~OpenDialog()
     {
+        if (m_dialog && m_dialogProc) {
+            ::KillTimer(m_dialog, kClearTimerId);
+            ::SetWindowLongPtrW(m_dialog, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(m_dialogProc));
+            ::RemovePropW(m_dialog, kSelf);
+        }
+        if (m_nameBox && m_nameBoxProc) {
+            ::SetWindowLongPtrW(m_nameBox, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(m_nameBoxProc));
+            ::RemovePropW(m_nameBox, kSelf);
+        }
         if (m_addressBox) {
             ::SetWindowLongPtrW(m_addressBox, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(m_boxProc));
             ::RemovePropW(m_addressBox, kSelf);
@@ -81,14 +95,35 @@ public:
         return m_dialog && m_crumbs && m_nameBox && (m_addressBox || m_boxMode != AddressBox::Hidden);
     }
     HWND handle() const { return m_dialog; }
+    HWND crumbs() const { return m_crumbs; }
     std::wstring address() const { return text(m_crumbs); } // "Address: <folder>"
     std::wstring fileName() const { return text(m_nameBox); }
+    void setFileName(const std::wstring& draft) { ::SetWindowTextW(m_nameBox, draft.c_str()); }
+    // Adds an IDOK button and handles goByName's folder+OK navigation so tests
+    // can distinguish a rejected address bar (fallback to goByName) from an
+    // unresponsive dialog (must not fall back to goByName).
+    void enableNameFallback()
+    {
+        if (m_ok)
+            return;
+        m_ok = make(L"Button", m_dialog, 0, IDOK);
+        ::SetPropW(m_dialog, kSelf, this);
+        m_dialogProc = reinterpret_cast<WNDPROC>(
+            ::SetWindowLongPtrW(m_dialog, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(&dialogProc)));
+    }
+    void setRejectAddressText(bool reject) { m_rejectAddressText = reject; }
+    void setTruncateAddressChars(int maxChars) { m_truncateAddressChars = maxChars; }
+    void setRejectNameText(bool reject) { m_rejectNameText = reject; }
+    void setRejectNameRestore(bool reject) { m_rejectNameRestore = reject; }
+    void setDelayNameClearMs(UINT ms) { m_delayNameClearMs = ms; }
+    int nameAccepted() const { return m_nameAccepted; }
     // What the address box held each time Enter was pressed in it.
     const std::vector<std::wstring>& entered() const { return m_entered; }
     int clicks() const { return m_clicks; } // on the crumbs
 
 private:
     static constexpr const wchar_t* kSelf = L"WinShunFakeDialog";
+    static constexpr UINT_PTR kClearTimerId = 1;
 
     static HWND make(const wchar_t* type, HWND parent, DWORD style = 0, int id = 0, bool visible = true)
     {
@@ -127,9 +162,54 @@ private:
         return ::CallWindowProcW(self ? self->m_crumbsProc : ::DefWindowProcW, hwnd, msg, wParam, lParam);
     }
 
+    static LRESULT CALLBACK dialogProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
+    {
+        auto* self = static_cast<OpenDialog*>(::GetPropW(hwnd, kSelf));
+        if (self && msg == WM_TIMER && wParam == kClearTimerId) {
+            ::KillTimer(hwnd, kClearTimerId);
+            ::CallWindowProcW(self->m_nameBoxProc, self->m_nameBox, WM_SETTEXT, 0, reinterpret_cast<LPARAM>(L""));
+            return 0;
+        }
+        if (self && msg == WM_COMMAND && LOWORD(wParam) == IDOK && HIWORD(wParam) == BN_CLICKED) {
+            ++self->m_nameAccepted;
+            std::wstring folder = text(self->m_nameBox);
+            if (folder.size() > 3 && folder.ends_with(L'\\'))
+                folder.pop_back();
+            ::SetWindowTextW(self->m_crumbs, (L"Address: " + folder).c_str());
+            if (self->m_delayNameClearMs > 0)
+                ::SetTimer(hwnd, kClearTimerId, self->m_delayNameClearMs, nullptr);
+            else
+                ::CallWindowProcW(self->m_nameBoxProc, self->m_nameBox, WM_SETTEXT, 0, reinterpret_cast<LPARAM>(L""));
+            return 0;
+        }
+        return ::CallWindowProcW(self ? self->m_dialogProc : ::DefWindowProcW, hwnd, msg, wParam, lParam);
+    }
+
+    static LRESULT CALLBACK nameBoxProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
+    {
+        auto* self = static_cast<OpenDialog*>(::GetPropW(hwnd, kSelf));
+        if (self && msg == WM_SETTEXT) {
+            if (self->m_rejectNameText)
+                return TRUE; // responsive, but leaves the previous text unchanged
+            if (self->m_rejectNameRestore && self->m_nameAccepted > 0)
+                return FALSE; // accepts navigation target, refuses restoring draft
+        }
+        return ::CallWindowProcW(self ? self->m_nameBoxProc : ::DefWindowProcW, hwnd, msg, wParam, lParam);
+    }
+
     static LRESULT CALLBACK addressBoxProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
     {
         auto* self = static_cast<OpenDialog*>(::GetPropW(hwnd, kSelf));
+        if (self && msg == WM_SETTEXT) {
+            if (self->m_rejectAddressText)
+                return TRUE; // responsive, but refuses to take the typed path
+            if (self->m_truncateAddressChars > 0 && lParam) {
+                std::wstring cut(reinterpret_cast<const wchar_t*>(lParam));
+                if (static_cast<int>(cut.size()) > self->m_truncateAddressChars)
+                    cut.resize(static_cast<std::size_t>(self->m_truncateAddressChars));
+                return ::CallWindowProcW(self->m_boxProc, hwnd, msg, wParam, reinterpret_cast<LPARAM>(cut.c_str()));
+            }
+        }
         if (self && (msg == WM_KEYDOWN || msg == WM_KEYUP) && wParam == VK_RETURN) {
             if (msg == WM_KEYDOWN) {
                 const std::wstring typed = text(hwnd);
@@ -152,8 +232,17 @@ private:
     HWND m_addressCombo = nullptr;
     HWND m_addressBox = nullptr;
     HWND m_nameBox = nullptr;
+    HWND m_ok = nullptr;
+    WNDPROC m_dialogProc = nullptr;
+    WNDPROC m_nameBoxProc = nullptr;
     WNDPROC m_boxProc = nullptr;
     WNDPROC m_crumbsProc = nullptr;
+    bool m_rejectAddressText = false;
+    int m_truncateAddressChars = 0;
+    bool m_rejectNameText = false;
+    bool m_rejectNameRestore = false;
+    UINT m_delayNameClearMs = 0;
+    int m_nameAccepted = 0;
     std::vector<std::wstring> m_entered;
     int m_clicks = 0;
 };

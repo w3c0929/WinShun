@@ -755,8 +755,8 @@
         <translation>Меню папок по горячей клавише</translation>
     </message>
     <message>
-        <source>Ctrl+G 转到文件管理器的文件夹</source>
-        <translation>Ctrl+G: переход к папке из файлового менеджера</translation>
+        <source>转到文件管理器的文件夹</source>
+        <translation>Перейти к папке из файлового менеджера</translation>
     </message>
     <message>
         <source>对话框旁的搜索框</source>
@@ -825,6 +825,18 @@
     <message>
         <source>对话框自动转到文件管理器的文件夹</source>
         <translation>Автопереход диалогов к папке из файлового менеджера</translation>
+    </message>
+    <message>
+        <source>按程序记住上次打开的文件夹</source>
+        <translation>Запоминать последнюю папку для каждой программы</translation>
+    </message>
+    <message>
+        <source>记住;记忆;上次;文件夹;目录;程序;对话框;另存为;自动定位;Listary</source>
+        <translation>запоминать;память;последняя;папка;каталог;программа;диалог;сохранить;Listary</translation>
+    </message>
+    <message>
+        <source>每个程序下次弹出打开/保存对话框时自动定位到它上次用过的文件夹；已开启上方自动跟随且有文件管理器打开时优先跟随文件管理器</source>
+        <translation>Автоматически открывать последнюю папку программы в диалогах «Открыть/Сохранить»; при включённом автопереходе выше приоритет у открытого файлового менеджера</translation>
     </message>
     <message>
         <source>什么时候转</source>
@@ -1159,8 +1171,16 @@
         <translation>Недавно измененные</translation>
     </message>
     <message>
-        <source>收藏显示为图标</source>
-        <translation>Избранное в виде значков</translation>
+        <source>收藏的样式</source>
+        <translation>Стиль избранного</translation>
+    </message>
+    <message>
+        <source>列表</source>
+        <translation>Список</translation>
+    </message>
+    <message>
+        <source>图标</source>
+        <translation>Значки</translation>
     </message>
     <message>
         <source>收藏图标最多显示行数</source>
@@ -1351,8 +1371,8 @@
         <translation>Поиск документов</translation>
     </message>
     <message>
-        <source>搜索这些类型的文本文件</source>
-        <translation>Искать в текстовых файлах этих типов</translation>
+        <source>搜索这些文件类型</source>
+        <translation>Типы файлов для поиска</translation>
     </message>
     <message>
         <source>也搜索系统和程序文件夹</source>
@@ -1696,7 +1716,7 @@
     </message>
     <message>
         <source>结果列表</source>
-        <translation>Список результатов</translation>
+        <translation>Результаты</translation>
     </message>
     <message>
         <source>网页搜索</source>
@@ -1962,6 +1982,130 @@
         <source>也搜索 Win顺 自己的数据文件夹</source>
         <translation>Искать и в папке данных самого WinShun</translation>
     </message>
+    <message>
+        <source>按空格快速预览文件</source>
+        <translation>Быстрый предпросмотр файлов пробелом</translation>
+    </message>
+    <message>
+        <source>在资源管理器、桌面或对话框选中文件按空格预览，搜索框里按 Alt+P</source>
+        <translation>Выберите файл в Проводнике, на рабочем столе или в диалоге и нажмите Пробел; в поиске — Alt+P</translation>
+    </message>
+    <message>
+        <source>展开完整搜索面板（Ctrl+E）</source>
+        <translation>Развернуть полную панель поиска (Ctrl+E)</translation>
+    </message>
+    <message>
+        <source>搜索框按 Ctrl+E 展开，按类型、时间、大小、位置筛选，支持分栏预览和大图浏览</source>
+        <translation>Нажмите Ctrl+E для фильтрации по типу, дате, размеру и папке с предпросмотром и крупными эскизами</translation>
+    </message>
+    <message>
+        <source>搜索语法与精确筛选</source>
+        <translation>Синтаксис поиска и фильтры</translation>
+    </message>
+    <message>
+        <source>支持 ext:pdf、dm:7d、size:&gt;10mb、:folder、拼音与同音字、正则等组合条件</source>
+        <translation>Комбинируйте ext:pdf, dm:7d, size:&gt;10mb, :folder и регулярные выражения</translation>
+    </message>
+    <message>
+        <source>搜文件里的文字（全文搜索）</source>
+        <translation>Поиск текста внутри файлов</translation>
+    </message>
+    <message>
+        <source>在搜索框按 Tab 切到“内容”，搜索 Word、Excel、PDF、代码和文本里的字</source>
+        <translation>Нажмите Tab в строке поиска для режима «Содержимое», чтобы искать в Word, Excel, PDF, коде и тексте</translation>
+    </message>
+    <message>
+        <source>剪贴板历史</source>
+        <translation>История буфера обмена</translation>
+    </message>
+    <message>
+        <source>保存复制过的文字、图片和文件，支持分组、固定、拼音搜索和纯文本粘贴</source>
+        <translation>Сохраняет скопированный текст, изображения и файлы с группами, закреплением и вставкой без форматирования</translation>
+    </message>
+    <message>
+        <source>“打开 / 另存为”对话框快速跳转</source>
+        <translation>Быстрый переход в окнах «Открыть / Сохранить»</translation>
+    </message>
+    <message>
+        <source>对话框旁多一个搜索框，直接打字搜路径，按 Ctrl+G 跳到资源管理器正开着的文件夹</source>
+        <translation>Добавляет поиск рядом с диалогами файлов; Ctrl+G переходит в папку, открытую в Проводнике</translation>
+    </message>
+    <message>
+        <source>双击空白处弹出常用文件夹菜单</source>
+        <translation>Двойной клик по пустому месту для меню папок</translation>
+    </message>
+    <message>
+        <source>在资源管理器或桌面空白处双击，快速打开收藏、最近和已打开的文件夹</source>
+        <translation>Дважды щёлкните пустое место в Проводнике или на рабочем столе для доступа к избранным и недавним папкам</translation>
+    </message>
+    <message>
+        <source>在文件夹窗口的文件列表里直接打拼音或关键词定位并搜索文件</source>
+        <translation>Просто начните вводить текст в окне папки, чтобы быстро найти файлы</translation>
+    </message>
+    <message>
+        <source>拖文件时弹出收藏圆盘</source>
+        <translation>Кольцо избранного при перетаскивании файлов</translation>
+    </message>
+    <message>
+        <source>拖动文件时按 ` 键或点中键，松手即可移动或复制到收藏文件夹</source>
+        <translation>Нажмите ` или среднюю кнопку при перетаскивании файлов, чтобы переместить или скопировать их в избранную папку</translation>
+    </message>
+    <message>
+        <source>收藏夹与自定义命令</source>
+        <translation>Избранное и пользовательские команды</translation>
+    </message>
+    <message>
+        <source>点搜索框星标或按 Alt+B 管理收藏，可给文件、文件夹和命令设关键词或快捷键</source>
+        <translation>Нажмите звёздочку или Alt+B для управления избранным и назначения ключевых слов или горячих клавиш</translation>
+    </message>
+    <message>
+        <source>任务栏搜索框与 Win+S</source>
+        <translation>Поиск на панели задач и Win+S</translation>
+    </message>
+    <message>
+        <source>在 Windows 任务栏放一个 Win顺 搜索框，或用 Win+S 直接唤出</source>
+        <translation>Разместите поиск WinShun на панели задач Windows или открывайте его по Win+S</translation>
+    </message>
+    <message>
+        <source>修改快捷键与按键一览</source>
+        <translation>Изменить горячие клавиши и обзор всех клавиш</translation>
+    </message>
+    <message>
+        <source>修改双击 Ctrl / Alt / Shift 或组合键，查看所有快捷键和搜索语法</source>
+        <translation>Измените двойное нажатие Ctrl / Alt / Shift или комбинации и посмотрите все горячие клавиши</translation>
+    </message>
+    <message>
+        <source>截图、长截图、录屏、贴图与识字</source>
+        <translation>Скриншоты, длинные снимки, запись, закрепление и OCR</translation>
+    </message>
+    <message>
+        <source>安装“截图与录屏”插件即可截图、标注打码、长截图、录屏、贴图、OCR 与翻译</source>
+        <translation>Установите плагин «Снимки и запись экрана» для аннотаций, длинных снимков, записи, закрепления, OCR и перевода</translation>
+    </message>
+    <message>
+        <source>插件库（翻译、桌面盒子、手势、验证码等）</source>
+        <translation>Библиотека плагинов (перевод, жесты, 2FA, календарь и др.)</translation>
+    </message>
+    <message>
+        <source>在插件库按需安装官方与社区插件：翻译、桌面盒子、鼠标手势、日历、压缩包搜索等</source>
+        <translation>Устанавливайте нужные плагины из библиотеки: перевод, контейнеры стола, жесты мыши, календарь, поиск в архивах и др.</translation>
+    </message>
+    <message>
+        <source>AI 助手（MCP）与命令行 ws</source>
+        <translation>ИИ-ассистенты (MCP) и утилита ws</translation>
+    </message>
+    <message>
+        <source>让 Claude、Cursor 等 AI 助手搜你的文件，或在终端里用 ws 命令搜索</source>
+        <translation>Позвольте ИИ-ассистентам (Claude, Cursor) искать ваши файлы или пользуйтесь командой ws в терминале</translation>
+    </message>
+    <message>
+        <source>设置备份、迁移与换电脑</source>
+        <translation>Резервное копирование и перенос настроек</translation>
+    </message>
+    <message>
+        <source>自动备份设置与收藏，一键导出迁移，或配合云备份插件同步到 WebDAV / GitHub</source>
+        <translation>Автоматически сохраняйте настройки и избранное, переносите их на другой ПК или синхронизируйте в облако</translation>
+    </message>
 </context>
 <context>
     <name>AppearancePreview</name>
@@ -1995,6 +2139,17 @@
     <message>
         <source>%1，在托盘里</source>
         <translation>%1, в области уведомлений</translation>
+    </message>
+    <message>
+        <source>应用</source>
+        <translation>Приложения</translation>
+    </message>
+</context>
+<context>
+    <name>AppsLetterRail</name>
+    <message>
+        <source>按字母快速定位</source>
+        <translation>Быстрый переход по букве</translation>
     </message>
 </context>
 <context>
@@ -2357,15 +2512,15 @@
     </message>
     <message>
         <source>图片</source>
-        <translation>Фото</translation>
+        <translation>Картинки</translation>
     </message>
     <message>
         <source>文件</source>
         <translation>Файлы</translation>
     </message>
     <message>
-        <source>全部类型</source>
-        <translation>Все типы</translation>
+        <source>类型</source>
+        <translation>Тип</translation>
     </message>
     <message>
         <source>类型筛选：%1</source>
@@ -2405,6 +2560,14 @@
 </context>
 <context>
     <name>ClipboardPage</name>
+    <message>
+        <source>开启跨设备剪贴板同步</source>
+        <translation>Включить синхронизацию буфера между устройствами</translation>
+    </message>
+    <message>
+        <source>剪贴板同步 · %1</source>
+        <translation>Синхронизация буфера · %1</translation>
+    </message>
     <message>
         <source>点此用输入法</source>
         <translation>Ввод текста</translation>
@@ -2571,7 +2734,7 @@
     </message>
     <message>
         <source>图片</source>
-        <translation>Изображения</translation>
+        <translation>Картинки</translation>
     </message>
     <message>
         <source>文件</source>
@@ -3105,6 +3268,10 @@
         <source>选择左侧文件查看详情</source>
         <translation>Выберите файл слева для просмотра деталей</translation>
     </message>
+    <message>
+        <source>这张工作表没有可复制的单元格</source>
+        <translation>На этом листе нет ячеек для копирования</translation>
+    </message>
 </context>
 <context>
     <name>CopyLinkButton</name>
@@ -3121,7 +3288,7 @@
     <name>DialogBarRow</name>
     <message>
         <source>%1 是你给 Win顺 设的快捷键，在这里按也是那个快捷键。可在设置的“结果列表”里改用 %2</source>
-        <translation>%1 — это горячая клавиша, которую вы установили для WinShun; нажатие здесь делает то же самое. Вы можете изменить ее на %2 в разделе «Список результатов» в настройках</translation>
+        <translation>%1 — это горячая клавиша, которую вы установили для WinShun; нажатие здесь делает то же самое. Вы можете изменить ее на %2 в разделе «Результаты» в настройках</translation>
     </message>
     <message>
         <source>复制这一行路径</source>
@@ -3165,6 +3332,10 @@
     <message>
         <source>管理员窗口：搜索后复制路径再手动粘贴（服务属于另一份 Win顺）</source>
         <translation>Окно администратора: выполните поиск, скопируйте путь и вставьте вручную (служба принадлежит другой копии WinShun).</translation>
+    </message>
+    <message>
+        <source>搜索或输入路径</source>
+        <translation>Поиск или ввод пути</translation>
     </message>
     <message>
         <source>搜索文件夹，或输入路径</source>
@@ -3789,6 +3960,10 @@
         <translation>Отображение избранного в строке поиска</translation>
     </message>
     <message>
+        <source>不输入时仅显示图标（最多 %1 行）· 选中收藏文件夹按 Tab %2</source>
+        <translation>Только значки при пустом вводе (до %1 строк) · Tab на папке: %2</translation>
+    </message>
+    <message>
         <source>不输入时以图标平铺显示（最多 %1 行）· 选中收藏文件夹按 Tab %2</source>
         <translation>Плитка иконок при пустом вводе (до %1 строк) · Tab на папке: %2</translation>
     </message>
@@ -3822,7 +3997,7 @@
     </message>
     <message>
         <source>结果列表 › 显示与预览</source>
-        <translation>Список результатов › Вид и предпросмотр</translation>
+        <translation>Результаты › Вид и предпросмотр</translation>
     </message>
     <message>
         <source>收藏</source>
@@ -4292,7 +4467,7 @@
     </message>
     <message>
         <source>不输入时列出最近打开的，或选定文件夹里最近修改的文件（在 设置 › 结果列表 里选）</source>
-        <translation>Без запроса: недавно открытое или файлы, недавно измененные в выбранных папках (Настройки › Список результатов)</translation>
+        <translation>Без запроса: недавно открытое или файлы, недавно измененные в выбранных папках (Настройки › Результаты)</translation>
     </message>
     <message>
         <source>不输入时列出最近打开的，或最近修改的文件</source>
@@ -4727,8 +4902,8 @@
         <translation>Копирование текста с экрана (OCR)</translation>
     </message>
     <message>
-        <source>打“识别文字”，框一下，图片、视频里的字就复制好了</source>
-        <translation>Введите «ocr» или «текст», выделите область, и текст с картинки или видео будет скопирован</translation>
+        <source>打“识别文字”，或在截图设置里录快捷键；框一下，图片、视频里的字就复制好了</source>
+        <translation>Введите «ocr» или задайте клавишу в настройках снимков, выделите область — текст будет скопирован</translation>
     </message>
     <message>
         <source>把图钉在屏幕上对照着看</source>
@@ -4777,6 +4952,198 @@
     <message>
         <source>键就是 Esc 下面那个。弹出一圈文件夹，往哪个方向松手就放进哪个</source>
         <translation>Клавиша — та, что под Esc. Появится круг из папок: просто отпустите файл в сторону нужной папки</translation>
+    </message>
+    <message>
+        <source>打开搜索框：%1。直接打字搜索；打“帮助 关键词”（如“帮助 预览”）可直接找功能和设置。</source>
+        <translation>Открыть поиск: %1. Введите текст для поиска; введите «help ключевое слово» (напр. «help preview»), чтобы найти функции и настройки.</translation>
+    </message>
+    <message>
+        <source>点托盘图标打开搜索框，直接打字搜索；打“帮助 关键词”（如“帮助 预览”）可直接找功能和设置。</source>
+        <translation>Нажмите значок в трее, чтобы открыть поиск; введите «help ключевое слово» (напр. «help preview»), чтобы найти функции и настройки.</translation>
+    </message>
+    <message>
+        <source>打名字里的几个字、拼音首字母或同音字就行，比如 ndbg 能找到“年度报告”</source>
+        <translation>Введите часть названия или инициалы — поиск работает по неполным совпадениям</translation>
+    </message>
+    <message>
+        <source>搜索;搜文件;拼音;首字母;同音字;找程序;search;pinyin</source>
+        <translation>поиск;найти файлы;приложения;программы;search</translation>
+    </message>
+    <message>
+        <source>展开完整搜索面板筛选和看大图</source>
+        <translation>Развернуть полную панель поиска с фильтрами и крупными эскизами</translation>
+    </message>
+    <message>
+        <source>搜索框里按 Ctrl+E（或 %1）展开，按类型、时间、大小、位置筛选，支持分栏预览和大图浏览</source>
+        <translation>Нажмите Ctrl+E (или %1), чтобы фильтровать по типу, дате, размеру и папке с предпросмотром и галереей</translation>
+    </message>
+    <message>
+        <source>搜索框里按 Ctrl+E 展开，按类型、时间、大小、位置筛选，支持分栏预览和大图浏览</source>
+        <translation>Нажмите Ctrl+E, чтобы фильтровать по типу, дате, размеру и папке с предпросмотром и галереей</translation>
+    </message>
+    <message>
+        <source>搜索面板;大面板;展开;筛选;大图;分栏;预览;快捷筛选;Ctrl+E;F11;panel;filter</source>
+        <translation>панель поиска;развернуть;фильтр;сортировка;эскизы;предпросмотр;Ctrl+E;F11;panel</translation>
+    </message>
+    <message>
+        <source>在搜索框里按 Tab 切到“内容”，打记得的那句话，搜 Word、Excel、PDF 和代码</source>
+        <translation>Нажмите Tab в строке поиска для режима «Содержимое», чтобы искать текст в Word, Excel, PDF и коде</translation>
+    </message>
+    <message>
+        <source>内容搜索;全文搜索;正文;文档;Word;Excel;PDF;WPS;content;fulltext</source>
+        <translation>поиск по содержимому;текст в файлах;документы;Word;Excel;PDF;content</translation>
+    </message>
+    <message>
+        <source>用搜索语法精确缩小范围</source>
+        <translation>Точно сужайте поиск с помощью синтаксиса</translation>
+    </message>
+    <message>
+        <source>比如 ext:pdf、dm:7d、size:&gt;10mb、:folder 或正则，点搜索框底栏 i 按钮随时填入例子</source>
+        <translation>Например, ext:pdf, dm:7d, size:&gt;10mb, :folder или регулярные выражения; примеры доступны по кнопке i внизу</translation>
+    </message>
+    <message>
+        <source>搜索语法;筛选;条件;扩展名;后缀;时间;大小;正则;ext;dm;size;regex;syntax</source>
+        <translation>синтаксис поиска;фильтр;расширение;дата;размер;регулярные выражения;ext;dm;regex;syntax</translation>
+    </message>
+    <message>
+        <source>查看语法</source>
+        <translation>Синтаксис</translation>
+    </message>
+    <message>
+        <source>把常用文件、文件夹和命令放进收藏夹</source>
+        <translation>Добавляйте частые файлы, папки и команды в Избранное</translation>
+    </message>
+    <message>
+        <source>点搜索框星标或按 Alt+B 管理收藏，可设关键词或全局快捷键一键打开</source>
+        <translation>Нажмите звёздочку или Alt+B, чтобы управлять избранным и назначать ключевые слова или горячие клавиши</translation>
+    </message>
+    <message>
+        <source>收藏;收藏夹;星标;常用;快捷启动;Alt+B;favorites;bookmarks</source>
+        <translation>избранное;звёздочка;быстрый запуск;Alt+B;favorites</translation>
+    </message>
+    <message>
+        <source>去管理</source>
+        <translation>Настроить</translation>
+    </message>
+    <message>
+        <source>打“蓝牙”“网络”“卸载程序”，回车直接到那一页；打“xx设置”直达 Win顺 对应设置</source>
+        <translation>Введите «Bluetooth», «Сеть» или «Удаление программ» для быстрого перехода; «&lt;тема&gt; settings» открывает настройки WinShun</translation>
+    </message>
+    <message>
+        <source>系统设置;控制面板;蓝牙;网卡;卸载;Windows;settings</source>
+        <translation>системные настройки;панель управления;Bluetooth;сеть;Windows;settings</translation>
+    </message>
+    <message>
+        <source>自定义命令;关键词;命令行;启动程序;command</source>
+        <translation>пользовательская команда;ключевое слово;командная строка;command</translation>
+    </message>
+    <message>
+        <source>剪贴板;剪切板;粘贴板;历史;纯文本;分组;Win+V;clipboard;paste</source>
+        <translation>буфер обмена;история;вставка;обычный текст;группы;Win+V;clipboard</translation>
+    </message>
+    <message>
+        <source>截图;标注;打码;马赛克;圆角;screenshot;capture;annotate</source>
+        <translation>снимок экрана;скриншот;аннотации;размытие;screenshot;capture</translation>
+    </message>
+    <message>
+        <source>长截图;滚动截图;拼图;聊天记录;long screenshot;scroll</source>
+        <translation>длинный скриншот;прокрутка;склейка;long screenshot</translation>
+    </message>
+    <message>
+        <source>录屏;录像;动图;GIF;MP4;record;screen recording</source>
+        <translation>запись экрана;видео;GIF;MP4;record</translation>
+    </message>
+    <message>
+        <source>识别文字;OCR;提取文字;二维码;翻译;截图翻译;text recognition</source>
+        <translation>распознавание текста;OCR;QR-код;перевод;text recognition</translation>
+    </message>
+    <message>
+        <source>贴图;置顶;浮窗;对照;pin;overlay</source>
+        <translation>закрепить изображение;поверх окон;стикер;pin</translation>
+    </message>
+    <message>
+        <source>截图;长截图;录屏;贴图;识别文字;OCR;screenshot;capture</source>
+        <translation>скриншот;длинный скриншот;запись экрана;OCR;screenshot;capture</translation>
+    </message>
+    <message>
+        <source>资源管理器和桌面里都行：图片、文档、代码、PDF、视频直接看，再按一次空格关掉</source>
+        <translation>Работает в Проводнике и на рабочем столе: фото, документы, код, PDF и видео; повторный пробел закрывает окно</translation>
+    </message>
+    <message>
+        <source>空格预览;预览;不打开;看文件;QuickLook;space;preview</source>
+        <translation>предпросмотр пробелом;быстрый просмотр;QuickLook;space;preview</translation>
+    </message>
+    <message>
+        <source>“打开”“另存为”窗口下面多一个搜索框，打文件夹名字，回车就过去；Ctrl+G 跳到已打开的文件夹</source>
+        <translation>Добавляет строку поиска к окнам «Открыть/Сохранить»: введите имя папки или нажмите Ctrl+G для перехода в открытую папку</translation>
+    </message>
+    <message>
+        <source>对话框;打开;另存为;保存;跳转;Ctrl+G;dialog;save;open</source>
+        <translation>диалог файла;открыть;сохранить как;переход;Ctrl+G;dialog</translation>
+    </message>
+    <message>
+        <source>双击空白处;文件夹菜单;中键;常用文件夹;folder menu;double click</source>
+        <translation>двойной клик;меню папок;средняя кнопка;folder menu</translation>
+    </message>
+    <message>
+        <source>` 键就是 Esc 下面那个。弹出一圈文件夹，往哪个方向松手就放进哪个</source>
+        <translation>Клавиша ` под Esc открывает кольцо избранных папок — отпустите кнопку в нужном направлении</translation>
+    </message>
+    <message>
+        <source>收藏圆盘;拖放;拖拽;归档;移动文件;drop pie;drag</source>
+        <translation>кольцо избранного;перетаскивание;переместить файлы;drop pie</translation>
+    </message>
+    <message>
+        <source>在任务栏上放一个 Win顺 搜索框</source>
+        <translation>Разместить строку поиска WinShun на панели задач</translation>
+    </message>
+    <message>
+        <source>直接在 Windows 任务栏上点击或打字搜索，也可接管 Win+S</source>
+        <translation>Нажмите или введите текст прямо на панели задач Windows; при желании можно перехватить Win+S</translation>
+    </message>
+    <message>
+        <source>任务栏;搜索框;Win+S;托盘;taskbar</source>
+        <translation>панель задач;строка поиска;Win+S;трей;taskbar</translation>
+    </message>
+    <message>
+        <source>更多功能（插件库）</source>
+        <translation>Больше возможностей (библиотека плагинов)</translation>
+    </message>
+    <message>
+        <source>需要时再安装，不占多余内存。在左上角直接搜功能名也能找到插件库里的插件。</source>
+        <translation>Устанавливайте только нужное без лишнего расхода памяти. Поиск по названию функции в левом верхнем углу тоже находит плагины из библиотеки.</translation>
+    </message>
+    <message>
+        <source>翻译、查词、离线本地模型与按意思找</source>
+        <translation>Перевод, словарь, локальные ИИ-модели и поиск по смыслу</translation>
+    </message>
+    <message>
+        <source>tr 翻译、dict 离线词典、? 按意思找文档，本地模型可完全离线运行</source>
+        <translation>tr для перевода, dict для офлайн-словаря, ? для поиска документов по смыслу и полностью локальные модели</translation>
+    </message>
+    <message>
+        <source>翻译;词典;本地模型;AI;按意思找;语义搜索;translate;dict;llm;semantic</source>
+        <translation>перевод;словарь;локальная модель;ИИ;поиск по смыслу;translate;dict;llm;semantic</translation>
+    </message>
+    <message>
+        <source>查看插件</source>
+        <translation>Смотреть плагины</translation>
+    </message>
+    <message>
+        <source>桌面盒子、鼠标手势、两步验证码、日历与压缩包搜索</source>
+        <translation>Контейнеры рабочего стола, жесты мыши, 2FA-коды, календарь и поиск в архивах</translation>
+    </message>
+    <message>
+        <source>还有剪贴板多设备同步、云备份、窗内定位、窗口置顶、资源管理器标签页等官方插件</source>
+        <translation>А также синхронизация буфера, облачный бэкап, поиск в окне, поверх всех окон, вкладки Проводника и другие официальные плагины</translation>
+    </message>
+    <message>
+        <source>插件库;桌面盒子;鼠标手势;两步验证码;OTP;农历;日历;压缩包;同步;云备份;窗内定位;置顶;标签页;plugins;gallery</source>
+        <translation>библиотека плагинов;рабочий стол;жесты мыши;OTP;календарь;архивы;синхронизация;облако;поверх окон;вкладки;plugins;gallery</translation>
+    </message>
+    <message>
+        <source>浏览插件库</source>
+        <translation>Открыть библиотеку</translation>
     </message>
 </context>
 <context>
@@ -4935,6 +5302,10 @@
         <translation>Нажмите на звездочку в правом верхнем угле иконки приложения, и оно останется здесь</translation>
     </message>
     <message>
+        <source>这个分组里还没有收藏的应用，可拖动应用图标到分组名</source>
+        <translation>В этой группе пока нет избранных приложений; перетащите значок на название группы</translation>
+    </message>
+    <message>
         <source>添加或管理收藏</source>
         <translation>Добавить или управлять избранными</translation>
     </message>
@@ -4957,6 +5328,14 @@
     <message>
         <source>正在搜索文件内容…</source>
         <translation>Поиск содержимого файлов…</translation>
+    </message>
+    <message>
+        <source>还没选择要搜索的文件类型</source>
+        <translation>Не выбраны типы файлов для поиска по содержимому</translation>
+    </message>
+    <message>
+        <source>请到“设置 › 搜索范围 › 文件内容”选择类型</source>
+        <translation>Выберите их в «Настройки › Область поиска › Содержимое файлов»</translation>
     </message>
     <message>
         <source>没有 %1包含“%2”</source>
@@ -4997,6 +5376,46 @@
     <message>
         <source>按 Shift+Tab %1，Esc 清空关键字后面的文字</source>
         <translation>Shift+Tab: %1; Esc очищает текст после ключевого слова</translation>
+    </message>
+    <message>
+        <source>按 Shift+Tab %1，Esc 清空搜索框</source>
+        <translation>Shift+Tab: %1; Esc очищает строку поиска</translation>
+    </message>
+    <message>
+        <source>剪贴板历史未开启，暂无截图历史</source>
+        <translation>История буфера отключена — нет истории снимков</translation>
+    </message>
+    <message>
+        <source>在“设置 › 剪贴板”开启后即可记录，也可在“历史贴图”查看最近截图</source>
+        <translation>Включите в «Настройки › Буфер обмена» или откройте «История закреплений»</translation>
+    </message>
+    <message>
+        <source>剪贴板已暂停，暂无截图历史</source>
+        <translation>Запись буфера на паузе — нет истории снимков</translation>
+    </message>
+    <message>
+        <source>恢复剪贴板记录后，新截图会列在这里</source>
+        <translation>Возобновите запись буфера, чтобы здесь появлялись новые снимки</translation>
+    </message>
+    <message>
+        <source>未开启“记录截图”，暂无截图历史</source>
+        <translation>Запись снимков отключена — нет истории снимков</translation>
+    </message>
+    <message>
+        <source>在“设置 › 剪贴板 › 记录截图”开启，也可在“历史贴图”查看最近截图</source>
+        <translation>Включите «Настройки › Буфер › Записывать снимки» или откройте «История закреплений»</translation>
+    </message>
+    <message>
+        <source>还没有截图历史</source>
+        <translation>История снимков пуста</translation>
+    </message>
+    <message>
+        <source>截过图后会列在这里，接着输入文字可按图中文字筛选</source>
+        <translation>Снимки появятся здесь; введите текст для поиска по распознанным словам</translation>
+    </message>
+    <message>
+        <source>%1 暂无结果</source>
+        <translation>%1: нет результатов</translation>
     </message>
     <message>
         <source>文件名、%1的内容里都没有</source>
@@ -6537,6 +6956,26 @@
         <translation>Все</translation>
     </message>
     <message>
+        <source>只看官方</source>
+        <translation>Только официальные</translation>
+    </message>
+    <message>
+        <source>这一类的官方插件都标了不感兴趣</source>
+        <translation>Все официальные плагины этой категории помечены как «Не интересует»</translation>
+    </message>
+    <message>
+        <source>这一类里没有官方插件</source>
+        <translation>В этой категории нет официальных плагинов</translation>
+    </message>
+    <message>
+        <source>官方插件都标了不感兴趣</source>
+        <translation>Все официальные плагины помечены как «Не интересует»</translation>
+    </message>
+    <message>
+        <source>没有找到官方插件</source>
+        <translation>Официальные плагины не найдены</translation>
+    </message>
+    <message>
         <source>这一类的插件都标了不感兴趣</source>
         <translation>Все плагины этой категории помечены как «Не интересует»</translation>
     </message>
@@ -6593,8 +7032,8 @@
         <translation>Библиотека плагинов</translation>
     </message>
     <message>
-        <source>下载插件;安装插件;更新插件;商店;市场;store;gallery;download</source>
-        <translation>скачать плагины;установить плагины;обновить плагины;библиотека;магазин;маркетплейс;галерея;download;install;update;store;marketplace;gallery</translation>
+        <source>下载插件;安装插件;更新插件;官方插件;商店;市场;store;gallery;download;official</source>
+        <translation>скачать плагины;установить плагины;обновить плагины;официальные плагины;библиотека;магазин;маркетплейс;галерея;download;install;update;store;marketplace;gallery;official</translation>
     </message>
     <message>
         <source>刷新</source>
@@ -6700,6 +7139,37 @@
     <message>
         <source>关闭（Esc / Q）</source>
         <translation>Закрыть (Esc / Q)</translation>
+    </message>
+</context>
+<context>
+    <name>PluginStorage</name>
+    <message>
+        <source>正在迁移并校验插件和数据…</source>
+        <translation>Перенос и проверка плагинов и данных…</translation>
+    </message>
+    <message>
+        <source>目标位置冲突。请选择其他文件夹。</source>
+        <translation>Папка назначения уже занята. Выберите другую.</translation>
+    </message>
+    <message>
+        <source>目标磁盘空间不足。</source>
+        <translation>На целевом диске недостаточно места.</translation>
+    </message>
+    <message>
+        <source>已迁移，但原目录有文件未能清理。请检查文件占用和权限。</source>
+        <translation>Перенос завершён. В старой папке остались файлы. Проверьте права доступа и закройте открытые файлы.</translation>
+    </message>
+    <message>
+        <source>无法复制或校验。请检查文件占用、目录链接和写入权限。</source>
+        <translation>Ошибка копирования или проверки. Проверьте открытые файлы, ссылки на папки и права на запись.</translation>
+    </message>
+    <message>
+        <source>已保留原位置，重启后继续使用。</source>
+        <translation>После перезапуска WinShun продолжит использовать исходную папку.</translation>
+    </message>
+    <message>
+        <source>如需帮助，请导出 WinShun-diagnostics.zip（阶段 %1）。</source>
+        <translation>Для получения помощи экспортируйте WinShun-diagnostics.zip (этап %1).</translation>
     </message>
 </context>
 <context>
@@ -6905,6 +7375,57 @@
     </message>
 </context>
 <context>
+    <name>PluginStorageRow</name>
+    <message>
+        <source>插件存储位置</source>
+        <translation>Папка плагинов</translation>
+    </message>
+    <message>
+        <source>随插件下载的语音和本地大模型会一起迁移。共享的文字识别和公式识别组件、自己选择的外部模型文件留在原处。</source>
+        <translation>Загруженные речевые и языковые модели переносятся с плагинами. Общие компоненты распознавания текста и формул и выбранные вами внешние файлы моделей остаются на месте.</translation>
+    </message>
+    <message>
+        <source>插件安装位置;迁移插件;模型;磁盘空间;C盘;D盘</source>
+        <translation>путь установки;перенос плагинов;модели;место на диске</translation>
+    </message>
+    <message>
+        <source>位置不可用，请检查磁盘和权限后重启 Win顺</source>
+        <translation>Папка недоступна. Проверьте диск и права доступа, затем перезапустите WinShun.</translation>
+    </message>
+    <message>
+        <source>插件、模型和数据，共 %1</source>
+        <translation>Плагины, модели и данные · %1</translation>
+    </message>
+    <message>
+        <source>插件、模型和数据</source>
+        <translation>Плагины, модели и данные</translation>
+    </message>
+    <message>
+        <source>打开</source>
+        <translation>Открыть</translation>
+    </message>
+    <message>
+        <source>更改</source>
+        <translation>Изменить</translation>
+    </message>
+    <message>
+        <source>恢复默认</source>
+        <translation>Восстановить</translation>
+    </message>
+    <message>
+        <source>将插件、模型和数据移到 %1，完成后重启 Win顺。</source>
+        <translation>Перенести плагины, модели и данные в %1 и перезапустить WinShun?</translation>
+    </message>
+    <message>
+        <source>迁移并重启</source>
+        <translation>Перенести и перезапустить</translation>
+    </message>
+    <message>
+        <source>取消</source>
+        <translation>Отмена</translation>
+    </message>
+</context>
+<context>
     <name>PluginsSection</name>
     <message>
         <source>随 Win顺 一起提供；关闭后停止对应功能，暂不支持单独卸载</source>
@@ -7017,6 +7538,10 @@
     <message>
         <source>在 Arke 文件列表中输入字母或数字，搜索当前分栏的文件夹</source>
         <translation>Введите буквы или цифры в списке файлов Arke для поиска в папке активной панели.</translation>
+    </message>
+    <message>
+        <source>插件存储位置</source>
+        <translation>Папка плагинов</translation>
     </message>
     <message>
         <source>记录插件通信消息并自动重载脚本，显示“开发者”标签</source>
@@ -7221,6 +7746,18 @@
 </context>
 <context>
     <name>PreviewBody</name>
+    <message>
+        <source>十六进制预览</source>
+        <translation>Шестнадцатеричный просмотр</translation>
+    </message>
+    <message>
+        <source>偏移</source>
+        <translation>Смещение</translation>
+    </message>
+    <message>
+        <source>十六进制内容</source>
+        <translation>Шестнадцатеричный дамп</translation>
+    </message>
     <message>
         <source>文档目录</source>
         <translation>Оглавление документа</translation>
@@ -8285,6 +8822,25 @@
         <source>换个说法、少输几个字，或者用拼音首字母试试，例如 jtb 找“剪贴板”</source>
         <translation>Попробуйте другие слова, или меньше символов</translation>
     </message>
+    <message>
+        <source>要找的功能可能在插件库里：</source>
+        <translation>Возможно, нужная функция есть в библиотеке плагинов:</translation>
+    </message>
+</context>
+<context>
+    <name>SettingsPluginMatches</name>
+    <message>
+        <source>插件库里的相关功能</source>
+        <translation>Подходящие плагины в библиотеке</translation>
+    </message>
+    <message>
+        <source>官方</source>
+        <translation>Официальный</translation>
+    </message>
+    <message>
+        <source>去插件库查看</source>
+        <translation>Открыть в библиотеке</translation>
+    </message>
 </context>
 <context>
     <name>SettingsNotice</name>
@@ -8523,15 +9079,15 @@
     </message>
     <message>
         <source>文件夹菜单快捷键</source>
-        <translation>Меню папок › Сокращение</translation>
+        <translation>Горячая клавиша меню папок</translation>
     </message>
     <message>
-        <source>当前为 %1 · 在文件管理器或对话框中弹出常用文件夹菜单</source>
-        <translation>Установлено %1 · Открывает меню папок в файловых менеджерах или диалоговых окнах</translation>
+        <source>%1 · 在任意窗口打开文件夹菜单</source>
+        <translation>%1 · Меню папок в любом окне</translation>
     </message>
     <message>
-        <source>未设置；也可在资源管理器或桌面空白处双击或按中键弹出</source>
-        <translation>Не установлено; также можно открыть двойным кликом или нажатием средней кнопки мыши по свободному месту</translation>
+        <source>设好后，在任意窗口都能打开收藏的应用和文件夹</source>
+        <translation>Задайте сочетание клавиш для доступа к избранным приложениям и папкам из любого окна</translation>
     </message>
     <message>
         <source>系统整合 › 文件夹菜单</source>
@@ -8583,7 +9139,7 @@
     </message>
     <message>
         <source>结果列表 › 操作习惯</source>
-        <translation>Список результатов › Поведение</translation>
+        <translation>Результаты › Поведение</translation>
     </message>
     <message>
         <source>程序自己的选文件窗口</source>
@@ -8610,8 +9166,8 @@
         <translation>Показать вкладку Приложения</translation>
     </message>
     <message>
-        <source>程序;应用;图标;网格;启动台;apps;grid;launchpad</source>
-        <translation>приложения;программы;иконки;сетка;пуск;launcher</translation>
+        <source>程序;应用;图标;网格;启动台;只搜应用;只搜程序;快速启动程序;应用启动器;apps;grid;launchpad</source>
+        <translation>приложения;программы;иконки;сетка;пуск;только приложения;запуск программ;launcher</translation>
     </message>
     <message>
         <source>打开时填入刚复制的文字</source>
@@ -8819,7 +9375,7 @@
     </message>
     <message>
         <source>结果列表</source>
-        <translation>Список результатов</translation>
+        <translation>Результаты</translation>
     </message>
     <message>
         <source>文件内容搜索</source>
@@ -8851,7 +9407,7 @@
     </message>
     <message>
         <source>搜索结果;结果;列表;results</source>
-        <translation>результаты поиска;результаты;список</translation>
+        <translation>результаты поиска;список результатов;список</translation>
     </message>
     <message>
         <source>剪切板;粘贴板;复制;粘贴;clipboard</source>
@@ -9190,8 +9746,8 @@
         <translation>Если пусто, используется локальная область поиска по именам</translation>
     </message>
     <message>
-        <source>Word、Excel、PPT、PDF、WPS、RTF 和 epub（不含图片内文字）</source>
-        <translation>Word, Excel, PPT, PDF, WPS, RTF и epub (без текста на изображениях)</translation>
+        <source>Word、Excel、PPT、PDF、OFD、WPS、RTF 和 epub（不含图片内文字）</source>
+        <translation>Word, Excel, PPT, PDF, OFD, WPS, RTF и epub (без текста на изображениях)</translation>
     </message>
     <message>
         <source>后台建立索引可大幅提速，约占一两百 MB；关闭会清空索引</source>
@@ -9234,8 +9790,8 @@
         <translation>Постоянный фильтр типов файлов в «Все» с приоритетом приложений</translation>
     </message>
     <message>
-        <source>在范围标签末尾增加应用图标网格页</source>
-        <translation>Добавляет вкладку «Приложения» с сеткой значков в конец панели областей</translation>
+        <source>只搜应用。从“全部”按 Shift+Tab 切换。要看所有应用，选下方的“全部”</source>
+        <translation>Искать только приложения. На вкладке «Все» нажмите Shift+Tab, затем выберите «Все» под строкой поиска.</translation>
     </message>
     <message>
         <source>底栏也可按 Ctrl+S 切换；收藏由下面的开关单独控制</source>
@@ -9254,8 +9810,8 @@
         <translation>При выключении избранное и команды всё равно находятся по имени или ключевому слову</translation>
     </message>
     <message>
-        <source>图标模式可一屏放更多收藏，按住图标稍等再拖动可调整顺序</source>
-        <translation>Плитка вмещает больше элементов на экране; удерживайте значок для перетаскивания</translation>
+        <source>图标模式可一屏放更多收藏，按住图标稍等再拖动可调整顺序；仅图标模式不常显名称，鼠标悬停时查看</source>
+        <translation>Плитка вмещает больше элементов на экране; удерживайте значок для перетаскивания. Режим «Только значки» скрывает подписи и показывает имя при наведении</translation>
     </message>
     <message>
         <source>可填 1–10 行，默认 3 行</source>
@@ -9534,8 +10090,8 @@
         <translation>В диалогах открытия и сохранения по-прежнему показываются только папки</translation>
     </message>
     <message>
-        <source>在“打开/另存为”对话框按 Ctrl+G 转到文件管理器当前文件夹。支持资源管理器、Total Commander、Directory Opus、XYplorer、Pulse、OneCommander、Arke（0.11+）、Tessoa（0.22+）和 Rustyfiles；多个窗口或标签时连按 Ctrl+G 切换</source>
-        <translation>Нажмите Ctrl+G в диалоге Открыть/Сохранить для перехода к папке файлового менеджера. Поддерживаются Проводник, Total Commander, Directory Opus, XYplorer, Pulse, OneCommander, Arke (0.11+), Tessoa (0.22+) и Rustyfiles; повторные нажатия переключают окна и вкладки</translation>
+        <source>在“打开/另存为”对话框按 %1 转到文件管理器当前文件夹，连按可切换窗口或标签。录制时按退格键恢复 Ctrl+G，按 Esc 取消。</source>
+        <translation>В диалоге открытия или сохранения нажмите %1 для перехода к папке из файлового менеджера. Повторные нажатия переключают окна и вкладки. При записи нажмите Backspace для возврата к Ctrl+G или Esc для отмены.</translation>
     </message>
     <message>
         <source>对话框旁的搜索框</source>
@@ -9600,6 +10156,14 @@
     <message>
         <source>开机时自动启动</source>
         <translation>Автозапуск при входе в систему</translation>
+    </message>
+    <message>
+        <source>登录 Windows 后在后台运行，不弹出搜索框</source>
+        <translation>При входе в систему окно поиска не открывается</translation>
+    </message>
+    <message>
+        <source>完成首次引导后，如需手动静默启动，在快捷方式的“目标”末尾加一个空格和 --background，参数放在引号外。</source>
+        <translation>После первой настройки доступен тихий запуск через ярлык. В поле «Объект» после закрывающей кавычки добавьте пробел и --background.</translation>
     </message>
     <message>
         <source>历史;最近;记录;history;recent</source>
@@ -9850,8 +10414,12 @@
         <translation>Нажмите Tab в поле поиска, чтобы переключиться на «Содержимое» и найти текст внутри файлов.</translation>
     </message>
     <message>
-        <source>还没有选择任何类型，内容搜索将找不到结果</source>
-        <translation>Типы файлов не выбраны, поэтому поиск по содержимому ничего не найдет</translation>
+        <source>只搜部分文档格式时，关闭“搜索文档”，在这里添加需要的扩展名，如 docx、xlsx。</source>
+        <translation>Чтобы выбрать форматы, отключите «Поиск документов» и добавьте нужные расширения, например docx и xlsx.</translation>
+    </message>
+    <message>
+        <source>请添加要搜索的文件扩展名</source>
+        <translation>Добавьте расширения файлов для поиска.</translation>
     </message>
     <message>
         <source>例如 md, log</source>
@@ -9926,16 +10494,28 @@
         <translation>текущая вкладка;исходное окно;файловый менеджер;на месте;двойной Ctrl;горячая клавиша;Проводник;Total Commander;Directory Opus;XYplorer;Pulse;OneCommander;Arke;Tessoa;Rustyfiles</translation>
     </message>
     <message>
-        <source>Ctrl+G 转到文件管理器的文件夹</source>
-        <translation>Ctrl+G переходит в папку файловый менеджер</translation>
+        <source>转到文件管理器的文件夹</source>
+        <translation>Перейти к папке из файлового менеджера</translation>
     </message>
     <message>
-        <source>跳转;转到;对话框;另存为;打开文件;资源管理器;Total Commander;Directory Opus;XYplorer;Pulse;OneCommander;Arke;Tessoa;Rustyfiles;jump</source>
-        <translation>переход;перейти;диалоговое окно;сохранить как;открыть файл;проводник;Total Commander;Directory Opus;XYplorer;Pulse;OneCommander;Arke;Tessoa;Rustyfiles;jump</translation>
+        <source>跳转;转到;快捷键;对话框;另存为;打开文件;资源管理器;Total Commander;Directory Opus;XYplorer;Pulse;OneCommander;Arke;Tessoa;Rustyfiles;jump</source>
+        <translation>сочетание клавиш;переход;перейти;диалоговое окно;сохранить как;открыть файл;проводник;Total Commander;Directory Opus;XYplorer;Pulse;OneCommander;Arke;Tessoa;Rustyfiles;jump</translation>
     </message>
     <message>
         <source>对话框自动转到文件管理器的文件夹</source>
         <translation>Диалоговые окна автоматически переходят в папку файловый менеджер</translation>
+    </message>
+    <message>
+        <source>按程序记住上次打开的文件夹</source>
+        <translation>Запоминать последнюю папку для каждой программы</translation>
+    </message>
+    <message>
+        <source>记住;记忆;上次;文件夹;目录;程序;对话框;另存为;自动定位;Listary</source>
+        <translation>запоминать;память;последняя;папка;каталог;программа;диалог;сохранить;Listary</translation>
+    </message>
+    <message>
+        <source>每个程序下次弹出打开/保存对话框时自动定位到它上次用过的文件夹；已开启上方自动跟随且有文件管理器打开时优先跟随文件管理器</source>
+        <translation>Автоматически открывать последнюю папку программы в диалогах «Открыть/Сохранить»; при включённом автопереходе выше приоритет у открытого файлового менеджера</translation>
     </message>
     <message>
         <source>自动跳转;跟随;对话框;另存为;资源管理器;Total Commander;Directory Opus;XYplorer;Pulse;OneCommander;Arke;Tessoa;Rustyfiles</source>
@@ -10094,8 +10674,8 @@
         <translation>Отключить</translation>
     </message>
     <message>
-        <source>Word;Excel;PowerPoint;PPT;PDF;WPS;RTF;epub;电子书;docx;xlsx</source>
-        <translation>Word;Excel;PowerPoint;PPT;PDF;WPS;RTF;epub;электронная книга;книга;docx;xlsx</translation>
+        <source>Word;Excel;PowerPoint;PPT;PDF;OFD;WPS;RTF;epub;电子书;发票;公文;docx;xlsx</source>
+        <translation>Word;Excel;PowerPoint;PPT;PDF;OFD;WPS;RTF;epub;электронная книга;книга;docx;xlsx</translation>
     </message>
     <message>
         <source>扩展名;后缀;文件类型;txt;md;extension</source>
@@ -10347,11 +10927,15 @@
     </message>
     <message>
         <source>用快捷键弹出文件夹菜单</source>
-        <translation>Меню папки по ярлыку</translation>
+        <translation>Меню папок по горячей клавише</translation>
     </message>
     <message>
-        <source>快捷键;热键;组合键;文件夹菜单;收藏;最近;对话框;Directory Opus;Total Commander;XYplorer;Pulse;OneCommander;Arke;hotkey;folder menu</source>
-        <translation>ярлык;горячая клавиша;комбинация клавиш;меню папок;избранное;недавнее;диалоговое окно;Directory Opus;Total Commander;XYplorer;Pulse;OneCommander;Arke</translation>
+        <source>在其他窗口也能打开收藏的应用和文件夹，再按一次收起菜单</source>
+        <translation>Открывайте избранные приложения и папки из других программ. Повторное нажатие закрывает меню.</translation>
+    </message>
+    <message>
+        <source>快捷键;热键;组合键;文件夹菜单;收藏;最近;对话框;Directory Opus;Total Commander;XYplorer;Pulse;OneCommander;Arke;hotkey;folder menu;快速启动;快捷启动;收藏菜单</source>
+        <translation>ярлык;горячая клавиша;комбинация клавиш;меню папок;избранное;недавнее;диалоговое окно;Directory Opus;Total Commander;XYplorer;Pulse;OneCommander;Arke;быстрый запуск;меню избранного</translation>
     </message>
     <message>
         <source>圆角</source>
@@ -10483,8 +11067,8 @@
         <translation>Отправляет анонимный счётчик на lcstp.com только для подсчёта пользователей</translation>
     </message>
     <message>
-        <source>自启;开机启动;启动;后台;登录;autostart;startup</source>
-        <translation>автозапуск;автозагрузка;старт;вход;фон;autostart;startup</translation>
+        <source>自启;开机启动;启动;后台;登录;autostart;startup;静默启动;后台启动;--background</source>
+        <translation>автозапуск;автозагрузка;старт;вход;фон;autostart;startup;тихий запуск;запуск в фоне;--background</translation>
     </message>
     <message>
         <source>导出一份 ZIP 备份，便于迁移到新电脑</source>
@@ -10567,6 +11151,10 @@
         <translation>горячая клавиша;сочетание;строка поиска;hotkey;shortcut</translation>
     </message>
     <message>
+        <source>清除快捷键后，Copilot 键恢复原来的功能</source>
+        <translation>Очистите сочетание, чтобы вернуть клавише Copilot прежнее действие.</translation>
+    </message>
+    <message>
         <source>打开搜索框的组合键，例如 Alt+Space</source>
         <translation>Сочетание для открытия строки поиска, например Alt+Space</translation>
     </message>
@@ -10579,12 +11167,12 @@
         <translation>Плагин «Скриншот» выключен; включите его на странице плагинов</translation>
     </message>
     <message>
-        <source>当前为 %1，在插件卡片中修改</source>
-        <translation>Сейчас %1; изменяется на карточке плагина</translation>
+        <source>当前为 %1，可在截图设置里修改截图、识别屏幕文字、翻译和贴图快捷键</source>
+        <translation>Сейчас %1; клавиши снимков, OCR с экрана, перевода и закрепления меняются в настройках снимков</translation>
     </message>
     <message>
-        <source>未设置，在插件卡片中录制</source>
-        <translation>Не задано; запишите на карточке плагина</translation>
+        <source>未设置，可在截图设置里录制截图、识别屏幕文字、翻译和贴图快捷键</source>
+        <translation>Не задано; запишите клавиши снимков, OCR с экрана, перевода и закрепления в настройках снимков</translation>
     </message>
     <message>
         <source>搜索框已打开时再按一次呼出键（组合键或双击修饰键）：可直接关闭，或展开为搜索面板并保留已输入的字；面板里再按一次才关闭</source>
@@ -11039,12 +11627,12 @@
         <translation>расширение;скрипт;PowerShell;Python;встроенные функции;модуль;поиск в вебе;поисковый движок;URL;веб;плагин;расширение;модуль</translation>
     </message>
     <message>
-        <source>截图的快捷键</source>
-        <translation>скриншот</translation>
+        <source>截图与识别文字快捷键</source>
+        <translation>Клавиши снимков и OCR</translation>
     </message>
     <message>
-        <source>截图;截屏;快捷键;热键;F1;PrtScn;PixPin;Snipaste;screenshot</source>
-        <translation>скриншот;захват экрана;горячая клавиша;ярлык;F1;PrtScn;PixPin;Snipaste;скриншот</translation>
+        <source>截图;截屏;识别文字;文字识别;识别屏幕文字;OCR;识别表格;截图翻译;贴图;录屏;白板;快捷键;热键;F1;PrtScn;PixPin;Snipaste;screenshot;ocr;text recognition;translate;pin</source>
+        <translation>скриншот;захват экрана;распознавание текста;текст с экрана;OCR;таблица;перевод;закрепление;запись;доска;горячая клавиша;ярлык;F1;PrtScn;PixPin;Snipaste;screenshot;ocr</translation>
     </message>
     <message>
         <source>去设置</source>
@@ -11068,7 +11656,7 @@
     </message>
     <message>
         <source>在“全部”里列出开始菜单里的程序和应用；关掉后只找文件和内容（收藏的应用仍会列出，在开始菜单里打字也一样）</source>
-        <translation>Включить программы и приложения меню «Пуск» в «Все». При выключении ищет только файлы и содержимое; избранные приложения остаются доступны. Также работает при вводе в меню «Пуск».</translation>
+        <translation>Показывать приложения из меню «Пуск» на вкладке «Все». Если отключить, поиск ограничится файлами и их содержимым. Избранные приложения останутся в списке. Это относится и к поиску из меню «Пуск».</translation>
     </message>
     <message>
         <source>搜索系统设置</source>
@@ -11315,8 +11903,12 @@
         <translation>Отмена</translation>
     </message>
     <message>
-        <source>不显示搜索框也不自动跳转，Ctrl+G 照常可用</source>
-        <translation>Скрывает панель поиска и отключает автопереход; Ctrl+G продолжает работать</translation>
+        <source>不显示搜索框也不自动跳转，%1 照常可用</source>
+        <translation>Скрывает панель поиска и отключает автопереход; %1 продолжает работать</translation>
+    </message>
+    <message>
+        <source>不显示搜索框也不自动跳转</source>
+        <translation>Скрывает панель поиска и отключает автопереход</translation>
     </message>
     <message>
         <source>打开自绘选文件窗口后回来点“识别窗口”即可适配</source>
@@ -11735,8 +12327,8 @@
         <translation>Поиск документов</translation>
     </message>
     <message>
-        <source>搜索这些类型的文本文件</source>
-        <translation>Поиск этих типов текстовых файлов</translation>
+        <source>搜索这些文件类型</source>
+        <translation>Типы файлов для поиска</translation>
     </message>
     <message>
         <source>更改</source>
@@ -11811,8 +12403,8 @@
         <translation>Лимит размера документов</translation>
     </message>
     <message>
-        <source>Word、Excel、PowerPoint、PDF、WPS、RTF 和 epub 文件</source>
-        <translation>Word, Excel, PowerPoint, PDF, WPS, RTF и EPUB</translation>
+        <source>Word、Excel、PowerPoint、PDF、OFD、WPS、RTF 和 epub 文件</source>
+        <translation>Word, Excel, PowerPoint, PDF, OFD, WPS, RTF и EPUB</translation>
     </message>
     <message>
         <source>列表里没有这类文件</source>
@@ -12502,8 +13094,8 @@
         <translation>Восстановить все</translation>
     </message>
     <message>
-        <source>收藏;图标;平铺;网格;多行;排序;拖动;favorite;icon;grid</source>
-        <translation>избранное;иконка;плитка;сетка;строки;сортировка;перемещение;favorite;icon;tile;grid;rows;sort;reorder;drag</translation>
+        <source>收藏;图标;仅图标;无字;隐藏名称;纯图标;平铺;网格;多行;排序;拖动;favorite;icon;grid</source>
+        <translation>избранное;иконка;только значки;без подписей;скрыть имена;плитка;сетка;строки;сортировка;перемещение;favorite;icon;tile;grid;rows;sort;reorder;drag</translation>
     </message>
     <message>
         <source>收藏图标最多显示行数</source>
@@ -13008,7 +13600,7 @@
     </message>
     <message>
         <source>附加搜索源与匹配模式</source>
-        <translation>Дополнительные источники поиска и режимы совпадения</translation>
+        <translation>Источники поиска и режимы сопоставления</translation>
     </message>
     <message>
         <source>未输入时的初始列表</source>
@@ -13127,8 +13719,8 @@
         <translation>{path} в команде заменяется на полный путь (автоматически добавляются кавычки)</translation>
     </message>
     <message>
-        <source>自定义文件管理器不支持读取当前正在显示的文件夹：对话框 Ctrl+G 与搜索框建议仅支持资源管理器、Total Commander、Directory Opus、XYplorer、Pulse、OneCommander、Arke、Tessoa 和 Rustyfiles</source>
-        <translation>Кастомные файловые менеджеры не могут сообщать о текущей отображаемой папке: Ctrl+G в диалогах и подсказки поиска поддерживают только File Explorer, Total Commander, Directory Opus, XYplorer, Pulse, OneCommander, Arke, Tessoa и Rustyfiles</translation>
+        <source>自定义文件管理器不支持读取当前正在显示的文件夹：对话框跳转与搜索框建议仅支持资源管理器、Total Commander、Directory Opus、XYplorer、Pulse、OneCommander、Arke、Tessoa 和 Rustyfiles</source>
+        <translation>Кастомные файловые менеджеры не могут сообщать о текущей отображаемой папке: сочетание клавиш для перехода в диалогах и подсказки поиска поддерживают только File Explorer, Total Commander, Directory Opus, XYplorer, Pulse, OneCommander, Arke, Tessoa и Rustyfiles</translation>
     </message>
     <message>
         <source>搜索时可按 Ctrl+Shift+D 临时切换范围</source>
@@ -13810,6 +14402,10 @@
         <source>按字母或组合键…</source>
         <translation>Буква или сочетание…</translation>
     </message>
+    <message>
+        <source>插件库里的相关功能</source>
+        <translation>Подходящие плагины в библиотеке</translation>
+    </message>
 </context>
 <context>
     <name>ShareCard</name>
@@ -13966,6 +14562,10 @@
         <source>搜索语法</source>
         <translation>Синтаксис поиска</translation>
     </message>
+    <message>
+        <source>功能一览</source>
+        <translation>Обзор функций</translation>
+    </message>
 </context>
 <context>
     <name>Shortcuts</name>
@@ -14006,8 +14606,8 @@
         <translation>Открыть буфер обмена</translation>
     </message>
     <message>
-        <source>截图</source>
-        <translation>Скриншот</translation>
+        <source>截图与识别文字</source>
+        <translation>Снимки и OCR</translation>
     </message>
     <message>
         <source>移动</source>
@@ -14046,8 +14646,16 @@
         <translation>К предыдущей области; после ключевого слова плагина: искать только имена</translation>
     </message>
     <message>
-        <source>在“文件”里切换类型，在“内容”里换个文件夹</source>
-        <translation>В «Файлах» переключайте тип; в «Контенте» — папку</translation>
+        <source>在“文件”里切换类型，在“内容”里换个文件夹，在“应用”里切换视图</source>
+        <translation>В «Файлах» переключайте тип; в «Контенте» — папку; в «Приложениях» — вкладку</translation>
+    </message>
+    <message>
+        <source>重命名文件或文件夹，或为应用设置别名</source>
+        <translation>Переименовать файл или папку либо задать псевдоним приложения</translation>
+    </message>
+    <message>
+        <source>在收藏磁贴和“应用 › 收藏”里调整顺序</source>
+        <translation>Изменить порядок плиток в избранном и «Приложения › Избранное»</translation>
     </message>
     <message>
         <source>切换排序；不输入时切换最近打开、最近修改</source>
@@ -14258,6 +14866,44 @@
     </message>
 </context>
 <context>
+    <name>HexButton</name>
+    <message>
+        <source>信息</source>
+        <translation>Сведения</translation>
+    </message>
+    <message>
+        <source>十六进制</source>
+        <translation>Hex</translation>
+    </message>
+    <message>
+        <source>返回文件信息</source>
+        <translation>Вернуться к сведениям о файле</translation>
+    </message>
+    <message>
+        <source>以十六进制查看文件内容</source>
+        <translation>Показать байты в шестнадцатеричном виде</translation>
+    </message>
+</context>
+<context>
+    <name>SpreadsheetButton</name>
+    <message>
+        <source>返回预览</source>
+        <translation>К просмотру</translation>
+    </message>
+    <message>
+        <source>表格</source>
+        <translation>Таблица</translation>
+    </message>
+    <message>
+        <source>返回文件预览</source>
+        <translation>Вернуться к просмотру файла</translation>
+    </message>
+    <message>
+        <source>以表格查看，可选中和复制单元格</source>
+        <translation>Показать таблицу для выделения и копирования ячеек</translation>
+    </message>
+</context>
+<context>
     <name>SyntaxSheet</name>
     <message>
         <source>点一下例子，就加到搜索框里</source>
@@ -14318,8 +14964,12 @@
         <translation>Приложения в избранном</translation>
     </message>
     <message>
-        <source>开始菜单里的所有应用</source>
-        <translation>Все приложения из меню Пуск</translation>
+        <source>所有已安装、便携和桌面应用</source>
+        <translation>Все установленные, портативные и настольные приложения</translation>
+    </message>
+    <message>
+        <source>管理便携软件与别名</source>
+        <translation>Управление портативными программами и псевдонимами</translation>
     </message>
     <message>
         <source>%1 个</source>
@@ -14878,6 +15528,10 @@
 <context>
     <name>ws::App</name>
     <message>
+        <source>打开剪贴板同步</source>
+        <translation>Открыть синхронизацию буфера</translation>
+    </message>
+    <message>
         <source>“呼出搜索框”</source>
         <translation>«Открыть окно поиска»</translation>
     </message>
@@ -15080,6 +15734,10 @@
     <message>
         <source>Win顺</source>
         <translation>WinShun</translation>
+    </message>
+    <message>
+        <source>无法监听 Copilot 键（错误 %1）。请重新录制或换一个快捷键。若仍有问题，请导出 WinShun-diagnostics.zip。</source>
+        <translation>Не удалось включить обработку клавиши Copilot (ошибка %1). Запишите сочетание заново или выберите другое. Если проблема повторится, экспортируйте WinShun-diagnostics.zip.</translation>
     </message>
     <message>
         <source>“%1” 已被其他程序或系统占用，请换一个。</source>
@@ -15542,8 +16200,8 @@
         <translation>Чтение папок, открытых в Rustyfiles</translation>
     </message>
     <message>
-        <source>在 Rustyfiles 的“设置 › 高级”里打开“Let scripts read the open folders”，Ctrl+G 和对话框的建议就能用上它打开的文件夹。</source>
-        <translation>В настройках Rustyfiles (Настройки › Дополнительно) включите «Разрешать скриптам читать открытые папки», и Ctrl+G и предложения диалога смогут использовать папки, открытые в ней.</translation>
+        <source>在 Rustyfiles 的“设置 › 高级”里打开“Let scripts read the open folders”，对话框跳转和建议就能用上它打开的文件夹。</source>
+        <translation>В настройках Rustyfiles (Настройки › Дополнительно) включите «Разрешать скриптам читать открытые папки», и сочетание клавиш для перехода и предложения диалога смогут использовать папки, открытые в ней.</translation>
     </message>
     <message>
         <source>这台电脑没有装显卡驱动</source>
@@ -15760,6 +16418,10 @@
     <message>
         <source>“%1” 启动不了，已停用：%2</source>
         <translation>«%1» не удалось запустить, отключен: %2</translation>
+    </message>
+    <message>
+        <source>插件存储位置不可用。请检查磁盘连接和文件夹权限，然后重启 Win顺。</source>
+        <translation>Папка плагинов недоступна. Проверьте подключение диска и права доступа, затем перезапустите WinShun.</translation>
     </message>
     <message>
         <source>已重新加载 %1</source>
@@ -16230,6 +16892,14 @@
         <source>已启用：呼出键再按一次展开，Esc 关闭（设置里可改回）</source>
         <translation>Включено; закрыть — Esc (Настройки › Горячие клавиши)</translation>
     </message>
+    <message>
+        <source>插件库</source>
+        <translation>Библиотека плагинов</translation>
+    </message>
+    <message>
+        <source>插件库 · %1</source>
+        <translation>Библиотека плагинов · %1</translation>
+    </message>
 </context>
 <context>
     <name>ws::BackgroundStatus</name>
@@ -16526,6 +17196,14 @@
 </context>
 <context>
     <name>ws::Clipboard</name>
+    <message>
+        <source>翻译</source>
+        <translation>Перевести</translation>
+    </message>
+    <message>
+        <source>发送到同步设备…</source>
+        <translation>Отправить на связанное устройство…</translation>
+    </message>
     <message>
         <source>贴首帧到屏幕</source>
         <translation>Закрепить первый кадр на экране</translation>
@@ -17911,6 +18589,34 @@
 <context>
     <name>ws::DropPie</name>
     <message>
+        <source>最近</source>
+        <translation>Недавние</translation>
+    </message>
+    <message>
+        <source>最近用过的文件夹</source>
+        <translation>Недавние папки</translation>
+    </message>
+    <message>
+        <source>还没有最近用过的文件夹</source>
+        <translation>Недавних папок пока нет</translation>
+    </message>
+    <message>
+        <source>从旁边列表点选文件夹放进去</source>
+        <translation>Выберите папку в списке рядом</translation>
+    </message>
+    <message>
+        <source>移到旁边列表，松开就放进去</source>
+        <translation>Переведите на список рядом и отпустите</translation>
+    </message>
+    <message>
+        <source>点“收藏”加进来，或从“最近”选择</source>
+        <translation>Нажмите «В избранное» или выберите в «Недавних»</translation>
+    </message>
+    <message>
+        <source>拖到“收藏”加进来，或从“最近”选择</source>
+        <translation>Перетащите на «В избранное» или выберите в «Недавних»</translation>
+    </message>
+    <message>
         <source>点中间或按 Esc 取消</source>
         <translation>Щёлкните в центре или нажмите Esc для отмены</translation>
     </message>
@@ -18437,6 +19143,34 @@
 <context>
     <name>ws::FilePreview</name>
     <message>
+        <source>文件正被其他程序占用，暂时读不到字节内容。请关闭占用程序后重试</source>
+        <translation>Файл занят другой программой, поэтому прочитать его байты сейчас нельзя. Закройте эту программу и попробуйте снова</translation>
+    </message>
+    <message>
+        <source>没有读取这个文件的权限</source>
+        <translation>Нет прав на чтение этого файла</translation>
+    </message>
+    <message>
+        <source>读取二进制内容失败（错误 %1）。请稍后再试；若仍失败，请到「设置 › 常规 › 诊断日志」导出 WinShun-diagnostics.zip 发给开发者</source>
+        <translation>Не удалось прочитать двоичные данные (ошибка %1). Повторите позже; если проблема сохранится, экспортируйте WinShun-diagnostics.zip в «Настройки › Общие › Журналы диагностики» и отправьте разработчику</translation>
+    </message>
+    <message>
+        <source>前 %1</source>
+        <translation>Первые %1</translation>
+    </message>
+    <message>
+        <source>十六进制</source>
+        <translation>Hex</translation>
+    </message>
+    <message>
+        <source>十六进制 · 前 %1</source>
+        <translation>Hex · первые %1</translation>
+    </message>
+    <message>
+        <source>十六进制 · %1</source>
+        <translation>Hex · %1</translation>
+    </message>
+    <message>
         <source>%1 文件</source>
         <translation>%1 Файл</translation>
     </message>
@@ -18448,13 +19182,21 @@
         <source>插件没有提供内容</source>
         <translation>Плагин не предоставил содержимое</translation>
     </message>
-    <message>
-        <source>插件提供的文字 · 前 %1 行</source>
-        <translation>Текст из плагина · первые %1 строк</translation>
+    <message numerus="yes">
+        <source>插件提供的文字 · 前 %n 行</source>
+        <translation>
+            <numerusform>Текст из плагина · показана %n строка</numerusform>
+            <numerusform>Текст из плагина · показаны %n строки</numerusform>
+            <numerusform>Текст из плагина · показано %n строк</numerusform>
+        </translation>
     </message>
-    <message>
-        <source>插件提供的文字 · %1 行</source>
-        <translation>Текст из плагина · %1 строк</translation>
+    <message numerus="yes">
+        <source>插件提供的文字 · %n 行</source>
+        <translation>
+            <numerusform>Текст из плагина · %n строка</numerusform>
+            <numerusform>Текст из плагина · %n строки</numerusform>
+            <numerusform>Текст из плагина · %n строк</numerusform>
+        </translation>
     </message>
     <message>
         <source>找不到这个文件，可能已被移动或删除</source>
@@ -18522,13 +19264,21 @@
         <source>只显示文字</source>
         <translation>Только текст</translation>
     </message>
-    <message>
-        <source>前 %1 行</source>
-        <translation>Первые %1 строк</translation>
+    <message numerus="yes">
+        <source>前 %n 行</source>
+        <translation>
+            <numerusform>Показана %n строка из начала файла</numerusform>
+            <numerusform>Показаны %n строки из начала файла</numerusform>
+            <numerusform>Показано %n строк из начала файла</numerusform>
+        </translation>
     </message>
-    <message>
-        <source>%1 行</source>
-        <translation>Строк: %1</translation>
+    <message numerus="yes">
+        <source>%n 行</source>
+        <translation>
+            <numerusform>%n строка</numerusform>
+            <numerusform>%n строки</numerusform>
+            <numerusform>%n строк</numerusform>
+        </translation>
     </message>
     <message>
         <source>类型</source>
@@ -18707,16 +19457,72 @@
         <translation> (%1)</translation>
     </message>
     <message>
-        <source>WPS 的预览组件未注册或已失效%1。可在开始菜单打开「WPS Office 配置工具 › 高级 › 重置修复」重新注册组件后再点“重试”；仍有问题请导出诊断包发给开发者</source>
-        <translation>Обработчик просмотра WPS не зарегистрирован или повреждён%1. Откройте «Средство настройки WPS Office › Дополнительно › Сброс и восстановление» в меню «Пуск», затем нажмите «Попробовать снова» или экспортируйте диагностику для разработчика</translation>
+        <source>WPS 预览不可用%1。请在 WPS 首页「设置 › 系统预览窗格设置」开启该格式的预览。若已开启，请在「配置和修复工具 › 高级 › 重置修复」点“重新注册组件”。仍有问题请导出诊断发给开发者</source>
+        <translation>Просмотр WPS недоступен%1. Включите формат в WPS › Настройки › Область просмотра. Уже включён? Повторите регистрацию компонентов в средстве восстановления WPS. Не помогло? Отправьте диагностику разработчику.</translation>
+    </message>
+    <message>
+        <source>WPS 预览不可用%1，暂不支持内置幻灯片排版预览。请在 WPS 首页「设置 › 系统预览窗格设置」开启该格式的预览。若已开启，请在「配置和修复工具 › 高级 › 重置修复」点“重新注册组件”。仍有问题请导出诊断发给开发者</source>
+        <translation>Просмотр WPS недоступен%1; встроенный рендеринг слайдов не поддерживается. Включите формат в WPS › Настройки › Область просмотра. Уже включён? Повторите регистрацию компонентов в средстве восстановления WPS. Не помогло? Отправьте диагностику разработчику.</translation>
     </message>
     <message>
         <source>Microsoft Office 的预览组件未注册或已失效%1。可在系统「已安装的应用」里对 Office 执行“快速修复”后再点“重试”；仍有问题请导出诊断包发给开发者</source>
         <translation>Обработчик просмотра Microsoft Office не зарегистрирован или повреждён%1. Выполните «Быстрое восстановление» Office в «Установленных приложениях» Windows, затем нажмите «Попробовать снова» или экспортируйте диагностику для разработчика</translation>
     </message>
     <message>
+        <source>Microsoft Office 的预览组件未注册或已失效%1，暂不支持内置幻灯片排版预览。可在系统「已安装的应用」里对 Office 执行“快速修复”后再点“重试”；仍有问题请导出诊断包发给开发者</source>
+        <translation>Обработчик просмотра Microsoft Office не зарегистрирован или повреждён%1; встроенный рендеринг слайдов не поддерживается. Выполните «Быстрое восстановление» Office в «Установленных приложениях» Windows, затем нажмите «Попробовать снова» или экспортируйте диагностику для разработчика</translation>
+    </message>
+    <message>
         <source>系统的 Office / WPS 预览组件未注册或已失效%1。可在「WPS 配置工具 › 重置修复」或系统「已安装的应用 › Office 快速修复」修复后再点“重试”；仍有问题请导出诊断包发给开发者</source>
         <translation>Обработчик просмотра Office / WPS не зарегистрирован или повреждён%1. Выполните восстановление в «Средстве настройки WPS» или «Быстрое восстановление» Office в Windows, затем нажмите «Попробовать снова» или экспортируйте диагностику для разработчика</translation>
+    </message>
+    <message>
+        <source>系统的 Office / WPS 预览组件未注册或已失效%1，暂不支持内置幻灯片排版预览。可在「WPS 配置工具 › 重置修复」或系统「已安装的应用 › Office 快速修复」修复后再点“重试”；仍有问题请导出诊断包发给开发者</source>
+        <translation>Обработчик просмотра Office / WPS не зарегистрирован или повреждён%1; встроенный рендеринг слайдов не поддерживается. Выполните восстановление в «Средстве настройки WPS» или «Быстрое восстановление» Office в Windows, затем нажмите «Попробовать снова» или экспортируйте диагностику для разработчика</translation>
+    </message>
+    <message>
+        <source>暂不支持内置幻灯片排版预览。请在 WPS 首页「设置 › 系统预览窗格设置」开启该格式的预览；若已开启，请在「配置和修复工具 › 高级 › 重置修复」点“重新注册组件”</source>
+        <translation>Встроенный рендеринг слайдов не поддерживается. Включите формат в WPS › Настройки › Область просмотра; если уже включён, повторите регистрацию компонентов в средстве восстановления WPS</translation>
+    </message>
+    <message>
+        <source>WPS 未开启该格式的预览，不能按原样显示。请在 WPS 首页「设置 › 系统预览窗格设置」开启；若已开启，请在「配置和修复工具 › 高级 › 重置修复」点“重新注册组件”</source>
+        <translation>Просмотр WPS для этого формата выключен. Включите его в WPS › Настройки › Область просмотра; если уже включён, повторите регистрацию компонентов в средстве восстановления WPS</translation>
+    </message>
+    <message>
+        <source>暂不支持内置幻灯片排版预览，Microsoft Office 预览组件未注册。可在系统「已安装的应用」里对 Office 执行“快速修复”</source>
+        <translation>Встроенный рендеринг слайдов не поддерживается, а обработчик просмотра Microsoft Office не зарегистрирован. Выполните «Быстрое восстановление» Office в «Установленных приложениях» Windows</translation>
+    </message>
+    <message>
+        <source>Microsoft Office 预览组件未注册，不能按原样显示。可在系统「已安装的应用」里对 Office 执行“快速修复”</source>
+        <translation>Обработчик просмотра Microsoft Office не зарегистрирован. Выполните «Быстрое восстановление» Office в «Установленных приложениях» Windows</translation>
+    </message>
+    <message>
+        <source>电脑上没有它的预览程序，暂不支持内置幻灯片排版预览（WPS 演示文件请安装较新的 WPS Office 并开启系统预览窗格）</source>
+        <translation>Обработчик просмотра не установлен, а встроенный рендеринг слайдов не поддерживается (для презентаций WPS установите свежий WPS Office и включите область просмотра)</translation>
+    </message>
+    <message>
+        <source>电脑上没有它的预览程序，暂不支持内置幻灯片排版预览（请安装 Microsoft Office 或较新的 WPS Office 并开启预览）</source>
+        <translation>Обработчик просмотра не установлен, а встроенный рендеринг слайдов не поддерживается (установите Microsoft Office или свежий WPS Office и включите просмотр)</translation>
+    </message>
+    <message>
+        <source>超过 64 MB，没有读取里面的文字，请直接打开查看</source>
+        <translation>Размер больше 64 МБ, текст не извлекался. Откройте файл напрямую</translation>
+    </message>
+    <message>
+        <source>文档已加密，请打开并输入密码查看</source>
+        <translation>Документ защищён паролем. Откройте его и введите пароль для просмотра</translation>
+    </message>
+    <message>
+        <source>没有可提取的文字（可能主要是图片），暂不支持内置幻灯片排版预览，请直接打开查看</source>
+        <translation>Нет извлекаемого текста (возможно, в основном изображения). Встроенный рендеринг слайдов не поддерживается; откройте файл напрямую</translation>
+    </message>
+    <message>
+        <source>没有可提取的文字，请直接打开查看</source>
+        <translation>Нет извлекаемого текста. Откройте файл напрямую</translation>
+    </message>
+    <message>
+        <source>没能读出里面的文字（格式不支持、文件被占用或已损坏），请直接打开查看</source>
+        <translation>Не удалось извлечь текст (неподдерживаемый формат, файл занят или повреждён). Откройте файл напрямую</translation>
     </message>
     <message>
         <source>系统的预览组件未注册或已失效%1，可尝试修复安装对应软件；仍有问题请导出诊断包发给开发者</source>
@@ -18777,6 +19583,34 @@
     <message>
         <source>诊断包已生成，把 WinShun-diagnostics.zip 发给开发者即可</source>
         <translation>Диагностический архив готов. Отправьте WinShun-diagnostics.zip разработчику.</translation>
+    </message>
+    <message>
+        <source>文件超过 64 MB，请用 Excel 或 WPS 打开后复制</source>
+        <translation>Файл больше 64 МБ. Для копирования ячеек откройте его в Excel или WPS.</translation>
+    </message>
+    <message>
+        <source>表格已加密，请用 Excel 或 WPS 打开并输入密码</source>
+        <translation>Откройте зашифрованную книгу в Excel или WPS и введите пароль.</translation>
+    </message>
+    <message>
+        <source>没有可复制的单元格</source>
+        <translation>Нет ячеек для копирования</translation>
+    </message>
+    <message>
+        <source>读取单元格时出错，文件可能被占用。请稍后重试，仍有问题请从设置导出 WinShun-diagnostics.zip</source>
+        <translation>Не удалось прочитать ячейки. Возможно, файл занят. Повторите попытку позже. Если ошибка останется, экспортируйте WinShun-diagnostics.zip в настройках.</translation>
+    </message>
+    <message>
+        <source>表格格式不支持或文件已损坏，请用 Excel 或 WPS 打开后另存为 .xlsx</source>
+        <translation>Формат не поддерживается или файл повреждён. Откройте его в Excel или WPS и сохраните копию в формате .xlsx.</translation>
+    </message>
+    <message>
+        <source>仅显示部分单元格</source>
+        <translation>Показана только часть ячеек</translation>
+    </message>
+    <message>
+        <source>内置表格</source>
+        <translation>Таблица</translation>
     </message>
 </context>
 <context>
@@ -19772,6 +20606,10 @@
         <translation>,</translation>
     </message>
     <message>
+        <source>文档</source>
+        <translation>документах</translation>
+    </message>
+    <message>
         <source>文档和 %1 等文件</source>
         <translation>документы, файлы %1 и другое</translation>
     </message>
@@ -19790,6 +20628,10 @@
     <message>
         <source>按 Tab 补全；Enter 直接进入</source>
         <translation>Tab завершает ввод; Enter сразу открывает</translation>
+    </message>
+    <message>
+        <source>Enter 执行 · 关键词 %1</source>
+        <translation>Enter — выполнить · ключевое слово %1</translation>
     </message>
     <message>
         <source>索引尚未建完</source>
@@ -20445,7 +21287,7 @@
     </message>
     <message>
         <source>已不显示常用应用，可在 设置 › 结果列表 里重新打开</source>
-        <translation>Часто используемые приложения скрыты; включите их снова в Настройках › Список результатов</translation>
+        <translation>Часто используемые приложения скрыты; включите их снова в Настройках › Результаты</translation>
     </message>
     <message>
         <source>已把“%1”加入收藏夹</source>
@@ -20674,6 +21516,18 @@
     <message>
         <source>唤起窗口</source>
         <translation>Показать окно</translation>
+    </message>
+    <message>
+        <source>关闭窗口</source>
+        <translation>Закрыть окно</translation>
+    </message>
+    <message>
+        <source>已请求关闭“%1”</source>
+        <translation>Запрошено закрытие «%1»</translation>
+    </message>
+    <message>
+        <source>一次最多打开 %1 项，请减少选中数量</source>
+        <translation>Можно открыть не более %1 элементов за раз; выберите меньше</translation>
     </message>
     <message>
         <source>新开一个</source>
@@ -22249,7 +23103,7 @@
     </message>
     <message>
         <source>电子书</source>
-        <translation>Электронные книги</translation>
+        <translation>Эл. книги</translation>
     </message>
     <message>
         <source>代码</source>
@@ -22947,6 +23801,14 @@
         <translation>%1 не делит папки</translation>
     </message>
     <message>
+        <source>选择存放插件的文件夹（将在里面创建 WinShun\plugins）</source>
+        <translation>Выберите папку для плагинов (в ней будет создана WinShun\plugins)</translation>
+    </message>
+    <message>
+        <source>请选择本机固定 NTFS 磁盘上的新位置，不能使用已有目录或原目录的子目录。</source>
+        <translation>Выберите новую папку вне исходной на локальном несъёмном диске NTFS.</translation>
+    </message>
+    <message>
         <source>选择备份文件夹（可以选同步盘里的文件夹）</source>
         <translation>Выберите папку для резервного копирования (можно выбрать папку в облачном диске)</translation>
     </message>
@@ -23297,6 +24159,10 @@
     <message>
         <source>这个快捷键用于输入或其他操作，请换一个</source>
         <translation>Эта горячая клавиша зарезервирована для ввода или другого действия. Выберите другую.</translation>
+    </message>
+    <message>
+        <source>%1 不可用，仍使用 %2。请换一个组合键。</source>
+        <translation>Сочетание %1 недоступно. По-прежнему действует %2. Выберите другое сочетание.</translation>
     </message>
     <message>
         <source>这个快捷键已用于全局操作，请换一个</source>
@@ -23876,6 +24742,14 @@
 </context>
 <context>
     <name>ws::VideoView</name>
+    <message>
+        <source>Windows 未识别 %1 音轨。请在「设置 › 插件」中安装或启用「媒体预览增强」。</source>
+        <translation>Нет звука %1. Установите или включите «Улучшенный предпросмотр медиа» в настройках плагинов.</translation>
+    </message>
+    <message>
+        <source>请重装「媒体预览增强」（%1）。若仍无声，请导出 WinShun-diagnostics.zip 发给开发者。</source>
+        <translation>Переустановите медиаплагин (%1). Если звука нет, отправьте разработчику WinShun-diagnostics.zip.</translation>
+    </message>
     <message>
         <source>系统解码器不支持这个视频（%1）。在「设置 › 插件 › 插件库」安装「媒体预览增强」插件即可预览。</source>
         <translation>Windows не может декодировать это видео (%1). Установите плагин «Улучшенный предпросмотр медиа» в разделе Настройки › Плагины › Библиотека.</translation>

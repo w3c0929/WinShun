@@ -32,6 +32,7 @@
 #include "WinShunUri.h"
 #include "platform/Credentials.h"
 #include "platform/DialogJump.h"
+#include "DialogMemory.h"
 #include "DialogRuleStore.h"
 #include "platform/ExternalPreview.h"
 #include "platform/FileDialog.h"
@@ -271,6 +272,12 @@ void App::applyDropPie()
             }, Qt::QueuedConnection);
         };
         auto pie = std::make_unique<DropPie>(m_favorites.get(), m_places.get(), m_fileOperations.get(), notify);
+        pie->setRecentSource([this] {
+            if (!m_history)
+                return QList<recentfolders::TimedPath> {};
+            const auto apps = m_apps ? m_apps->apps() : nullptr;
+            return recentfolders::fromHistory(*m_history, apps.get());
+        });
         QQmlComponent component(m_qml.get(), u"WinShun"_s, u"DropPieWindow"_s);
         QObject* object = component.createWithInitialProperties({{u"dropPie"_s, QVariant::fromValue(pie.get())}});
         auto* window = qobject_cast<QQuickWindow*>(object);
@@ -426,6 +433,7 @@ void App::applyDialogs()
         m_dialogBar->setApps(m_apps.get());
         m_dialogBar->setExcludedFiles(m_settings.excludedTypes, m_settings.excludedFileNames);
         m_dialogBar->setKinds(m_settings.namedFileTypes(), m_settings.folderKeyword, m_settings.quickFilters);
+        m_dialogBar->setTypeKeywordSpace(m_settings.typeKeywordSpace);
         m_dialogBar->setExcludedApps(m_settings.dialogBarExcludedApps);
         m_dialogBar->setPlace(m_settings.dialogBarPlace);
         m_dialogBar->setScope(m_settings.dialogBarFolderOnly, m_settings.dialogBarFolderFirst);
@@ -447,7 +455,12 @@ void App::applyDialogs()
         m_dialogBar->setElevatedNavAvailable(m_serviceNav && m_serviceNav->available());
     }
 
-    const bool followDialogs = m_settings.dialogJump || m_settings.dialogBar || m_settings.dialogAutoJump;
+    const bool followDialogs = m_settings.dialogJump || m_settings.dialogBar || m_settings.dialogAutoJump
+        || m_settings.dialogRememberFolder;
+    if (m_settings.dialogRememberFolder && !m_dialogMemory) {
+        m_dialogMemory = std::make_unique<DialogMemory>(Settings::dataDir() + u"/dialog-folders.json"_s);
+        m_dialogMemory->load();
+    }
     if (followDialogs && !m_serviceNav) {
         // The background pipe client that asks the service to navigate elevated
         // dialogs (#104); it tells us when that ability appears or goes.
@@ -466,10 +479,13 @@ void App::applyDialogs()
         dialogRules(); // before the first look at the window in front
     if (followDialogs && !m_dialogJump) {
         DialogJump::Callbacks callbacks;
-        callbacks.setHotkey = [this](bool on) {
-            if (on)
-                return m_messages->registerHotkey(kDialogJumpHotkeyId, u"Ctrl+G"_s);
-            m_messages->unregisterHotkey(kDialogJumpHotkeyId);
+        callbacks.setHotkey = [this](const QString& shortcut) {
+            if (shortcut.isEmpty())
+                m_messages->unregisterHotkey(kDialogJumpHotkeyId);
+            else if (!m_messages->registerHotkey(kDialogJumpHotkeyId, shortcut))
+                return false;
+            if (m_dialogBar)
+                m_dialogBar->setJumpHotkey(shortcut);
             return true;
         };
         callbacks.dialogChanged = [this](HWND dialog) {
@@ -486,10 +502,13 @@ void App::applyDialogs()
             }
             if (tessoaPicker && (filedialog::kind(dialog) != filedialog::Kind::Tessoa || elevated))
                 tessoaPickerFront(dialog);
-            if (m_dialogBar && (!dialog || m_barWindow || createBarWindow())) {
-                if (dialog)
-                    barComing();
-                m_dialogBar->setDialog(dialog);
+            if (m_dialogBar) {
+                const bool created = dialog && !m_barWindow && createBarWindow();
+                if (!dialog || m_barWindow) {
+                    if (dialog)
+                        barComing();
+                    m_dialogBar->setDialog(dialog, dialog && m_dialogJump ? m_dialogJump->lastAwaitMs() : 0, created);
+                }
             }
             if (dialog && m_typing)
                 m_typing->checkFront();
@@ -530,6 +549,13 @@ void App::applyDialogs()
             return (m_dialogPreview && m_dialogPreview->owns(window))
                 || (m_quickLook && m_quickLook->preview() && m_quickLook->preview()->owns(window));
         };
+        callbacks.rememberedFolder = [this](const QString& program) -> std::wstring {
+            return m_dialogMemory ? m_dialogMemory->folderFor(program).toStdWString() : std::wstring();
+        };
+        callbacks.rememberFolder = [this](const QString& program, const std::wstring& folder) {
+            if (m_dialogMemory)
+                m_dialogMemory->remember(program, QString::fromStdWString(folder));
+        };
         m_dialogJump = std::make_unique<DialogJump>(std::move(callbacks));
         updateCompanions();
     } else if (!followDialogs) {
@@ -537,12 +563,26 @@ void App::applyDialogs()
         m_serviceNav.reset();
     }
     if (m_dialogJump) {
-        m_dialogJump->setHotkeyEnabled(m_settings.dialogJump);
+        updateDialogHotkey();
         m_dialogJump->setAutoJump(m_settings.dialogAutoJump, m_settings.dialogAutoJumpWhen != u"back");
+        m_dialogJump->setRememberFolder(m_settings.dialogRememberFolder);
     }
     // Turned on with a file dialog in front: under it at once.
     if (m_dialogBar && !m_barWindow && m_dialogJump && m_dialogJump->dialog() && createBarWindow())
-        m_dialogBar->setDialog(m_dialogJump->dialog());
+        m_dialogBar->setDialog(m_dialogJump->dialog(), m_dialogJump->lastAwaitMs(), true);
+}
+
+void App::updateDialogHotkey()
+{
+    if (!m_dialogJump)
+        return;
+    // The clipboard can keep the file dialog in front while routing its
+    // keys. A registered chord would take precedence over its own bindings.
+    const bool enabled = m_settings.dialogJump && !recordingHotkey() && !m_keyRouter && !clipboardInCharge()
+        && !m_settings.dialogJumpHotkeyTaken(m_settings.dialogJumpHotkey);
+    m_dialogJump->setHotkey(enabled ? m_settings.dialogJumpHotkey : QString());
+    if (m_dialogBar)
+        m_dialogBar->setJumpHotkey(m_dialogJump->registered() ? m_settings.dialogJumpHotkey : QString());
 }
 
 void App::answerAutoJump(const QString& when)

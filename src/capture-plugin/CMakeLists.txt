@@ -30,7 +30,7 @@ foreach(name IN ITEMS CaptureOverlay AnnotateToolbar AnnotateToolIcon AnnotateSt
                       EditWindow EditPinBar EditCropFrame OcrPanel OcrBubble KeyAgainHint LongCapturePanel RecordingPanel RecordingButton RecordingOptions CaptureOptions CaptureSettingsWindow CaptureSaveButton
                       SettingsSearch CaptureKeyHints CaptureKeyList CaptureSizeBox PresenterOverlay PresenterToolbar PinGroupPrompt
                       FormulaPanel CollagePanel PinHistoryPanel CaptureToolbarButtons CaptureToolbarEditor CaptureCodeMarks
-                      CaptureButtonIcon CaptureFamilyButton CaptureFamilyMenu)
+                      CaptureButtonIcon CaptureButtonPopup CaptureFamilyButton CaptureFamilyMenu CaptureCornerHandles)
     list(APPEND own_qml "qml/${name}.qml")
 endforeach()
 winshun_window(WinShunCaptureApp
@@ -45,7 +45,7 @@ winshun_window(WinShunCaptureApp
         LineWindow.cpp LineWindow.h
         LineZoom.cpp LineZoom.h LineHanger.cpp LineHanger.h LayeredPicture.cpp LayeredPicture.h
         PinImage.cpp PinImage.h
-        CapturePreview.cpp CapturePreview.h OcrPreview.cpp CollagePreview.cpp PinHistoryPreview.cpp LongCapturePreview.cpp OverlayPixelsPreview.cpp OverlayLatencyPreview.cpp LinePreview.cpp TaskViewPreview.cpp PresenterPreview.cpp WinShiftSPreview.cpp PinKeyLook.h
+        CapturePreview.cpp CapturePreview.h ToolbarPreview.cpp OcrPreview.cpp CollagePreview.cpp PinHistoryPreview.cpp LongCapturePreview.cpp OverlayPixelsPreview.cpp OverlayLatencyPreview.cpp LinePreview.cpp TaskViewPreview.cpp PresenterPreview.cpp WinShiftSPreview.cpp PinKeyLook.h
         RawClicks.cpp RawClicks.h
         RawKeys.cpp RawKeys.h
         Protocol.cpp Protocol.h
@@ -110,6 +110,8 @@ qt_add_lupdate(WinShunCaptureApp LUPDATE_TARGET capture_lupdate
             ${PROJECT_SOURCE_DIR}/src/capture/PictureWrite.cpp
             ${PROJECT_SOURCE_DIR}/src/capture/PinGroups.cpp
             ${PROJECT_SOURCE_DIR}/src/capture/PinKeyCard.cpp
+            ${PROJECT_SOURCE_DIR}/src/capture/PinTranslateChrome.cpp
+            ${PROJECT_SOURCE_DIR}/src/capture/PinTranslateChrome.h
             ${PROJECT_SOURCE_DIR}/src/capture/Recording.cpp
             ${PROJECT_SOURCE_DIR}/src/capture/RecordingWorker.cpp
     OPTIONS -source-language zh_CN -no-obsolete -locations none)

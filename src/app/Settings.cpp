@@ -1,3 +1,4 @@
+#include "PluginStorage.h"
 #include "Settings.h"
 #include "AppCatalog.h"
 #include "DoubleTapAction.h"
@@ -369,7 +370,7 @@ struct BuiltInFileType {
 };
 constexpr BuiltInFileType kBuiltInFileTypes[] {
     {"documents", QT_TRANSLATE_NOOP("ws::Settings", "文档"),
-        "doc docx docm dot dotx rtf odt wps wpd txt md pdf xls xlsx xlsm xlsb csv ods et ppt pptx pptm pps ppsx odp dps "
+        "doc docx docm dot dotx rtf odt wps wpd txt md pdf ofd xls xlsx xlsm xlsb csv ods et ppt pptx pptm pps ppsx odp dps "
         "vsd vsdx one pages numbers key"},
     {"pictures", QT_TRANSLATE_NOOP("ws::Settings", "图片"),
         "jpg jpeg jfif png gif bmp webp heic heif avif tif tiff ico svg psd ai raw cr2 cr3 nef arw dng orf rw2"},
@@ -981,6 +982,45 @@ bool Settings::hotkeyAllowed(const QString& shortcut)
     return hotkeys::allowed(shortcut);
 }
 
+bool Settings::dialogJumpHotkeyAllowed(const QString& shortcut)
+{
+    // The dialog can have the caret in its file name, address or search box.
+    // Leave editing, renaming, navigation and the bar's own commands alone.
+    const QString key = hotkeys::normalized(shortcut);
+    if (!hotkeys::allowed(key))
+        return false;
+    const auto parts = key.split(u'+');
+    const auto& main = parts.last();
+    if (main == u"tab" || main == u"enter" || main == u"printscreen" || hotkeys::navigationKey(main).vk)
+        return false;
+    if (!parts.contains(u"ctrl") && !parts.contains(u"alt") && !parts.contains(u"win")
+        && !(main.size() > 1 && main.startsWith(u'f')))
+        return false;
+    static const QStringList reserved {u"ctrl+a"_s, u"ctrl+c"_s, u"ctrl+v"_s, u"ctrl+x"_s, u"ctrl+y"_s, u"ctrl+z"_s,
+        u"ctrl+shift+z"_s, u"ctrl+shift+c"_s, u"ctrl+shift+d"_s, u"ctrl+o"_s, u"ctrl+="_s, u"ctrl+-"_s,
+        u"ctrl+f"_s, u"ctrl+e"_s, u"ctrl+l"_s, u"ctrl+d"_s, u"ctrl+shift+n"_s, u"ctrl+space"_s, u"alt+space"_s,
+        u"alt+d"_s, u"alt+f4"_s, u"alt+b"_s, u"alt+r"_s, u"f2"_s, u"f4"_s, u"f5"_s, u"f6"_s, u"f10"_s, u"shift+f10"_s};
+    return !reserved.contains(key);
+}
+
+bool Settings::dialogJumpHotkeyTaken(const QString& shortcut) const
+{
+    const QString key = hotkeys::normalized(shortcut);
+    if (key.size() >= 2 && key.back() >= u'1' && key.back() <= u'9' && key[key.size() - 2] == u'+') {
+        const auto modifier = key.chopped(2);
+        if ((dialogBar && modifier == numberKeys) || (clipboard && modifier == clipboardQuickPaste))
+            return true;
+    }
+    auto used = globalHotkeys();
+    if (dropPie)
+        used.append(dropPieHotkey);
+    if (dialogBar)
+        used.append(previewHotkey);
+    for (const auto& command : commandHotkeys())
+        used.append(command.keys);
+    return previewkeys::usedGlobally(shortcut, used);
+}
+
 bool Settings::setAppName(const QString& path, const QString& name)
 {
     if (path.isEmpty())
@@ -1202,6 +1242,9 @@ void Settings::load()
     if (logoRightClick != u"menu" && logoRightClick != u"top" && logoRightClick != u"center" && logoRightClick != u"restore")
         logoRightClick = d.logoRightClick;
     dialogJump = readOrDefault(s, u"Launcher/DialogJump"_s, d.dialogJump);
+    dialogJumpHotkey = readOrDefault(s, u"Launcher/DialogJumpHotkey"_s, d.dialogJumpHotkey).trimmed();
+    if (!dialogJumpHotkeyAllowed(dialogJumpHotkey))
+        dialogJumpHotkey = d.dialogJumpHotkey;
     dialogBar = readOrDefault(s, u"Launcher/DialogBar"_s, d.dialogBar);
     dialogBarPlace = readOrDefault(s, u"Launcher/DialogBarPlace"_s, d.dialogBarPlace).trimmed().toLower();
     if (dialogBarPlace != u"below" && dialogBarPlace != u"left" && dialogBarPlace != u"right")
@@ -1221,6 +1264,7 @@ void Settings::load()
         dialogAutoJumpWhen = d.dialogAutoJumpWhen;
     // Turned on before there was the question: no need to ask.
     dialogAutoJumpAsked = readOrDefault(s, u"Launcher/DialogAutoJumpAsked"_s, dialogAutoJump);
+    dialogRememberFolder = readOrDefault(s, u"Launcher/DialogRememberFolder"_s, d.dialogRememberFolder);
     dialogBarExcludedApps = readOrDefault(s, u"Launcher/DialogBarExcludedApps"_s, d.dialogBarExcludedApps);
     fileManager = readOrDefault(s, u"Launcher/FileManager"_s, d.fileManager).trimmed().toLower();
     if (std::ranges::none_of(filemanager::kSettingNames, [&](const auto& entry) { return fileManager == QLatin1StringView(entry.second); }))
@@ -1373,7 +1417,13 @@ void Settings::load()
     startPlaceComputer = readOrDefault(s, u"Results/StartPlaceComputer"_s, d.startPlaceComputer);
     startPlaceDocuments = readOrDefault(s, u"Results/StartPlaceDocuments"_s, d.startPlaceDocuments);
     startPlacesAtBottom = readOrDefault(s, u"Results/StartPlacesAtBottom"_s, d.startPlacesAtBottom);
-    favoriteTiles = readOrDefault(s, u"Results/FavoriteTiles"_s, d.favoriteTiles);
+    if (s.contains(u"Results/FavoriteStyle"_s)) {
+        favoriteStyle = readOrDefault(s, u"Results/FavoriteStyle"_s, d.favoriteStyle).trimmed().toLower();
+        if (favoriteStyle != u"tiles" && favoriteStyle != u"icons")
+            favoriteStyle = d.favoriteStyle;
+    } else {
+        favoriteStyle = readOrDefault(s, u"Results/FavoriteTiles"_s, false) ? u"tiles"_s : u"list"_s;
+    }
     favoriteTileLines = std::clamp(readOrDefault(s, u"Results/FavoriteTileLines"_s, d.favoriteTileLines), 1, 10);
     if (startList != u"modified" && startList != u"none")
         startList = d.startList;
@@ -1802,8 +1852,9 @@ void Settings::load()
             }
             webShortcuts = legacy ? readWebShortcuts(s, defaults, webSuggestions) : defaults;
             QJsonArray legacyCommands;
-            QFile userManifest(QDir(dataDir()).filePath(u"plugins/winshun.web/plugin.json"_s));
-            if (userManifest.open(QIODevice::ReadOnly) && userManifest.size() <= (1 << 20)) {
+            const QString root = pluginstorage::folder(dataDir());
+            QFile userManifest(QDir(root).filePath(u"winshun.web/plugin.json"_s));
+            if (!root.isEmpty() && userManifest.open(QIODevice::ReadOnly) && userManifest.size() <= (1 << 20)) {
                 const auto object = QJsonDocument::fromJson(userManifest.readAll()).object();
                 if (!object.contains(u"runtime"_s) && object.value(u"id"_s).toString() == webplugin::kId)
                     legacyCommands = object.value(u"commands"_s).toArray();
@@ -1890,6 +1941,7 @@ void Settings::writeTo(QSettings& s) const
     s.setValue(u"Launcher/History"_s, recordHistory);
     s.setValue(u"Launcher/RememberAdmin"_s, rememberAdmin);
     s.setValue(u"Launcher/DialogJump"_s, dialogJump);
+    s.setValue(u"Launcher/DialogJumpHotkey"_s, dialogJumpHotkey);
     s.setValue(u"Launcher/DialogBar"_s, dialogBar);
     s.setValue(u"Launcher/DialogBarPlace"_s, dialogBarPlace);
     s.setValue(u"Launcher/DialogBarFolderOnly"_s, dialogBarFolderOnly);
@@ -1905,6 +1957,7 @@ void Settings::writeTo(QSettings& s) const
     s.setValue(u"Launcher/DialogAutoJump"_s, dialogAutoJump);
     s.setValue(u"Launcher/DialogAutoJumpWhen"_s, dialogAutoJumpWhen);
     s.setValue(u"Launcher/DialogAutoJumpAsked"_s, dialogAutoJumpAsked);
+    s.setValue(u"Launcher/DialogRememberFolder"_s, dialogRememberFolder);
     s.setValue(u"Launcher/DialogBarExcludedApps"_s, dialogBarExcludedApps);
     s.setValue(u"Launcher/FileManager"_s, fileManager);
     s.setValue(u"Launcher/FileManagerOpenCommand"_s, fileManagerOpenCommand);
@@ -2003,7 +2056,8 @@ void Settings::writeTo(QSettings& s) const
     s.setValue(u"Results/StartPlaceComputer"_s, startPlaceComputer);
     s.setValue(u"Results/StartPlaceDocuments"_s, startPlaceDocuments);
     s.setValue(u"Results/StartPlacesAtBottom"_s, startPlacesAtBottom);
-    s.setValue(u"Results/FavoriteTiles"_s, favoriteTiles);
+    s.setValue(u"Results/FavoriteStyle"_s, favoriteStyle);
+    s.setValue(u"Results/FavoriteTiles"_s, favoriteTiles());
     s.setValue(u"Results/FavoriteTileLines"_s, favoriteTileLines);
     s.setValue(u"Launcher/ClearAfterMinutes"_s, clearAfterMinutes);
     s.setValue(u"Launcher/ClearOnOpen"_s, clearAfterMinutes == 0);
@@ -2237,7 +2291,7 @@ OwnFolders Settings::ownFolders() const
         std::wstring p = normalizePath(path);
         return p.size() == 2 && p[1] == L':' ? std::wstring() : p;
     };
-    OwnFolders own {.data = folder(dataDir()), .index = {}, .plugins = normalizePath(dataDir() + u"\\plugins"_s)};
+    OwnFolders own {.data = folder(dataDir()), .index = {}, .plugins = normalizePath(pluginstorage::folder(dataDir()))};
     if (!indexFolder.isEmpty()) {
         if (std::wstring index = folder(indexDir()); !win32::equalsIgnoreCase(index, own.data))
             own.index = std::move(index);
@@ -2274,8 +2328,10 @@ CrawlRules Settings::crawlRules() const
     }
     if (searchOwnData && !own.data.empty())
         rules.lowPriorityPaths.push_back(own.data);
-    rules.keptPaths.push_back(own.plugins);
-    rules.lowPriorityPaths.push_back(own.plugins);
+    if (!own.plugins.empty()) {
+        rules.keptPaths.push_back(own.plugins);
+        rules.lowPriorityPaths.push_back(own.plugins);
+    }
     for (const QString& n : excludedNames) {
         if (!n.trimmed().isEmpty() && !everythingCompat)
             rules.excludedNames.push_back(normalizeName(n));

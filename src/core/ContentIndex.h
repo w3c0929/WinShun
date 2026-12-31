@@ -110,7 +110,7 @@ private:
 
     TextEncoding m_encoding;
     unsigned m_codePage;
-    bool m_doubleByte = false; // the ANSI code page has characters of two bytes
+    std::optional<bool> m_doubleByte; // checked when the first ANSI bytes arrive
     std::string m_carry; // the start of a character cut off by the end of a chunk
     char16_t m_highSurrogate = 0;
     char32_t m_previous = 0; // the character before, when it is indexed
@@ -143,7 +143,7 @@ private:
 // little to find, and a search reads them for nearly every phrase, since they
 // have nearly every gram (minified bundles, exported data of tens of MB).
 // Documents are another matter: most of a large one is pictures, and the text
-// read out of one is limited anyway (DocExtractor::kMaxText).
+// read out of one is limited anyway (DocExtractor::kMaxText, kMaxWorkbookText).
 struct ContentSizeLimits {
     enum Kind : std::uint8_t {
         Text, // plain text, notes, logs, tables: what people write and keep (and the extensions not listed)
@@ -517,7 +517,7 @@ private:
     std::map<grams::Fingerprint, ContentId> m_memoryContents; // those contents
     bool m_flushing = false; // memory is being written to a segment (flush)
     std::condition_variable_any m_flushed; // ... no longer
-    std::uint64_t m_generation = 0; // goes up when contents are dropped (resetLocked) or numbered anew (merge)
+    std::uint64_t m_generation = 0; // contents dropped, renumbered or moved out of m_memoryContents
     ContentId m_contentEnd = 0;
     std::uint64_t m_nextSegment = 1;
     std::vector<std::uint64_t> m_obsolete; // segment files no longer used, to delete once no snapshot refers to them

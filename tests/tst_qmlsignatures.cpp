@@ -173,6 +173,20 @@ class QmlSignaturesTest : public QObject {
     Q_OBJECT
 
 private slots:
+    // Qt 6.12 paints a caption on entering full screen even for a frameless
+    // tool. Its thin system font can open every installed font (#893).
+    void fullScreenOverlaysOmitTheNativeCaption()
+    {
+        const QRegularExpression flags(uR"(\bflags\s*:\s*([^\n]+))"_s);
+        // F11 fills the work area, which is the entire monitor without a taskbar.
+        for (const auto& name : {u"capture-plugin/qml/CaptureOverlay.qml"_s, u"capture-plugin/qml/PresenterOverlay.qml"_s,
+                 u"app/qml/Main.qml"_s}) {
+            const QString source = withoutComments(read(kRoot + u"/src/"_s + name));
+            const QString hints = flags.match(source).captured(1);
+            QVERIFY2(hints.contains(u"Qt.CustomizeWindowHint") && !hints.contains(u"Qt.WindowTitleHint"), qPrintable(name));
+        }
+    }
+
     void theScannerSeesEveryForm()
     {
         QCOMPARE(joined(signatureTypes(u"function a(x: RowAction): real {}\n"
@@ -278,7 +292,7 @@ private slots:
             if (QFileInfo(path).dir().dirName() == u"qml")
                 controls.insert(QFileInfo(path).completeBaseName());
         }
-        static const QRegularExpression word(uR"(\b[A-Z]\w+\b)"_s);
+        static const QRegularExpression word(uR"(\b[A-Z]\w+\b(?!\.(?:cpp|h|hpp|c|qml|ts)\b))"_s);
         static const QRegularExpression comment(uR"(^[ \t]*#[^\n]*)"_s, QRegularExpression::MultilineOption);
         static const QRegularExpression object(uR"((?:^|[:{;])[ \t]*([A-Z]\w+)[ \t]*\{)"_s,
             QRegularExpression::MultilineOption);

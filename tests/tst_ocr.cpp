@@ -1374,6 +1374,33 @@ private slots:
         QVERIFY(CaptureOcr::mergeLines(u" \n\t "_s).isEmpty());
     }
 
+    void translationRetryIsBounded()
+    {
+        using namespace ws::capture;
+        QList<TextBlock> blocks;
+        for (int i = 0; i < 36; ++i)
+            blocks.append(TextBlock {{}, QString::number(i)});
+        const auto batches = translationBatches(blocks);
+        QCOMPARE(batches.size(), 1);
+        const auto retry = batches.first().retry(blocks);
+        QCOMPARE(retry.size(), 4);
+        QStringList parts;
+        qsizetype next = 0;
+        for (const auto& group : retry) {
+            QCOMPARE(group.first, next);
+            next += group.count;
+            parts.append(group.text);
+            QVERIFY(group.retry(blocks).isEmpty());
+        }
+        QCOMPARE(next, blocks.size());
+        QCOMPARE(parts.join(u'\n'), batches.first().text);
+        blocks[0].text = QString(2400, u'a');
+        const auto split = translationBatches(blocks);
+        QCOMPARE(split.size(), 2);
+        QVERIFY(split.first().retry(blocks).isEmpty());
+        QCOMPARE(split.last().retry(blocks).last().first, 28);
+    }
+
     // Modern in-place translation: improved paragraph/inline grouping, adaptive
     // frosted backdrop on complex/photo grounds, vector layout zoom sharpness,
     // zero-reOCR selectableLines(), and floating bar / hover tip chrome.
@@ -1464,6 +1491,14 @@ private slots:
         const TranslatedLayout pending = buildPendingLayout(gradientPhoto, photoBlocks, font);
         QVERIFY(pending.hasPending());
         QCOMPARE(pending.blocks.size(), 3);
+        const TranslatedLayout preview = buildTranslatedLayout(gradientPhoto, photoBlocks,
+            {u"按下开始"_s, {}, {}}, font, {true, true, true});
+        QVERIFY(preview.hasPending());
+        QCOMPARE(preview.blocks[0].display, u"按下开始"_s);
+        QVERIFY(preview.blocks[1].display.isEmpty());
+        QVERIFY(preview.selectableLines().isEmpty());
+        QVERIFY(preview.allTranslatedText().isEmpty());
+        QVERIFY(renderTranslatedLayout(gradientPhoto, preview) != renderTranslatedLayout(gradientPhoto, pending));
 
         const QStringList photoTranslations {
             u"按下开始键继续你的精彩冒险旅程"_s,
@@ -1587,6 +1622,7 @@ private slots:
             sheetLight.save(QDir(visualOut).filePath(u"translate-light-ui.png"_s));
 
             // (b) Complex dark gradient/photo + frosted glass cards + dark bar + dark tip + pending shimmer.
+            renderTranslatedLayout(gradientPhoto, preview).save(QDir(visualOut).filePath(u"translate-preview.png"_s));
             const QImage photoRendered = renderTranslatedLayout(gradientPhoto, layout);
             QImage photoPending = gradientPhoto.copy();
             {
@@ -1620,22 +1656,23 @@ private slots:
             zoomed.save(QDir(visualOut).filePath(u"translate-2x-vector.png"_s));
 
             // (d) EN & RU localization visual check (Ready / Busy / Error bars + tooltip at 150% DPI).
-            QImage sheetI18n(1100, 640, QImage::Format_RGB32);
+            constexpr int columnWidth = 760;
+            QImage sheetI18n(2 * columnWidth, 640, QImage::Format_RGB32);
             sheetI18n.fill(QColor(232, 236, 242));
             {
                 QPainter p(&sheetI18n);
-                p.fillRect(550, 0, 550, 640, QColor(20, 22, 26));
+                p.fillRect(columnWidth, 0, columnWidth, sheetI18n.height(), QColor(20, 22, 26));
                 const QDir appDir(QCoreApplication::applicationDirPath());
                 const auto drawLocale = [&](const QString& qmName, int xOff, const TranslateChromeLook& lk,
                                             const QString& noTextMsg, const QString& retryLabel) {
                     QTranslator tr;
                     const bool loaded = tr.load(appDir.filePath(qmName)) || tr.load(appDir.filePath(u"tests/"_s + qmName))
                         || tr.load(appDir.filePath(u"src/capture-plugin/"_s + qmName));
-                    if (loaded)
-                        QCoreApplication::installTranslator(&tr);
+                    QVERIFY2(loaded, qPrintable(qmName));
+                    QVERIFY(!tr.translate("ws::capture::PinTranslateBar", "译文").isEmpty());
+                    QCoreApplication::installTranslator(&tr);
                     const auto removeGuard = qScopeGuard([&] {
-                        if (loaded)
-                            QCoreApplication::removeTranslator(&tr);
+                        QCoreApplication::removeTranslator(&tr);
                     });
                     const TranslateBarState rdy {TranslateBarState::Mode::Ready, true, true, u"en"_s, {}, {}, false};
                     const TranslateBarState bsy {TranslateBarState::Mode::Busy, true, true, {}, {}, {}, false};
@@ -1650,7 +1687,7 @@ private slots:
                         u"Adjust monitor resolution, refresh rate and sound output."_s, 1.5, lk));
                 };
                 drawLocale(u"capture_en.qm"_s, 20, lightLook, u"No text found in image"_s, u"Retry"_s);
-                drawLocale(u"capture_ru.qm"_s, 570, darkLook, u"Текст на изображении не найден"_s, u"Повторить"_s);
+                drawLocale(u"capture_ru.qm"_s, columnWidth + 20, darkLook, u"Текст на изображении не найден"_s, u"Повторить"_s);
             }
             sheetI18n.save(QDir(visualOut).filePath(u"translate-i18n-en-ru.png"_s));
         }
@@ -1659,6 +1696,18 @@ private slots:
     void webAddressDetection()
     {
         using ws::capture::CaptureOcr;
+        CaptureOcr reader;
+        QSignalSpy requested(&reader, &CaptureOcr::webSearchRequested);
+        const QString address = u"https://example.com/download?token="_s + QString(1200, u'a') + u"&file=2"_s;
+        reader.webSearch(address);
+        QCOMPARE(requested.size(), 1);
+        const auto link = CaptureOcr::webQuery(requested.takeFirst().at(0).toString());
+        QCOMPARE(link.text, address);
+        QVERIFY(!link.truncated);
+        const auto words = CaptureOcr::webQuery(address + u" notes"_s);
+        QCOMPARE(words.text, address.left(256));
+        QVERIFY(words.truncated);
+
         QCOMPARE(CaptureOcr::webAddress(u"BG4JTS.github.io/ohmy-tab"_s), u"https://BG4JTS.github.io/ohmy-tab"_s);
         QCOMPARE(CaptureOcr::webAddress(u"  https://example.com/a?b=1 \n"_s), u"https://example.com/a?b=1"_s);
         QCOMPARE(CaptureOcr::webAddress(u"localhost:8080/api"_s), u"http://localhost:8080/api"_s);

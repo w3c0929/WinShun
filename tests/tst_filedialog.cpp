@@ -1,3 +1,4 @@
+#include "FixtureIme.h"
 #include "FakeFileDialog.h"
 #include "FakeCustomFileDialog.h"
 #include "FakePathBoxDialog.h"
@@ -99,6 +100,34 @@ int pickerFixture(std::string_view owner, bool dedicatedClass)
     while (std::fread(buffer, 1, sizeof buffer, stdin) > 0) {
     }
     ::DestroyWindow(window);
+    return 0;
+}
+
+// A cross-process stand-in for a frozen/white-screened Open dialog: creates
+// FakeFileDialog, prints its handle, then blocks on stdin without pumping
+// messages until the parent closes stdin; drains queued messages on wake and
+// reports whether goByName ever accepted IDOK or changed the draft file name.
+int stalledDialogFixture(const QString& startFolder, bool hasBox)
+{
+    fakedialog::OpenDialog dialog(startFolder.toStdWString(),
+        hasBox ? fakedialog::AddressBox::Hidden : fakedialog::AddressBox::ShownByClick);
+    if (!dialog.valid())
+        return 1;
+    dialog.enableNameFallback();
+    dialog.setFileName(L"keep-me.cdr");
+    std::printf("%llu\n", static_cast<unsigned long long>(reinterpret_cast<quintptr>(dialog.handle())));
+    std::fflush(stdout);
+    char buffer[64];
+    while (std::fread(buffer, 1, sizeof buffer, stdin) > 0) {
+    }
+    MSG msg {};
+    while (::PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
+        ::TranslateMessage(&msg);
+        ::DispatchMessageW(&msg);
+    }
+    const QByteArray name = QString::fromStdWString(dialog.fileName()).toUtf8();
+    std::printf("%d\n%s\n", dialog.nameAccepted(), name.constData());
+    std::fflush(stdout);
     return 0;
 }
 
@@ -1013,12 +1042,265 @@ private slots:
         QVERIFY(!::IsWindowVisible(dialog.addressEdit()));
     }
 
+    // A responsive dialog whose address bar rejects the text still falls back
+    // to the file name box; an unresponsive dialog (stalled UI thread, e.g.
+    // white-screened during Shell init) must abort without falling back to
+    // goByName (which would waste another 2 s and queue OK clicks).
+    void unresponsiveDialogSkipsFileNameFallback()
+    {
+        QTemporaryDir root;
+        QVERIFY(root.isValid());
+        const QString base = QDir::toNativeSeparators(root.path());
+        const QString target = base + QLatin1Char('\\') + QStringLiteral("target");
+        QVERIFY(QDir(root.path()).mkdir(QStringLiteral("target")));
+
+        // 1. Responsive dialog with rejecting address bar: falls back to goByName.
+        {
+            fakedialog::OpenDialog dialog((base + QStringLiteral("\\start")).toStdWString());
+            QVERIFY(dialog.valid());
+            dialog.enableNameFallback();
+            dialog.setFileName(L"draft.cdr");
+            dialog.setRejectAddressText(true);
+            QVERIFY(fd::goTo(dialog.handle(), target.toStdWString()));
+            QCOMPARE(dialog.nameAccepted(), 1);
+            QCOMPARE(QString::fromStdWString(fd::currentFolder(dialog.handle())), target);
+            QCOMPARE(QString::fromStdWString(dialog.fileName()), QStringLiteral("draft.cdr"));
+        }
+
+        // 2. Unresponsive cross-process dialog (both with an existing hidden
+        //    address box and before the box is created): must abort without
+        //    falling back to goByName (saving the extra 2 s timeout and never
+        //    queueing IDOK or overwriting the draft name).
+        for (const bool hasBox : {true, false}) {
+            QCoreApplication::processEvents();
+            QProcess child;
+            child.start(QCoreApplication::applicationFilePath(),
+                {QStringLiteral("--stalled-dialog-fixture"), base + QStringLiteral("\\start"),
+                    QString::number(hasBox ? 1 : 0)});
+            QVERIFY(child.waitForStarted(5000));
+            QElapsedTimer waitStart;
+            waitStart.start();
+            while (!child.canReadLine() && waitStart.elapsed() < 5000)
+                child.waitForReadyRead(100);
+            const HWND hwnd = reinterpret_cast<HWND>(static_cast<quintptr>(child.readLine().trimmed().toULongLong()));
+            QVERIFY(hwnd != nullptr);
+
+            QElapsedTimer elapsed;
+            elapsed.start();
+            const bool went = fd::goTo(hwnd, target.toStdWString());
+            const qint64 tookMs = elapsed.elapsed();
+
+            child.closeWriteChannel();
+            QVERIFY(child.waitForFinished(5000));
+            const QList<QByteArray> out = child.readAllStandardOutput().trimmed().split('\n');
+            QVERIFY2(out.size() >= 2, out.join(" | ").constData());
+            const int accepted = out[0].trimmed().toInt();
+            const QString finalDraft = QString::fromUtf8(out[1].trimmed());
+
+            QVERIFY(!went);
+            const fd::MoveTrace trace = fd::lastMoveTrace();
+            QCOMPARE(QByteArray(trace.address.stage),
+                QByteArray(hasBox ? "set-send-fail" : "no-box-unresponsive"));
+            QCOMPARE(QByteArray(trace.name.stage), QByteArray(""));
+            QCOMPARE(accepted, 0);
+            QCOMPARE(finalDraft, QStringLiteral("keep-me.cdr"));
+            const qint64 limitMs = hasBox ? 3200 : 2200;
+            QVERIFY2(tookMs < limitMs,
+                qPrintable(QStringLiteral("Unresponsive goTo (hasBox=%1) fell back to goByName (%2 ms)")
+                               .arg(hasBox).arg(tookMs)));
+        }
+    }
+
+    // waitForLocation returns true for XP-style Legacy dialogs (which have no
+    // breadcrumb bar to wait on) and false for modern dialogs whose breadcrumb
+    // bar never populates (still initializing / white-screened).
+    void waitForLocationHandlesLegacyAndUnready()
+    {
+        // Legacy XP-style dialog: SHELLDLL_DefView + fileNameBox + IDOK, no crumbBar.
+        {
+            registerClass(L"SHELLDLL_DefView");
+            const Window dialog(L"#32770");
+            const Window view(L"SHELLDLL_DefView", dialog.handle);
+            const HWND combo = ::CreateWindowExW(0, L"ComboBox", L"", WS_CHILD | WS_VISIBLE | CBS_DROPDOWN,
+                0, 0, 100, 24, dialog.handle, reinterpret_cast<HMENU>(static_cast<INT_PTR>(0x47C)),
+                ::GetModuleHandleW(nullptr), nullptr);
+            const HWND ok = ::CreateWindowExW(0, L"Button", L"OK", WS_CHILD | WS_VISIBLE,
+                0, 30, 60, 24, dialog.handle, reinterpret_cast<HMENU>(static_cast<INT_PTR>(IDOK)),
+                ::GetModuleHandleW(nullptr), nullptr);
+            QVERIFY(dialog.handle && view.handle && combo && ok);
+            QCOMPARE(fd::kind(dialog.handle), Kind::Legacy);
+            QVERIFY(fd::waitForLocation(dialog.handle));
+        }
+
+        // Modern dialog whose breadcrumb caption is still empty (uninitialized):
+        // waitForLocation must report false instead of claiming ready.
+        {
+            fakedialog::OpenDialog unready(L"");
+            QVERIFY(unready.valid());
+            ::SetWindowTextW(unready.crumbs(), L"");
+            QCOMPARE(fd::kind(unready.handle()), Kind::Open);
+            QVERIFY(!fd::waitForLocation(unready.handle()));
+        }
+        QCoreApplication::processEvents();
+    }
+
+    // Privacy-safe failure diagnostics (GitHub #932): record which step failed,
+    // WM_SETTEXT LRESULT, and length/shape of readback mismatches without
+    // storing any paths or file names.
+    void moveTraceRecordsAddressAndNameFailures()
+    {
+        QTemporaryDir root;
+        QVERIFY(root.isValid());
+        const QString base = QDir::toNativeSeparators(root.path());
+        const QString target = base + QLatin1Char('\\') + QStringLiteral("target");
+        QVERIFY(QDir(root.path()).mkdir(QStringLiteral("target")));
+        const std::wstring targetW = target.toStdWString();
+        const int wantFolderLen = static_cast<int>(targetW.size() + 1); // trailing backslash
+
+        // 1. Both address bar and file name box silently ignore WM_SETTEXT.
+        {
+            fakedialog::OpenDialog dialog((base + QStringLiteral("\\start")).toStdWString());
+            QVERIFY(dialog.valid());
+            dialog.enableNameFallback();
+            dialog.setFileName(L"draft.pdf");
+            dialog.setRejectAddressText(true);
+            dialog.setRejectNameText(true);
+            QVERIFY(!fd::goTo(dialog.handle(), targetW));
+            const fd::MoveTrace trace = fd::lastMoveTrace();
+            QCOMPARE(QByteArray(trace.address.stage), QByteArray("text-mismatch"));
+            QCOMPARE(trace.address.setResult, 1LL);
+            QCOMPARE(trace.address.wantLen, wantFolderLen);
+            QVERIFY(trace.address.wantAscii);
+            QCOMPARE(trace.address.gotLen, 0);
+            QCOMPARE(QByteArray(trace.address.diff), QByteArray("empty"));
+            QVERIFY(trace.address.hadBox);
+            QVERIFY(trace.address.boxUnicode);
+            QVERIFY(!trace.address.boxReadOnly);
+            QVERIFY(!trace.address.boxDisabled);
+            QVERIFY(trace.address.boxLimit > 0);
+            QCOMPARE(QByteArray(trace.name.stage), QByteArray("verify-target-mismatch"));
+            QCOMPARE(trace.name.setResult, 1LL);
+            QCOMPARE(trace.name.wantLen, wantFolderLen);
+            QVERIFY(trace.name.wantAscii);
+            QCOMPARE(trace.name.beforeLen, 9);
+            QCOMPARE(trace.name.gotLen, 9); // "draft.pdf" left unchanged
+            QCOMPARE(QByteArray(trace.name.diff), QByteArray("unchanged"));
+            QVERIFY(trace.name.boxUnicode);
+            QVERIFY(trace.name.boxLimit > 0);
+        }
+
+        // 2. Address bar truncates text; file name box navigates, then refuses
+        //    restoring the draft name (WM_SETTEXT returns FALSE).
+        {
+            fakedialog::OpenDialog dialog((base + QStringLiteral("\\start")).toStdWString());
+            QVERIFY(dialog.valid());
+            dialog.enableNameFallback();
+            dialog.setFileName(L"1.pdf");
+            dialog.setTruncateAddressChars(5);
+            dialog.setRejectNameRestore(true);
+            QVERIFY(!fd::goTo(dialog.handle(), targetW));
+            QCOMPARE(QString::fromStdWString(fd::currentFolder(dialog.handle())), target);
+            const fd::MoveTrace trace = fd::lastMoveTrace();
+            QCOMPARE(QByteArray(trace.address.stage), QByteArray("text-mismatch"));
+            QCOMPARE(trace.address.gotLen, 5);
+            QCOMPARE(QByteArray(trace.address.diff), QByteArray("truncated"));
+            QCOMPARE(QByteArray(trace.name.stage), QByteArray("restore-verify-mismatch"));
+            QCOMPARE(trace.name.setResult, 0LL);
+            QCOMPARE(trace.name.wantLen, 5); // "1.pdf"
+            QVERIFY(trace.name.wantAscii);
+            QCOMPARE(trace.name.gotLen, 0);
+            QCOMPARE(QByteArray(trace.name.diff), QByteArray("empty"));
+        }
+
+        // 3. setFileName failure records file trace.
+        {
+            fakedialog::OpenDialog dialog((base + QStringLiteral("\\start")).toStdWString());
+            QVERIFY(dialog.valid());
+            dialog.setFileName(L"old.txt");
+            dialog.setRejectNameText(true);
+            QVERIFY(!fd::setFileName(dialog.handle(), L"new.txt"));
+            const fd::MoveTrace trace = fd::lastMoveTrace();
+            QCOMPARE(QByteArray(trace.file.stage), QByteArray("verify-mismatch"));
+            QCOMPARE(trace.file.setResult, 1LL);
+            QCOMPARE(trace.file.wantLen, 7);
+            QVERIFY(trace.file.wantAscii);
+            QCOMPARE(trace.file.gotLen, 7);
+            QCOMPARE(QByteArray(trace.file.diff), QByteArray("other"));
+        }
+
+        // 4. Already-there, missing-folder, and non-ASCII fallback success traces.
+        {
+            const QString cjkTarget = base + QLatin1Char('\\') + QStringLiteral("展会");
+            QVERIFY(QDir(root.path()).mkdir(QStringLiteral("展会")));
+            const std::wstring cjkW = cjkTarget.toStdWString();
+            fakedialog::OpenDialog dialog((base + QStringLiteral("\\start")).toStdWString());
+            QVERIFY(dialog.valid());
+            dialog.enableNameFallback();
+            dialog.setFileName(L"1.pdf");
+            dialog.setRejectAddressText(true);
+            QVERIFY(fd::goTo(dialog.handle(), cjkW));
+            const fd::MoveTrace fallbackTrace = fd::lastMoveTrace();
+            QCOMPARE(QByteArray(fallbackTrace.address.stage), QByteArray("text-mismatch"));
+            QVERIFY(!fallbackTrace.address.wantAscii);
+            QCOMPARE(QByteArray(fallbackTrace.name.stage), QByteArray("went"));
+            QCOMPARE(fallbackTrace.name.wantLen, static_cast<int>(cjkW.size() + 1));
+            QVERIFY(!fallbackTrace.name.wantAscii);
+
+            // Second call to the same folder short-circuits with stage "same".
+            QVERIFY(fd::goTo(dialog.handle(), cjkW));
+            const fd::MoveTrace sameTrace = fd::lastMoveTrace();
+            QCOMPARE(QByteArray(sameTrace.address.stage), QByteArray("same"));
+            QVERIFY(!sameTrace.address.wantAscii);
+
+            // Non-existent folder records stage "not-folder".
+            QVERIFY(!fd::goTo(dialog.handle(), (base + QStringLiteral("\\no-such-dir")).toStdWString()));
+            const fd::MoveTrace missingTrace = fd::lastMoveTrace();
+            QCOMPARE(QByteArray(missingTrace.address.stage), QByteArray("not-folder"));
+            QVERIFY(missingTrace.address.win32Error != 0);
+        }
+    }
+
+    // Regression for #932: in a Vista+ dialog, goByName must wait for the
+    // dialog's post-navigation clear of the file name box before restoring the
+    // draft name, otherwise the delayed clear wipes the restored name right
+    // after crumbs change.
+    void nameFallbackWaitsForDelayedBoxClear()
+    {
+        QTemporaryDir root;
+        QVERIFY(root.isValid());
+        const QString base = QDir::toNativeSeparators(root.path());
+        const QString target = base + QLatin1Char('\\') + QStringLiteral("target");
+        QVERIFY(QDir(root.path()).mkdir(QStringLiteral("target")));
+        const std::wstring targetW = target.toStdWString();
+
+        fakedialog::OpenDialog dialog((base + QStringLiteral("\\start")).toStdWString());
+        QVERIFY(dialog.valid());
+        dialog.enableNameFallback();
+        dialog.setRejectAddressText(true);
+        dialog.setDelayNameClearMs(50);
+        dialog.setFileName(L"1.pdf");
+
+        auto future = std::async(std::launch::async, [hwnd = dialog.handle(), targetW] {
+            return fd::goTo(hwnd, targetW);
+        });
+        while (future.wait_for(std::chrono::milliseconds(5)) != std::future_status::ready)
+            QCoreApplication::processEvents();
+        QVERIFY(future.get());
+        // Let any still-pending clear timer fire before checking the restored name.
+        QTest::qWait(80);
+        QCOMPARE(QString::fromStdWString(fd::currentFolder(dialog.handle())), target);
+        QCOMPARE(QString::fromStdWString(dialog.fileName()), QStringLiteral("1.pdf"));
+    }
+
 };
 
 int main(int argc, char** argv)
 {
+    disableFixtureIme();
     if (argc == 4 && std::string_view(argv[1]) == "--tessoa-picker-fixture")
         return pickerFixture(argv[2], std::string_view(argv[3]) == "1");
+    if (argc == 4 && std::string_view(argv[1]) == "--stalled-dialog-fixture")
+        return stalledDialogFixture(QString::fromLocal8Bit(argv[2]), std::string_view(argv[3]) == "1");
     QCoreApplication app(argc, argv);
     if (argc == 5 && std::string_view(argv[1]) == "--keep-name-fixture")
         return saveFixture(app.arguments());

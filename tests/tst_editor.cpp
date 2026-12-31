@@ -127,11 +127,12 @@ struct Rig {
             calls.hung.append(image);
             calls.hungProjects.append(p);
         };
-        hooks.save = [this](const QImage& image, const QString& path) {
+        hooks.save = [this](const QImage& image, const PictureTarget& target) {
+            const auto& path = target.path;
             calls.saved.append(image);
             calls.savedPaths.append(path);
         };
-        hooks.chooseSavePath = [this](QQuickWindow*, QSize) { ++calls.savePickers; return savePath; };
+        hooks.chooseSavePath = [this](QQuickWindow*, const QImage&) { ++calls.savePickers; return PictureTarget {savePath}; };
         hooks.pin = [this](const QImage& image, const QByteArray&, QPoint at) {
             calls.pinned.append(image);
             calls.pinnedAt.append(at);
@@ -1215,6 +1216,34 @@ private slots:
         QVERIFY(!rig.editor.isOpen());
     }
 
+    void cropPinAndReopen()
+    {
+        Rig rig;
+        PinWindow pin(rig.base, {120, 120}, {});
+        QVERIFY(pin.hwnd());
+        const auto edit = [&] {
+            CaptureEditor::PinTarget target;
+            target.picture = pin.pictureRect();
+            target.zoom = pin.zoom();
+            target.alive = [&] { return pin.hwnd() != nullptr; };
+            target.replace = [&](const QImage& image, const QByteArray& project) { pin.setPicture(image, project); };
+            return rig.editor.openPin(std::move(target), pin.editingProject());
+        };
+        QVERIFY(edit());
+        rig.drag(rig.base.rect().bottomRight(), QPoint(300, 200));
+        const QRect crop = rig.editor.model()->cropRect();
+        QVERIFY(crop.size() != rig.base.size());
+        QVERIFY(rig.editor.keyPressed(Qt::Key_Return, 0));
+        QCOMPARE(differing(pin.image(), rig.base.copy(crop)), 0);
+
+        QVERIFY(edit());
+        QCOMPARE(rig.editor.model()->cropRect(), crop);
+        rig.drag(crop.bottomRight(), QPoint(450, 350));
+        QVERIFY(rig.editor.keyPressed(Qt::Key_Return, 0));
+        QCOMPARE(differing(pin.image(), rig.base), 0);
+        QVERIFY(rig.calls.copied.isEmpty());
+    }
+
     void pinDone()
     {
         const QImage picture = noise(QSize(300, 200), 9);
@@ -1636,15 +1665,28 @@ private slots:
     void textBoxHandsOverTheFinishKeys()
     {
         AnnotationModel model;
-        // Today's keys until the owner sets others.
+        // Today's keys until the owner sets others: Save, Pin, Hang (F4), Collage (Alt+D).
         QVERIFY(model.isFinishKey(Qt::Key_S, Qt::ControlModifier));
         QVERIFY(model.isFinishKey(Qt::Key_F3, 0));
+        QVERIFY(model.isFinishKey(Qt::Key_F4, 0));
+        QVERIFY(model.isFinishKey(Qt::Key_D, Qt::AltModifier));
         QVERIFY(!model.isFinishKey(Qt::Key_S, 0));
+        QVERIFY(!model.isFinishKey(Qt::Key_D, 0));
         CaptureKeys keys;
         keys.set(KeyAction::Pin, QKeyCombination(Qt::AltModifier, Qt::Key_P));
+        keys.set(KeyAction::Hang, QKeyCombination(Qt::Key_F6));
+        keys.set(KeyAction::Collage, QKeyCombination(Qt::ControlModifier, Qt::Key_G));
         model.setKeys(keys);
         QVERIFY(model.isFinishKey(Qt::Key_P, Qt::AltModifier));
+        QVERIFY(model.isFinishKey(Qt::Key_F6, 0));
+        QVERIFY(model.isFinishKey(Qt::Key_G, Qt::ControlModifier));
         QVERIFY(!model.isFinishKey(Qt::Key_F3, 0));
+        QVERIFY(!model.isFinishKey(Qt::Key_F4, 0));
+        QVERIFY(!model.isFinishKey(Qt::Key_D, Qt::AltModifier));
+        // A plain letter bound to a finish action stays typed into the text box.
+        keys.set(KeyAction::Hang, QKeyCombination(Qt::Key_L));
+        model.setKeys(keys);
+        QVERIFY(!model.isFinishKey(Qt::Key_L, 0));
     }
 
     void pinKeysRemapped()
@@ -1748,7 +1790,8 @@ private slots:
             int pickerCalls = 0;
             QSize pickerSize;
             CaptureEditor::Hooks hooks;
-            hooks.save = [&](const QImage&, const QString& path) {
+            hooks.save = [&](const QImage&, const PictureTarget& target) {
+                const auto& path = target.path;
                 ++saveOtherCalls;
                 savedOtherPath = path;
             };
@@ -1756,10 +1799,10 @@ private slots:
                 ++saveSourceCalls;
                 savedSourcePath = path;
             };
-            hooks.chooseSavePath = [&](QQuickWindow*, QSize size) {
+            hooks.chooseSavePath = [&](QQuickWindow*, const QImage& image) {
                 ++pickerCalls;
-                pickerSize = size;
-                return u"C:\\chosen\\copy.png"_s;
+                pickerSize = image.size();
+                return PictureTarget {u"C:\\chosen\\copy.png"_s};
             };
             editor.setHooks(std::move(hooks));
             editor.setMetrics({1000, 700}, 1.0);
@@ -1799,12 +1842,13 @@ private slots:
             QString pdfReturn;
             CaptureEditor pdfEditor;
             CaptureEditor::Hooks pdfHooks;
-            pdfHooks.chooseSavePdfPath = [&](QQuickWindow*, const QString& base, QSize) {
+            pdfHooks.chooseSavePdfPath = [&](QQuickWindow*, const QString& base, const QImage&) {
                 ++pdfPickerCalls;
                 pdfBaseArg = base;
-                return pdfReturn;
+                return PictureTarget {pdfReturn};
             };
-            pdfHooks.save = [&](const QImage&, const QString& path) {
+            pdfHooks.save = [&](const QImage&, const PictureTarget& target) {
+                const auto& path = target.path;
                 ++saveOtherCalls;
                 savedOtherPath = path;
             };

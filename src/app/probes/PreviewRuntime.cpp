@@ -3119,6 +3119,22 @@ bool probeSettingsSearch(App& app, const QStringList& args, const QDir& out)
     const int left = js(madeNow).toInt();
     stage(u"search cleared"_s);
     check(keepAll || left <= 4, u"%1 pages stayed after the search"_s.arg(left));
+
+    // Searching and clearing from 拾穗计划 (warm scene) with a custom-caret style
+    // toggles SettingsSearchBox's cursorDelegate inside textChanged (Caret.qml).
+    const QString prevStyle = SystemTheme::uiStyle();
+    SystemTheme::setUiStyle(u"brand"_s);
+    js(u"showPage('gleaning', 0)"_s);
+    until(u"warm === true"_s, 2000);
+    check(js(u"warm === true"_s).toBool(), u"gleaning page did not enter warm mode"_s);
+    js(u"searchBox.setText('s')"_s);
+    until(u"appliedQuery === 's' && !warm"_s, 5000);
+    check(js(u"searching && !warm"_s).toBool(), u"searching from gleaning page did not leave warm mode"_s);
+    js(u"searchBox.clear()"_s);
+    until(u"!searching && warm"_s, 2000);
+    check(js(u"!searching && warm"_s).toBool(), u"clearing search from gleaning page did not return to warm mode"_s);
+    SystemTheme::setUiStyle(prevStyle);
+
     window->close();
 
     QFile json(out.filePath(u"settings-search.json"_s));
@@ -3136,6 +3152,7 @@ bool probeSettingsSearch(App& app, const QStringList& args, const QDir& out)
 //   | theme <light|dark|system> | set <SettingsEditor property> <value>
 //   | call <SettingsEditor method> (one without arguments: exportDiagnostics)
 //   | windows (their places into windows.json) | press <objectName> (its clicked())
+//   | watch-launch (foreground HWND before the next launch into launch-front.txt)
 //   | profile (the profile folder into profile.txt)
 // Each batch done is counted in <folder>\ack.txt.
 int runLive(App& app, const QDir& out)
@@ -3216,6 +3233,22 @@ int runLive(App& app, const QDir& out)
             } else if (verb == u"launcher") {
                 // Observe the isolated instance without sending a --dump to the installed copy.
                 app.dumpLauncher(out.filePath(u"launcher.json"_s));
+            } else if (verb == u"watch-launch") {
+                // After App's focus handoff, before shell dispatch. A slow script
+                // alone would also pass if hiding the launcher restored focus later.
+                for (QWindow* window : QGuiApplication::allWindows()) {
+                    if (auto* launcher = window->property("launcher").value<Launcher*>()) {
+                        QObject::connect(launcher, &Launcher::launchingExternal, window, [out, window] {
+                            const auto front = reinterpret_cast<quintptr>(::GetForegroundWindow());
+                            QTimer::singleShot(0, window, [out, front] {
+                                QFile file(out.filePath(u"launch-front.txt"_s));
+                                if (file.open(QIODevice::WriteOnly))
+                                    file.write(QByteArray::number(front));
+                            });
+                        }, Qt::SingleShotConnection);
+                        break;
+                    }
+                }
             } else if (verb == u"windows") {
                 QJsonArray list;
                 for (QWindow* window : QGuiApplication::topLevelWindows()) {
@@ -3652,7 +3685,7 @@ int runRuntime(const QStringList& args)
         // index or its clipboard on the way out (left in %TEMP%, a run each).
         const auto probeProfile = qScopeGuard([&args] {
             const QFileInfo profile(Settings::profile());
-            if ((args.contains(u"--idle-open-check"_s) || args.contains(u"--foreground-use-check"_s) || args.contains(u"--live"_s) || args.contains(u"--activation-paste-check"_s) || args.contains(u"--dialog-live-check"_s) || args.contains(u"--drop-pie-live-check"_s) || args.contains(u"--field-focus-check"_s) || args.contains(u"--full-screen-game-check"_s) || args.contains(u"--drag-refresh-check"_s) || args.contains(u"--expand-hint-check"_s) || args.contains(u"--settings-memory-check"_s) || args.contains(u"--settings-reopen-check"_s) || args.contains(u"--settings-search-check"_s) || args.contains(u"--capture-collage-probe"_s)) && profile.fileName().startsWith(u"WinShun-preview-") && QDir::cleanPath(profile.absolutePath()).compare(QDir::cleanPath(QDir::tempPath()), Qt::CaseInsensitive) == 0)
+            if ((args.contains(u"--idle-open-check"_s) || args.contains(u"--foreground-use-check"_s) || args.contains(u"--live"_s) || args.contains(u"--activation-paste-check"_s) || args.contains(u"--dialog-live-check"_s) || args.contains(u"--drop-pie-live-check"_s) || args.contains(u"--field-focus-check"_s) || args.contains(u"--full-screen-game-check"_s) || args.contains(u"--drag-refresh-check"_s) || args.contains(u"--expand-hint-check"_s) || args.contains(u"--panel-fill-check"_s) || args.contains(u"--settings-memory-check"_s) || args.contains(u"--settings-reopen-check"_s) || args.contains(u"--settings-search-check"_s) || args.contains(u"--capture-collage-probe"_s)) && profile.fileName().startsWith(u"WinShun-preview-") && QDir::cleanPath(profile.absolutePath()).compare(QDir::cleanPath(QDir::tempPath()), Qt::CaseInsensitive) == 0)
                 QDir(profile.absoluteFilePath()).removeRecursively();
         });
         // Before the App is made, so that what it holds from its start is told too.
@@ -3691,6 +3724,8 @@ int runRuntime(const QStringList& args)
             return checkForegroundUse(app, args, out) ? 0 : 4; // its profile likewise
         if (args.contains(u"--drag-refresh-check"_s))
             return checkDragRefresh(app, args, out) ? 0 : 4; // its profile likewise
+        if (args.contains(u"--panel-fill-check"_s))
+            return checkPanelFill(app, out) ? 0 : 4;
         if (args.contains(u"--expand-hint-check"_s))
             return checkExpandHint(app, args, out) ? 0 : 4; // its profile likewise
         if (args.contains(u"--activation-paste-check"_s))

@@ -52,7 +52,7 @@ struct Tab {
 struct Box {
     std::string id;
     int x = 0; // logical pixels relative to virtual desktop origin (or monitor work area)
-    int y = 0;
+    int y = 0; // Saved header position. Expanding may temporarily shift the window up.
     int width = 340;
     int height = 280;
     bool collapsed = false; // rolled up to header bar
@@ -106,6 +106,7 @@ struct LayoutState {
     int version = 1;
     bool hidden = false; // user toggled hide-all boxes
     bool privacyMode = false; // global privacy shield
+    bool externalFolders = false; // open subfolders with WinShun's file manager
     bool nativeDesktop = false; // Missing in layouts from 1.10 and earlier.
     bool hideDesktopIcons = false; // opt-in system desktop icon hide
     bool nativeDesktopOfferShown = false; // Legacy layouts hiding the Windows icon list.
@@ -113,6 +114,8 @@ struct LayoutState {
     std::map<std::wstring, DesktopPosition> desktopIcons;
     std::vector<Box> boxes;
     std::vector<OrganizeRule> rules;
+    // Empty uses the Windows Desktop. Only built-in category tabs follow this setting.
+    std::string storageParent;
 
     bool operator==(const LayoutState&) const = default;
 };
@@ -154,7 +157,10 @@ std::string makeId(const char* prefix);
 // Convert only legacy category tabs. Custom folder mappings and desktop coordinates survive.
 void useNativeDesktop(LayoutState& state);
 std::string storageCategory(const Tab& tab);
-bool safeStorageDirectory(const std::filesystem::path& folder, bool create);
+std::optional<std::string> chosenStorageParent(const std::string& selected);
+std::filesystem::path storageRoot(const std::string& parent, const std::filesystem::path& desktop);
+std::string resolveTabPath(const Tab& tab, const std::string& parent);
+bool safeStorageDirectory(const std::filesystem::path& folder, bool create, const std::string& parent);
 LayoutState defaultLayout(const RectI& workArea, bool chinese);
 // One-click categorized desktop layout: organizes Desktop into clean non-destructive
 // category boxes (Apps, Documents & Files, Folders, Recent + Note) without moving files.
@@ -168,11 +174,17 @@ bool matchesCategoryFilter(const std::string& filterMode, bool isFolder, const s
 // Temporary per-monitor fit. Never write the projected bounds into the saved layout.
 std::vector<RectI> fitBoxRects(const std::vector<Box>& boxes, const std::vector<RectI>& workAreas);
 RectI clampBoxRect(RectI rect, const RectI& workArea, bool collapsed);
-RectI snapBoxRect(RectI rect, const RectI& workArea, const std::vector<RectI>& siblings, bool snapGrid,
-    int grid = kSnapGrid, int edgeDist = kSnapEdge, bool* didSnap = nullptr);
+struct MoveSnap {
+    bool grid = false;
+    bool collapsed = false;
+    int gap = kSnapGap;
+};
+RectI snapBoxRect(RectI rect, const RectI& workArea, const std::vector<RectI>& siblings,
+    MoveSnap options = {}, bool* didSnap = nullptr);
 RectI snapResizeRect(RectI rect, int resizeMask, const RectI& workArea, const std::vector<RectI>& siblings,
-    bool snapGrid, int grid = kSnapGrid, int edgeDist = kSnapEdge, bool* didSnap = nullptr);
+    int gap = kSnapGap, bool* didSnap = nullptr);
 
+bool moveActiveTab(Box& box, int slot);
 // Merge a tab from source box into target box (removes source box if emptied).
 bool mergeTabIntoBox(LayoutState& state, const std::string& sourceBoxId, const std::string& tabId, const std::string& targetBoxId);
 // Merge every tab of source box into target box, preserving source's active tab as the newly selected one.
@@ -204,6 +216,8 @@ struct BackupInfo {
     std::string name;
     std::filesystem::path path;
     int boxCount = 0;
+    std::filesystem::file_time_type modified {};
+    bool operator==(const BackupInfo&) const = default;
 };
 std::optional<std::filesystem::path> createLayoutBackup(const std::filesystem::path& dataDir, const LayoutState& state, std::string* error = nullptr);
 std::vector<BackupInfo> listLayoutBackups(const std::filesystem::path& dataDir);

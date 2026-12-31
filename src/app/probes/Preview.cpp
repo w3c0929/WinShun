@@ -505,8 +505,8 @@ void prepare(const QStringList& args)
     else
         qputenv("QT_QUICK_BACKEND", "software"); // renders without a window on screen
     qputenv("QT_QPA_PLATFORM", resultsMode || nativeWeb ? "windows:fontengine=freetype" : "windows:fontengine=gdi");
-    if (args.contains(u"--preview-interactions"_s) || args.contains(u"--archive-preview"_s) || args.contains(u"--audio-preview"_s)
-        || (args.contains(u"--pdf-preview"_s) && valueAfter(args, u"--renderer") != u"d3d11")) {
+    if (args.contains(u"--preview-interactions"_s) || args.contains(u"--archive-preview"_s)
+        || ((args.contains(u"--audio-preview"_s) || args.contains(u"--pdf-preview"_s)) && valueAfter(args, u"--renderer") != u"d3d11")) {
         qputenv("QT_QPA_PLATFORM", "offscreen");
         qputenv("QT_QUICK_BACKEND", "software");
         qputenv("QT_QPA_FONTDIR", qgetenv("WINDIR") + "/Fonts");
@@ -573,7 +573,9 @@ int run(const QStringList& args)
         return 2;
     }
     g_previous = qInstallMessageHandler(countWarnings);
-    hurryAnimations();
+    // A script can read the foreground during the normal 120 ms fade-out.
+    if (!runtimeMode || !args.contains(u"--live"_s) || !args.contains(u"--normal-animations"_s))
+        hurryAnimations();
     QGuiApplication::styleHints()->setCursorFlashTime(0); // a caret that blinks makes two pictures of one state
     g_edges = args.contains(u"--edges"_s) || args.contains(u"--tree"_s);
     QGuiApplication::styleHints()->setColorScheme(args.contains(u"--dark"_s) ? Qt::ColorScheme::Dark : Qt::ColorScheme::Light);

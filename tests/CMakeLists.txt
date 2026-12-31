@@ -161,6 +161,10 @@ winshun_test(tst_contentdetails
     LIBRARIES wscore wsextract miniz Qt6::Gui Qt6::Qml comdlg32 gdi32 ole32
     PROPERTIES TIMEOUT 90 ENVIRONMENT "QT_FORCE_STDERR_LOGGING=1")
 winshun_app_test(tst_contentpane 120 --preview-results --content-pane --renderer d3d11)
+winshun_app_test(tst_spreadsheetpreview 60 --preview-results --spreadsheet-preview --renderer d3d11 --russian --size roomy --width 580)
+winshun_app_test(tst_hexpreviewui 60 --preview-results --hex-preview --renderer d3d11)
+winshun_app_test(tst_hexpreviewnarrow 60 --preview-results --hex-preview --renderer d3d11 --narrow --russian --size roomy)
+winshun_app_test(tst_previewvolume 45 --preview-results --audio-preview --volume-controls --renderer d3d11 --narrow)
 
 # ws plugin (GitHub #251), end to end: the real ws.exe against the real App,
 # isolated (--probe-runtime) and on a pipe of the probe's own, through the
@@ -171,7 +175,9 @@ winshun_app_test(tst_wsplugin 180 --probe-runtime --ws-plugin-check $<TARGET_FIL
 # Ctrl+Z brings it back.
 winshun_app_test(tst_clipboardclear 90 --preview-results --clipboard-clear --renderer d3d11)
 winshun_app_test(tst_clipboardpaste 90 --preview-results --clipboard-hold-pick --renderer d3d11)
+winshun_app_test(tst_dialogjumprecorder 60 --preview-settings --dialog-jump-recorder --width 760 --renderer d3d11)
 winshun_app_test(tst_entryrecorder 90 --preview-settings --entry-recorder --width 760 --english --renderer d3d11)
+winshun_app_test(tst_contentformats 60 --preview-settings --content-formats --width 760 --renderer d3d11)
 
 winshun_test(tst_querysyntax LIBRARIES wscore)
 winshun_app_test(tst_namefilters 45 --preview-results --navigation-workflows --name-filters --narrow --renderer d3d11)
@@ -203,24 +209,34 @@ winshun_test(tst_markdownpreview
     INCLUDES app core
     LIBRARIES Qt6::Gui)
 
+winshun_test(tst_hexpreview
+    SOURCES app/HexRows.cpp app/HexRows.h
+    INCLUDES app core
+    LIBRARIES wscore Qt6::Qml)
+
 # A preview handler whose program has gone (Word closed behind Win顺's back) is
 # started again: a handler of the test's own, served by a second process.
+# The cases share a COM class: one registers it for the user while another expects it to be missing.
 winshun_test(tst_previewhost
     SOURCES app/platform/PreviewHost.cpp app/platform/PreviewHost.h app/platform/PreviewHelper.cpp
         app/platform/PreviewHelper.h app/platform/FrontKeeper.cpp app/platform/WindowEffects.cpp app/platform/Foreground.cpp
     INCLUDES app core
     LIBRARIES Qt6::Gui advapi32 comctl32 gdi32 dwmapi ole32 shell32 shlwapi user32
-    PROPERTIES TIMEOUT 90)
+    PROPERTIES TIMEOUT 90 RESOURCE_LOCK preview_handler)
 
 winshun_test(tst_spacepreview INCLUDES core LIBRARIES Qt6::Core) # 空格预览's keys (GitHub #637)
 
 winshun_test(tst_launchernavigation INCLUDES app LIBRARIES wscore)
+
+# Keyword transitions and the rendered command icon on the selected tab.
+winshun_app_test(tst_keywordscope 90 --preview-results --keyword-scope --renderer d3d11)
 
 # The launcher's controller on a temporary index: scopes and kinds of file,
 # Tab into folders and back, what Enter does and says for a row typed in a
 # folder's window (a terminal opens there, GitHub #430). Nothing is opened in
 # the shell.
 winshun_app_test(tst_launcherfilters 90 --preview-results --file-type-folder --renderer d3d11)
+winshun_app_test(tst_emptyfooter 60 --preview-results --empty-footer --renderer d3d11)
 
 # First-run gating and draft/commit behavior in the real App and QML, with
 # temporary profiles and process-local HKCU redirection. No clipboard writes.
@@ -548,7 +564,11 @@ add_test(NAME tst_appearance COMMAND tst_appearance)
 set_tests_properties(tst_appearance PROPERTIES ENVIRONMENT
     "QT_QUICK_BACKEND=software;QT_ENABLE_HIGHDPI_SCALING=0;QT_SCALE_FACTOR=1.5")
 
-winshun_test(tst_core LIBRARIES wscore wsextract miniz)
+winshun_test(tst_contentmerge LIBRARIES wscore)
+winshun_test(tst_foldersearch LIBRARIES wscore)
+winshun_test(tst_core LIBRARIES wscore wsextract miniz DEPENDS WinShunExtract)
+winshun_test(tst_dialogmemory INCLUDES app LIBRARIES wscore)
+winshun_test(tst_ofd LIBRARIES wscore wsextract miniz DEPENDS WinShunExtract)
 # The file grew past the object-file format's 65 536 sections (a Debug compile
 # has no /GL to pack them): C1128 stopped the whole Debug build.
 target_compile_options(tst_core PRIVATE /bigobj)
@@ -669,6 +689,9 @@ winshun_test(tst_plugincommands
     INCLUDES app
     LIBRARIES wscore wsmcp wsplugin miniz winhttp ws2_32 bcrypt)
 
+# Lightweight content-matched plugin command suggestions (commands[].suggest).
+winshun_test(tst_pluginsuggest LIBRARIES wscore wsplugin)
+
 # The proxy setting (GitHub #84): the address check, and WinHTTP going where
 # the setting says, against two small servers of the test's own.
 winshun_test(tst_proxy SOURCES app/platform/Http.cpp INCLUDES app LIBRARIES wscore winhttp ws2_32)
@@ -702,6 +725,7 @@ winshun_test(tst_receivedfolders SOURCES app/ReceivedFolders.cpp INCLUDES app LI
 # removed, and restoring (a path leaving the folder refused), some parts only
 # (GitHub #502); the plugins' passwords sealed with the backup password, in
 # credentials of the test's own.
+winshun_test(tst_pluginstorage SOURCES app/PluginStorage.cpp app/BackupFiles.cpp INCLUDES app LIBRARIES wsplugin miniz Qt6::Gui advapi32)
 winshun_test(tst_backup SOURCES app/BackupFiles.cpp app/BackupSecrets.cpp INCLUDES app LIBRARIES miniz Qt6::Core advapi32 bcrypt)
 
 # Sites' icons as read from what a site sends (PNG, ICO), damaged ones too;
@@ -855,6 +879,13 @@ winshun_test(tst_localsend
 # then three engines on 127.0.0.1 pairing, sharing and revoking.
 winshun_test(tst_shunsync LIBRARIES wsshunsync DEFINITIONS SHUNSYNC_VECTORS="${PROJECT_SOURCE_DIR}/docs/shunsync-test-vectors.json")
 
+winshun_app_test(tst_placeholder 30 --preview-results --placeholder --renderer d3d11)
+winshun_test(tst_calendar SOURCES calendar-plugin/Planner.cpp calendar-plugin/Planner.h
+    calendar-plugin/Clock.cpp calendar-plugin/Clock.h
+    INCLUDES calendar-plugin core LIBRARIES wsplugin Qt6::QmlIntegration user32 ole32
+    DEFINITIONS WINSHUN_CALENDAR_MANIFEST="${CMAKE_BINARY_DIR}/generated/winshun.calendar.json")
+winshun_test(tst_yiyan DEFINITIONS YIYAN_EXE="$<TARGET_FILE:WinShunYiyan>" DEPENDS WinShunYiyan WinShunPluginHost)
+
 # winshun.break's clock (src/break-plugin/Schedule), built in again: the
 # notice, the wait for a pause in typing, long breaks, time away, quiet
 # times, postpone, skip and strict, with made-up times.
@@ -918,7 +949,7 @@ winshun_test(tst_otp
 # reparse-point safety), Direct2D software renderer & hit testing, hostUi specs,
 # manifest validation, end-to-end JSON-RPC lifecycle, and --preview PNG export.
 winshun_test(tst_deskbox
-    SOURCES deskbox-plugin/Model.cpp deskbox-plugin/Matcher.cpp
+    SOURCES deskbox-plugin/Model.cpp deskbox-plugin/Matcher.cpp deskbox-plugin/SmartBox.cpp
             deskbox-plugin/Organizer.cpp deskbox-plugin/BoxRenderer.cpp
             deskbox-plugin/ConflictCheck.cpp deskbox-plugin/PhosphorIcons.cpp
             deskbox-plugin/WallpaperBlur.cpp
@@ -1219,9 +1250,15 @@ winshun_test(tst_printscreen
     INCLUDES app/platform core
     LIBRARIES wscapture Qt6::Core advapi32 user32)
 
-# Pin history cycling (#446): recall ordering, edit/close refresh, PNG compression
-# generation guard, eviction, and rendering on-disk CaptureHistory shots.
-winshun_test(tst_pinhistory LIBRARIES wscapture PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+# Pin history cycling (#446) and visual overview model (#868): recall ordering,
+# edit/close refresh, PNG compression generation guard, eviction, visible byte
+# usage, pinned-vs-capture provenance, hidden-window thumbnail guard, and
+# rendering on-disk CaptureHistory shots.
+winshun_test(tst_pinhistory
+    SOURCES capture-plugin/CapturePinHistory.cpp capture-plugin/CapturePinHistory.h
+    INCLUDES capture-plugin
+    LIBRARIES wscapture Qt6::Qml
+    PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
 # 晾衣绳 (src/capture/Clothesline): where the pictures hang, when the line comes
 # down and goes back, and what hangs with its files (only its own are deleted).

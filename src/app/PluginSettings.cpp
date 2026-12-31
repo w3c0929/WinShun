@@ -843,6 +843,7 @@ PluginListModel::Card PluginSettings::cardFor(const QString& id) const
         }
         const QHash<QString, QString> own = m_ownShortcuts.value(id);
         c.keywords.push_back(QVariantMap {{u"command"_s, command.id}, {u"title"_s, title},
+            {u"description"_s, command.description.pick(m_locale)},
             {u"own"_s, own.contains(command.id)}, {u"ownHotkey"_s, own.value(command.id)},
             {u"keyword"_s, overridden ? user : command.keywords.join(u' ')}, {u"defaults"_s, command.keywords.join(u' ')},
             {u"inUse"_s, catalog.keywordsOf(id, command.id).join(u' ')}, {u"conflict"_s, conflict}, {u"user"_s, overridden},
@@ -996,6 +997,12 @@ bool PluginSettings::hasPlugin(const QString& id) const
     return m_list.card(id) != nullptr;
 }
 
+bool PluginSettings::canShowSettings(const QString& id) const
+{
+    const auto* card = m_list.card(id);
+    return card && card->settingsWindow && card->usable && card->enabled && !card->crashed;
+}
+
 QStringList PluginSettings::searchTitles(int row) const
 {
     const auto* card = m_list.card(m_list.data(m_list.index(row, 0), PluginListModel::IdRole).toString());
@@ -1023,8 +1030,16 @@ QStringList PluginSettings::searchValues(int row) const
     if (!card)
         return {};
     QStringList terms;
-    for (const auto& value : card->keywords)
-        terms << value.toMap().value(u"keyword"_s).toString();
+    // Descriptions of installed plugins and their commands stay searchable
+    // after installation (especially for standalone settingsWindow plugins
+    // whose options do not live on the plugin card). Kept in values (lowest
+    // weight) so they never outrank built-in settings or explicit titles.
+    if (!card->description.isEmpty())
+        terms << card->description;
+    for (const auto& value : card->keywords) {
+        const QVariantMap map = value.toMap();
+        terms << map.value(u"keyword"_s).toString() << map.value(u"description"_s).toString();
+    }
     if (card->webSearch && m_editor) {
         for (const auto& shortcut : m_editor->m_settings.webShortcuts)
             terms << shortcut.name << shortcut.keyword << displayWebUrl(shortcut.url);

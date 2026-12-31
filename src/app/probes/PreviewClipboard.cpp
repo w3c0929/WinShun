@@ -16,6 +16,7 @@
 #include "DiagnosticLog.h"
 #include "AppCatalog.h"
 #include "History.h"
+#include "Host.h"
 #include "IndexService.h"
 #include "Launcher.h"
 #include "Placement.h"
@@ -88,7 +89,11 @@ namespace ws::preview {
 struct PasteWriteProbe {
     // Keeps every write for takeWrite() or written(). Left to its 10 ms timer,
     // it reached the real clipboard while a check was still settling.
-    static void hold(Clipboard& clipboard) { clipboard.m_keysTimer.setInterval(std::chrono::hours(1)); }
+    static void hold(Clipboard& clipboard)
+    {
+        clipboard.m_holdWrites = true;
+        clipboard.m_keysTimer.setInterval(std::chrono::hours(1));
+    }
     static ClipWrite takeWrite(Clipboard& clipboard)
     {
         clipboard.m_keysTimer.stop();
@@ -368,8 +373,15 @@ bool checkClipboardInteractions(QQmlEngine* engine, const QDir& output, Clipboar
     if (!store.open(QDateTime::currentMSecsSinceEpoch())) { check(false, "temporary history could not open"); return false; }
     // Missing files stop before the native clipboard writer. The double
     // click still runs the production paste handler, safely on this fixture.
-    store.add(ClipCapture {.kind = ClipKind::Files,
-        .text = QDir::toNativeSeparators(temporary.filePath(u"不存在的演示文件.txt"_s))}, QDateTime::currentMSecsSinceEpoch());
+    if (mode == ClipboardCheck::Sync) {
+        const auto now = QDateTime::currentMSecsSinceEpoch();
+        store.add(ClipCapture {.kind = ClipKind::Text, .text = u"周五前确认印刷数量和装订方式"_s}, now - 180000);
+        store.add(ClipCapture {.kind = ClipKind::Text, .text = u"https://example.org/design"_s}, now - 120000);
+        store.add(ClipCapture {.kind = ClipKind::Text, .text = u"设计评审 · 周四下午三点 · 会议室 A"_s}, now - 60000);
+    } else {
+        store.add(ClipCapture {.kind = ClipKind::Files,
+            .text = QDir::toNativeSeparators(temporary.filePath(u"不存在的演示文件.txt"_s))}, QDateTime::currentMSecsSinceEpoch());
+    }
     ClipboardWatcher watcher({}, {});
     Clipboard clipboard(&store, &watcher);
     clipboard.setRowOptions(u"select"_s, u"standard"_s, SystemTheme::uiSize());
@@ -400,6 +412,47 @@ bool checkClipboardInteractions(QQmlEngine* engine, const QDir& output, Clipboar
     check(logo && logo->isVisible() && logo->property("status").toInt() == 1
             && logo->property("source").toUrl() == QUrl(u"qrc:/branding/logo.svg"_s),
         "clipboard search must load the shared program logo");
+    if (mode == ClipboardCheck::Sync) {
+        auto* button = visualNamed(window->contentItem(), u"clipboardSyncButton"_s);
+        auto* groups = visualNamed(window->contentItem(), u"clipboardGroupButton"_s);
+        check(button && groups && button->isVisible() && groups->x() + groups->width() <= button->x(),
+            "sync button missing or overlapped");
+        int requests = 0;
+        QString selected;
+        const auto connection = QObject::connect(&clipboard, &Clipboard::syncRequested, &clipboard,
+            [&](const QString& text, const QStringList&) { ++requests; selected = text; });
+        if (button)
+            QMetaObject::invokeMethod(button, "clicked");
+        check(requests == 1 && selected.isEmpty(), "setup must not share anything");
+        const auto sample = u"项目资料 · 第二版"_s;
+        store.add(ClipCapture {.kind = ClipKind::Text, .text = sample, .source = u"Win顺 · Laptop"_s},
+            QDateTime::currentMSecsSinceEpoch() + 1);
+        clipboard.historyChanged();
+        clipboard.trigger(0, Clipboard::SendSync);
+        check(requests == 1, "offline history must stay local");
+        auto* badge = visualNamed(window->contentItem(), u"clipboardSyncPending"_s);
+        check(badge && !badge->isVisible(), "empty inbox must have no badge");
+        const auto report = plugin::Host::reportFrom({{u"text"_s, u"1 online · 12 pending"_s}, {u"badge"_s, 12}});
+        check(report && report->badge == 12, "plugin inbox count lost in host");
+        if (report)
+            clipboard.setSyncStatus(report->text, true, report->badge);
+        settle(window);
+        check(badge && badge->isVisible() && badge->width() > badge->height(), "two-digit inbox count missing");
+        check(button && button->property("accent").toBool() && button->property("tip").toString().contains(u"1 online"),
+            "online status missing");
+        clipboard.trigger(0, Clipboard::SendSync);
+        check(requests == 2 && selected == sample, "wrong history selection");
+        QObject::disconnect(connection);
+        check(saveGrab(window, output.filePath(u"clipboard-sync.png"_s)), "sync button did not render");
+        window->resize(760, window->height());
+        settle(window);
+        check(saveGrab(window, output.filePath(u"clipboard-wide.png"_s)), "wide clipboard did not render");
+        clipboard.setSyncStatus(u"1 online"_s, true);
+        check(badge && !badge->isVisible(), "clearing inbox must hide its badge");
+        check(!watcher.running(), "must not watch the native clipboard");
+        window->hide();
+        return ok;
+    }
     if (logo && searchField) {
         for (const bool searchAtBottom : {false, true}) {
             clipboard.setLayoutOptions(true, searchAtBottom);
@@ -986,6 +1039,54 @@ bool checkClipboardInteractions(QQmlEngine* engine, const QDir& output, Clipboar
         QObject::disconnect(sendConnection);
     }
     {
+        const qint64 now = QDateTime::currentMSecsSinceEpoch();
+        const qint64 multiId = store.add(ClipCapture {.kind = ClipKind::Text, .text = u"Unified stat\r\nlog guard\r\n"_s}, now + 2);
+        const qint64 linkId = store.add(ClipCapture {.kind = ClipKind::Link, .text = u"https://example.com"_s}, now + 3);
+        clipboard.historyChanged();
+        const auto hasTranslate = [&](int row) {
+            for (const QVariant& item : clipboard.menuItems(row)) {
+                if (item.toMap().value(u"action"_s).toInt() == Clipboard::TranslateText)
+                    return true;
+            }
+            return false;
+        };
+        const int multiRow = clipboard.items()->rowOf(multiId);
+        const int linkRow = clipboard.items()->rowOf(linkId);
+        check(multiRow >= 0 && linkRow >= 0, "translate fixture rows missing");
+        check(!hasTranslate(multiRow), "translate offered while no translator is enabled");
+        clipboard.setTranslateAvailable(true);
+        check(hasTranslate(multiRow), "translate missing for unmasked text entry");
+        check(!hasTranslate(linkRow), "translate unexpectedly offered for link entry");
+        QString translated;
+        const auto trConn = QObject::connect(&clipboard, &Clipboard::translateTextRequested, &clipboard,
+            [&](const QString& text) { translated = text; });
+        settle(window);
+        check(QMetaObject::invokeMethod(page, "openContextMenu", Q_ARG(QVariant, QVariant(multiRow)), Q_ARG(QVariant, QVariant())),
+            "clipboard translate context menu did not open");
+        if (auto* menu = qobject_cast<QQuickWindow*>(page->property("contextMenu").value<QObject*>())) {
+            settle(menu);
+            check(saveGrab(menu, output.filePath(u"clipboard-translate-menu.png"_s)), "translate menu did not render");
+            QMetaObject::invokeMethod(menu, "triggered", Q_ARG(int, multiRow), Q_ARG(int, Clipboard::TranslateText));
+            QMetaObject::invokeMethod(menu, "dismiss");
+        } else {
+            check(false, "production translate menu is missing");
+        }
+        check(translated == u"Unified stat log guard"_s, "translate did not emit normalized text");
+        // Masked entries and multi-selection must not offer translate.
+        const std::array<qint64, 1> maskedIds {multiId};
+        store.setMasked(maskedIds, true);
+        clipboard.historyChanged();
+        check(!hasTranslate(clipboard.items()->rowOf(multiId)), "translate offered for masked text");
+        store.setMasked(maskedIds, false);
+        clipboard.historyChanged();
+        clipboard.toggleSelected(0);
+        clipboard.toggleSelected(1);
+        check(!hasTranslate(0), "translate offered for multi-selection");
+        clipboard.clearSelection();
+        clipboard.setTranslateAvailable(false);
+        QObject::disconnect(trConn);
+    }
+    {
         // #137: own-window browsing uses the actual QML selection and wraps
         // without the external-target hold's release-to-paste hint.
         auto* entries = visualNamed(window->contentItem(), u"clipboardEntries"_s);
@@ -1570,27 +1671,57 @@ bool checkClipboardClear(QQmlEngine* engine, const QDir& output)
     settle(window);
     press(Qt::Key_A, Qt::ControlModifier);
     check(clipboard.items()->selectedCount() == 1, "Ctrl+A inside a group tab did not select its entries");
-    // Orthogonal type filter: button visible on the right of tabs, filters both 全部 and inside a group.
+    // #903: a type is a one-click filter when the tabs leave enough room.
+    // With less room, the same selection belongs to the compact menu.
     clipboard.handleShown();
     settle(window);
-    QQuickItem* filterBtn = visualNamed(window->contentItem(), u"clipTypeFilterButton"_s);
-    check(filterBtn && filterBtn->isVisible(), "the type filter button is missing from the tab bar");
+    const int savedWidth = window->width();
+    window->resize(760, window->height());
+    settle(window);
+    auto* filterBtn = visualNamed(window->contentItem(), u"clipTypeFilterButton"_s);
+    const auto clickType = [&](const QString& type) {
+        auto* item = visualNamed(window->contentItem(), u"clipType-"_s + type);
+        if (!item || !item->isVisible()) {
+            check(false, "missing direct type choice in a wide clipboard");
+            return;
+        }
+        const QPointF at = item->mapToScene(item->boundingRect().center());
+        systemMouse(window, QEvent::MouseButtonPress, at);
+        systemMouse(window, QEvent::MouseButtonRelease, at);
+        settle(window);
+    };
+    check(filterBtn && !filterBtn->isVisible(), "wide clipboard still shows the type menu");
+    for (const QString& type : {u"text"_s, u"images"_s, u"files"_s}) {
+        clickType(type);
+        check(clipboard.typeFilter() == type && clipboard.category() == 0, "direct type choice changed scope or did not filter");
+    }
+    clickType(u"files"_s);
+    check(clipboard.typeFilter() == u"all"_s, "clicking a selected type again did not clear it");
     const qint64 linkInGroup = store.add(ClipCapture {.kind = ClipKind::Link, .text = u"https://example.org/work"_s, .source = u"记事本"_s}, now + 10);
     store.setGroup(std::array {linkInGroup}, group);
     clipboard.historyChanged();
     clipboard.setCategory(2); // 常用 (has 1 text + 1 link)
     settle(window);
     check(clipboard.items()->count() == 2, "group tab did not list both its text and link");
-    clipboard.setTypeFilter(u"links"_s);
-    settle(window);
+    clickType(u"links"_s);
     check(clipboard.items()->count() == 1 && clipboard.items()->idAt(0) == linkInGroup,
         "orthogonal type filter did not narrow the active group tab to links");
     check(saveGrab(window, output.filePath(u"clipboard-type-filter.png"_s)), "active type filter chip did not render");
     // Narrowest window (360 px): active type filter chip and keptLeft footer must fit without overlap or truncation.
-    const int savedWidth = window->width();
     window->resize(window->minimumWidth(), window->height());
     settle(window);
+    check(filterBtn && filterBtn->isVisible() && clipboard.typeFilter() == u"links"_s && clipboard.category() == 2,
+        "narrow clipboard lost the active type or group");
+    const auto* view = visualNamed(window->contentItem(), u"clipTabsView"_s);
+    const auto* selected = visualNamed(window->contentItem(), u"clipTab2"_s);
+    const QRectF bounds = view && selected ? selected->mapRectToItem(view, selected->boundingRect()) : QRectF();
+    check(view && !bounds.isEmpty() && bounds.left() >= -1 && bounds.right() <= view->width() + 1,
+        "shrinking the clipboard scrolled the selected group out of sight");
     check(saveGrab(window, output.filePath(u"clipboard-narrow-filter.png"_s)), "narrow window with type filter did not render");
+    window->resize(savedWidth, window->height());
+    settle(window);
+    check(saveGrab(window, output.filePath(u"clipboard-default-filter.png"_s)), "default window with type filter did not render");
+    window->resize(window->minimumWidth(), window->height());
     clipboard.setCategory(0);
     clipboard.setTypeFilter(u"all"_s);
     settle(window);
@@ -1600,7 +1731,6 @@ bool checkClipboardClear(QQmlEngine* engine, const QDir& output)
         "narrowest window truncated the kept-entries selection footer");
     check(saveGrab(window, output.filePath(u"clipboard-narrow-kept.png"_s)), "narrow window selection footer did not render");
     clipboard.clearSelection();
-    window->resize(savedWidth, window->height());
     clipboard.setCategory(2);
     clipboard.setTypeFilter(u"links"_s);
     settle(window);
@@ -1615,6 +1745,18 @@ bool checkClipboardClear(QQmlEngine* engine, const QDir& output)
     }
     check(clipboard.typeFilter() == u"all"_s && clipboard.items()->count() == 2,
         "right-clicking the active type filter chip did not clear it");
+    if (filterBtn && filterBtn->isVisible()) {
+        const QPointF at = filterBtn->mapToScene(filterBtn->boundingRect().center());
+        systemMouse(window, QEvent::MouseButtonPress, at);
+        systemMouse(window, QEvent::MouseButtonRelease, at);
+        settle(window);
+        auto* page = visualNamed(window->contentItem(), u"clipboardPage"_s);
+        check(page && page->property("menuOpen").toBool() && page->property("menuTypeFilter").toBool(),
+            "compact type control did not open its menu");
+        if (page)
+            QMetaObject::invokeMethod(page, "closeContextMenu");
+    }
+    window->resize(savedWidth, window->height());
     store.remove(std::array {linkInGroup});
     clipboard.historyChanged();
 
@@ -1790,6 +1932,18 @@ bool checkClipboardClear(QQmlEngine* engine, const QDir& output)
                 "releasing a short drag inside the list must cancel silently");
         }
     }
+
+    // Same width, different group count: the group tabs take precedence.
+    clipboard.setCategory(0);
+    const qint64 extraGroup = store.addGroup(u"常用的工作资料和项目链接"_s);
+    clipboard.historyChanged();
+    settle(window);
+    check(filterBtn && filterBtn->isVisible(), "long group tabs did not collapse the type choices");
+    store.removeGroup(extraGroup);
+    store.removeGroup(group);
+    clipboard.historyChanged();
+    settle(window);
+    check(saveGrab(window, output.filePath(u"clipboard-types.png"_s)), "clipboard without custom groups did not render");
 
     // Dragged, while it opens elsewhere next time: a key in the footer keeps it there.
     clipboard.handleShown();

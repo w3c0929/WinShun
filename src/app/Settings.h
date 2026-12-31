@@ -165,7 +165,8 @@ struct Settings {
     QString proxyAddress;
     bool recordHistory = true; // remember what was opened: listed with nothing typed, first among matches
     bool rememberAdmin = false; // Enter runs as administrator what was last run so from here (GitHub #313)
-    bool dialogJump = true; // Ctrl+G in an Open or Save dialog goes to the folder open in a file manager (filemanager::)
+    bool dialogJump = true; // in an Open or Save dialog, go to the folder open in a file manager
+    QString dialogJumpHotkey = QStringLiteral("Ctrl+G");
     // A search bar under Open and Save dialogs (DialogBar), as Listary has
     // one: on for new installs (GitHub #372), turned off on the 插件 page's
     // 内置功能; an ini from before without the key keeps it on too.
@@ -207,6 +208,7 @@ struct Settings {
     QString dialogAutoJumpWhen = QStringLiteral("open");
     // The user was asked under the dialog bar whether to go by itself (or set it in Settings): asked once.
     bool dialogAutoJumpAsked = false;
+    bool dialogRememberFolder = false; // remember each program's last folder used in Open / Save dialogs
     QStringList dialogBarExcludedApps; // program files ("notepad.exe") whose file dialogs are left alone: no bar, no going by themselves
     // filemanager::kSettingNames: where folders
     // open and items are shown (shell::setFileManager); Explorer while the one
@@ -431,9 +433,13 @@ struct Settings {
     // Where those three stand among the favorites: closing them (true) or
     // opening them (false, the default).
     bool startPlacesAtBottom = false;
-    // Those favorites as a grid of icons over the rows, their names under
-    // them (feedback 2026-11-12/15); off: rows like the rest.
-    bool favoriteTiles = false;
+    // list | tiles | icons: how favorites show before typing:
+    //   list  = rows like the rest (legacy Results/FavoriteTiles=false)
+    //   tiles = grid of icons with their names under them (feedback 2026-11-12/15)
+    //   icons = compact grid of icons without permanent names; hover shows the name
+    QString favoriteStyle = QStringLiteral("list");
+    bool favoriteTiles() const noexcept { return favoriteStyle != QLatin1String("list"); }
+    bool favoriteIconsOnly() const noexcept { return favoriteStyle == QLatin1String("icons"); }
     // How many lines of those icons show at once, 1..10 (feedback 2026-11-28);
     // more by the wheel, fewer where the screen has no room.
     int favoriteTileLines = 3;
@@ -652,6 +658,8 @@ struct Settings {
     // Shift. A bare letter, Enter, Space, PrintScreen or Shift+letter would
     // take that key from every program.
     static bool hotkeyAllowed(const QString& shortcut);
+    static bool dialogJumpHotkeyAllowed(const QString& shortcut);
+    bool dialogJumpHotkeyTaken(const QString& shortcut) const;
 
     // [Appearance]
     QString theme = QStringLiteral("system"); // system | light | dark

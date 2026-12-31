@@ -1,8 +1,16 @@
 #include "PinWindow.h"
 
+#include "AnnotationCommands.h"
+#include "AnnotationFormat.h"
+#include "RoundedCorners.h"
+
+#include <QCache>
+#include <QPainterPath>
+
 #include <QBuffer>
 #include <QCoreApplication>
 #include <QDebug>
+#include <QGuiApplication>
 #include <QPainter>
 
 #include <imm.h>
@@ -38,6 +46,14 @@ constexpr qint64 kSelectionHintHoldMs = 1800;
 constexpr qint64 kCopiedHoldMs = 1500;
 // Skip automatic background OCR on tiny swatches or giant stitched pictures (> 4K*4K); manual T / Shift+C still reads them.
 constexpr qint64 kAutoOcrMaxPixels = 16'000'000;
+
+// Showing a topmost owned window can lift the whole pin above a tracking
+// menu. Hover timers and asynchronous replies still run in its nested loop.
+bool inMenuLoop()
+{
+    GUITHREADINFO gui {sizeof gui};
+    return ::GetGUIThreadInfo(::GetCurrentThreadId(), &gui) && (gui.flags & GUI_INMENUMODE);
+}
 
 qint64 steadyNowMs()
 {
@@ -91,6 +107,30 @@ void copyOpaque(const QImage& picture, QImage& canvas, QPoint at)
     }
 }
 
+// Premultiplied `src` composited over premultiplied `dst` (for rounded frames
+// whose border and shadow sit behind the picture's corner arc), with clear
+// pixels floored to `least` alpha so Windows still routes mouse input here.
+inline QRgb overWithFloor(QRgb src, QRgb dst, int least, QRgb floor)
+{
+    const int sa = qAlpha(src);
+    QRgb out;
+    if (sa == 255) {
+        out = src;
+    } else if (sa == 0) {
+        out = dst;
+    } else if (dst == 0) {
+        out = src;
+    } else {
+        const int inv = 255 - sa;
+        const int r = qRed(src) + (qRed(dst) * inv + 127) / 255;
+        const int g = qGreen(src) + (qGreen(dst) * inv + 127) / 255;
+        const int b = qBlue(src) + (qBlue(dst) * inv + 127) / 255;
+        const int a = sa + (qAlpha(dst) * inv + 127) / 255;
+        out = qRgba(std::min(255, r), std::min(255, g), std::min(255, b), std::min(255, a));
+    }
+    return qAlpha(out) >= least ? out : (out & 0x00FFFFFFu) | floor;
+}
+
 // A see-through picture's rows (premultiplied) into the canvas at `at`. Its
 // clear places get the faintest alpha there is, not none: Windows gives the
 // mouse to what is under a layered window wherever its alpha is 0, and the
@@ -105,7 +145,7 @@ void copySeeThrough(const QImage& picture, QImage& canvas, QPoint at, int least)
         const auto* in = reinterpret_cast<const QRgb*>(picture.constScanLine(y));
         auto* out = reinterpret_cast<QRgb*>(canvas.scanLine(at.y() + y)) + at.x();
         for (int x = 0; x < w; ++x)
-            out[x] = qAlpha(in[x]) >= least ? in[x] : (in[x] & 0x00FFFFFFu) | floor;
+            out[x] = overWithFloor(in[x], out[x], least, floor);
     }
 }
 
@@ -134,7 +174,7 @@ void copyPictureRect(const QImage& picture, const QRect& src, QImage& canvas, QP
             const auto* in = reinterpret_cast<const QRgb*>(picture.constScanLine(clipped.top() + y)) + clipped.left();
             auto* out = reinterpret_cast<QRgb*>(canvas.scanLine(at.y() + y)) + at.x();
             for (int x = 0; x < w; ++x)
-                out[x] = qAlpha(in[x]) >= least ? in[x] : (in[x] & 0x00FFFFFFu) | floor;
+                out[x] = overWithFloor(in[x], out[x], least, floor);
         }
     } else {
         for (int y = 0; y < h; ++y) {
@@ -161,16 +201,68 @@ bool typesQuestionMark(UINT virtualKey, LPARAM lParam)
 
 } // namespace
 
+// The pin keeps only the strokes in image pixels, never a bitmap per undo.
+// Each selection is a single editor command, even across several lines.
+struct PinWindow::Marks {
+    annot::Document doc;
+    annot::CommandStack history;
+    // Repainting every spline on each mouse move quickly dominates a frame.
+    // Only the narrow strips under text are cached, never a full pin.
+    mutable QCache<quint32, QImage> strokes {2 * 1024 * 1024};
+
+    void paint(QImage& image, QRect clip, QPoint origin, double zoom) const
+    {
+        if (doc.items.isEmpty())
+            return;
+        QPainter p(&image);
+        p.setClipRect(clip);
+        p.translate(origin);
+        p.scale(zoom, zoom);
+        p.setRenderHint(QPainter::SmoothPixmapTransform, zoom != 1.0);
+        const QRectF visible = p.clipBoundingRect();
+        for (const auto& item : doc.items) {
+            QColor color(item.style.color);
+            if (item.kind == annot::Kind::Marker) {
+                color.setAlphaF(item.style.markerOpacity / 100.0);
+                p.fillRect(annot::itemBox(item), color);
+                continue;
+            }
+            // Every crest is at most four pixels from the baseline.
+            const QRect area = QRectF(item.points.front(), item.points.back()).normalized()
+                .adjusted(-4, -12, 4, 12).toAlignedRect();
+            if (!visible.intersects(area))
+                continue;
+            if (const auto* cached = strokes.object(item.id)) {
+                p.drawImage(area.topLeft(), *cached);
+                continue;
+            }
+            QImage strip(area.size(), QImage::Format_ARGB32_Premultiplied);
+            strip.fill(Qt::transparent);
+            {
+                QPainter stroke(&strip);
+                stroke.setRenderHint(QPainter::Antialiasing);
+                stroke.strokePath(annot::linePath(annot::translated(item, -area.topLeft())),
+                    QPen(color, item.style.width, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+            }
+            p.drawImage(area.topLeft(), strip);
+            strokes.insert(item.id, new QImage(strip), strip.sizeInBytes());
+        }
+    }
+};
+
 PinWindow::PinWindow(const QImage& image, QPoint origin, Host host, std::optional<QPoint> fitAbout, bool framed,
     std::optional<Kept> kept)
     : m_host(std::move(host))
     , m_image(pinPixels(image))
     , m_imageSize(image.size())
+    , m_cornerRadius(roundedCornerRadius(m_image))
     , m_origin(origin)
     // A see-through picture starts as the picture alone: an edge and a shadow
-    // round its rectangle would box in what has no box. Its menu's 边框和阴影
-    // still gives them; one that comes back is as it was left.
-    , m_framed(framed && (kept || !m_image.hasAlphaChannel()))
+    // round its rectangle would box in what has no box. A rounded-corner
+    // picture IS a box (with rounded corners), so it honours `framed` with a
+    // matching rounded border and shadow. Its menu's 边框和阴影 still gives
+    // them to any pin; one that comes back is as it was left.
+    , m_framed(framed && (kept || !m_image.hasAlphaChannel() || m_cornerRadius > 0))
     , m_bareForSeeThrough(framed && !m_framed)
 {
     registerClass();
@@ -235,7 +327,8 @@ PinWindow::PinWindow(const QImage& image, QPoint origin, Host host, std::optiona
     ::ShowWindow(m_hwnd, SW_SHOW);
     ::SetForegroundWindow(m_hwnd); // Esc closes it at once; Win顺 is in front (the overlay was)
     if (fitAbout && canScroll()) {
-        showHint(QCoreApplication::translate("ws::capture::PinWindow", "Alt+滚轮 滚动 · PgUp/PgDn 翻页"), 2400);
+        m_scrollHintShown = true;
+        showHint(QCoreApplication::translate("ws::capture::PinWindow", "中键或 Shift+拖动 平移 · Alt+滚轮 滚动"), 2400);
         syncPills();
     }
 }
@@ -263,45 +356,104 @@ QSize PinWindow::fullSize() const
     return m_image.isNull() ? m_imageSize : m_image.size();
 }
 
-QImage PinWindow::image() const
+QImage PinWindow::rawPicture() const
 {
-    if (!m_translateLayout.isEmpty() && m_translationShown)
-        return translatedImage();
     if (!m_image.isNull())
         return m_image;
-    if (m_png.isEmpty())
-        return {};
     QImage decoded;
-    if (!decoded.loadFromData(m_png, "PNG"))
-        return {};
-    return pinPixels(decoded);
+    return !m_png.isEmpty() && decoded.loadFromData(m_png, "PNG") ? pinPixels(decoded) : QImage();
+}
+
+QImage PinWindow::markedPicture(QImage picture, bool translated) const
+{
+    if (const auto& marks = m_marks[translated]; marks && !picture.isNull())
+        marks->paint(picture, picture.rect(), {}, 1.0);
+    return picture;
+}
+
+QImage PinWindow::image() const
+{
+    return m_translationShown ? translatedImage() : originalImage();
 }
 
 QImage PinWindow::originalImage() const
 {
-    if (!m_translateLayout.isEmpty()) {
-        if (!m_image.isNull())
-            return m_image;
-        if (m_png.isEmpty())
-            return {};
-        QImage decoded;
-        return decoded.loadFromData(m_png, "PNG") ? pinPixels(decoded) : QImage();
-    }
-    return m_translationShown && !m_other.isNull() ? m_other : image();
+    return markedPicture(m_translationShown && !m_other.isNull() ? m_other : rawPicture(), false);
 }
 
 QImage PinWindow::translatedImage() const
 {
+    return markedPicture(rawTranslation(), true);
+}
+
+QImage PinWindow::rawTranslation() const
+{
     if (!m_translateLayout.isEmpty()) {
         if (m_bakedTranslation.isNull()) {
-            const QImage orig = originalImage();
+            const QImage orig = rawPicture();
             if (!orig.isNull())
                 m_bakedTranslation = renderTranslatedLayout(
                     orig.format() == QImage::Format_RGB32 ? orig : pinOnPage(orig), m_translateLayout);
         }
         return m_bakedTranslation;
     }
-    return m_other.isNull() ? QImage() : m_translationShown ? image() : m_other;
+    if (m_other.isNull())
+        return {};
+    return m_translationShown ? rawPicture() : m_other;
+}
+
+QByteArray PinWindow::packed() const
+{
+    // The collapsed PNG is the unmarked base. The history must take image()
+    // instead when that would lose a mark or the visible translation.
+    return m_translationShown || (m_marks[0] && !m_marks[0]->doc.items.isEmpty()) ? QByteArray() : m_png;
+}
+
+QString PinWindow::copiedText() const
+{
+    const auto& marks = m_marks[m_translationShown];
+    return marks && !marks->doc.items.isEmpty() ? QString() : m_copiedText;
+}
+
+QByteArray PinWindow::project() const
+{
+    // History already saves a plain pin with its marks baked into the PNG.
+    // Preserve an existing layered project alongside that picture.
+    const auto& marks = m_marks[m_translationShown];
+    if (m_project.isEmpty() || !marks || marks->doc.items.isEmpty())
+        return m_project;
+    const auto project = editingProject();
+    return project.basePng.isEmpty() ? QByteArray() : annot::writeProject(project.doc, project.base, project.basePng);
+}
+
+annot::Project PinWindow::editingProject() const
+{
+    // Pass the base and the vector items straight to the editor. Encoding
+    // and immediately decoding a long screenshot would stall the UI.
+    annot::Project project;
+    if (!m_project.isEmpty()) {
+        if (auto saved = annot::readProject(m_project, nullptr))
+            project = std::move(*saved);
+    }
+    const auto& marks = m_marks[m_translationShown];
+    if (project.base.isNull()) {
+        project.base = pinOnPage(m_translationShown ? rawTranslation() : rawPicture());
+        if (marks)
+            project.doc = marks->doc;
+        else {
+            project.doc.canvas = project.base.size();
+            project.doc.crop = project.base.rect();
+            project.doc.dpr = 0; // the editor's display
+        }
+    } else if (marks && !marks->doc.items.isEmpty()) {
+        auto items = marks->doc.items;
+        for (auto& item : items) {
+            item = annot::translated(item, project.doc.crop.topLeft());
+            item.id = item.seq = 0;
+        }
+        annot::AddItems(std::move(items)).apply(project.doc);
+    }
+    return project;
 }
 
 QImage PinWindow::readableImage() const
@@ -534,6 +686,7 @@ void PinWindow::releasePixels()
     m_dibSize = {};
     m_image = {};
     m_other = {};
+    m_otherCornerRadius = 0;
     m_bakedTranslation = {};
     m_scaled = {};
     m_thumb = {};
@@ -577,8 +730,11 @@ void PinWindow::render()
     canvas.fill(Qt::transparent);
     const int m = m_frame.margin();
     const QRect picture(m, m, window.width() - 2 * m, window.height() - 2 * m);
-    m_frame.paintShadow(canvas);
     const QSize content = m_form == PinForm::Full ? contentSize() : m_thumb.size();
+    const PinFrame::Corners corners = displayedCorners(picture.size(), content);
+    m_frame.paintShadow(canvas, corners);
+    if (corners.any())
+        m_frame.paintBorder(canvas, corners, borderColor());
     const bool scrollable = m_form == PinForm::Full && (content.width() > picture.width() || content.height() > picture.height());
     const bool drawVector = m_form == PinForm::Full && m_translationShown && !m_translateLayout.isEmpty();
     const QImage& renderSource = (drawVector && !m_other.isNull()) ? m_other : m_image;
@@ -635,6 +791,8 @@ void PinWindow::render()
             QPointF(picture.left() - m_scroll.x(), picture.top() - m_scroll.y()), QRectF(picture),
             m_hoveredTranslateBlock, accent, m_shimmerPhase);
     }
+    if (m_form == PinForm::Full && m_marks[m_translationShown])
+        m_marks[m_translationShown]->paint(canvas, picture, picture.topLeft() - m_scroll, m_zoom);
     if (m_form == PinForm::Full
         && (!m_picked.isEmpty() || (m_picking && !m_pickDirect && !m_pickBand.isEmpty())))
         drawTextLayer(canvas, picture);
@@ -644,7 +802,10 @@ void PinWindow::render()
         drawCloseButton(canvas, button.translated(-window.topLeft()));
     if (const QRect button = menuButton(); !button.isEmpty())
         drawMenuButton(canvas, button.translated(-window.topLeft()));
-    paintBorder();
+    if (corners.any())
+        present();
+    else
+        paintBorder();
     syncPills();
 }
 
@@ -668,8 +829,8 @@ void PinWindow::drawScrollbars(QImage& canvas, const QRect& window)
                 thumb.adjust(-grow, 0, 0, 0);
         }
         const qreal radius = std::min(thumb.width(), thumb.height()) * 0.5;
-        painter.setBrush(QColor(0, 0, 0, active ? 185 : 115));
-        painter.setPen(QPen(QColor(255, 255, 255, active ? 160 : 100), stroke));
+        painter.setBrush(QColor(20, 20, 20, active ? 210 : 155));
+        painter.setPen(QPen(QColor(255, 255, 255, active ? 225 : 170), stroke));
         painter.drawRoundedRect(QRectF(thumb).adjusted(stroke * 0.5, stroke * 0.5, -stroke * 0.5, -stroke * 0.5),
             radius, radius);
     }
@@ -690,7 +851,8 @@ int PinWindow::hitScrollbar(QPoint cursor) const
 void PinWindow::updateScrollHover(QPoint cursor)
 {
     const int hot = m_scrollDrag != 0 ? m_scrollDrag
-        : (m_dragging || m_picking || m_closePressed || m_menuPressed || closeButton().contains(cursor) || menuButton().contains(cursor))
+        : (m_dragging || m_panning || m_middleDown || m_picking || m_closePressed || m_menuPressed
+              || closeButton().contains(cursor) || menuButton().contains(cursor))
         ? 0
         : hitScrollbar(cursor);
     if (hot != m_scrollHot) {
@@ -857,7 +1019,7 @@ QString PinWindow::textPillText() const
     case PillKind::Reading:
         return QCoreApplication::translate("ws::capture::PinWindow", "识别文字中…");
     case PillKind::PickHint:
-        return QCoreApplication::translate("ws::capture::PinWindow", "拖选文字 · Esc 退出");
+        return QCoreApplication::translate("ws::capture::PinWindow", "拖选复制 · 双击复制整行 · Esc 退出");
     case PillKind::SelectionHint:
         return m_keys.has(KeyAction::PinCopy)
             ? QCoreApplication::translate("ws::capture::PinWindow", "%1 复制文字").arg(m_keys.text(KeyAction::PinCopy))
@@ -964,7 +1126,7 @@ void PinWindow::syncPills()
     };
 
     QRect hintRect;
-    if (m_hintAlpha > 0 && !m_hint.isEmpty()) {
+    if (m_hintAlpha > 0 && !m_hint.isEmpty() && (m_hintPill.visible() || !inMenuLoop())) {
         const QSize size = PinPill::pillSize(m_hint, scale);
         const PinPillPlace place = placePinPill(picture, m_frame.border, size, bounds, PinPillEdge::Top, gap, inset, {}, close);
         hintRect = place.rect;
@@ -974,7 +1136,7 @@ void PinWindow::syncPills()
     }
 
     const QString textLabel = m_pillAlpha > 0 && m_pillKind != PillKind::None && !m_picking ? textPillText() : QString();
-    if (!textLabel.isEmpty()) {
+    if (!textLabel.isEmpty() && (m_textPill.visible() || !inMenuLoop())) {
         const QSize size = PinPill::pillSize(textLabel, scale);
         const QRect avoid = hintRect.united(m_translateBar.rect());
         const PinPillPlace place = placePinPill(picture, m_frame.border, size, bounds, PinPillEdge::Bottom, gap, inset, avoid, close);
@@ -1008,7 +1170,7 @@ bool PinWindow::wantsTranslateBar() const
 
 void PinWindow::syncTranslateChrome()
 {
-    if (!wantsTranslateBar()) {
+    if (!wantsTranslateBar() || (!m_translateBar.visible() && inMenuLoop())) {
         m_translateBar.hide();
         if (!m_tracking || !m_translationShown || m_translateLayout.isEmpty())
             hideTranslateTip();
@@ -1037,7 +1199,8 @@ void PinWindow::hideTranslateTip()
 void PinWindow::showTranslateTipFor(int blockIndex)
 {
     if (!m_hwnd || !visibleNow() || m_form != PinForm::Full || !m_translationShown || m_dragging || m_picking
-        || (m_clickThrough && !m_reachable) || blockIndex < 0 || blockIndex >= m_translateLayout.blocks.size()) {
+        || (m_clickThrough && !m_reachable) || blockIndex < 0 || blockIndex >= m_translateLayout.blocks.size()
+        || inMenuLoop()) {
         hideTranslateTip();
         return;
     }
@@ -1064,7 +1227,7 @@ void PinWindow::showTranslateTipFor(int blockIndex)
 void PinWindow::updateTranslateHover(QPoint cursor)
 {
     if (!m_hwnd || m_form != PinForm::Full || !m_translationShown || m_translateLayout.isEmpty()
-        || m_dragging || m_picking || m_closePressed || m_menuPressed || m_scrollDrag != 0
+        || m_dragging || m_panning || m_middleDown || m_picking || m_closePressed || m_menuPressed || m_scrollDrag != 0
         || closeButton().contains(cursor) || menuButton().contains(cursor) || hitScrollbar(cursor) != 0) {
         if (m_hoveredTranslateBlock != -1) {
             m_hoveredTranslateBlock = -1;
@@ -1173,25 +1336,57 @@ void PinWindow::drawTextLayer(QImage& canvas, const QRect& picture)
     }
 }
 
-void PinWindow::paintBorder()
+QColor PinWindow::borderColor() const
 {
-    if (!m_bits)
-        return;
-    QImage canvas(m_bits, m_dibSize.width(), m_dibSize.height(), m_dibSize.width() * 4, QImage::Format_ARGB32_Premultiplied);
     const bool dark = m_host.dark && m_host.dark();
     // Theme.windowEdge whether active or not: Win顺's edges are one grey,
     // never the accent; the shadow tells the pin apart.
     // Firmer while a click-through pin is held reachable by Ctrl (#59).
     // The firmer grey has no token: the same in every 界面风格.
     const QColor edge = m_host.edge ? m_host.edge() : QColor();
-    const QColor color = m_reachable ? (dark ? QColor(0xA8, 0xA8, 0xA8) : QColor(0x70, 0x70, 0x70))
-        : edge.isValid()             ? QColor(edge.red(), edge.green(), edge.blue()) // opaque: Source composition
-                                     : (dark ? QColor(0x6A, 0x6A, 0x6A) : QColor(0xB4, 0xB4, 0xB4));
+    return m_reachable ? (dark ? QColor(0xA8, 0xA8, 0xA8) : QColor(0x70, 0x70, 0x70))
+        : edge.isValid() ? QColor(edge.red(), edge.green(), edge.blue()) // opaque: Source composition
+                         : (dark ? QColor(0x6A, 0x6A, 0x6A) : QColor(0xB4, 0xB4, 0xB4));
+}
+
+PinFrame::Corners PinWindow::displayedCorners(const QSize& pictureSize, const QSize& content) const
+{
+    if (m_form != PinForm::Full || m_frame.border < 1)
+        return {};
+    const bool drawVector = m_translationShown && !m_translateLayout.isEmpty();
+    const int baseRadius = (drawVector && !m_other.isNull()) ? m_otherCornerRadius : m_cornerRadius;
+    if (baseRadius <= 0)
+        return {};
+    const double r = std::min({baseRadius * m_zoom, pictureSize.width() * 0.5, pictureSize.height() * 0.5});
+    if (r <= 0.0)
+        return {};
+    const bool atLeft = m_scroll.x() <= 0;
+    const bool atTop = m_scroll.y() <= 0;
+    const bool atRight = m_scroll.x() + pictureSize.width() >= content.width();
+    const bool atBottom = m_scroll.y() + pictureSize.height() >= content.height();
+    return {
+        atLeft && atTop ? r : 0.0,
+        atRight && atTop ? r : 0.0,
+        atLeft && atBottom ? r : 0.0,
+        atRight && atBottom ? r : 0.0,
+    };
+}
+
+void PinWindow::paintBorder()
+{
+    if (!m_bits)
+        return;
+    const QSize content = m_form == PinForm::Full ? contentSize() : m_thumb.size();
+    if (displayedCorners(pictureRect().size(), content).any()) {
+        render(); // rounded border sits behind the picture's anti-aliased corner arc
+        return;
+    }
+    QImage canvas(m_bits, m_dibSize.width(), m_dibSize.height(), m_dibSize.width() * 4, QImage::Format_ARGB32_Premultiplied);
     if (m_frame.border > 0) { // none: the picture alone (setFramed)
         const int s = m_frame.shadow;
         QPainter painter(&canvas);
         painter.setCompositionMode(QPainter::CompositionMode_Source);
-        ring(painter, QRect(s, s, m_dibSize.width() - 2 * s, m_dibSize.height() - 2 * s), m_frame.border, color);
+        ring(painter, QRect(s, s, m_dibSize.width() - 2 * s, m_dibSize.height() - 2 * s), m_frame.border, borderColor());
     }
     present();
 }
@@ -1216,6 +1411,7 @@ void PinWindow::setZoom(double zoom, QPoint cursor)
 {
     if (m_form != PinForm::Full)
         return;
+    const bool wasScrollable = canScroll();
     updateViewportBase(pictureRect().center());
     zoom = std::clamp(zoom, minZoom(), maxAllowedZoom());
     if (m_pillKind == PillKind::AutoReady)
@@ -1231,7 +1427,14 @@ void PinWindow::setZoom(double zoom, QPoint cursor)
             m_customViewportCap = {};
     }
     // The percent shows at the ends too, where the notch changes nothing.
-    showHint(QString::number(static_cast<int>(std::lround(zoom * 100))) + u'%', kHintHoldMs);
+    // The first time zooming pushes a pin past its viewport, also hint how to scroll it (#928).
+    const int pct = static_cast<int>(std::lround(zoom * 100));
+    if (!wasScrollable && canScroll() && !m_scrollHintShown) {
+        m_scrollHintShown = true;
+        showHint(QCoreApplication::translate("ws::capture::PinWindow", "%1% · 中键或 Shift+拖动 平移 · Alt+滚轮 滚动").arg(pct), 2400);
+    } else {
+        showHint(QString::number(pct) + u'%', kHintHoldMs);
+    }
     render();
 }
 
@@ -1273,6 +1476,7 @@ void PinWindow::setPicture(const QImage& image, QByteArray project)
     invalidateLines();
     const bool wasSeeThrough = m_image.hasAlphaChannel();
     m_image = pinPixels(image);
+    m_cornerRadius = roundedCornerRadius(m_image);
     m_imageSize = m_image.size();
     m_scaled = {};
     m_wholeFitZoom = fitZoom(m_imageSize, workArea().size());
@@ -1308,7 +1512,9 @@ bool PinWindow::setTranslation(const QImage& translated, const QString& words, i
     m_otherReadState = m_readState;
     m_lines.clear();
     m_readState = ReadState::Unread;
+    m_marks[1].reset();
     m_other = std::exchange(m_image, translated.convertToFormat(QImage::Format_RGB32));
+    m_otherCornerRadius = std::exchange(m_cornerRadius, 0);
     m_translatedWords = words;
     m_translationShown = true;
     m_translateActive = true;
@@ -1343,17 +1549,26 @@ bool PinWindow::setTranslationPending(const QList<RedactLine>& originalLines, co
     m_translateTarget = targetCode;
     m_translateModelKey = modelKey;
     m_translateBlocks = blocks;
-    // Cache OCR lines on the original side so flipping to Original never re-runs PaddleOCR.
-    if (m_translationShown && !m_other.isNull()) {
-        m_otherLines = originalLines;
-        m_otherReadModelKey = modelKey;
-        m_otherReadState = ReadState::Ready;
-    } else {
-        m_lines = originalLines;
-        m_readModelKey = modelKey;
-        m_readState = ReadState::Ready;
-    }
     const QImage base = readableOriginal();
+    // The pending layout already shows the translated side. Keep its original
+    // OCR in the opposite slot, even before the first word arrives.
+    cancelPendingScan();
+    resetTextInteraction();
+    m_otherLines = originalLines;
+    m_otherReadModelKey = modelKey;
+    m_otherReadState = ReadState::Ready;
+    m_lines.clear();
+    m_readModelKey.clear();
+    m_readState = ReadState::Ready;
+    m_translatedWords.clear();
+    m_bakedTranslation = {};
+    if (m_translationShown && !m_other.isNull()) {
+        m_image = m_other;
+        m_cornerRadius = m_otherCornerRadius;
+    }
+    m_other = {};
+    m_otherCornerRadius = 0;
+    m_marks[1].reset();
     m_translateLayout = buildPendingLayout(base, blocks, QGuiApplication::font());
     m_translationShown = true;
     m_translateBarState = {TranslateBarState::Mode::Busy, true, hasOtherSide(), m_translateTarget, statusText, {}, false};
@@ -1371,38 +1586,50 @@ bool PinWindow::setTranslationLayout(const TranslatedLayout& layout, const QStri
 {
     if (!m_hwnd || m_form != PinForm::Full || m_image.isNull() || revision != m_revision || layout.imageSize != m_imageSize)
         return false;
-    cancelPendingScan();
-    m_copyAllWhenReady = false;
-    m_autoScan = false;
-    resetTextInteraction();
+    // A user looking at the original with Tab should stay there and keep
+    // their selection while the hidden translation finishes.
+    const bool keepOriginal = !m_translationShown && m_translateLayout.hasPending();
+    if (!keepOriginal) {
+        cancelPendingScan();
+        m_copyAllWhenReady = false;
+        m_autoScan = false;
+        resetTextInteraction();
+    }
 
     // Keep only ONE full bitmap (m_image = original); m_bakedTranslation is
     // rasterized lazily on copy/save/PinKeep instead of duplicating 8–33 MB per pin.
     if (!m_other.isNull()) {
         if (m_translationShown) {
             std::swap(m_image, m_other);
+            std::swap(m_cornerRadius, m_otherCornerRadius);
             std::swap(m_lines, m_otherLines);
             std::swap(m_readModelKey, m_otherReadModelKey);
             std::swap(m_readState, m_otherReadState);
         }
         m_other = {};
+        m_otherCornerRadius = 0;
     }
     const bool enteringTranslation = m_translateLayout.isEmpty() || !m_translationShown;
-    if (enteringTranslation && m_otherReadState == ReadState::Unread && m_readState == ReadState::Ready) {
+    if (!keepOriginal && enteringTranslation && m_otherReadState == ReadState::Unread && m_readState == ReadState::Ready) {
         m_otherLines = std::move(m_lines);
         m_otherReadModelKey = std::move(m_readModelKey);
         m_otherReadState = m_readState;
     }
 
-    m_translationShown = true;
+    m_translationShown = !keepOriginal;
     m_translateActive = true;
     m_translateTarget = targetCode;
     m_translateLayout = layout;
     m_bakedTranslation = {};
     m_translatedWords = layout.allTranslatedText();
     // Populate selectable text directly from the vector layout: ZERO PaddleOCR re-run!
-    m_lines = layout.selectableLines();
-    m_readState = ReadState::Ready;
+    if (keepOriginal) {
+        m_otherLines = layout.selectableLines();
+        m_otherReadState = ReadState::Ready;
+    } else {
+        m_lines = layout.selectableLines();
+        m_readState = ReadState::Ready;
+    }
     m_project.clear();
     m_scaled = {};
     m_hoveredTranslateBlock = -1;
@@ -1433,8 +1660,17 @@ void PinWindow::setTranslationError(const QString& message, const QString& actio
     // Drop any pending skeleton overlay so the clean original picture stays visible.
     if (m_translateLayout.hasPending()) {
         m_translateLayout = {};
-        if (m_other.isNull())
+        m_bakedTranslation = {};
+        m_translatedWords.clear();
+        if (m_translationShown && m_other.isNull()) {
+            m_lines = std::move(m_otherLines);
+            m_readModelKey = std::move(m_otherReadModelKey);
+            m_readState = m_otherReadState;
             m_translationShown = false;
+        }
+        m_otherLines.clear();
+        m_otherReadModelKey.clear();
+        m_otherReadState = ReadState::Unread;
     }
     m_translateActive = true;
     m_translateBarState = {TranslateBarState::Mode::Error, m_translationShown, hasOtherSide(), m_translateTarget,
@@ -1469,8 +1705,10 @@ void PinWindow::showOtherSide()
     resetTextInteraction();
     if (!m_hintStays && m_hintAlpha > 0)
         clearHint(); // dismiss a stale "Tab 看原文" pill once the user has already flipped
-    if (!m_other.isNull())
+    if (!m_other.isNull()) {
         std::swap(m_image, m_other);
+        std::swap(m_cornerRadius, m_otherCornerRadius);
+    }
     std::swap(m_lines, m_otherLines);
     std::swap(m_readModelKey, m_otherReadModelKey);
     std::swap(m_readState, m_otherReadState);
@@ -1488,7 +1726,10 @@ void PinWindow::showOtherSide()
 void PinWindow::forgetOtherSide()
 {
     ++m_revision;
+    m_marks[0].reset();
+    m_marks[1].reset();
     m_other = {};
+    m_otherCornerRadius = 0;
     m_bakedTranslation = {};
     m_otherLines.clear();
     m_otherReadModelKey.clear();
@@ -1639,12 +1880,12 @@ void PinWindow::rotate(bool clockwise)
 {
     if (!m_hwnd || m_form != PinForm::Full || m_image.isNull())
         return;
-    if (!m_translateLayout.isEmpty() && m_translationShown)
-        m_image = translatedImage();
+    m_image = image();
     invalidateLines();
     const QRect before = pictureRect();
     const QImage::Format format = m_image.format();
     m_image = turnedImage(m_image, clockwise).convertToFormat(format); // see-through or not, as it was
+    m_cornerRadius = roundedCornerRadius(m_image);
     m_imageSize = m_image.size();
     m_scaled = {};
     m_customViewportCap = {};
@@ -1668,10 +1909,10 @@ void PinWindow::flip(bool horizontal)
 {
     if (!m_hwnd || m_form != PinForm::Full || m_image.isNull())
         return;
-    if (!m_translateLayout.isEmpty() && m_translationShown)
-        m_image = translatedImage();
+    m_image = image();
     invalidateLines();
     m_image = flippedImage(m_image, horizontal);
+    m_cornerRadius = roundedCornerRadius(m_image);
     m_scaled = {};
     const QPoint most = maxScroll();
     if (horizontal && most.x() > 0)
@@ -1704,7 +1945,7 @@ void PinWindow::collapse(PinForm to)
     QImage thumb;
     // A see-through picture's thumbnail on a checker: opaque, something to click.
     const int checker = std::max(2, static_cast<int>(std::lround(4 * dpr())));
-    const QImage thumbSrc = (!m_translateLayout.isEmpty() && m_translationShown) ? translatedImage() : m_image;
+    const QImage thumbSrc = image();
     if (to == PinForm::Tile) {
         const QSize size = tileThumbSize(m_imageSize, dpr());
         thumb = pinOnChecker(thumbSrc.scaled(size, Qt::IgnoreAspectRatio, Qt::SmoothTransformation), checker)
@@ -1771,7 +2012,7 @@ void PinWindow::expand()
         m_encode->cancelled = true;
         m_encode.reset();
     }
-    QImage full = m_image.isNull() ? image() : m_image;
+    QImage full = rawPicture();
     if (full.isNull())
         return; // the bytes do not decode: the thumbnail stays
     const QPoint origin = m_form == PinForm::Tile ? expandedOrigin(m_savedOrigin, m_tileAtCollapse, m_origin) : m_savedOrigin;
@@ -1908,11 +2149,8 @@ void PinWindow::setRecognizedLines(QList<RedactLine> lines, bool announce)
     // TrackPopupMenuEx dispatches OCR replies in its nested loop. Keep the
     // words, but leave the menu's cursor and stacking order alone (#877).
     // This also covers a menu on a different pin on the same UI thread.
-    if (!m_textMode) {
-        GUITHREADINFO gui {sizeof gui};
-        if (::GetGUIThreadInfo(::GetCurrentThreadId(), &gui) && (gui.flags & GUI_INMENUMODE))
-            return;
-    }
+    if (!m_textMode && inMenuLoop())
+        return;
     if (m_textMode) {
         showPill(PillKind::PickHint);
         render();
@@ -2047,6 +2285,87 @@ QString PinWindow::pickedText() const
     return ws::capture::pickedText(m_picked);
 }
 
+bool PinWindow::canMarkText() const
+{
+    return m_hwnd && m_form == PinForm::Full && hasPickedText() && m_translateBarState.mode != TranslateBarState::Mode::Busy;
+}
+
+bool PinWindow::markPickedText(TextMark style)
+{
+    if (!canMarkText())
+        return false;
+    QList<annot::Item> items;
+    for (const auto& line : std::as_const(m_picked)) {
+        const QRect box = line.box.toAlignedRect().intersected(QRect({}, m_imageSize));
+        if (box.isEmpty())
+            continue;
+        annot::Item item;
+        if (style == TextMark::Highlight) {
+            item.kind = annot::Kind::Marker;
+            item.style.markerMode = annot::MarkerMode::Rectangle;
+            item.style.color = qRgb(255, 216, 0);
+            item.style.markerOpacity = 38;
+            item.points = {box.topLeft(), box.bottomRight() + QPoint(1, 1)};
+        } else {
+            const int width = std::clamp(qRound(box.height() / 13.0), 1, 5);
+            const bool wave = style == TextMark::Wave && box.width() >= 5;
+            const double amplitude = wave ? std::clamp(box.height() / 13.0, 1.0, 4.0) : 0.0;
+            const double y = std::min<double>(box.bottom() + 1, m_imageSize.height() - amplitude - width / 2.0);
+            item.kind = annot::Kind::Line;
+            item.style.color = qRgb(230, 51, 65);
+            item.style.width = width;
+            item.style.lineMode = wave ? annot::LineMode::Spline : annot::LineMode::Straight;
+            const int steps = wave ? std::max(2, qRound(box.width() / (amplitude * 2.5))) : 1;
+            for (int i = 0; i <= steps; ++i)
+                item.points.append({box.left() + 0.5 + (box.width() - 1.0) * i / steps, y + (i % 2 ? amplitude : -amplitude)});
+        }
+        items.push_back(std::move(item));
+    }
+    if (items.isEmpty())
+        return false;
+    auto& marks = m_marks[m_translationShown];
+    if (!marks) {
+        marks = std::make_unique<Marks>();
+        marks->doc.canvas = m_imageSize;
+        marks->doc.crop = QRect({}, m_imageSize);
+        marks->doc.dpr = dpr();
+    }
+    marks->history.push(std::make_unique<annot::AddItems>(std::move(items)), marks->doc, ::GetTickCount64());
+    marksChanged();
+    return true;
+}
+
+bool PinWindow::canUndoTextMark(bool redo) const
+{
+    const auto& marks = m_marks[m_translationShown];
+    return m_form == PinForm::Full && m_translateBarState.mode != TranslateBarState::Mode::Busy
+        && marks && (redo ? marks->history.canRedo() : marks->history.canUndo());
+}
+
+void PinWindow::undoTextMark(bool redo)
+{
+    if (!canUndoTextMark(redo))
+        return;
+    auto& marks = *m_marks[m_translationShown];
+    if (redo)
+        marks.history.redo(marks.doc);
+    else {
+        // Undo restores nextId. A different new mark can reuse that ID.
+        const auto change = marks.history.undo(marks.doc);
+        for (auto id : change.ids)
+            marks.strokes.remove(id);
+    }
+    marksChanged();
+}
+
+void PinWindow::marksChanged()
+{
+    ++m_revision;
+    resetTextInteraction();
+    render();
+    refreshCursor();
+}
+
 bool PinWindow::copyPickedText()
 {
     const QString text = pickedText();
@@ -2153,10 +2472,24 @@ LRESULT PinWindow::handle(UINT message, WPARAM wParam, LPARAM lParam)
         }
         return 0;
     case WM_RBUTTONDOWN:
+        if (m_host.input)
+            m_host.input(this, PinInput::Press);
+        break; // the menu comes with the button up (WM_CONTEXTMENU)
     case WM_MBUTTONDOWN:
         if (m_host.input)
             m_host.input(this, PinInput::Press);
-        break; // the menu comes with the button up (WM_CONTEXTMENU), the middle button's tile too
+        dismissAutoReadyPill();
+        hideTranslateTip();
+        m_press = cursorNow();
+        m_moved = false;
+        if (m_form == PinForm::Full && canScroll()) {
+            m_middleDown = true;
+            m_panning = false;
+            m_panStartScroll = m_scroll;
+            ::SetCapture(hwnd);
+            return 0;
+        }
+        break;
     case WM_RBUTTONUP:
         if (m_host.input)
             m_host.input(this, PinInput::Release);
@@ -2178,12 +2511,16 @@ LRESULT PinWindow::handle(UINT message, WPARAM wParam, LPARAM lParam)
             shape = IDC_ARROW;
         } else if (m_picking) {
             shape = IDC_IBEAM;
+        } else if (m_panning) {
+            shape = IDC_HAND;
         } else {
             const Corner corner = m_corner != Corner::None ? m_corner : cornerAt(pictureRect(), at, reach);
             if (corner == Corner::TopLeft || corner == Corner::BottomRight)
                 shape = IDC_SIZENWSE;
             else if (corner == Corner::TopRight || corner == Corner::BottomLeft)
                 shape = IDC_SIZENESW;
+            else if (!m_dragging && canScroll() && ::GetKeyState(VK_SHIFT) < 0)
+                shape = IDC_HAND;
             else if (!m_dragging && canDirectSelect() && ::GetKeyState(VK_MENU) >= 0 && hitText(at))
                 shape = IDC_IBEAM;
         }
@@ -2251,6 +2588,17 @@ LRESULT PinWindow::handle(UINT message, WPARAM wParam, LPARAM lParam)
         if (m_form == PinForm::Full) {
             m_corner = cornerAt(pictureRect(), at, reach);
             m_scrollResize = m_corner != Corner::None && canScroll();
+            const bool shiftHeld = (wParam & MK_SHIFT) != 0 || ::GetKeyState(VK_SHIFT) < 0;
+            if (m_corner == Corner::None && canScroll() && shiftHeld) {
+                if (!m_picked.isEmpty())
+                    clearSelection();
+                m_panning = true;
+                m_middleDown = false;
+                m_panStartScroll = m_scroll;
+                ::SetCapture(hwnd);
+                refreshCursor();
+                return 0;
+            }
             if (m_corner == Corner::None && canDirectSelect() && ::GetKeyState(VK_MENU) >= 0 && hitText(at)) {
                 m_picking = true;
                 m_pickDirect = true;
@@ -2291,6 +2639,16 @@ LRESULT PinWindow::handle(UINT message, WPARAM wParam, LPARAM lParam)
         }
         if (m_scrollDrag != 0 && ::GetCapture() == hwnd) {
             dragScrollbar(cursorNow());
+        } else if ((m_panning || m_middleDown) && ::GetCapture() == hwnd) {
+            const QPoint at = cursorNow();
+            if (!m_panning) {
+                if ((at - m_press).manhattanLength() <= std::max(3, static_cast<int>(std::lround(3 * dpr()))))
+                    return 0;
+                m_panning = true;
+                m_moved = true;
+                refreshCursor();
+            }
+            scrollTo(m_panStartScroll - (at - m_press));
         } else if (m_closePressed || m_menuPressed) {
             // The button stays down on the close or the menu button; nothing moves.
         } else if (m_picking && ::GetCapture() == hwnd) {
@@ -2355,6 +2713,13 @@ LRESULT PinWindow::handle(UINT message, WPARAM wParam, LPARAM lParam)
             render();
             return 0;
         }
+        if (m_panning && !m_middleDown) {
+            m_panning = false;
+            if (::GetCapture() == hwnd)
+                ::ReleaseCapture();
+            refreshCursor();
+            return 0;
+        }
         if (m_closePressed) {
             const bool on = closeButton().contains(cursorNow());
             m_closePressed = false;
@@ -2413,6 +2778,8 @@ LRESULT PinWindow::handle(UINT message, WPARAM wParam, LPARAM lParam)
             return 0;
         }
         m_dragging = false;
+        m_panning = false;
+        m_middleDown = false;
         m_corner = Corner::None;
         m_scrollResize = false;
         if (::GetCapture() == hwnd)
@@ -2428,6 +2795,16 @@ LRESULT PinWindow::handle(UINT message, WPARAM wParam, LPARAM lParam)
     case WM_MBUTTONUP:
         if (m_host.input)
             m_host.input(this, PinInput::Release);
+        if (m_middleDown) {
+            const bool panned = m_panning;
+            m_middleDown = false;
+            m_panning = false;
+            if (::GetCapture() == hwnd)
+                ::ReleaseCapture();
+            refreshCursor();
+            if (panned)
+                return 0;
+        }
         if (m_form == PinForm::Full)
             collapse(PinForm::Tile);
         else
@@ -2469,6 +2846,8 @@ LRESULT PinWindow::handle(UINT message, WPARAM wParam, LPARAM lParam)
             render();
         }
         m_dragging = false;
+        m_panning = false;
+        m_middleDown = false;
         m_corner = Corner::None;
         m_scrollResize = false;
         settleEdgeTab(); // a drag taken away (Alt+Tab): the tab rests where it got to
@@ -2595,18 +2974,23 @@ LRESULT PinWindow::handle(UINT message, WPARAM wParam, LPARAM lParam)
         break;
     case WM_SYSKEYUP:
     case WM_KEYUP:
-        if (wParam == VK_MENU)
+        if (wParam == VK_MENU || wParam == VK_SHIFT)
             refreshCursor();
         break;
     case WM_SYSKEYDOWN: // Alt chords and F10 come here; what is not ours goes to Windows (Alt+F4)
     case WM_KEYDOWN: {
-        if (wParam == VK_MENU)
+        if (wParam == VK_MENU || wParam == VK_SHIFT)
             refreshCursor();
         const bool ctrl = ::GetKeyState(VK_CONTROL) < 0;
         const bool shift = ::GetKeyState(VK_SHIFT) < 0;
         const bool alt = ::GetKeyState(VK_MENU) < 0;
         const QKeyCombination pressed = CaptureKeys::fromVirtualKey(static_cast<unsigned>(wParam), ctrl, shift, alt);
         const auto action = m_keys.triggered(KeyContext::PinWindow, pressed.key(), pressed.keyboardModifiers());
+        if (!action && ctrl && !alt && !shift && (wParam == 'Z' || wParam == 'Y') && canUndoTextMark(wParam == 'Y')) {
+            if (!(lParam & (1LL << 30)))
+                undoTextMark(wParam == 'Y');
+            return 0;
+        }
         // ? or F1 shows or hides the key card (#343), unless F1 is one of the user's keys here.
         if (!action && !ctrl && !alt && (wParam == VK_F1 ? !shift : typesQuestionMark(static_cast<UINT>(wParam), lParam))) {
             if (m_host.toggleHints)

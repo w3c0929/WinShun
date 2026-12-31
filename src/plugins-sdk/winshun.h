@@ -745,6 +745,7 @@ struct Query {
     std::vector<std::string> match; // a regex trigger's groups
     int limit = 200;
     Json filters = Json::Object {}; // search-panel bounds; absent fields mean no restriction
+    bool acceptPartial = false; // command caller accepts replacement snapshots before the final reply
 };
 
 // An action as Win顺 sends it.
@@ -997,9 +998,11 @@ public:
     // it when it changes, a second apart at most; an empty text takes it
     // away, and so does the process ending. Older Win顺 ignores it.
     void status(const std::string& text, double progress = -1, const std::string& tone = {},
-        const std::vector<std::pair<std::string, std::string>>& actions = {}, Json choiceAction = {})
+        const std::vector<std::pair<std::string, std::string>>& actions = {}, Json choiceAction = {}, int badge = 0)
     {
         Json::Object params {{"text", text}};
+        if (badge > 0)
+            params.emplace("badge", badge);
         if (progress >= 0)
             params.emplace("progress", progress);
         if (!tone.empty())
@@ -1092,6 +1095,10 @@ public:
 protected:
     // The plugin's answers. query() must be answered; the rest have defaults.
     virtual Items query(const Query& q) = 0;
+
+    // searchPlaceholder: {text, refreshMs?}. An opening, or a refresh while
+    // still visible. Never wait for the network in this callback.
+    virtual Json placeholder(const Json&) { return Json::Object{}; }
     // Enter (or another action) on an item: by default the item's `copy`
     // (else its title) is copied and the window closes.
     virtual Effects action(const ActionRequest& a)
@@ -1260,6 +1267,7 @@ private:
             q.text = params["text"].toString();
             q.raw = params["raw"].toString();
             q.source = params["source"].toString();
+            q.acceptPartial = params["acceptPartial"].toBool();
             if (params["filters"].isObject()) q.filters = params["filters"];
             q.limit = static_cast<int>(params["limit"].toInt(200));
             for (const Json& group : params["match"].toArray())
@@ -1300,6 +1308,8 @@ private:
             appearanceChanged();
         } else if (method == "hotkey") {
             hotkey(params["key"].toString());
+        } else if (method == "placeholder") {
+            answer(placeholder(params));
         } else if (method == "trayMenu") {
             answer(Json::Object {{"items", trayMenu()}});
         } else if (method == "menu") {

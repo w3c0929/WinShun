@@ -2,6 +2,7 @@
 
 #include <QImage>
 #include <QPointer>
+#include <QPropertyNotifier>
 #include <QQuickItem>
 #include <QRectF>
 #include <QSize>
@@ -37,7 +38,8 @@ class VideoEngineNotify;
 //
 // Plays as soon as it can. Hidden, its window hidden, or another source:
 // the engine goes (and so the sound, and the file is let go); shown again,
-// it starts over. The volume and muting are kept for the session.
+// it starts over. The volume and muting are kept across windows and restarts
+// when wired via setSoundPersistence().
 class VideoView : public QQuickItem {
     Q_OBJECT
     QML_ELEMENT
@@ -98,6 +100,9 @@ public:
     static void setFallbackDecoder(std::function<QString()> program);
     // Wired by App: opens Settings -> Plugins -> Plugin Library at winshun.media.
     static void setPluginOpener(std::function<void()> openPlugin);
+    // Remembered across restarts (WinShun.state.ini, GitHub #923): initial
+    // volume in (0, 1] and muted flag, plus a callback run whenever either changes.
+    static void setSoundPersistence(double volume, bool muted, std::function<void(double, bool)> keep);
 
 signals:
     void sourceChanged();
@@ -124,6 +129,8 @@ private:
     void updateActive();
     bool open();
     bool openMediaFoundation();
+    void checkMissingAudio();
+    void reportMissingAudio(const QString& stage, int code = 0, const QString& detail = {});
     bool openFallback(const QString& reasonStage, unsigned mfCode, unsigned long mfHr);
     void failPlayback(const QString& stage, unsigned code, unsigned long hr, const QString& rawDetail, bool triedFallback);
     void close();
@@ -151,8 +158,13 @@ private:
     quint64 m_generation = 0;
     QPointer<QQuickWindow> m_window;
     QTimer m_tick;
+    QPropertyNotifier m_volumeNotifier;
+    QPropertyNotifier m_muteNotifier;
 
     QString m_errorDetail;
+    QString m_audioCodec;
+    enum class AudioCheck { Probe, Skip, TryPlugin };
+    AudioCheck m_audioCheck = AudioCheck::Probe;
     bool m_canInstallPlugin = false;
     bool m_canExportDiagnostics = false;
 

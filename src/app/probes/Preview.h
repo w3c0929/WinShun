@@ -76,6 +76,9 @@
 //     is not kept (GitHub #263); scope-memory.json lists what failed.
 //     --search-navigation also checks the production result menus in the
 //     search box and panel: arrows, Ctrl+O, caret/selection, IME, and Enter.
+//     --plugin-suggest checks content-matched command suggestions
+//     (commands[].suggest) in production Main.qml/Launcher/plugin::Host across
+//     locales, themes and widths (--narrow / --width), saving plugin-suggest.png.
 //     --preview-reveal checks that reopening a hidden PreviewWindow (e.g.
 //     desktop space preview -> Arke previewFile) stays cloaked until a fresh
 //     frame swaps, uncloaks on close or timeout, and never flashes stale frames.
@@ -84,6 +87,11 @@
 //     checks the continuation in the box, panel and gallery without busy waits.
 //     --content-pane checks all five detail tabs with real text/spreadsheet
 //     fixtures, selection races, filtering, report scopes and native preview.
+//     Add --content-memory to check release and reopening of 200,000 lines
+//     and record private commit in content-memory.json instead.
+//     --spreadsheet-preview switches a workbook from its normal preview to
+//     copyable cells, changes sheets and returns to the original view.
+//     It also checks automatic cell display after a missing WPS handler.
 //     --foreground-memory measures private bytes, working sets, object counts,
 //     search and panel-opening times using Main.qml and 2,000 fixture names.
 //     --require-lazy-panel also checks deferred creation and reuse;
@@ -107,6 +115,8 @@
 //     screen's own scale, beside the user's Win顺, with a few made-up clips,
 //     taking commands from <folder>\cmd.txt until <folder>\stop exists
 //     (runLive in PreviewRuntime.cpp): a real-window audit without stopping theirs.
+//     With --live, --normal-animations keeps the usual fade-out time so a
+//     script launched from the search box can check which window has focus.
 //     A separate production startup probe: real App::start, temporary profile,
 //     process-local HKCU redirection, no global shortcuts/service/shell setup.
 //     --scope-restore-check <all|files|content> [--clear-on-open] writes that

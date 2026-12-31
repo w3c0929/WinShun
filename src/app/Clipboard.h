@@ -69,6 +69,9 @@ class Clipboard : public QObject {
     // Shown over another program that keeps the focus: the keys come from
     // KeyRouter (App), the search field shows its caret without the focus.
     Q_PROPERTY(bool keysRouted READ keysRouted NOTIFY keysRoutedChanged FINAL)
+    Q_PROPERTY(QString syncStatus READ syncStatus NOTIFY syncStatusChanged FINAL)
+    Q_PROPERTY(int syncPending READ syncPending NOTIFY syncStatusChanged FINAL)
+    Q_PROPERTY(bool syncOnline READ syncOnline NOTIFY syncStatusChanged FINAL)
     // Pinned (the button in its header, issue #8): it stays up, on top of the
     // others, through pastes, clicks elsewhere and other programs coming to
     // the front, and takes no focus: a click on an entry pastes into the
@@ -228,6 +231,8 @@ public:
         Compare, // two texts in the user's own compare program (comparetool, GitHub #803)
         OnlySource, // 只看从这个程序复制的: the search names the entry's program ("@微信"; GitHub #598)
         PasteTrimmed, PasteSpaces, PasteTabs, PasteJoined, PasteUpper, PasteLower,
+        SendSync,
+        TranslateText, // open the search box with the enabled translate plugin's keyword and text
         ShowTab = 500, // on a tab, + the hidden tab's place (hiddenTabKeys): back into the row
         MoveToGroup = 1000, // + the group's id
     };
@@ -340,6 +345,11 @@ public:
     QString separatorName() const;
     bool canUndo() const { return !m_removed.empty() || m_removedGroup.has_value(); }
 
+    QString syncStatus() const { return m_syncStatus; }
+    bool syncOnline() const { return m_syncOnline; }
+    int syncPending() const { return m_syncPending; }
+    void setSyncStatus(const QString& status, bool online, int pending = 0);
+    Q_INVOKABLE void openSync() { emit syncRequested({}, {}); }
     bool pinned() const { return m_pinned; }
     void setPinned(bool pinned);
     // Inside close(): the pin it drops is not to be acted on (App takes no keys back for a window on its way out).
@@ -441,6 +451,7 @@ public:
     // several copied files or picked entries.
     static constexpr int kPinAtOnce = 10;
     void setLanSendAvailable(bool available, bool update = false) { m_lanSendAvailable = available; m_lanSendUpdate = update; }
+    void setTranslateAvailable(bool available) { m_translateAvailable = available; }
     // A picture (a screen capture, a pin) onto the clipboard, the way copyText
     // puts text there: with `remember`, as a new history entry on top, whose
     // words are then read like any copied picture's; `screenshot`: one Win顺's
@@ -585,6 +596,8 @@ signals:
     void browseStepRequested(); // own-window hotkey: next row, no paste on release
     void activeChanged();
     void keysRoutedChanged();
+    void syncStatusChanged();
+    void syncRequested(const QString& text, const QStringList& files);
     void pinnedChanged();
     void previewOpenChanged();
     void previewWidthChanged();
@@ -639,6 +652,7 @@ signals:
     void pinRequested(qint64 id, const QString& file, int slot);
     void pinTextRequested(const QString& text); // 贴到屏幕 on words (GitHub #388)
     void editRequested(qint64 id, const QString& file);
+    void translateTextRequested(const QString& text); // 翻译 on a text entry (when a translate plugin is enabled)
 
 private:
     QVariantList menuItemsFor(int row, bool flipped) const;
@@ -704,13 +718,14 @@ private:
     ClipWrite writeFor(
         const std::vector<const Clip*>& clips, bool plainText, QString* problem, HWND target = nullptr) const;
     void startPaste(ClipWrite write, Into into, std::vector<qint64> touched, QString done);
-    void encodeImage(const QImage& image, bool remember, bool screenshot, QByteArray project, bool toClipboard, std::uint64_t generation,
-        QString imageOrigin = {}, std::optional<QString> words = {}, bool quiet = false);
-    // copyImage's (and recordImage's), encoded
-    // `image`: the pixels `png` was made of, for the clipboard (none for the history alone).
-    void storeImage(const QByteArray& png, const QImage& image, const QByteArray& hash, QSize size, bool remember, bool screenshot,
-        const QByteArray& project, bool toClipboard, std::uint64_t generation, const QString& imageOrigin,
-        const std::optional<QString>& words, bool quiet, int retries = 0);
+    void beginWrite(); // dispatches m_write to m_watcher immediately
+    void encodeImage(const QImage& image, bool remember, bool screenshot, QByteArray project,
+        std::shared_ptr<DelayedClipboardPng> delayedPng, std::optional<QString> words = {});
+    void writeCopiedImage(const QImage& image, std::shared_ptr<DelayedClipboardPng> delayedPng, bool screenshot,
+        std::uint64_t generation, QString imageOrigin, bool quiet, int retries = 0);
+    // copyImage's (and recordImage's) history entry, encoded off the GUI thread.
+    void storeImage(const QByteArray& png, const QByteArray& hash, QSize size, bool screenshot,
+        const QByteArray& project, const std::optional<QString>& words);
     void onWritten(std::optional<DWORD> sequence);
     void reactivateTarget(); // m_pasteWindow, in front all along, if it reads the clipboard only as it comes
     void returnToField(QString text); // `text` typed into it; none: Esc
@@ -728,7 +743,7 @@ private:
     void saveAsFiles(int row, bool merged);
     static bool comparable(const std::vector<const Clip*>& clips); // two entries of words, none kept from view
     void compare(int row);
-    void sendLan(int row);
+    void sendSelection(int row, bool sync);
     void placeFile(); // showFile's, as things are now
 
     ClipStore* m_store;
@@ -778,8 +793,12 @@ private:
     bool m_dragging = false;
     bool m_saving = false; // saveAsFiles: from the menu until written
     bool m_sending = false; // preparing this selection, before choosing a device
+    QString m_syncStatus;
+    bool m_syncOnline = false;
+    int m_syncPending = 0;
     bool m_lanSendAvailable = false;
     bool m_lanSendUpdate = false;
+    bool m_translateAvailable = false;
     bool m_active = false;
     bool m_keysRouted = false;
     bool m_pinned = false;
@@ -868,6 +887,7 @@ private:
     // there for this paste: made to leave it and come back (paste::reactivate),
     // or back from the clipboard window that had it. Its keys wait longer (#432).
     bool m_reactivated = false;
+    bool m_holdWrites = false; // probes only (PasteWriteProbe): keep every write off the native clipboard
     const char* m_route = ""; // which way the paste went, for the journal (onWritten)
     QTimer m_keysTimer; // waits for the modifier keys to be let go
     QTimer m_focusTimer; // waits for the target to be in front

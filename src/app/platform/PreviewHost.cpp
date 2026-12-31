@@ -94,8 +94,10 @@ std::map<QUuid, int> g_hung;
 std::map<std::pair<QString, QUuid>, QUuid> g_fallback;
 
 constexpr wchar_t kPreviewHandlerIid[] = L"{8895b1c6-b41f-4c1c-a562-0d564250836f}";
+const QUuid kWindowsTxtPreviewer(u"{1531d583-8375-4d3f-b5fb-d23bbd169f22}"_s);
 const QUuid kWordPreviewer(u"{84F66100-FF7C-4fb4-B0C0-02CD7FB668FE}"_s);
 const QUuid kExcelPreviewer(u"{00020827-0000-0000-C000-000000000046}"_s);
+const QUuid kWpsSpreadsheetPreviewer(u"{e260f96c-8ef4-4c24-a2b9-455f1d116531}"_s);
 const QUuid kPowerPointPreviewer(u"{65235197-874B-4A07-BDC5-E65EA825B718}"_s);
 
 std::optional<QUuid> parseUuid(const QString& text)
@@ -114,11 +116,31 @@ bool isOfficeBuiltinClsid(const QUuid& clsid)
     return !clsid.isNull() && (clsid == kWordPreviewer || clsid == kExcelPreviewer || clsid == kPowerPointPreviewer);
 }
 
+bool isPresentationExtension(const QString& ext)
+{
+    static const QStringList kPpt {u".ppt"_s, u".pptx"_s, u".pptm"_s, u".pps"_s, u".ppsx"_s, u".ppsm"_s, u".pot"_s,
+        u".potx"_s, u".potm"_s, u".dps"_s, u".dpt"_s};
+    return kPpt.contains(ext.toLower());
+}
+
+bool isMsOfficeHandler(const PreviewHost::HandlerInfo& info)
+{
+    const QString lowerProg = info.progId.toLower();
+    const QString lowerName = info.name.toLower();
+    const QString lowerBin = (info.localServer + u' ' + info.inproc).toLower();
+    return lowerProg.startsWith(u"word."_s) || lowerProg.startsWith(u"excel."_s)
+        || lowerProg.startsWith(u"powerpoint."_s) || lowerName.contains(u"microsoft word"_s)
+        || lowerName.contains(u"microsoft excel"_s) || lowerName.contains(u"microsoft powerpoint"_s)
+        || lowerBin.contains(u"winword"_s) || lowerBin.contains(u"excel"_s) || lowerBin.contains(u"powerpnt"_s)
+        || isOfficeBuiltinClsid(info.clsid);
+}
+
 std::optional<QUuid> officePreviewerFor(const QString& ext)
 {
     static const QStringList kWord {u".doc"_s, u".docx"_s, u".docm"_s, u".dotx"_s, u".dotm"_s, u".rtf"_s};
     static const QStringList kExcel {u".xls"_s, u".xlsx"_s, u".xlsm"_s, u".xlsb"_s};
-    static const QStringList kPpt {u".ppt"_s, u".pptx"_s, u".pptm"_s};
+    static const QStringList kPpt {u".ppt"_s, u".pptx"_s, u".pptm"_s, u".pps"_s, u".ppsx"_s, u".ppsm"_s, u".pot"_s,
+        u".potx"_s, u".potm"_s};
     const QString lower = ext.toLower();
     if (kWord.contains(lower))
         return kWordPreviewer;
@@ -129,10 +151,8 @@ std::optional<QUuid> officePreviewerFor(const QString& ext)
     return std::nullopt;
 }
 
-bool isMissingRegistration(PreviewHost::Failure::Step step, HRESULT hr)
+bool registrationError(HRESULT hr)
 {
-    if (step != PreviewHost::Failure::Starting && step != PreviewHost::Failure::Making)
-        return false;
     return hr == REGDB_E_CLASSNOTREG || hr == CO_E_CLASSSTRING || hr == CO_E_DLLNOTFOUND
         || hr == HRESULT_FROM_WIN32(ERROR_MOD_NOT_FOUND) || hr == HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND)
         || hr == HRESULT_FROM_WIN32(ERROR_PATH_NOT_FOUND);
@@ -478,6 +498,7 @@ struct PreviewHost::Worker {
 
     // On the thread.
     ComPtr<IPreviewHandler> handler;
+    RECT handlerRect {}; // client size last given to this handler, independent of screen position
     ComPtr<Frame> frame;
     std::map<QUuid, ComPtr<IClassFactory>> factories; // kept (locked) while previews come: Word stays up
     HWND above = nullptr; // the preview window, which the popup goes just above
@@ -645,7 +666,7 @@ struct PreviewHost::Worker {
         if (SUCCEEDED(hr))
             return std::nullopt;
         Failure primaryFailure {step, hr, detail, false};
-        if (isMissingRegistration(step, hr)) {
+        if (missingRegistration(primaryFailure)) {
             const QList<QUuid> alts = PreviewHost::alternateHandlers(r.path, r.handler, true);
             for (const QUuid& alt : alts) {
                 primaryFailure.detail |= Failure::TriedAlternate;
@@ -669,6 +690,12 @@ struct PreviewHost::Worker {
             }
         }
         return primaryFailure;
+    }
+
+    // Physical pixels, never empty (PowerToys' handlers put off DoPreview otherwise).
+    static RECT clientRect(const RECT& rect)
+    {
+        return {0, 0, std::max(1L, rect.right - rect.left), std::max(1L, rect.bottom - rect.top)};
     }
 
     // One try: the handler made, given the file and told to draw it. `step`:
@@ -707,11 +734,9 @@ struct PreviewHost::Worker {
         above = r.window;
         placeOver(hwnd, r.window, &r.rect); // still hidden
         handler = made;
-        // Physical pixels, the popup's client area; never empty (PowerToys'
-        // handlers put off DoPreview until it is not).
-        RECT client {0, 0, std::max(1L, r.rect.right - r.rect.left), std::max(1L, r.rect.bottom - r.rect.top)};
+        handlerRect = clientRect(r.rect);
         step = Failure::SettingWindow;
-        hr = handler->SetWindow(hwnd, &client);
+        hr = handler->SetWindow(hwnd, &handlerRect);
         if (SUCCEEDED(hr)) {
             step = Failure::Drawing;
             hr = handler->DoPreview();
@@ -720,12 +745,13 @@ struct PreviewHost::Worker {
         // own size (the preview window's, handed to the search panel's 预览
         // tab), may lay the page out for that one's: its top cut off (GitHub
         // #224). A size it did not have makes it lay out for this one; the
-        // popup is still hidden.
-        if (SUCCEEDED(hr)) {
-            RECT other = client;
+        // popup is still hidden. Keep this specific to Word: the same two
+        // calls delay the first slide in PowerPoint.
+        if (SUCCEEDED(hr) && r.handler == kWordPreviewer) {
+            RECT other = handlerRect;
             ++other.bottom;
             handler->SetRect(&other);
-            handler->SetRect(&client);
+            handler->SetRect(&handlerRect);
         }
         return hr;
     }
@@ -774,10 +800,11 @@ struct PreviewHost::Worker {
         if (!rect)
             return;
         placeOver(hwnd, above, &*rect);
-        if (handler) {
-            RECT client {0, 0, std::max(1L, rect->right - rect->left), std::max(1L, rect->bottom - rect->top)};
+        const RECT client = clientRect(*rect);
+        if (handler && !::EqualRect(&client, &handlerRect)) {
             busy = true;
-            handler->SetRect(&client);
+            if (SUCCEEDED(handler->SetRect(&client)))
+                handlerRect = client;
             busy = false;
             quitIfAsked();
         }
@@ -981,6 +1008,10 @@ void PreviewHost::answered(quint64 ticket, const QUuid& usedHandler)
     }
     if (switched)
         emit fallbackUsed(m_request.path, primary, usedHandler);
+    // The popup is up. The handler may still be painting its first page.
+    if (const qint64 ms = m_since.elapsed(); ms >= 500)
+        qInfo("Preview: %s popup for %s after %lld ms (helper=%s)", qUtf8Printable(m_server),
+            qUtf8Printable(extensionOf(m_request.path)), ms, m_helper ? "yes" : "no");
     emit shown(ticket);
 }
 
@@ -1118,11 +1149,21 @@ std::shared_ptr<PreviewHost::Worker> PreviewHost::worker()
     return m_worker;
 }
 
+bool PreviewHost::isPlainTextHandler(const QUuid& clsid) noexcept
+{
+    return !clsid.isNull() && clsid == kWindowsTxtPreviewer;
+}
+
 std::optional<QUuid> PreviewHost::handlerFor(const QString& path)
 {
     const QString ext = extensionOf(path);
     const std::optional<QUuid> primary = registeredHandler(path);
     if (primary) {
+        // Never hand PerceivedType=text files (.asm, .s, .inc, ...) to Windows'
+        // legacy white-background TXT Previewer; WinShun's own text view handles
+        // encoding, syntax highlighting, theme colours and scrolling directly (#896).
+        if (isPlainTextHandler(*primary))
+            return std::nullopt;
         {
             std::lock_guard lock(g_hungMutex);
             if (const auto at = g_fallback.find({ext, *primary}); at != g_fallback.end()) {
@@ -1186,7 +1227,7 @@ QList<QUuid> PreviewHost::alternateHandlers(const QString& pathOrExtension, cons
     if (!primary.isNull())
         seen << primary;
     const auto consider = [&](const QUuid& candidate) {
-        if (candidate.isNull() || seen.contains(candidate))
+        if (candidate.isNull() || isPlainTextHandler(candidate) || seen.contains(candidate))
             return;
         seen << candidate;
         if (givenUp(candidate))
@@ -1307,11 +1348,34 @@ QStringList PreviewHost::initAttempts(unsigned detail)
     return list;
 }
 
+bool PreviewHost::missingRegistration(const Failure& failure)
+{
+    return (failure.step == Failure::Starting || failure.step == Failure::Making) && registrationError(failure.error);
+}
+
+bool PreviewHost::HandlerInfo::isWps() const
+{
+    // The preview class and the default application can belong to different suites.
+    if (clsid == kWpsSpreadsheetPreviewer)
+        return true;
+    if (isOfficeBuiltinClsid(clsid))
+        return false;
+    const QString prog = progId.toLower();
+    const QString bin = (localServer + u' ' + inproc).toLower();
+    return prog.startsWith(u"kwps."_s) || prog.startsWith(u"ket."_s) || prog.startsWith(u"kwpp."_s)
+        || prog.startsWith(u"wps."_s) || prog.startsWith(u"et."_s) || prog.startsWith(u"wpp."_s)
+        || name.contains(u"wps"_s, Qt::CaseInsensitive) || name.contains(u"kingsoft"_s, Qt::CaseInsensitive)
+        || bin.contains(u"wps"_s) || bin.contains(u"kso"_s);
+}
+
 QString PreviewHost::failureMessage(const Failure& failure, const HandlerInfo& info, bool skippedEarlier)
 {
-    static const QStringList kOffice {u".doc"_s, u".docx"_s, u".docm"_s, u".dotx"_s, u".xls"_s, u".xlsx"_s, u".xlsm"_s,
-        u".xlsb"_s, u".ppt"_s, u".pptx"_s, u".pptm"_s, u".rtf"_s, u".wps"_s, u".et"_s, u".dps"_s};
+    static const QStringList kOffice {u".doc"_s, u".docx"_s, u".docm"_s, u".dot"_s, u".dotx"_s, u".dotm"_s, u".xls"_s,
+        u".xlsx"_s, u".xlsm"_s, u".xlsb"_s, u".xlt"_s, u".xltx"_s, u".xltm"_s, u".ppt"_s, u".pptx"_s, u".pptm"_s,
+        u".pps"_s, u".ppsx"_s, u".ppsm"_s, u".pot"_s, u".potx"_s, u".potm"_s, u".rtf"_s, u".wps"_s, u".wpt"_s,
+        u".et"_s, u".ett"_s, u".dps"_s, u".dpt"_s};
     const bool office = kOffice.contains(info.extension.toLower());
+    const bool presentation = isPresentationExtension(info.extension);
     const bool genericSurrogate = info.server == u"prevhost.exe"_s || info.server == u"dllhost.exe"_s;
     const QString who = !info.server.isEmpty() && !genericSurrogate ? info.server
         : !info.name.isEmpty()                                      ? info.name
@@ -1336,33 +1400,33 @@ QString PreviewHost::failureMessage(const Failure& failure, const HandlerInfo& i
         return QCoreApplication::translate("ws::FilePreview", "预览区域还没准备好，请点“重试”；若仍无法显示，请导出诊断包发给开发者");
 
     const HRESULT hr = static_cast<HRESULT>(failure.error);
-    const bool missingRegistration = hr == REGDB_E_CLASSNOTREG || hr == CO_E_CLASSSTRING || hr == CO_E_DLLNOTFOUND
-        || hr == HRESULT_FROM_WIN32(ERROR_MOD_NOT_FOUND) || hr == HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND)
-        || hr == HRESULT_FROM_WIN32(ERROR_PATH_NOT_FOUND)
-        || (failure.step == Failure::Starting && (info.scope == u"missing"_s || info.serverFileExists == false));
-    if (missingRegistration) {
+    if (registrationError(hr)
+        || (failure.step == Failure::Starting && (info.scope == u"missing"_s || info.serverFileExists == false))) {
         const QString detail = code.isEmpty() ? QString() : QCoreApplication::translate("ws::FilePreview", "（%1）").arg(code);
-        const QString lowerProg = info.progId.toLower();
-        const QString lowerName = info.name.toLower();
-        const QString lowerBin = (info.localServer + u' ' + info.inproc).toLower();
-        const bool isWps = lowerProg.startsWith(u"kwps."_s) || lowerProg.startsWith(u"ket."_s)
-            || lowerProg.startsWith(u"kwpp."_s) || lowerProg.startsWith(u"wps."_s)
-            || lowerProg.startsWith(u"et."_s) || lowerProg.startsWith(u"wpp."_s)
-            || lowerName.contains(u"wps"_s) || lowerName.contains(u"kingsoft"_s)
-            || lowerBin.contains(u"wps"_s) || lowerBin.contains(u"kso"_s);
-        const bool isMsOffice = lowerProg.startsWith(u"word."_s) || lowerProg.startsWith(u"excel."_s)
-            || lowerProg.startsWith(u"powerpoint."_s) || lowerName.contains(u"microsoft word"_s)
-            || lowerName.contains(u"microsoft excel"_s) || lowerName.contains(u"microsoft powerpoint"_s)
-            || lowerBin.contains(u"winword"_s) || lowerBin.contains(u"excel"_s) || lowerBin.contains(u"powerpnt"_s)
-            || isOfficeBuiltinClsid(info.clsid);
-        if (isWps)
+        const bool isMsOffice = isMsOfficeHandler(info);
+        if (info.isWps()) {
+            return presentation
+                ? QCoreApplication::translate("ws::FilePreview",
+                    "WPS 预览不可用%1，暂不支持内置幻灯片排版预览。请在 WPS 首页「设置 › 系统预览窗格设置」开启该格式的预览。若已开启，请在「配置和修复工具 › 高级 › 重置修复」点“重新注册组件”。仍有问题请导出诊断发给开发者")
+                      .arg(detail)
+                : QCoreApplication::translate("ws::FilePreview",
+                    "WPS 预览不可用%1。请在 WPS 首页「设置 › 系统预览窗格设置」开启该格式的预览。若已开启，请在「配置和修复工具 › 高级 › 重置修复」点“重新注册组件”。仍有问题请导出诊断发给开发者")
+                      .arg(detail);
+        }
+        if (isMsOffice) {
+            return presentation
+                ? QCoreApplication::translate("ws::FilePreview",
+                    "Microsoft Office 的预览组件未注册或已失效%1，暂不支持内置幻灯片排版预览。可在系统「已安装的应用」里对 Office 执行“快速修复”后再点“重试”；仍有问题请导出诊断包发给开发者")
+                      .arg(detail)
+                : QCoreApplication::translate("ws::FilePreview",
+                    "Microsoft Office 的预览组件未注册或已失效%1。可在系统「已安装的应用」里对 Office 执行“快速修复”后再点“重试”；仍有问题请导出诊断包发给开发者")
+                      .arg(detail);
+        }
+        if (presentation) {
             return QCoreApplication::translate("ws::FilePreview",
-                "WPS 的预览组件未注册或已失效%1。可在开始菜单打开「WPS Office 配置工具 › 高级 › 重置修复」重新注册组件后再点“重试”；仍有问题请导出诊断包发给开发者")
+                "系统的 Office / WPS 预览组件未注册或已失效%1，暂不支持内置幻灯片排版预览。可在「WPS 配置工具 › 重置修复」或系统「已安装的应用 › Office 快速修复」修复后再点“重试”；仍有问题请导出诊断包发给开发者")
                 .arg(detail);
-        if (isMsOffice)
-            return QCoreApplication::translate("ws::FilePreview",
-                "Microsoft Office 的预览组件未注册或已失效%1。可在系统「已安装的应用」里对 Office 执行“快速修复”后再点“重试”；仍有问题请导出诊断包发给开发者")
-                .arg(detail);
+        }
         return office
             ? QCoreApplication::translate("ws::FilePreview",
                 "系统的 Office / WPS 预览组件未注册或已失效%1。可在「WPS 配置工具 › 重置修复」或系统「已安装的应用 › Office 快速修复」修复后再点“重试”；仍有问题请导出诊断包发给开发者")
@@ -1400,6 +1464,36 @@ QString PreviewHost::failureMessage(const Failure& failure, const HandlerInfo& i
         ? QCoreApplication::translate("ws::FilePreview", "预览程序没能打开它（%1）。可先确认资源管理器预览窗格（Alt+P）能否显示，或导出诊断包发给开发者").arg(stage)
         : QCoreApplication::translate("ws::FilePreview", "预览程序（%1）没能打开它（%2）。可先确认资源管理器预览窗格（Alt+P）能否显示，或导出诊断包发给开发者")
               .arg(who, stage);
+}
+
+QString PreviewHost::noHandlerMessage(const HandlerInfo& info)
+{
+    const QString ext = info.extension.toLower();
+    const bool presentation = isPresentationExtension(ext);
+    const bool wpsOnly = ext == u".dps"_s || ext == u".dpt"_s;
+    if (info.isWps()) {
+        return presentation
+            ? QCoreApplication::translate("ws::FilePreview",
+                "暂不支持内置幻灯片排版预览。请在 WPS 首页「设置 › 系统预览窗格设置」开启该格式的预览；若已开启，请在「配置和修复工具 › 高级 › 重置修复」点“重新注册组件”")
+            : QCoreApplication::translate("ws::FilePreview",
+                "WPS 未开启该格式的预览，不能按原样显示。请在 WPS 首页「设置 › 系统预览窗格设置」开启；若已开启，请在「配置和修复工具 › 高级 › 重置修复」点“重新注册组件”");
+    }
+    if (isMsOfficeHandler(info)) {
+        return presentation
+            ? QCoreApplication::translate("ws::FilePreview",
+                "暂不支持内置幻灯片排版预览，Microsoft Office 预览组件未注册。可在系统「已安装的应用」里对 Office 执行“快速修复”")
+            : QCoreApplication::translate("ws::FilePreview",
+                "Microsoft Office 预览组件未注册，不能按原样显示。可在系统「已安装的应用」里对 Office 执行“快速修复”");
+    }
+    if (wpsOnly) {
+        return QCoreApplication::translate("ws::FilePreview",
+            "电脑上没有它的预览程序，暂不支持内置幻灯片排版预览（WPS 演示文件请安装较新的 WPS Office 并开启系统预览窗格）");
+    }
+    if (presentation) {
+        return QCoreApplication::translate("ws::FilePreview",
+            "电脑上没有它的预览程序，暂不支持内置幻灯片排版预览（请安装 Microsoft Office 或较新的 WPS Office 并开启预览）");
+    }
+    return {};
 }
 
 QJsonObject PreviewHost::handlerJson(const HandlerInfo& info)

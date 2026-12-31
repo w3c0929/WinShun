@@ -276,13 +276,83 @@ void useNativeDesktop(LayoutState& state)
     }
 }
 
+namespace {
+
+// A custom parent is chosen by the user and must already exist. Check each
+// component again before use, even if the layout came from a backup.
+bool localStorageParent(const std::filesystem::path& parent)
+{
+    const auto drive = parent.root_name().wstring();
+    if (!parent.is_absolute() || drive.size() != 2 || drive[1] != L':'
+        || ::GetDriveTypeW(parent.root_path().c_str()) != DRIVE_FIXED)
+        return false;
+    auto path = parent.root_path();
+    for (const auto& part : parent.relative_path()) {
+        const auto& name = part.native();
+        if (name.empty() || name.back() == L'.' || name.back() == L' ' || name.find(L':') != std::wstring::npos
+            || _wcsicmp(name.c_str(), L"WinShun Boxes") == 0)
+            return false;
+        path /= part;
+        const DWORD attrs = ::GetFileAttributesW(path.c_str());
+        if (attrs == INVALID_FILE_ATTRIBUTES || !(attrs & FILE_ATTRIBUTE_DIRECTORY) || (attrs & FILE_ATTRIBUTE_REPARSE_POINT))
+            return false;
+    }
+    return true;
+}
+
+} // namespace
+
+std::filesystem::path storageRoot(const std::string& parent, const std::filesystem::path& desktop)
+{
+    const auto base = parent.empty() ? desktop : winshun::fsPath(parent);
+    return base.is_absolute() ? base / L"WinShun Boxes" : std::filesystem::path();
+}
+
+std::optional<std::string> chosenStorageParent(const std::string& selected)
+{
+    if (selected.empty() || selected.find('\0') != std::string::npos)
+        return std::nullopt;
+    auto path = winshun::fsPath(selected).make_preferred();
+    if (!path.has_filename() && path != path.root_path())
+        path = path.parent_path();
+    // Picking the existing collection must not make WinShun Boxes inside itself.
+    if (_wcsicmp(path.filename().c_str(), L"WinShun Boxes") == 0)
+        path = path.parent_path();
+    const auto desktop = winshun::fsPath(resolveKnownPath("%DESKTOP%"));
+    if (!desktop.empty() && _wcsicmp(path.c_str(), desktop.c_str()) == 0)
+        return std::string();
+    if (!localStorageParent(path))
+        return std::nullopt;
+    const auto parent = winshun::utf8(path.wstring());
+    const auto root = storageRoot(parent, {});
+    for (auto key : categories) {
+        if (!safeStorageDirectory(root / winshun::wide(std::string(key)), false, parent))
+            return std::nullopt;
+    }
+    return parent;
+}
+
+std::string resolveTabPath(const Tab& tab, const std::string& parent)
+{
+    // Keep the stable legacy category token in the layout. Never expand
+    // environment variables in a literal directory returned by the picker.
+    const auto key = storageCategory(tab);
+    if (parent.empty() || key.empty())
+        return resolveKnownPath(tab.folderPath);
+    const auto root = storageRoot(parent, {});
+    return root.empty() ? std::string() : winshun::utf8((root / winshun::wide(key)).wstring());
+}
+
 // Never follow an existing junction for either component we manage. The known
 // Desktop itself can legitimately be redirected. Do not create it if missing.
-bool safeStorageDirectory(const std::filesystem::path& folder, bool create)
+bool safeStorageDirectory(const std::filesystem::path& folder, bool create, const std::string& parent)
 {
     const auto root = folder.parent_path();
     if (!folder.is_absolute() || root.filename() != L"WinShun Boxes"
         || std::ranges::find(categories, winshun::utf8(folder.filename().wstring())) == std::end(categories))
+        return false;
+    if (!parent.empty() && (parent.find('\0') != std::string::npos
+            || root.parent_path() != winshun::fsPath(parent) || !localStorageParent(root.parent_path())))
         return false;
     for (const auto& part : {root, folder}) {
         DWORD attrs = ::GetFileAttributesW(part.c_str());
@@ -521,17 +591,19 @@ std::vector<RectI> fitBoxRects(const std::vector<Box>& boxes, const std::vector<
     return fitted;
 }
 
-RectI snapBoxRect(RectI rect, const RectI& workArea, const std::vector<RectI>& siblings, bool snapGrid, int grid, int edgeDist, bool* didSnap)
+RectI snapBoxRect(RectI rect, const RectI& workArea, const std::vector<RectI>& siblings, MoveSnap options, bool* didSnap)
 {
-    int w = std::max(kMinBoxWidth, rect.width());
-    int h = std::max(kCollapsedHeight, rect.height());
+    const auto [snapGrid, collapsed, gap] = options;
+    const int w = std::max(kMinBoxWidth, rect.width());
+    // Rounded physical edges can differ by one logical pixel after a drag.
+    const int h = collapsed ? kCollapsedHeight : std::max(kMinBoxHeight, rect.height());
     int x = rect.left;
     int y = rect.top;
 
     bool snappedX = false;
     bool snappedY = false;
-    int bestDistX = edgeDist + 1;
-    int bestDistY = edgeDist + 1;
+    int bestDistX = kSnapEdge + 1;
+    int bestDistY = kSnapEdge + 1;
     int bestX = x;
     int bestY = y;
 
@@ -562,17 +634,17 @@ RectI snapBoxRect(RectI rect, const RectI& workArea, const std::vector<RectI>& s
     trySnapY(workArea.bottom - h);
     trySnapY(workArea.bottom - h - kScreenMargin);
 
-    // Sibling boxes: align edges or dock with a compact kSnapGap gap.
+    // Sibling boxes: align edges or dock at the requested distance.
     for (const RectI& s : siblings) {
         trySnapX(s.left);
         trySnapX(s.right - w);
-        trySnapX(s.right + kSnapGap);
-        trySnapX(s.left - w - kSnapGap);
+        trySnapX(s.right + gap);
+        trySnapX(s.left - w - gap);
 
         trySnapY(s.top);
         trySnapY(s.bottom - h);
-        trySnapY(s.bottom + kSnapGap);
-        trySnapY(s.top - h - kSnapGap);
+        trySnapY(s.bottom + gap);
+        trySnapY(s.top - h - gap);
     }
 
     if (snappedX)
@@ -582,25 +654,25 @@ RectI snapBoxRect(RectI rect, const RectI& workArea, const std::vector<RectI>& s
     if (didSnap)
         *didSnap = snappedX || snappedY;
 
-    if (snapGrid && grid > 1) {
+    if (snapGrid) {
         if (!snappedX)
-            x = workArea.left + static_cast<int>(std::lround(static_cast<double>(x - workArea.left) / grid)) * grid;
+            x = workArea.left + static_cast<int>(std::lround(static_cast<double>(x - workArea.left) / kSnapGrid)) * kSnapGrid;
         if (!snappedY)
-            y = workArea.top + static_cast<int>(std::lround(static_cast<double>(y - workArea.top) / grid)) * grid;
+            y = workArea.top + static_cast<int>(std::lround(static_cast<double>(y - workArea.top) / kSnapGrid)) * kSnapGrid;
     }
 
-    return clampBoxRect(RectI {x, y, x + w, y + h}, workArea, h == kCollapsedHeight);
+    return clampBoxRect(RectI {x, y, x + w, y + h}, workArea, collapsed);
 }
 
 RectI snapResizeRect(RectI rect, int resizeMask, const RectI& workArea, const std::vector<RectI>& siblings,
-    bool snapGrid, int grid, int edgeDist, bool* didSnap)
+    int gap, bool* didSnap)
 {
     // resizeMask bits: 1=left, 2=right, 4=bottom
     bool snapped = false;
 
     if ((resizeMask & 1) != 0) {
         int best = rect.left;
-        int bestDist = edgeDist + 1;
+        int bestDist = kSnapEdge + 1;
         auto consider = [&](int t) {
             if (rect.right - t < kMinBoxWidth) return;
             const int d = std::abs(rect.left - t);
@@ -610,13 +682,13 @@ RectI snapResizeRect(RectI rect, int resizeMask, const RectI& workArea, const st
         consider(workArea.left + kScreenMargin);
         for (const RectI& s : siblings) {
             consider(s.left);
-            consider(s.right + kSnapGap);
+            consider(s.right + gap);
         }
-        if (bestDist <= edgeDist) { rect.left = best; snapped = true; }
+        if (bestDist <= kSnapEdge) { rect.left = best; snapped = true; }
     }
     if ((resizeMask & 2) != 0) {
         int best = rect.right;
-        int bestDist = edgeDist + 1;
+        int bestDist = kSnapEdge + 1;
         auto consider = [&](int t) {
             if (t - rect.left < kMinBoxWidth) return;
             const int d = std::abs(rect.right - t);
@@ -626,13 +698,13 @@ RectI snapResizeRect(RectI rect, int resizeMask, const RectI& workArea, const st
         consider(workArea.right - kScreenMargin);
         for (const RectI& s : siblings) {
             consider(s.right);
-            consider(s.left - kSnapGap);
+            consider(s.left - gap);
         }
-        if (bestDist <= edgeDist) { rect.right = best; snapped = true; }
+        if (bestDist <= kSnapEdge) { rect.right = best; snapped = true; }
     }
     if ((resizeMask & 4) != 0) {
         int best = rect.bottom;
-        int bestDist = edgeDist + 1;
+        int bestDist = kSnapEdge + 1;
         auto consider = [&](int t) {
             if (t - rect.top < kMinBoxHeight) return;
             const int d = std::abs(rect.bottom - t);
@@ -642,15 +714,28 @@ RectI snapResizeRect(RectI rect, int resizeMask, const RectI& workArea, const st
         consider(workArea.bottom - kScreenMargin);
         for (const RectI& s : siblings) {
             consider(s.bottom);
-            consider(s.top - kSnapGap);
+            consider(s.top - gap);
         }
-        if (bestDist <= edgeDist) { rect.bottom = best; snapped = true; }
+        if (bestDist <= kSnapEdge) { rect.bottom = best; snapped = true; }
     }
-    (void)snapGrid;
-    (void)grid;
     if (didSnap)
         *didSnap = snapped;
     return clampBoxRect(rect, workArea, false);
+}
+
+bool moveActiveTab(Box& box, int slot)
+{
+    const int from = box.activeTab;
+    const int count = static_cast<int>(box.tabs.size());
+    if (box.locked || from < 0 || from >= count || slot < 0 || slot > count || slot == from || slot == from + 1)
+        return false;
+    auto first = box.tabs.begin();
+    if (slot < from)
+        std::rotate(first + slot, first + from, first + from + 1);
+    else
+        std::rotate(first + from, first + from + 1, first + slot);
+    box.activeTab = slot < from ? slot : slot - 1;
+    return true;
 }
 
 bool mergeTabIntoBox(LayoutState& state, const std::string& sourceBoxId, const std::string& tabId, const std::string& targetBoxId)
@@ -770,7 +855,7 @@ Json toJson(const Tab& t)
     if (!t.filterMode.empty()) o["filterMode"] = t.filterMode;
     if (!t.smartQuery.empty()) o["smartQuery"] = t.smartQuery;
     if (!t.smartScope.empty()) o["smartScope"] = t.smartScope;
-    if (t.smartDays > 0) o["smartDays"] = t.smartDays;
+    o["smartDays"] = t.smartDays;
     if (t.smartLimit > 0) o["smartLimit"] = t.smartLimit;
     if (!t.notePath.empty()) o["notePath"] = t.notePath;
     return Json(std::move(o));
@@ -787,7 +872,8 @@ Tab tabFromJson(const Json& j)
     t.filterMode = j["filterMode"].toString();
     t.smartQuery = j["smartQuery"].toString();
     t.smartScope = j["smartScope"].isString() && !j["smartScope"].toString().empty() ? j["smartScope"].toString() : "all";
-    t.smartDays = static_cast<int>(std::clamp(j["smartDays"].toInt(7), 0ll, 3650ll));
+    // Older writers omitted zero but always stored positive values, including the 7-day default.
+    t.smartDays = static_cast<int>(std::clamp(j["smartDays"].toInt(t.kind == BoxKind::Smart ? 0 : 7), 0ll, 3650ll));
     t.smartLimit = static_cast<int>(std::clamp(j["smartLimit"].toInt(40), 5ll, 200ll));
     t.notePath = j["notePath"].toString();
     t.sortBy = sortFromString(j["sortBy"].toString());
@@ -907,7 +993,9 @@ Json toJson(const LayoutState& s)
         {"version", s.version},
         {"hidden", s.hidden},
         {"privacyMode", s.privacyMode},
+        {"externalFolders", s.externalFolders},
         {"nativeDesktop", s.nativeDesktop},
+        {"storageParent", s.storageParent},
         {"hideDesktopIcons", s.hideDesktopIcons},
         {"nativeDesktopOfferShown", s.nativeDesktopOfferShown},
         {"onboardingShown", s.onboardingShown},
@@ -919,13 +1007,15 @@ Json toJson(const LayoutState& s)
 
 std::optional<LayoutState> layoutFromJson(const Json& j)
 {
-    if (!j.isObject())
+    if (!j.isObject() || !j["boxes"].isArray())
         return std::nullopt;
     LayoutState s;
     s.version = static_cast<int>(j["version"].toInt(1));
     s.hidden = j["hidden"].toBool(false);
     s.privacyMode = j["privacyMode"].toBool(false);
+    s.externalFolders = j["externalFolders"].toBool(false);
     s.nativeDesktop = j["nativeDesktop"].toBool(false);
+    s.storageParent = j["storageParent"].toString();
     s.hideDesktopIcons = !s.nativeDesktop && j["hideDesktopIcons"].toBool(false);
     s.nativeDesktopOfferShown = j["nativeDesktopOfferShown"].toBool(false);
     // Existing pre-v1.3 layout files default onboardingShown to true so upgrading users aren't interrupted.
@@ -978,9 +1068,30 @@ std::optional<LayoutState> loadLayoutFile(const std::filesystem::path& file, std
     }
     auto state = layoutFromJson(*parsed);
     if (!state && error)
-        *error = "layout JSON is not an object";
+        *error = "layout JSON has no box list";
     return state;
 }
+
+namespace {
+
+bool backupDirectory(const std::filesystem::path& dir)
+{
+    const DWORD attrs = ::GetFileAttributesW(dir.c_str());
+    return attrs != INVALID_FILE_ATTRIBUTES && (attrs & FILE_ATTRIBUTE_DIRECTORY) && !(attrs & FILE_ATTRIBUTE_REPARSE_POINT);
+}
+
+bool snapshotName(std::wstring_view name)
+{
+    // layout-YYYYMMDD-HHMMSS, optionally followed by a collision number.
+    const auto digits = [](std::wstring_view part) {
+        return !part.empty() && std::ranges::all_of(part, [](wchar_t c) { return c >= L'0' && c <= L'9'; });
+    };
+    return name.size() >= 22 && name.starts_with(L"layout-") && digits(name.substr(7, 8))
+        && name[15] == L'-' && digits(name.substr(16, 6))
+        && (name.size() == 22 || (name[22] == L'-' && digits(name.substr(23))));
+}
+
+} // namespace
 
 std::optional<std::filesystem::path> createLayoutBackup(const std::filesystem::path& dataDir, const LayoutState& state, std::string* error)
 {
@@ -992,6 +1103,12 @@ std::optional<std::filesystem::path> createLayoutBackup(const std::filesystem::p
     const std::filesystem::path dir = dataDir / L"backups";
     std::filesystem::path target = dir / (std::wstring(stamp) + L".json");
     std::error_code ec;
+    std::filesystem::create_directories(dir, ec);
+    if (ec || !backupDirectory(dir)) {
+        if (error)
+            *error = "backup directory unavailable or redirected";
+        return std::nullopt;
+    }
     for (int i = 2; std::filesystem::exists(target, ec); ++i)
         target = dir / (std::wstring(stamp) + L"-" + std::to_wstring(i) + L".json");
     if (!saveLayoutFile(target, state, error))
@@ -999,10 +1116,10 @@ std::optional<std::filesystem::path> createLayoutBackup(const std::filesystem::p
 
     // Retain the latest 20 backups.
     auto backups = listLayoutBackups(dataDir);
-    if (backups.size() > 20) {
-        for (std::size_t i = 20; i < backups.size(); ++i)
-            std::filesystem::remove(backups[i].path, ec);
-    }
+    // Never immediately prune the file just written if the clock went back.
+    std::erase_if(backups, [&](const BackupInfo& item) { return item.path == target; });
+    for (std::size_t i = 19; i < backups.size(); ++i)
+        std::filesystem::remove(backups[i].path, ec);
     return target;
 }
 
@@ -1011,19 +1128,36 @@ std::vector<BackupInfo> listLayoutBackups(const std::filesystem::path& dataDir)
     std::vector<BackupInfo> out;
     const std::filesystem::path dir = dataDir / L"backups";
     std::error_code ec;
-    if (!std::filesystem::exists(dir, ec))
+    if (!backupDirectory(dir))
         return out;
-    for (const auto& entry : std::filesystem::directory_iterator(dir, ec)) {
-        if (!entry.is_regular_file(ec) || entry.path().extension() != L".json")
+    for (std::filesystem::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
+        const auto& entry = *it;
+        if (entry.path().extension() != L".json" || !snapshotName(entry.path().stem().wstring()))
+            continue;
+        const auto attrs = ::GetFileAttributesW(entry.path().c_str());
+        if (attrs == INVALID_FILE_ATTRIBUTES || (attrs & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)))
+            continue;
+        const auto loaded = loadLayoutFile(entry.path());
+        if (!loaded)
             continue;
         BackupInfo info;
         info.name = winshun::utf8(entry.path().stem().wstring());
         info.path = entry.path();
-        if (const auto loaded = loadLayoutFile(entry.path()))
-            info.boxCount = static_cast<int>(loaded->boxes.size());
-        out.push_back(std::move(info));
+        info.boxCount = static_cast<int>(loaded->boxes.size());
+        info.modified = entry.last_write_time(ec);
+        if (!ec)
+            out.push_back(std::move(info));
     }
-    std::ranges::sort(out, [](const BackupInfo& a, const BackupInfo& b) { return a.name > b.name; });
+    std::ranges::sort(out, [](const BackupInfo& a, const BackupInfo& b) {
+        const auto stamp = [](const BackupInfo& item) { return std::string_view(item.name).substr(0, 22); };
+        if (stamp(a) != stamp(b))
+            return stamp(a) > stamp(b);
+        if (a.modified != b.modified)
+            return a.modified > b.modified;
+        if (a.name.size() != b.name.size())
+            return a.name.size() > b.name.size();
+        return a.name > b.name;
+    });
     return out;
 }
 

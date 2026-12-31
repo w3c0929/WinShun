@@ -1,6 +1,7 @@
 #include "PluginUiPreview.h"
 
 #include "PluginUiManager.h"
+#include "PreviewParts.h"
 #include "SystemTheme.h"
 
 #include <QCoreApplication>
@@ -17,6 +18,7 @@
 #include <QQuickWindow>
 #include <QStyleHints>
 #include <QThread>
+#include <QTranslator>
 
 #include <cstdio>
 
@@ -264,6 +266,8 @@ QJsonObject sampleToolSpec()
 
 int runPluginUi(const QStringList& args)
 {
+    QTranslator translator;
+    applyPreviewLanguage(translator, args);
     const QString folder = optionAfter(args, u"--preview-plugin-ui");
     if (folder.isEmpty()) {
         std::fprintf(stderr, "usage: WinShun --preview-plugin-ui <folder> [--style fluent|brand|tactile|liquid] [--dark] [--scale 1.5] [--renderer d3d11] [--collapsed]\n"
@@ -280,13 +284,19 @@ int runPluginUi(const QStringList& args)
 
     QQmlApplicationEngine engine;
     // --spec: a window of an official plugin that is called what the window is.
+    // --plugin-name: optional display name shown on the plugin badge beside the title.
     const QString given = optionAfter(args, u"--spec");
+    const QString pluginName = optionAfter(args, u"--plugin-name");
     QFile file(given);
     const QJsonObject spec = !given.isEmpty() && file.open(QIODevice::ReadOnly) ? QJsonDocument::fromJson(file.readAll()).object() : QJsonObject();
     PluginUiManager::Options opts;
     opts.engine = [&engine] { return static_cast<QQmlEngine*>(&engine); };
     opts.offscreen = true;
-    opts.pluginDisplayName = [&](const QString&) { return given.isEmpty() ? u"正则实验室"_s : spec.value(u"title"_s).toString(); };
+    opts.pluginDisplayName = [&](const QString&) {
+        if (!pluginName.isEmpty())
+            return pluginName;
+        return given.isEmpty() ? u"正则实验室"_s : spec.value(u"title"_s).toString();
+    };
     opts.pluginIsOfficial = [&](const QString&) { return !given.isEmpty(); };
     opts.isDarkMode = [dark] { return dark; };
 

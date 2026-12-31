@@ -18,6 +18,8 @@
 
 namespace ws {
 
+namespace preview { struct DialogJumpProbe; }
+
 // Follows the Open and Save dialogs of other programs (see filedialog): which
 // one is in front, and where it is. For Listary's Ctrl+G, which takes the
 // dialog to the folder shown in the file manager window used last (File
@@ -31,8 +33,8 @@ namespace ws {
 class DialogJump {
 public:
     struct Callbacks {
-        // Registers Ctrl+G (true) and says whether that worked, or drops it (false).
-        std::function<bool(bool on)> setHotkey;
+        // An empty shortcut drops the current registration.
+        std::function<bool(const QString& shortcut)> setHotkey;
         // A file dialog came to the front (again), or none is in front now
         // (nullptr). A companion coming to the front changes nothing.
         std::function<void(HWND dialog)> dialogChanged;
@@ -67,6 +69,9 @@ public:
         // (DialogBar's preview window, a COM preview handler popup, or an
         // external previewer like QuickLook/Seer; GitHub #836).
         std::function<bool(HWND window)> ownsCompanion;
+        // Per-program remembered folder (called on the worker thread).
+        std::function<std::wstring(const QString& program)> rememberedFolder;
+        std::function<void(const QString& program, const std::wstring& folder)> rememberFolder;
     };
 
     explicit DialogJump(Callbacks callbacks);
@@ -75,7 +80,8 @@ public:
     DialogJump(const DialogJump&) = delete;
     DialogJump& operator=(const DialogJump&) = delete;
 
-    void setHotkeyEnabled(bool on); // Ctrl+G; the dialogs are followed either way
+    void setHotkey(const QString& shortcut);
+    bool registered() const { return m_registered; }
     // On: a dialog goes by itself to the folder shown in the file manager
     // when it comes up (`atOpen`), and each time the user comes back to it
     // from the file manager, unless that folder is the one it was sent to
@@ -86,6 +92,15 @@ public:
     {
         m_autoJump = on;
         m_atOpen = atOpen;
+    }
+    // On: remember each program's last folder used in Open / Save dialogs and
+    // automatically restore it when that program next opens a dialog (unless
+    // setAutoJump already jumped to an open file manager folder).
+    void setRememberFolder(bool on)
+    {
+        m_rememberFolder = on;
+        if (!on)
+            m_rememberTimer.stop();
     }
     // Windows of ours that go with the dialog (the bar; the clipboard, opened
     // from the bar or over the dialog): while one is in front, the dialog
@@ -98,6 +113,8 @@ public:
                 || (m_callbacks.ownsCompanion && m_callbacks.ownsCompanion(window)));
     }
     HWND dialog() const { return m_dialog; }
+    // How long the current dialog waited in await() before becoming recognisable (0 if immediate).
+    qint64 lastAwaitMs() const { return m_lastAwaitMs; }
 
     // Ctrl+G was pressed: to the folder shown in the file manager window
     // used last; again while the dialog is still there, to the next one.
@@ -115,6 +132,7 @@ public:
     void lookAgain() { follow(::GetForegroundWindow()); }
 
 private:
+    friend struct preview::DialogJumpProbe;
     static void CALLBACK onForeground(HWINEVENTHOOK, DWORD, HWND hwnd, LONG, LONG, DWORD, DWORD);
     static void CALLBACK onLocation(HWINEVENTHOOK, DWORD event, HWND hwnd, LONG object, LONG, DWORD, DWORD);
     static void CALLBACK onPending(HWINEVENTHOOK, DWORD event, HWND hwnd, LONG object, LONG, DWORD, DWORD);
@@ -138,7 +156,9 @@ private:
     // can drive for us. `elevatedNav`: elevated AND the service can.
     bool canFollow(HWND dialog) const;
     bool elevatedNav(HWND dialog) const;
-    void autoJump(HWND dialog, bool first, std::atomic<bool>& told); // on the worker
+    void autoJump(HWND dialog, bool first, bool fallbackRemember, std::atomic<bool>& told); // on the worker
+    void rememberJump(HWND dialog); // on the worker
+    void recordCurrentFolder(HWND dialog); // on the worker
     // On the worker: the dialog was sent to `folder` (or found there), with
     // `front` the folder in front in the file manager.
     void noteSent(HWND dialog, const std::wstring& folder, const std::wstring& front);
@@ -149,20 +169,24 @@ private:
     HWINEVENTHOOK m_dragHook = nullptr; // the dialog's thread: taken by its frame, let go
     HWND m_dialog = nullptr; // the file dialog in front
     std::vector<HWND> m_companions;
-    bool m_hotkeyEnabled = false;
+    QString m_hotkey;
     bool m_registered = false;
-    bool m_warned = false; // about Ctrl+G being taken, once
+    bool m_warned = false;
     bool m_autoJump = false;
     bool m_atOpen = true;
+    bool m_rememberFolder = false;
+    QTimer m_rememberTimer; // debounced folder snapshot after dialog UI updates
     HWND m_lastDialog = nullptr; // the file dialog in front last, maybe still open behind others
     // Dialogs a file manager came to the front after (and none of them since).
     std::vector<HWND> m_wentToManager;
     HWND m_pending = nullptr; // the dialog awaited
     bool m_pendingFromManager = false;
     HWINEVENTHOOK m_pendingHook = nullptr; // the awaited dialog's thread: windows made, shown, focused
+    std::chrono::steady_clock::time_point m_pendingSince;
     std::chrono::steady_clock::time_point m_pendingUntil;
     std::chrono::milliseconds m_pendingStep {};
     bool m_pendingFront = false; // in front at the last look
+    qint64 m_lastAwaitMs = 0;
     QTimer m_recheck; // single shot: the next look at the awaited dialog
     HWND m_probing = nullptr; // WPS Office's window being probed, while in front
     bool m_probingFromManager = false;

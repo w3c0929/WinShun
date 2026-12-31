@@ -398,6 +398,9 @@ Launcher::Launcher(IndexService* index, AppCatalog* apps, SystemCatalog* places,
     m_runningTick.setInterval(1500ms);
     connect(&m_runningTick, &QTimer::timeout, this, &Launcher::runningTicked);
 
+    m_placeholderTimer.setSingleShot(true);
+    m_placeholderTimer.setTimerType(Qt::PreciseTimer);
+    connect(&m_placeholderTimer, &QTimer::timeout, this, [this] { requestPlaceholder(false); });
     m_statusPoll.setInterval(500ms); // live item count while the index is being built
     connect(&m_statusPoll, &QTimer::timeout, this, [this] {
         if (m_index->state() != IndexService::State::Ready || m_index->isRefreshing())
@@ -522,6 +525,7 @@ Launcher::~Launcher()
 void Launcher::setPluginHost(plugin::Host* host)
 {
     m_plugins = host;
+    updatePlaceholderProvider();
     m_merge.reset();
     if (!host)
         return;
@@ -530,6 +534,16 @@ void Launcher::setPluginHost(plugin::Host* host)
     m_merge->setMoreText(tr("（%1 查看全部）"));
     m_merge->setHintText(tr("按空格进入；Enter 或 Tab 也行"));
     m_merge->setPrefixHintText(tr("按 Tab 补全；Enter 直接进入"));
+    m_merge->setSuggestText(tr("Enter 执行 · 关键词 %1"));
+    connect(&host->catalog(), &plugin::Catalog::changed, this, &Launcher::updatePlaceholderProvider);
+    connect(host, &plugin::Host::placeholderSettingsChanged, this, [this](const QString& id) {
+        if (id == m_placeholderProvider)
+            requestPlaceholder(false);
+    });
+    connect(host, &plugin::Host::stateChanged, this, [this](const QString& id) {
+        if (id == m_placeholderProvider)
+            updatePlaceholderProvider();
+    });
     connect(host, &plugin::Host::queryTaken, this, &Launcher::onPluginTaken);
     connect(host, &plugin::Host::results, this, &Launcher::onPluginResults);
     connect(host, &plugin::Host::queryFinished, this, &Launcher::onPluginFinished);
@@ -539,6 +553,54 @@ void Launcher::setPluginHost(plugin::Host* host)
     // A card's button (获取密钥): an http(s) page, opened as a row's link is.
     connect(host, &plugin::Host::statusLink, this, [](const QString&, const QString& url) { shell::openUrl(url); });
     connect(host, &plugin::Host::actionDone, this, &Launcher::onPluginActionDone);
+}
+
+void Launcher::setPluginPlaceholder(QString text)
+{
+    if (m_pluginPlaceholder != text) {
+        m_pluginPlaceholder = std::move(text);
+        emit pluginPlaceholderChanged();
+    }
+}
+
+void Launcher::updatePlaceholderProvider()
+{
+    QString provider;
+    if (m_plugins) {
+        for (const auto& entry : m_plugins->catalog().entries()) {
+            if (entry.manifest && entry.manifest->searchPlaceholder && m_plugins->catalog().enabled(entry.id)) {
+                provider = entry.id;
+                break;
+            }
+        }
+    }
+    if (provider != m_placeholderProvider || (!provider.isEmpty()
+            && m_plugins->state(provider).status != plugin::Host::State::Status::Running)) {
+        ++m_placeholderRequest;
+        m_placeholderTimer.stop();
+        setPluginPlaceholder({});
+        m_placeholderProvider = provider;
+    }
+    requestPlaceholder(false);
+}
+
+void Launcher::requestPlaceholder(bool opened)
+{
+    if (!m_plugins || m_placeholderProvider.isEmpty() || !m_statusPoll.isActive())
+        return;
+    m_placeholderTimer.stop();
+    // A reply from before a hide, provider change or newer opening is stale.
+    m_plugins->request(m_placeholderProvider, u"placeholder"_s, {{u"opened"_s, opened}, {u"locale"_s, uiLocale()}},
+        [self = QPointer<Launcher>(this), serial = ++m_placeholderRequest](bool ok, const QJsonValue& reply) {
+            if (!self || serial != self->m_placeholderRequest)
+                return;
+            const auto result = ok ? reply.toObject() : QJsonObject{};
+            const QString text = result.value(u"text"_s).toString().simplified();
+            self->setPluginPlaceholder(text.size() <= 512 ? text : QString{});
+            const int delay = result.value(u"refreshMs"_s).toInt();
+            if (delay > 0)
+                self->m_placeholderTimer.start(std::clamp(delay, 1000, 60000));
+        });
 }
 
 void Launcher::updateQueryPrefix()
@@ -836,8 +898,8 @@ void Launcher::setContentOptions(
             ext.remove(0, 1);
     }
     extensions.removeAll(QString());
-    if (extensions.isEmpty())
-        extensions = {u"txt"_s};
+    // An explicitly empty list means documents alone (if enabled), just
+    // as it does for the content indexer. Defaults belong to Settings.
     m_contentExtensions = extensions;
     m_contentPane->setTextExtensions(extensions); // its 预览 shows them as text, as the content search reads them
     m_contentSizeLimits = sizeLimits;
@@ -937,6 +999,9 @@ void Launcher::setSwitches(Switches* switches, const QString& stateFile)
         m_favoriteGroup = ini::Store::of(stateFile).value(u"Search/FavoriteGroup"_s).toString();
         normalizeFavoriteGroup();
         emit favoriteGroupChanged();
+        m_appFavoriteGroup = ini::Store::of(stateFile).value(u"Search/AppFavoriteGroup"_s).toString();
+        normalizeAppFavoriteGroup();
+        emit appFavoriteGroupChanged();
     }
     m_contentPane->loadPreferences(stateFile);
     m_switchPageTold = !stateFile.isEmpty() && ini::Store::of(stateFile).value(u"Hints/SwitchPage"_s).toBool();
@@ -1280,13 +1345,16 @@ void Launcher::setFavoriteTileLines(int lines)
     emit resultOptionsChanged();
 }
 
-void Launcher::setFavoriteTiles(bool on)
+void Launcher::setFavoriteTiles(bool on, bool iconsOnly)
 {
-    if (m_favoriteTilesOn == on)
+    const bool compact = on && iconsOnly;
+    const bool tilesChanged = m_favoriteTilesOn != on;
+    if (!tilesChanged && m_favoriteIconsOnly == compact)
         return;
     m_favoriteTilesOn = on;
+    m_favoriteIconsOnly = compact;
     emit resultOptionsChanged();
-    if (searchText().isEmpty()) {
+    if (tilesChanged && searchText().isEmpty()) {
         if (m_window && m_window->isVisible())
             search();
         else
@@ -1294,16 +1362,35 @@ void Launcher::setFavoriteTiles(bool on)
     }
 }
 
-void Launcher::moveFavoriteTile(int from, int to)
+bool Launcher::moveFavoriteTile(int from, int to)
 {
     const SearchResult* a = m_tiles.at(from);
     const SearchResult* b = m_tiles.at(to);
     if (!m_favorites || !a || !b)
-        return;
+        return false;
     const qsizetype at = m_favorites->indexOf(a->path);
     const qsizetype there = m_favorites->indexOf(b->path);
     if (at >= 0 && there >= 0 && at != there)
-        m_favorites->move(at, there); // saved; the tiles come again in the new order (setFavorites)
+        return m_favorites->move(at, there); // saved; the tiles come again in the new order (setFavorites)
+    return false;
+}
+
+bool Launcher::moveAppFavorite(int from, int to)
+{
+    if (m_scope != Apps || m_appsView != FavoriteApps || !searchText().trimmed().isEmpty())
+        return false;
+    const SearchResult* a = m_appTiles.at(from);
+    const SearchResult* b = m_appTiles.at(to);
+    if (!m_favorites || !a || !b)
+        return false;
+    const qsizetype at = m_favorites->indexOf(a->path);
+    const qsizetype there = m_favorites->indexOf(b->path);
+    if (at >= 0 && there >= 0 && at != there && m_favorites->move(at, there)) {
+        if (m_window && m_window->isVisible())
+            showApps();
+        return true;
+    }
+    return false;
 }
 
 void Launcher::setStartOptions(int recentItems, bool favorites)
@@ -1440,6 +1527,7 @@ void Launcher::handleShown(bool deferBackgroundWork)
     refreshFrequentApps(!deferBackgroundWork);
     if (!deferSearch)
         tellPinHint(); // else after that search, which clears what the footer says (finishShownRefresh)
+    requestPlaceholder(true);
     emit shown();
 }
 
@@ -1478,6 +1566,7 @@ void Launcher::finishShownRefresh()
 
 void Launcher::retranslate()
 {
+    requestPlaceholder(false);
     m_columns.retranslate();
     m_results.retranslate();
     m_appTiles.retranslate();
@@ -1486,6 +1575,7 @@ void Launcher::retranslate()
         m_merge->setMoreText(tr("（%1 查看全部）"));
         m_merge->setHintText(tr("按空格进入；Enter 或 Tab 也行"));
         m_merge->setPrefixHintText(tr("按 Tab 补全；Enter 直接进入"));
+        m_merge->setSuggestText(tr("Enter 执行 · 关键词 %1"));
     }
     emit scopeChanged(); // placeholder, contentFilesLabel
     refreshStatus();
@@ -1510,6 +1600,8 @@ void Launcher::handleHidden()
     m_results.setSelection({});
     m_held.reset();
     m_statusPoll.stop();
+    m_placeholderTimer.stop();
+    ++m_placeholderRequest;
     m_awakeTick.stop();
     m_contentDebounce.stop();
     m_slowSearch.stop();

@@ -10,6 +10,7 @@
 #include "Win32Util.h"
 #include "CopySound.h"
 #include "platform/ClipboardWatcher.h"
+#include "platform/CopilotKey.h"
 #include "platform/HoldWatch.h"
 #include "platform/HotPages.h"
 #include "platform/InputMode.h"
@@ -78,6 +79,7 @@ class PluginSettings;
 class ComWorker;
 class DialogBar;
 class DialogJump;
+class DialogMemory;
 class DialogRuleStore;
 class Favorites;
 class FilePreview;
@@ -276,6 +278,8 @@ public:
     // rights (that mode left while running elevated).
     enum class Elevation { Same, Elevated, Unelevated };
     std::optional<QStringList> restartArguments() const { return m_restartArguments; }
+    QString pluginMoveTarget() const { return m_pluginMoveTarget; }
+    QString runningLanguage() const { return m_language; }
     Elevation restartElevation() const { return m_restartElevation; }
 
     // Called from SettingsNotice.qml, so public: QML leaves out private
@@ -327,6 +331,7 @@ private:
     // The plugin on and running that does `verb` ("pin", "edit") with
     // pictures; empty: none, and the entries are not offered.
     QString picturePlugin(const QString& verb) const;
+    QString translatorKeyword() const;
     void pluginPicturesChanged(); // which of them are on offer: to the launcher and the clipboard
     // A lent picture's edit is over: its owner hears `pictureEdited` (`saved` false: nothing was written).
     void pictureEdited(const QString& session, const pictureedit::Session& edit, QJsonObject result);
@@ -335,6 +340,7 @@ private:
     // its place among several pinned at once.
     void pictureAction(const QString& verb, qint64 clipId, const QString& path, bool screenshot, int slot = 0);
     void prefetchTrayMenus();
+    void prefetchTrayMenu(const QString& id);
     QJsonObject pluginLook() const; // the look plugin::Host::setAppearance passes on
     void setUpAppTools(); // plugin::Host::setAppTools: what the screenshot plugin asks of Win顺
     // PrtScn taken over by a Win顺 before 0.17 ([Capture] PrintScreenBefore),
@@ -639,6 +645,7 @@ private:
     void showWebSettings(); // ... on its 网页搜索 page (a web row's menu)
     void showQuickFilterSettings(const QString& draft); // ... at the quick filters (the + of the panel's chips), `draft` as a new one's query
     void showFileTypeSettings(); // ... on its 结果列表 page, at the file types (the + of the launcher's strip)
+    void showUserAppsSettings(); // ... on its 搜索范围 › 便携软件与别名 page (the apps strip's settings button)
     void showFavoriteSettings(const QString& path); // ... on its 收藏夹 page, at that favorite (a row's menu)
     void showPluginUpdates(); // 设置 › 插件库, only the ones with a newer version
     // Text or files to the LAN transfer plugin's device list; its card in the settings while it is not ready.
@@ -661,7 +668,8 @@ private:
     void applyHotkey();
     void recheckHotkeys(const QString& when, bool recordAlways); // registered again after a sleep (GitHub #736)
     void dropPieForSelection(); // the drop pie's own shortcut
-    void applyDialogs(); // Ctrl+G, the bar and going by themselves in file dialogs
+    void applyDialogs(); // jump shortcut, search bar and automatic navigation
+    void updateDialogHotkey();
     void dropDialogBar();
     void applyFolderMenu(); // the menu on a double click in File Explorer (GitHub #22)
     void applyFolderMenuHotkey(); // ... and on its hotkey, anywhere (GitHub #25)
@@ -731,7 +739,8 @@ private:
     void refreshTrayBadge(); // the tray icon's dot and its tooltip
     QString doubleCtrlName() const;
     void updateDoubleTapActions();
-    bool invokePluginAction(QStringView encoded);
+    bool invokePluginAction(QStringView encoded, std::uint64_t pressedAt);
+    bool notifyPluginHotkey(const QString& owner, const QString& key, std::uint64_t pressedAt);
     void runTrayAction(const QString& action, std::uint64_t pressedAt);
     void armReveal();
     void typedRowsShown();
@@ -965,6 +974,7 @@ private:
     QStringList m_tessoaPickerLogged; // the programs whose Tessoa window was logged this run, lower case
     QStringList m_adminTapLogged; // "program verdict": each in the log and the journal once a run
     QElapsedTimer m_keyListenerMade; // the service's listener answers within this of the key listener's start
+    std::unique_ptr<CopilotKey> m_copilotKey;
     bool m_hotkeyOverAdmin = false; // the hotkey is registered and has a modifier: it comes over administrator windows too
     // Refused the front (whether Qt became active or not): a press elsewhere
     // on the window already in front raises no event. Watch while that lasts
@@ -988,6 +998,7 @@ private:
     QString m_launcherOpenedByTap;
     std::unique_ptr<TriggerJournal> m_triggers; // what each press came to, for the diagnostics journal
     diagnostics::JournalBudget m_tapNotes; // double taps that came to nothing (journalTapNote)
+    diagnostics::JournalBudget m_pluginHotkeyNotes;
     // Whether a hidden pointer was Windows' doing on a key press (GameGuard;
     // with double tap and its pause in games).
     std::unique_ptr<PointerWatch> m_pointerWatch;
@@ -1059,6 +1070,8 @@ private:
     bool m_keptPinned = false; // Settings::keepPinned as last applied (applySettings)
     std::optional<Settings> m_appliedSettings; // last settings snapshot applied by applySettings()
     bool m_appliedPluginHost = false; // whether m_pluginHost existed during the last applySettings()
+    bool m_applyingPlugins = false; // coalesces Catalog::changed while applyPlugins() updates switches in batch
+    bool m_pluginsChangedDuringApply = false;
     QPointer<QQuickItem> m_searchField; // the launcher's (SearchBar.qml): the input method asks it where the caret is
     taskbar::SearchBox::Text m_fieldShown; // what it last reported (mirrorField), for the box
     bool m_deliverTyping = false; // the launcher was asked for by typing in the Start menu or in Explorer
@@ -1171,6 +1184,7 @@ private:
     // the dialogs' following, or when the settings page asks for it.
     std::unique_ptr<DialogRuleStore> m_dialogRules;
     DialogRuleStore& dialogRules();
+    std::unique_ptr<DialogMemory> m_dialogMemory; // per-program remembered folder for file dialogs
     std::unique_ptr<ServiceDialogNav> m_serviceNav; // navigates elevated dialogs via the service (#104)
     QDeadlineTimer m_barFocusDeadline; // gone back to from the clipboard: until then, it takes the keyboard as it shows
     std::unique_ptr<Placement> m_placement; // where the launcher opens; moving it
@@ -1307,6 +1321,7 @@ private:
     // What of Win顺's these keys are registered as; empty: nothing of its own.
     QString hotkeyHolder(const QString& keys) const;
     // Why Windows refused them: who has them, when that is Win顺 itself.
+    QString listenForCopilot();
     QString hotkeyTakenMessage(const QString& keys) const;
     QHash<qint64, QString> m_entryHotkeyErrors; // an entry -> why its keys do not work
     // Keys refused as they were recorded (another entry's, Win顺's own): the
@@ -1320,6 +1335,10 @@ private:
     // Foreground non-WinShun window when the launcher opened/focused: queried
     // lazily on m_typingWorker when the user enters ">" run mode (GitHub #626).
     HWND m_runContextWindow = nullptr;
+    // The control that had the keyboard in m_runContextWindow when this
+    // search began. It can be the top-level window itself.
+    HWND m_launchFocus = nullptr;
+    DWORD m_launchPid = 0;
     std::uint64_t m_contextFolderAsk = 0;
     std::unique_ptr<KeyPresser> m_keyPresser; // made the first time one is
     QPointer<QQuickWindow> m_window;
@@ -1342,6 +1361,7 @@ private:
     QString m_renderer; // the one in use; changing it takes a restart
     QString m_language; // resolved: zh or en
     QTranslator m_translator; // English; the source strings are Chinese
+    QString m_pluginMoveTarget;
     std::optional<QStringList> m_restartArguments;
     Elevation m_restartElevation = Elevation::Same;
 

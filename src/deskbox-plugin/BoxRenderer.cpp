@@ -347,7 +347,7 @@ void BoxRenderer::drawFallbackIcon(ID2D1RenderTarget* rt, const D2D1_RECT_F& ico
     m_phosphor.draw(rt, m_brush, entry.isFolder ? PhIcon::Folder : PhIcon::File, cx, cy, em, toD2D(col, 0.92f));
 }
 
-void BoxRenderer::drawFileIcon(const RenderState& state, const FileEntry& entry, const Look& look, const D2D1_RECT_F& rect, int size)
+std::shared_ptr<const IconBitmap> BoxRenderer::drawFileIcon(const RenderState& state, const FileEntry& entry, const Look& look, const D2D1_RECT_F& rect, int size)
 {
     const auto bmp = state.iconProvider ? state.iconProvider(entry, size) : nullptr;
     if (bmp && bmp->valid()) {
@@ -355,10 +355,11 @@ void BoxRenderer::drawFileIcon(const RenderState& state, const FileEntry& entry,
             m_target->DrawBitmap(bitmap, fitAspectRect(rect, bmp->width, bmp->height), 1.f, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
             if (bmp->id == 0)
                 bitmap->Release();
-            return;
+            return bmp;
         }
     }
     drawFallbackIcon(m_target, rect, entry, look);
+    return {};
 }
 
 FileDragImage BoxRenderer::dragImage(Surface& surface, const Look& look, const RenderState& state, const HitZone& hit, POINT press)
@@ -408,6 +409,10 @@ bool BoxRenderer::render(Surface& surface, const Look& look, UINT dpi, RenderSta
     if (FAILED(m_target->BindDC(surface.dc, &bindRect)))
         return false;
 
+    // Keep the previous frame alive while the worker publishes icons for other boxes.
+    auto previousIcons = std::move(state.displayedIcons);
+    state.displayedIcons.clear();
+    state.displayedIcons.reserve(previousIcons.size());
     m_target->BeginDraw();
     m_target->SetTransform(D2D1::Matrix3x2F::Identity());
     m_target->Clear(D2D1::ColorF(0, 0.f));
@@ -437,7 +442,7 @@ bool BoxRenderer::render(Surface& surface, const Look& look, UINT dpi, RenderSta
         const float ix = std::floor(tileR.left + (tileR.right - tileR.left - iconSz) * 0.5f);
         const float iy = tileR.top + static_cast<float>(top);
         const D2D1_RECT_F iconR = D2D1::RectF(ix, iy, ix + iconSz, iy + iconSz);
-        drawFileIcon(state, entry, look, iconR, iconPx);
+        state.displayedIcons.push_back(drawFileIcon(state, entry, look, iconR, iconPx));
         hits.back().icon = makeRect(iconR.left, iconR.top, iconR.right, iconR.bottom);
         return iconR;
     };
@@ -691,7 +696,9 @@ bool BoxRenderer::render(Surface& surface, const Look& look, UINT dpi, RenderSta
         const float overflowW = btnSize;
         const float stripW = hasOverflow ? std::max(minTabW, tabAvailW - overflowW - tabGap) : tabAvailW;
         const int visCount = hasOverflow ? std::min(static_cast<int>(tabCount), maxTabsFor(stripW)) : static_cast<int>(tabCount);
-        const int startIdx = activeIdx >= visCount ? (activeIdx - visCount + 1) : 0;
+        const int startIdx = state.dragFirstTab >= 0
+            ? std::min(state.dragFirstTab, static_cast<int>(tabCount) - visCount)
+            : std::max(0, activeIdx - visCount + 1);
         const int endIdx = std::min(static_cast<int>(tabCount), startIdx + visCount);
 
         std::vector<float> wantW(static_cast<std::size_t>(endIdx - startIdx), minTabW);
@@ -735,6 +742,12 @@ bool BoxRenderer::render(Surface& surface, const Look& look, UINT dpi, RenderSta
                 break;
             const D2D1_RECT_F tabR = D2D1::RectF(tx, btnY, tx + clampedW, btnY + btnSize);
             hits.push_back(HitZone {HitKind::Tab, makeRect(tabR.left, tabR.top, tabR.right, tabR.bottom), idx});
+            hits.back().truncated = wantW[static_cast<std::size_t>(idx - startIdx)] > clampedW + 4.f * scale;
+            if (state.tabInsert == idx || (idx + 1 == endIdx && state.tabInsert == endIdx)) {
+                const float x = state.tabInsert == idx ? tabR.left - tabGap * .5f : tabR.right + tabGap * .5f;
+                fillRound(m_target, m_brush, D2D1::RectF(x - scale, tabR.top, x + scale, tabR.bottom),
+                    scale, toD2D(activeAccent));
+            }
             if (isActive) {
                 fillRound(m_target, m_brush, tabR, look.smallRadius * scale, toD2D(look.layer, 0.92f));
                 const float indW = std::max(12.f * scale, clampedW * 0.42f);
@@ -936,7 +949,7 @@ bool BoxRenderer::render(Surface& surface, const Look& look, UINT dpi, RenderSta
                 const float ix = rowR.left + 6.f * scale;
                 const float iy = rowR.top + (rowH - iconSz) * 0.5f;
                 const D2D1_RECT_F iconR = D2D1::RectF(ix, iy, ix + iconSz, iy + iconSz);
-                drawFileIcon(state, entry, look, iconR, iconPx);
+                state.displayedIcons.push_back(drawFileIcon(state, entry, look, iconR, iconPx));
                 hits.back().icon = makeRect(iconR.left, iconR.top, iconR.right, iconR.bottom);
 
                 const std::wstring label = entry.displayName(state.showExtensions);
@@ -1150,6 +1163,38 @@ bool BoxRenderer::render(Surface& surface, const Look& look, UINT dpi, RenderSta
         return false;
     }
     return SUCCEEDED(endHr);
+}
+
+TabDrop BoxRenderer::tabDrop(const std::vector<HitZone>& hits, POINT pt, int count)
+{
+    const HitZone* first = nullptr;
+    const HitZone* last = nullptr;
+    int right = 0;
+    int slot = -1;
+    for (const auto& hit : hits) {
+        if (hit.kind == HitKind::TabOverflow)
+            right = hit.rect.right;
+        if (hit.kind == HitKind::HeaderDrag) {
+            if (!::PtInRect(&hit.rect, pt))
+                return {};
+            break;
+        }
+        if (hit.kind != HitKind::Tab)
+            continue;
+        if (!first)
+            first = &hit;
+        last = &hit;
+        if (slot < 0 && pt.x < (hit.rect.left + hit.rect.right) / 2)
+            slot = hit.index;
+    }
+    if (!first)
+        return {};
+    const int edge = (first->rect.bottom - first->rect.top) / 2;
+    if (pt.x < first->rect.left - edge || pt.x > std::max<int>(right, last->rect.right + edge))
+        return {};
+    const bool back = first->index > 0 && pt.x < first->rect.left + edge;
+    const bool forward = last->index + 1 < count && pt.x >= last->rect.right - edge;
+    return {slot < 0 ? last->index + 1 : slot, back ? -1 : forward ? 1 : 0};
 }
 
 Insertion BoxRenderer::insertionSlot(const std::vector<HitZone>& hits, POINT pt, bool list)

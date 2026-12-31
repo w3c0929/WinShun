@@ -3,6 +3,7 @@
 // AppPlugins.cpp, AppAi.cpp and AppTray.cpp.
 #include "App.h"
 #include "AppParts.h"
+#include "DialogMemory.h"
 #include "DialogRuleStore.h"
 #include "platform/PluginHotkeys.h"
 #include "platform/PointerWatch.h"
@@ -449,6 +450,7 @@ App::~App()
     FilePreview::setDiagnosticsExporter({});
     VideoView::setFallbackDecoder({});
     VideoView::setPluginOpener({});
+    VideoView::setSoundPersistence(1.0, false, {});
     // Hidden first, while everything it reaches is still there: its reset
     // (SettingsWindow.resetForReopen) then, never from inside its destructor.
     if (m_settingsWindow)
@@ -488,6 +490,7 @@ App::~App()
     siteicons::shutdown(); // an icon arriving now would be told to no one
     m_keyRouter.reset(); // no keys taken from here on
     m_launcherRouting.router.reset();
+    m_copilotKey.reset();
     m_numberKeyHook.reset();
     m_drainingNumberKeyHook.reset();
     m_drainingRouters.clear();
@@ -667,7 +670,7 @@ bool App::showOnboarding(const StartOptions& options)
             QCoreApplication::exit(1);
             return;
         }
-        if (!m_settings.onboardingCapturePending) {
+        if (!m_settings.onboardingCapturePending || !m_pluginHost) {
             finishOnboarding(options);
             return;
         }
@@ -877,6 +880,10 @@ bool App::startRuntime(const StartOptions& options, bool firstRun, bool clipboar
             [](const QString& event, QJsonObject details) { diagnostics::record(event, std::move(details)); },
             CpuBusyWatch::Options {
                 .context = &diagnostics::framesDrawn,
+                .bulkBytes = [index = m_index.get()]() -> std::uint64_t {
+                    const auto* content = index ? index->contentIndexer() : nullptr;
+                    return content ? content->bulkStats().bytes : 0;
+                },
                 .expectedBusy = [index = m_index.get()] {
                     if (!index)
                         return false;
@@ -969,9 +976,38 @@ bool App::startRuntime(const StartOptions& options, bool firstRun, bool clipboar
         [](bool on) { ini::Store::of(statePath()).setValue(u"Preview/PdfThumbnails"_s, on); });
     FilePreview::setMarkdownOutline(ini::Store::of(statePath()).value(u"Preview/MarkdownOutline"_s, true).toBool(),
         [](bool on) { ini::Store::of(statePath()).setValue(u"Preview/MarkdownOutline"_s, on); });
+    // Audio/video preview volume and muting across restarts (GitHub #923).
+    VideoView::setSoundPersistence(
+        ini::Store::of(statePath()).value(u"Preview/MediaVolume"_s, 1.0).toDouble(),
+        ini::Store::of(statePath()).value(u"Preview/MediaMuted"_s, false).toBool(),
+        [state = statePath()](double volume, bool muted) {
+            ini::Store::of(state).setValue(u"Preview/MediaVolume"_s, volume);
+            ini::Store::of(state).setValue(u"Preview/MediaMuted"_s, muted);
+        });
     m_preview = std::make_unique<FilePreview>();
     m_preview->setWindowFactory([this] { return createPreviewWindow(); });
     m_launcher->setPreview(m_preview.get());
+    // A script can read the foreground before the launcher finishes fading
+    // out. Give it back once, without waiting or overriding a user's switch.
+    connect(m_launcher.get(), &Launcher::launchingExternal, this, [this] {
+        const HWND target = m_runContextWindow;
+        if (!m_launchFocus || !target || !m_window || m_launcher->pinned() || m_launcherClosing)
+            return;
+        DWORD pid = 0;
+        if (!::GetWindowThreadProcessId(target, &pid) || pid != m_launchPid
+            || ::GetAncestor(m_launchFocus, GA_ROOT) != target || !::IsWindowVisible(m_launchFocus)
+            || ::IsIconic(target) || !::IsWindowEnabled(target) || isCloaked(target)
+            || win::isShellView(target) || win::isShellFlyout(target)
+            || ::GetForegroundWindow() != reinterpret_cast<HWND>(m_window->winId()))
+            return;
+        cancelTypingSelection();
+        restoreLauncherInputMode();
+        ::AllowSetForegroundWindow(ASFW_ANY); // as in shell::open, before giving up that permission
+        if (!::SetForegroundWindow(target)) {
+            qInfo() << "Launcher: Windows declined to return focus to the original window before launch";
+            diagnostics::record(u"launch-focus-refused"_s, {{u"desktop"_s, target == ::GetShellWindow()}});
+        }
+    });
     // Done with it (a result opened, a command run): hidden, unless pinned to
     // stay for the next one too.
     connect(m_launcher.get(), &Launcher::dismissRequested, this, [this] {
@@ -1068,6 +1104,8 @@ bool App::startRuntime(const StartOptions& options, bool firstRun, bool clipboar
         m_settings.save();
     });
     connect(m_launcher.get(), &Launcher::shortcutSettingsRequested, this, &App::showShortcutSettings);
+    connect(m_launcher.get(), &Launcher::guideRequested, this,
+        [this] { showSettingsAt(winshunuri::parse(u"winshun:settings/guide"_s)); });
     connect(m_launcher.get(), &Launcher::uiSizeStepRequested, this, [this](int delta) { stepUiSize(delta, false); });
     // Only the chosen folders are indexed (GitHub #52): the notes under the results.
     connect(m_launcher.get(), &Launcher::folderSettingsRequested, this, [this] { showSettingsFor(u"Index/Folders"_s); });
@@ -1116,6 +1154,7 @@ bool App::startRuntime(const StartOptions& options, bool firstRun, bool clipboar
     });
     connect(m_launcher.get(), &Launcher::webSettingsRequested, this, &App::showWebSettings);
     connect(m_launcher.get(), &Launcher::fileTypeSettingsRequested, this, &App::showFileTypeSettings);
+    connect(m_launcher.get(), &Launcher::userAppsSettingsRequested, this, &App::showUserAppsSettings);
     // A chip of the strip dragged to another place: the order of the kinds (and 文件夹) in the settings.
     connect(m_launcher.get(), &Launcher::fileChipMoveRequested, this, [this](int from, int to) {
         Settings settings = m_settings;
@@ -1322,8 +1361,34 @@ bool App::startRuntime(const StartOptions& options, bool firstRun, bool clipboar
     connect(m_clipboard.get(), &Clipboard::pinRequested, this,
         [this](qint64 id, const QString& file, int slot) { pictureAction(u"pin"_s, id, file, false, slot); });
     connect(m_clipboard.get(), &Clipboard::pinTextRequested, this, &App::pinText);
+    connect(m_clipboard.get(), &Clipboard::translateTextRequested, this, [this](const QString& text) {
+        const QString keyword = translatorKeyword();
+        if (keyword.isEmpty() || text.isEmpty())
+            return;
+        if (m_launcher && m_launcher->panel())
+            setPanel(false);
+        openCommand(keyword + u' ', text);
+    });
     connect(m_clipboard.get(), &Clipboard::editRequested, this,
         [this](qint64 id, const QString& file) { pictureAction(u"edit"_s, id, file, false); });
+    connect(m_clipboard.get(), &Clipboard::syncRequested, this, [this](const QString& text, const QStringList& files) {
+        const QString id = u"winshun.sync"_s;
+        hideClipboard(false);
+        const QString keyword = m_pluginHost && m_pluginHost->catalog().enabled(id)
+            ? m_pluginHost->catalog().keywordsOf(id, u"sync").value(0) : QString();
+        if (keyword.isEmpty()) {
+            showPluginSettings(id);
+            return;
+        }
+        if (m_launcher->panel())
+            setPanel(false);
+        if (text.isEmpty() && files.isEmpty()) {
+            showLauncher(keyword + u' ');
+        } else {
+            showLauncher();
+            m_launcher->runPluginCommand(id, u"sync"_s, u"clipboard"_s, text, files);
+        }
+    });
     connect(m_clipboard.get(), &Clipboard::lanSendSetupRequested, this, [this](bool update) {
         hideClipboard(false);
         if (update) {
@@ -1553,9 +1618,7 @@ bool App::startRuntime(const StartOptions& options, bool firstRun, bool clipboar
         } else if (id != kDialogJumpHotkeyId) {
             beginTrigger(TriggerSource::Hotkey, pressedAt);
             toggleLauncher(true, pressedAt);
-        } else if (clipboardInCharge())
-            emit m_clipboard->groupSearchRequested(); // Ctrl+G belongs to the visible clipboard, even above a file dialog
-        else if (m_dialogJump && m_settings.dialogJump)
+        } else if (m_dialogJump && m_dialogJump->registered() && !clipboardInCharge())
             m_dialogJump->jump();
     };
     callbacks.shellRestarted = [this] { // Explorer let go of Win+V or Win+S, or took them back
@@ -2028,6 +2091,8 @@ bool App::createClipWindow()
         QMetaObject::invokeMethod(m_clipWindow, "presentNumberHints");
     });
     m_clipDisplay->start();
+    connect(window, &QWindow::activeChanged, this, &App::updateDialogHotkey);
+    connect(window, &QWindow::visibleChanged, this, &App::updateDialogHotkey);
     connect(window, &QWindow::activeChanged, this, [this] {
         // Clicking elsewhere or switching apps hides it, like a menu. Not at
         // once: on the way to another window of ours (the field it goes back
@@ -2773,7 +2838,7 @@ void App::applySettings(bool initial)
             : m_settings.homeApps == u"none"                    ? Launcher::NoHome
                                                                 : Launcher::FrequentHome);
     m_launcher->setHomeAppsHidden(m_settings.homeAppsHidden);
-    m_launcher->setFavoriteTiles(m_settings.favoriteTiles);
+    m_launcher->setFavoriteTiles(m_settings.favoriteTiles(), m_settings.favoriteIconsOnly());
     m_launcher->setFavoriteTileLines(m_settings.favoriteTileLines);
     m_preview->setBuiltInOnly(m_settings.previewWith == u"builtin");
     if (m_dialogPreview)

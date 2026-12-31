@@ -147,6 +147,9 @@ class PluginGallery : public QObject {
     // none; empty when the list names no kinds (an older list).
     Q_PROPERTY(QVariantList categories READ categories NOTIFY listChanged FINAL)
     Q_PROPERTY(QString category READ category WRITE setCategory NOTIFY categoryChanged FINAL) // the kind listed alone; empty: all
+    Q_PROPERTY(bool officialOnly READ officialOnly WRITE setOfficialOnly NOTIFY officialOnlyChanged FINAL) // 只看官方: Win顺's own alone
+    Q_PROPERTY(bool hasOfficial READ hasOfficial NOTIFY listChanged FINAL) // at least one official plugin in the list
+    Q_PROPERTY(bool hasHiddenMatches READ hasHiddenMatches NOTIFY listChanged FINAL) // matching rows exist, all put away as 不感兴趣
     // 排序: installs (the most installed first), newest (the last listed) or updated; kept in the settings.
     Q_PROPERTY(QString order READ order WRITE setOrder NOTIFY orderChanged FINAL)
     // Only the plugins with a newer version (the tray line and the badge lead here).
@@ -183,6 +186,10 @@ public:
     QVariantList categories() const { return m_categories; }
     QString category() const { return m_category; }
     void setCategory(const QString& category);
+    bool officialOnly() const { return m_officialOnly; }
+    void setOfficialOnly(bool on);
+    bool hasOfficial() const { return m_hasOfficial; }
+    bool hasHiddenMatches() const { return m_hasHiddenMatches; }
     QString order() const;
     void setOrder(const QString& order);
     bool updatesOnly() const { return m_updatesOnly; }
@@ -218,6 +225,13 @@ public:
     Q_INVOKABLE void openNotes(const QString& id); // 更新内容: what changed in the list's version (GitHub #337)
     Q_INVOKABLE void openHomepage(const QString& id); // the entry's 主页: the plugin's own page, in the browser (GitHub #248)
     Q_INVOKABLE void openSettings(const QString& id); // the installed plugin's own standalone settings window (settingsWindow)
+    // Uninstalled plugins in the cached/offline library that fit `query` (by
+    // name, pinyin, keywords, category or description), best first, at most
+    // `max`: [{id, name, description, icon, official, installs}]. Never hits the network.
+    Q_INVOKABLE QVariantList findPlugins(const QString& query, int max = 4, bool dark = false);
+    // Reads the cached plugin-index.json (else the offline setup's index) with
+    // no network I/O. Used by the launcher's help/settings search too.
+    static std::optional<plugin::gallery::Index> loadLocalIndex(const QString& cachePath, const QString& appDir);
     // ws plugin install <id> (PluginCommands): as the row's 安装 or 更新到,
     // on the page, where its progress and its questions show; the list is
     // fetched first when this run has not fetched it lately. `done` once:
@@ -239,12 +253,14 @@ signals:
     void listChanged();
     void filterChanged();
     void categoryChanged();
+    void officialOnlyChanged();
     void orderChanged();
     void updatesOnlyChanged();
     void hiddenOnlyChanged();
     void activeChanged();
     void stateChanged();
     void updateCountChanged();
+    void indexUpdated(); // a fresh list was fetched and saved to disk
 
 private:
     struct Download;
@@ -280,6 +296,9 @@ private:
     QString m_filter;
     QString m_category;
     QVariantList m_categories;
+    bool m_officialOnly = false;
+    bool m_hasOfficial = false;
+    bool m_hasHiddenMatches = false;
     bool m_updatesOnly = false;
     bool m_hiddenOnly = false;
     int m_announcedCount = -1; // updateCount() as last announced

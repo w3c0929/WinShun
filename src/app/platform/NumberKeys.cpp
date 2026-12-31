@@ -1,73 +1,22 @@
 #include "NumberKeys.h"
 
 #include "KeyListener.h" // KeyboardRawInputAside, hookedKey
-#include "OwnInput.h"
+#include "KeyboardHook.h"
 
-#include <QCoreApplication>
 #include <QtLogging>
 
-#include <array>
 #include <latch>
 #include <optional>
-#include <string>
 #include <utility>
 
 namespace ws::numberkeys {
+
+using namespace keyboardhook;
 
 namespace {
 
 thread_local Hook* t_hook = nullptr; // a low-level hook is called on the thread that set it
 constexpr UINT kDrainMessage = WM_APP; // to the hook's thread: drain, or the last digit taken let go
-
-bool held(int vk)
-{
-    return (::GetAsyncKeyState(vk) & 0x8000) != 0;
-}
-
-Qt::KeyboardModifiers heldModifiers()
-{
-    Qt::KeyboardModifiers modifiers;
-    if (held(VK_SHIFT))
-        modifiers |= Qt::ShiftModifier;
-    if (held(VK_CONTROL))
-        modifiers |= Qt::ControlModifier;
-    if (held(VK_MENU))
-        modifiers |= Qt::AltModifier;
-    if (held(VK_LWIN) || held(VK_RWIN))
-        modifiers |= Qt::MetaModifier;
-    return modifiers;
-}
-
-// In place of a digit taken: the modifier held was not pressed alone.
-void sendMask()
-{
-    std::array<INPUT, 2> keys {};
-    for (INPUT& key : keys) {
-        key.type = INPUT_KEYBOARD;
-        key.ki.wVk = kMaskKey;
-        key.ki.dwExtraInfo = kOwnInput;
-    }
-    keys[1].ki.dwFlags = KEYEVENTF_KEYUP;
-    ::SendInput(static_cast<UINT>(keys.size()), keys.data(), sizeof(INPUT));
-}
-
-// KeyboardRawInputAside's lines, on the GUI thread (see ShortcutCapture's).
-void logRawInput(bool warning, const std::string& line)
-{
-    static const bool info = qEnvironmentVariableIsSet("WINSHUN_LOG_INFO");
-    if (!warning && !info)
-        return;
-    auto write = [warning, line] {
-        if (warning)
-            qWarning("Number keys: %s", line.c_str());
-        else
-            qInfo("Number keys: %s", line.c_str());
-    };
-    if (QCoreApplication* app = QCoreApplication::instance())
-        QMetaObject::invokeMethod(app, std::move(write), Qt::QueuedConnection);
-    else
-        write();
-}
 
 } // namespace
 
@@ -112,6 +61,8 @@ Hook::Hook(Modifier modifier, unsigned digits, std::function<void(const Key&)> o
         // header); shared with a hold of TypeToSearch's still on.
         std::optional<KeyboardRawInputAside> rawInputAside(std::in_place, &logRawInput);
         HHOOK hook = ::SetWindowsHookExW(WH_KEYBOARD_LL, &Hook::keyboardProc, ::GetModuleHandleW(nullptr), 0);
+        if (hook)
+            ++numberHooks;
         m_active = hook != nullptr;
         if (!hook)
             qWarning("Number keys: no keyboard hook (error %lu)", ::GetLastError());
@@ -123,13 +74,16 @@ Hook::Hook(Modifier modifier, unsigned digits, std::function<void(const Key&)> o
                 // thread stays for WM_QUIT (its id is not used up for another).
                 if (msg.hwnd == nullptr && msg.message == kDrainMessage && hook && m_draining && m_taken.none()) {
                     ::UnhookWindowsHookEx(std::exchange(hook, nullptr));
+                    --numberHooks;
                     rawInputAside.reset();
                     if (m_drained)
                         m_drained();
                 }
             }
-            if (hook)
+            if (hook) {
                 ::UnhookWindowsHookEx(hook);
+                --numberHooks;
+            }
         }
         rawInputAside.reset();
     });

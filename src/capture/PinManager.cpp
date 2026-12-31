@@ -60,7 +60,12 @@ enum MenuCommand {
     CollageCommand,
     PutAwayCommand,
     PutOthersAwayCommand,
-    ShowPutAwayCommand
+    ShowPutAwayCommand,
+    HighlightTextCommand,
+    UnderlineTextCommand,
+    WaveTextCommand,
+    UndoMarkCommand,
+    RedoMarkCommand
 };
 
 constexpr int kMoveGroupBase = 1000;
@@ -175,7 +180,7 @@ PinWindow* PinManager::add(const QImage& image, QPoint origin, bool screenshot, 
             if (m_callbacks.saveSource)
                 m_callbacks.saveSource(pin, pin->image(), pin->sourcePath());
             else if (m_callbacks.save)
-                m_callbacks.save(pin->image(), pin->sourcePath());
+                m_callbacks.save(pin->image(), {pin->sourcePath()});
             return;
         }
         if (m_callbacks.save)
@@ -895,6 +900,29 @@ void PinManager::showMenu(PinWindow* pin, POINT at)
     const bool picked = full && pin->hasPickedText();
     const QString copyLabel = picked ? tr("复制选中文字") : words ? tr("复制文字") : tr("复制");
     std::vector<shell::MenuItem> items {command(CopyCommand, copyLabel + hint(KeyAction::PinCopy), 0xE8C8)};
+    const bool undo = pin->canUndoTextMark();
+    const bool redo = pin->canUndoTextMark(true);
+    if (pin->canMarkText() || undo || redo) {
+        shell::MenuItem marks {0, tr("标注文字")};
+        marks.glyph = u"ph:highlighter"_s;
+        auto add = [&](int id, const QString& text, const QString& glyph) {
+            shell::MenuItem mark {id, text};
+            mark.glyph = glyph;
+            marks.children.push_back(std::move(mark));
+        };
+        if (pin->canMarkText()) {
+            add(HighlightTextCommand, tr("高亮"), u"ph:highlighter"_s);
+            add(UnderlineTextCommand, tr("下划线"), u"ph:text-underline"_s);
+            add(WaveTextCommand, tr("波浪线"), u"ph:wave-sine"_s);
+            if (undo || redo)
+                marks.children.push_back(shell::MenuItem::separator());
+        }
+        if (undo)
+            add(UndoMarkCommand, tr("撤销标注") + u"\tCtrl+Z"_s, u"ph:arrow-counter-clockwise"_s);
+        if (redo)
+            add(RedoMarkCommand, tr("重做标注") + u"\tCtrl+Y"_s, u"ph:arrow-clockwise"_s);
+        items.push_back(std::move(marks));
+    }
     if (picked && words)
         items.push_back(command(OcrCopyCommand, tr("复制全部文字") + hint(KeyAction::PinOcrCopy), 0xE8C8));
     if (picked || words)
@@ -940,7 +968,7 @@ void PinManager::showMenu(PinWindow* pin, POINT at)
         items.push_back(shell::MenuItem::separator());
     }
     if (full) {
-        items.push_back(command(EditCommand, tr("编辑") + hint(KeyAction::PinEdit), 0xE70F));
+        items.push_back(command(EditCommand, tr("编辑与裁剪") + hint(KeyAction::PinEdit), 0xE70F));
         // A pin of 截图翻译: its words and their translation as text, to check, put right and copy.
         const bool both = pin->hasOtherSide() && !pin->translatedWords().isEmpty() && m_callbacks.ocrTranslated && ocrAvailable;
         items.push_back(command(OcrCommand, (both ? tr("原文和译文") : ocr) + hint(KeyAction::PinOcr), 0xE8A5));
@@ -1002,6 +1030,11 @@ void PinManager::showMenu(PinWindow* pin, POINT at)
         else if (m_callbacks.copy)
             m_callbacks.copy(pin->image(), pin->screenshot());
         break;
+    case HighlightTextCommand: pin->markPickedText(PinWindow::TextMark::Highlight); break;
+    case UnderlineTextCommand: pin->markPickedText(PinWindow::TextMark::Underline); break;
+    case WaveTextCommand: pin->markPickedText(PinWindow::TextMark::Wave); break;
+    case UndoMarkCommand: pin->undoTextMark(); break;
+    case RedoMarkCommand: pin->undoTextMark(true); break;
     case CopyPictureCommand:
         if (m_callbacks.copy)
             m_callbacks.copy(pin->image(), pin->screenshot());
@@ -1021,7 +1054,7 @@ void PinManager::showMenu(PinWindow* pin, POINT at)
             if (m_callbacks.saveSource)
                 m_callbacks.saveSource(pin, pin->image(), pin->sourcePath());
             else if (m_callbacks.save)
-                m_callbacks.save(pin->image(), pin->sourcePath());
+                m_callbacks.save(pin->image(), {pin->sourcePath()});
         }
         break;
     case SaveCommand:
@@ -1045,11 +1078,12 @@ void PinManager::showMenu(PinWindow* pin, POINT at)
             else if (suffix == u"tif" || suffix == u"tiff")
                 format = SaveFormat::Tiff;
         }
-        const QString path = choosePictureSavePath(hwnd, pdf ? tr("保存为 PDF") : tr("另存为"), format,
+        const QImage image = pin->image();
+        const auto target = choosePictureSavePath(hwnd, pdf ? tr("保存为 PDF") : tr("另存为"), format,
             source.isEmpty() ? QString() : QFileInfo(source).completeBaseName(),
-            prefs.nameFormat, pin->image().size());
-        if (!path.isEmpty() && m_callbacks.save && std::ranges::find(m_pins, pin, &std::unique_ptr<PinWindow>::get) != m_pins.end())
-            m_callbacks.save(pin->image(), path);
+            prefs.nameFormat, image);
+        if (!target.path.isEmpty() && m_callbacks.save && std::ranges::find(m_pins, pin, &std::unique_ptr<PinWindow>::get) != m_pins.end())
+            m_callbacks.save(image, target);
         break;
     }
     case EditCommand:

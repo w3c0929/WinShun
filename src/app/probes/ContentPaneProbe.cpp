@@ -9,6 +9,7 @@
 #include "Launcher.h"
 #include "Placement.h"
 #include "Preview.h"
+#include "QuickLook.h"
 #include "SystemCatalog.h"
 #include "WindowFrame.h"
 #include "platform/ClipboardWatcher.h"
@@ -35,12 +36,20 @@
 #include <QTemporaryDir>
 #include <QTimer>
 #include <miniz.h>
+#include <windows.h>
+#include <psapi.h>
 
 #include <functional>
 
 using namespace Qt::StringLiterals;
 namespace ws::preview {
 namespace {
+SIZE_T privateKiB()
+{
+    PROCESS_MEMORY_COUNTERS_EX counters {};
+    ::GetProcessMemoryInfo(::GetCurrentProcess(), reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&counters), sizeof counters);
+    return counters.PrivateUsage / 1024;
+}
 void wait(int ms)
 {
     QEventLoop loop;
@@ -133,6 +142,163 @@ QByteArray richSpreadsheet()
 }
 }
 
+// Reproduce the failed COM activation without modifying the user's Office associations.
+struct SpreadsheetProbe {
+    static void failed(FilePreview& look, const QString& path, long error)
+    {
+        look.m_noHandlerFor = path;
+        look.m_failedHandler = FilePreview::PendingFailure {PreviewHost::Failure::Starting, error, 0, false,
+            QUuid(u"{e260f96c-8ef4-4c24-a2b9-455f1d116531}"_s)};
+        look.load({.path = path, .name = QFileInfo(path).fileName()});
+    }
+};
+
+bool checkSpreadsheetPreview(QQmlEngine* engine, const QDir& output, int width)
+{
+    keepWindowsUnseen();
+    QTemporaryDir temp;
+    if (!temp.isValid()) return false;
+    QFile file(temp.filePath(u"月度订单明细.xlsx"_s));
+    const auto bytes = richSpreadsheet();
+    if (bytes.isEmpty() || !file.open(QIODevice::WriteOnly) || file.write(bytes) != bytes.size()) return false;
+    file.close();
+    // Exercise the downloaded-file path without starting an Office COM server
+    // on every short-lived screenshot desktop. The panel test covers native Office.
+    QFile zone(file.fileName() + u":Zone.Identifier"_s);
+    if (!zone.open(QIODevice::WriteOnly) || zone.write("[ZoneTransfer]\r\nZoneId=3\r\n") <= 0) return false;
+    zone.close();
+    QuickLook quick(temp.filePath(u"quicklook.ini"_s));
+    auto& look = *quick.preview();
+    look.setBuiltInOnly(true);
+    look.addImageProviders(engine);
+    WindowFrame frame(false);
+    QQmlComponent component(engine, u"WinShun"_s, u"PreviewWindow"_s);
+    std::unique_ptr<QObject> root(component.createWithInitialProperties({
+        {u"preview"_s, QVariant::fromValue(&look)}, {u"frame"_s, QVariant::fromValue(&frame)},
+        {u"quickLook"_s, QVariant::fromValue(&quick)}}));
+    auto* window = qobject_cast<QQuickWindow*>(root.get());
+    if (!window) return false;
+    window->create();
+    frame.setWindow(window);
+    look.setWindowFactory([window] { return window; });
+    look.setStandalone(QGuiApplication::primaryScreen());
+    look.setUserSize(QSize(width > 0 ? width : 760, 420));
+    const auto click = [window](QQuickItem* item, QPointF point, Qt::MouseButton button = Qt::LeftButton) {
+        const QPointF at = item->mapToScene(point);
+        QMouseEvent press(QEvent::MouseButtonPress, at, window->mapToGlobal(at), button, button, {});
+        QMouseEvent release(QEvent::MouseButtonRelease, at, window->mapToGlobal(at), button, {}, {});
+        QCoreApplication::sendEvent(window, &press);
+        QCoreApplication::sendEvent(window, &release);
+    };
+    look.show({.path = QDir::toNativeSeparators(file.fileName()), .name = QFileInfo(file).fileName()});
+    if (!until([&] { return !look.reading(); })) return false;
+    wait(150);
+    auto* button = named(window->contentItem(), u"previewSpreadsheet"_s);
+    const auto grid = [&] { return named(window->contentItem(), u"previewTable"_s); };
+    if (!button || !button->isVisible() || grid() || look.tableModel() || look.kind() != FilePreview::Text) {
+        qWarning("Expected the spreadsheet switch beside the original preview");
+        return false;
+    }
+    window->grabWindow();
+    const auto before = privateKiB();
+    QElapsedTimer timer;
+    timer.start();
+    click(button, button->boundingRect().center());
+    if (!until([&] { return grid() && !look.reading(); })) return false;
+    window->grabWindow(); // a cloaked desktop need not have laid out the delegates yet
+    qInfo() << "Spreadsheet ready in ms" << timer.elapsed();
+    wait(100);
+    auto* list = named(grid(), u"contentTextTableList"_s);
+    if (!list) return false;
+    const int gutter = grid()->property("gutterWidth").toInt();
+    const int row = grid()->property("rowHeight").toInt();
+    click(list, {gutter + 16., row * 2.5});
+    wait(80);
+    // The exact selection used by both Alt+P and Space, without touching the user's clipboard.
+    const auto copyKey = [&] {
+        return spacepreview::Keys().key('C', true, {.files = true, .ctrl = true,
+            .showing = quick.isShowing(), .textPicked = quick.hasTextPicked()}, 1000);
+    };
+    const bool picked = look.selectedText() == u"SO-260301" && copyKey().act == spacepreview::Act::Copy;
+    const auto* name = named(window->contentItem(), u"previewName"_s);
+    const bool headerFits = name && name->width() >= 48;
+    const bool saved = window->grabWindow().save(output.filePath(u"spreadsheet.png"_s));
+    qInfo() << "Preview process private KiB before and after showing the sheet" << before << privateKiB();
+    click(list, {gutter + 16., row * 2.5}, Qt::RightButton);
+    wait(100);
+    QPointer<QQuickWindow> menu;
+    for (auto* candidate : QGuiApplication::topLevelWindows()) {
+        if (candidate->isVisible() && candidate->property("key").toString() == u"tableCell")
+            menu = qobject_cast<QQuickWindow*>(candidate);
+    }
+    const bool actions = menu && menu->grabWindow().save(output.filePath(u"spreadsheet-menu.png"_s));
+    auto* second = named(window->contentItem(), u"previewSheet1"_s);
+    if (!second || !second->isVisible()) return false;
+    click(second, second->boundingRect().center());
+    wait(80);
+    const bool switched = (!menu || !menu->isVisible()) && !copyKey().take && look.tableModel()->activeSheet() == 1;
+    click(list, {gutter + 16., row * 1.5});
+    const bool scoped = look.selectedText() == u"SO-260399" && !look.tableModel()->formatColumnValues(0).contains(u"SO-260301");
+    click(button, button->boundingRect().center());
+    const bool restored = until([&] { return !look.reading() && !grid(); }) && !look.hasSelection()
+        && !look.tableModel() && look.kind() == FilePreview::Text && zone.exists();
+    qInfo() << "Cell, menu, sheet change, column scope, original preview:" << picked << actions << switched << scoped << restored;
+    if (!picked || !headerFits || !saved || !actions || !switched || !scoped || !restored) return false;
+
+    if (width == window->minimumWidth())
+        look.setUserSize(window->minimumSize());
+    for (const auto& suffix : {u".xlsm"_s, u".et"_s}) {
+        const QString path = QDir::toNativeSeparators(temp.filePath(u"月度订单明细"_s + suffix));
+        QFile book(path);
+        if (!book.open(QIODevice::WriteOnly) || book.write(bytes) != bytes.size()) return false;
+        book.close();
+        SpreadsheetProbe::failed(look, path, E_ACCESSDENIED);
+        if (!until([&] { return !look.reading(); }) || grid() || look.kind() != FilePreview::Text) return false;
+        const auto initial = privateKiB();
+        timer.restart();
+        SpreadsheetProbe::failed(look, path, REGDB_E_CLASSNOTREG);
+        if (!until([&] { return !look.reading(); }) || !grid() || !look.tableModel()
+            || look.sheetNames().size() != 2 || look.tableModel()->cellTextAt(2, 0) != u"SO-260301"
+            || look.plain() != FilePreview::Formatted) {
+            qWarning() << "Missing WPS preview must show the workbook automatically" << suffix << look.kind();
+            return false;
+        }
+        window->grabWindow();
+        qInfo() << "WPS fallback" << suffix << "ms" << timer.elapsed() << "private KiB" << initial << privateKiB();
+        if (!window->grabWindow().save(output.filePath(u"fallback"_s + suffix + u".png"_s))) return false;
+        click(button, button->boundingRect().center());
+        if (!until([&] { return !look.reading(); }) || grid() || look.tableModel() || look.kind() != FilePreview::Text
+            || look.plain() != FilePreview::HandlerFailed || !look.plainNote().contains(u"0x80040154"_s)) return false;
+        auto* retry = named(window->contentItem(), u"previewShowFormatted"_s);
+        if (!retry || !retry->isVisible()) return false;
+        // Mark just this test file before retry so no real Office server starts.
+        QFile mark(path + u":Zone.Identifier"_s);
+        if (!mark.open(QIODevice::WriteOnly) || mark.write("[ZoneTransfer]\r\nZoneId=3\r\n") <= 0) return false;
+        mark.close();
+        click(retry, retry->boundingRect().center());
+        if (!until([&] { return !look.reading(); }) || grid() || look.plain() == FilePreview::HandlerFailed || !mark.exists())
+            return false;
+    }
+    // An HTML table exported as .xls must not turn into the raw markup.
+    QFile report(temp.filePath(u"订单清单.xls"_s));
+    if (!report.open(QIODevice::WriteOnly) || report.write("<table><tr><td>Order</td><td>SO-260301</td></tr></table>") <= 0)
+        return false;
+    report.close();
+    SpreadsheetProbe::failed(look, QDir::toNativeSeparators(report.fileName()), REGDB_E_CLASSNOTREG);
+    if (!until([&] { return !look.reading(); }) || !look.tableModel() || look.tableModel()->cellTextAt(0, 1) != u"SO-260301") {
+        qWarning() << "Expected cells for an HTML export" << look.kind();
+        return false;
+    }
+    // A plain text export with the same suffix has no grid.
+    if (!report.open(QIODevice::WriteOnly) || report.write("Order SO-260301") <= 0) return false;
+    report.close();
+    SpreadsheetProbe::failed(look, QDir::toNativeSeparators(report.fileName()), REGDB_E_CLASSNOTREG);
+    const bool keptText = until([&] { return !look.reading(); }) && !grid() && !look.tableMode()
+        && look.allText().contains(u"SO-260301"_s);
+    look.close();
+    return keptText;
+}
+
 bool checkContentPane(QQmlEngine* qml, const QDir& output)
 {
     keepWindowsUnseen();
@@ -202,6 +368,36 @@ bool checkContentPane(QQmlEngine* qml, const QDir& output)
         passed = passed && value;
         if (!value) qWarning().noquote() << "content pane failed:" << key;
     };
+    if (QCoreApplication::arguments().contains(u"--content-memory"_s)) {
+        ContentPane details(&index);
+        details.loadPreferences(temp.filePath(u"memory-pane.ini"_s));
+        const QByteArray line("needle order details 2026-12-28 10:00:00 region 12345678901\n");
+        const QString path = write(u"订单明细.txt"_s, line.repeated(200000));
+        details.setOpened(true);
+        details.setTab(2);
+        details.setActive(true);
+        details.update({}, u"needle"_s, path, {}, {}, {path, path, {}, {}, false, {}, false}, 1, 1, true, false, {}, 0);
+        const auto loaded = [&] { return !details.busy() && details.textLines()->rowCount() >= 200000; };
+        const auto empty = [&] { return !details.textLines()->rowCount() && !details.hits()->rowCount(); };
+        check(u"loaded"_s, until(loaded));
+        wait(300);
+        results.insert(u"shown_mib"_s, privateKiB() / 1024.0);
+        details.setOpened(false);
+        check(u"collapsed"_s, empty());
+        wait(500);
+        results.insert(u"collapsed_mib"_s, privateKiB() / 1024.0);
+        details.setOpened(true);
+        check(u"reopened"_s, until(loaded));
+        details.setTab(0);
+        check(u"left_details"_s, empty());
+        details.setTab(2);
+        check(u"returned"_s, until(loaded));
+        details.setActive(false);
+        check(u"inactive"_s, empty());
+        window->hide();
+        QFile log(output.filePath(u"content-memory.json"_s));
+        return log.open(QIODevice::WriteOnly) && log.write(QJsonDocument(results).toJson()) > 0 && passed;
+    }
     const auto snap = [&](const QString& name) {
         window->contentItem()->setSize(QSizeF(window->size()));
         window->requestUpdate();
@@ -474,8 +670,10 @@ bool checkContentPane(QQmlEngine* qml, const QDir& output)
     changed.write("needle needle changed\n"); changed.close();
     pane->refresh();
     check(u"version_invalidation"_s, until([&] { return !pane->busy() && termCount() == 2; }));
+    pane->nextMatch(1);
+    const QString beforeClose = pane->matchStatus();
     pane->setOpened(false);
-    check(u"closed_has_no_detail_work"_s, !pane->busy());
+    check(u"closed_has_no_detail_work"_s, !pane->busy() && !pane->hits()->rowCount() && !pane->textLines()->rowCount());
     // The table alone, wide and at the narrowest the window goes: nothing cut that need not be, nothing over anything.
     window->resize(1300, 820);
     check(u"table_screenshot"_s, snap(u"table"_s));
@@ -487,6 +685,7 @@ bool checkContentPane(QQmlEngine* qml, const QDir& output)
     restored.loadPreferences(temp.filePath(u"pane.ini"_s));
     check(u"preferences_persist"_s, !restored.opened() && restored.preferredWidth() == 480 && restored.tab() == 2);
     pane->setOpened(true);
+    check(u"reopened_same_match"_s, until([&] { return !pane->busy() && pane->matchStatus() == beforeClose; }));
     window->resize(640, 520);
     check(u"narrow_geometry"_s, until([&] {
         auto* detail = named(window->contentItem(), u"contentPaneView"_s);
@@ -558,10 +757,11 @@ bool checkContentPane(QQmlEngine* qml, const QDir& output)
     pane->setTab(3);
     if (resultList) resultList->setProperty("currentIndex", launcher.results()->indexOf(sheet));
     FilePreview* tabPreview = pane->filePreview();
-    // A document: through its handler, or (none here, or it failed) a thumbnail and what is known.
+    // A document: its handler, or the extracted text / file details when unavailable.
     const bool previewSettled = until([&] {
         return tabPreview->path() == sheet
-            && ((tabPreview->kind() == FilePreview::Handler && pane->previewRect().has_value()) || tabPreview->kind() == FilePreview::Facts);
+            && ((tabPreview->kind() == FilePreview::Handler && pane->previewRect().has_value())
+                || tabPreview->kind() == FilePreview::Facts || tabPreview->kind() == FilePreview::Text);
     }, 15000);
     check(u"real_handler_or_explicit_fallback"_s, previewSettled);
     results.insert(u"real_xlsx_preview_visible"_s, pane->previewRect().has_value());
@@ -574,6 +774,21 @@ bool checkContentPane(QQmlEngine* qml, const QDir& output)
     }
     check(u"preview_tab_screenshot"_s, snap(u"preview"_s));
     results.insert(u"xlsx_handler_installed"_s, PreviewHost::handlerFor(sheet).has_value());
+    auto* switchView = named(window->contentItem(), u"previewSpreadsheet"_s);
+    check(u"spreadsheet_available_in_panel"_s, switchView && until([&] { return switchView->isVisible() && !tabPreview->reading(); }));
+    if (switchView && switchView->isVisible()) {
+        QMetaObject::invokeMethod(switchView, "clicked");
+        check(u"spreadsheet_replaces_native_popup"_s, until([&] {
+            return tabPreview->kind() == FilePreview::Table && !pane->previewRect() && tabPreview->tableModel();
+        }));
+        if (auto* table = tabPreview->tableModel()) {
+            table->setSelection(0, 3); // D7, with B7 and C7 empty
+            check(u"spreadsheet_sparse_cell"_s, tabPreview->selectedText() == u"region");
+            check(u"spreadsheet_panel_screenshot"_s, snap(u"preview-cells"_s));
+            table->setSelection(0, 1);
+            check(u"empty_cell_clears_copy"_s, !tabPreview->hasSelection());
+        }
+    }
 
     // GitHub #224: the 预览 tab shows what the launcher's own preview does: a
     // Markdown file (no handler for it here, as on most PCs) as its text.
@@ -588,6 +803,7 @@ bool checkContentPane(QQmlEngine* qml, const QDir& output)
         return tabPreview->path() == markdown && tabPreview->kind() == FilePreview::Text && tabPreview->lineCount() == 6;
     }));
     check(u"markdown_preview_summary"_s, tabPreview->summary().contains(u"UTF-8"_s));
+    check(u"changing_file_clears_preview_cells"_s, !tabPreview->tableModel() && !tabPreview->hasSelection() && !tabPreview->spreadsheet());
     auto* previewBody = named(window->contentItem(), u"contentPreviewBody"_s);
     auto* previewLines = named(window->contentItem(), u"previewTextLines"_s);
     check(u"markdown_preview_drawn"_s, previewBody && previewBody->isVisible() && previewLines && previewLines->isVisible()
@@ -856,6 +1072,7 @@ bool checkContentPane(QQmlEngine* qml, const QDir& output)
         pane->setPreferredWidth(420);
     }
     pane->setActive(false);
+    check(u"inactive_releases_table"_s, !pane->hasTable() && !pane->hitTable()->rowCount() && !pane->textTable()->rowCount());
     window->hide();
     QFile log(output.filePath(u"content-pane.json"_s));
     if (log.open(QIODevice::WriteOnly)) log.write(QJsonDocument(results).toJson(QJsonDocument::Indented));

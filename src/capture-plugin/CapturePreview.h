@@ -11,6 +11,9 @@
 //     dragged over a made-up screen (--interactive: on the screen, for a
 //     real mouse). --shift-aside: the toolbar and the size box out of the way
 //     of an element to add with Shift (GitHub #776).
+//     --code-button <QR image> [--narrow]: hover and click the code mark with and without Ctrl.
+//     --frame: the window outline, a drag and the selection on a narrow screen.
+//     --corners: the radius slider with the toolbar above and below the selection.
 //     --brush: real overlay mouse routing, stabilized traces and pixel equality
 //     with the export compositor; --interactive accepts the real mouse instead.
 //     --brush-performance: visible 12-second, up-to-500-Hz stroke; records
@@ -43,6 +46,8 @@
 //     --collage [--english|--russian] --app-dir <dir>: the 拼图 window (#802) off the screen,
 //     empty, with three pictures down and across, each background, a notice, at its narrowest
 //     and too long to make (collage-*.png); its footer's words whole and its buttons inside it.
+//     --pin-marks [--traditional|--english|--russian] [--dark]: selected text on a small pin,
+//     its menu, the three mark commands and the text-pick hint (pin.png, menu.png, marks.png, pick.png).
 //     --pin-history [--english|--russian] [--dark] [--style ...] --app-dir <dir>: the 历史贴图
 //     window (#868) off the screen across populated, narrowest, notice, empty and disabled states
 //     (pin-history-*.png); checks header/footer layout with zero truncation or overlap.
@@ -50,6 +55,7 @@
 //     Real settings QML at minimum width; checks the full-screen toggle,
 //     binding and persistence in a temporary profile. Registers no hotkeys.
 //     --pin-image scrolls the real pin shortcut row into view and checks its bounds.
+//     --pin-actions checks the pin double-click choice and shows its editable shortcuts.
 //
 //   WinShunCapture.exe --preview-recording <folder> --renderer d3d11 [--scale 1.5] --auto
 //     A real Capture -> selection -> Recorder -> WGC -> MP4 run over a
@@ -94,6 +100,7 @@
 //     a following long copy cannot inherit its clipboard identity. No system clipboard writes.
 //
 // --preview-ocr <folder> checks the missing-component panel and installation signal.
+//     --selection checks the copy button at both ends of a multiline selection in the text and translation.
 // --preview-formula <folder> [--components <dir>]: 公式识别's window in its states,
 // and with the model a real reading, each copy format and an edit that cannot be drawn.
 //
@@ -102,12 +109,25 @@
 // code is the number of QML warnings (4: a picture not saved or a check
 // failed), so that a check script can tell.
 
+#include <QEvent>
 #include <QStringList>
+#include <QtGui/qtguiglobal.h>
 
 #include <functional>
 
+class QDir;
+class QWindow;
 class QQuickItem;
 class QQuickWindow;
+
+QT_BEGIN_NAMESPACE
+// QtGui's own, exported for QTest (qtestmouse.h): mouse input through
+// QGuiApplication, as the system's comes, with a press position and its
+// grabs. A DragHandler inside a MouseArea needs it: a QMouseEvent sent to
+// the window has no press position, and the handler loses the drag to the area.
+Q_GUI_EXPORT void qt_handleMouseEvent(QWindow* window, const QPointF& local, const QPointF& global, Qt::MouseButtons state,
+    Qt::MouseButton button, QEvent::Type type, Qt::KeyboardModifiers mods, int timestamp);
+QT_END_NAMESPACE
 
 namespace ws::captureplugin {
 class CaptureSettings;
@@ -129,8 +149,12 @@ int runPresenter(const QStringList& args); // the presenter's white and black bo
 int runCollage(const QStringList& args); // the 拼图 window off the screen (CollagePreview.cpp)
 int runPinHistory(const QStringList& args); // the 历史贴图 window off the screen (PinHistoryPreview.cpp)
 int runOcr(const QStringList& args); // OcrPanel and OcrBubble off the screen (OcrPreview.cpp)
+int runToolbarPopups(const QStringList& args, const QDir& out);
+double quantileOf(const QList<double>& sorted, double p);
 void pump(int ms);
 void settle(QQuickWindow* window, int passes = 4);
+bool checkWheelScroll(QQuickItem* view);
+void pressThumbnail(QQuickItem* view, int dragDistance = 0);
 void showOffScreen(QQuickWindow* window);
 bool saveGrab(QQuickWindow* window, const QString& path);
 QQuickItem* visualItem(QQuickItem* root, const QString& name);

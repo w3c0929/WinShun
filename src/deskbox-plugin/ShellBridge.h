@@ -26,6 +26,8 @@
 #include <unordered_map>
 #include <vector>
 
+struct IContextMenu;
+
 namespace deskbox {
 
 // Premultiplied 32-bit BGRA icon/thumbnail bitmap (CPU memory, no GDI handle held).
@@ -52,7 +54,7 @@ std::optional<std::wstring> createUniqueMarkdownFile(const std::wstring& parentD
 // Safely renames `fullPath` to `newLeafName` in the same folder (refuses invalid chars or overwrite).
 bool renameFileOrFolder(const std::wstring& fullPath, const std::wstring& newLeafName, std::wstring* errorOut = nullptr);
 // Opens Windows Terminal (or PowerShell fallback) at `dir`.
-bool openTerminalAt(const std::wstring& dir);
+HRESULT openTerminalAt(const std::wstring& dir);
 // Opens native Windows File Properties dialog for `path`.
 bool showFileProperties(const std::wstring& path, HWND owner = nullptr);
 // Copies `paths` as CF_HDROP onto the Windows clipboard (compatible with Explorer, WeChat, browsers).
@@ -62,32 +64,35 @@ bool clipboardHasFiles();
 // Pastes CF_HDROP files from the Windows clipboard into `targetDir` via IFileOperation (Explorer Ctrl+Z friendly).
 bool pasteFilesFromClipboard(const std::wstring& targetDir, HWND owner = nullptr);
 
+std::wstring openTarget(const std::wstring& path);
 // Opens a file/folder with default Windows handler (unelevated user rights).
-bool shellOpenPath(const std::wstring& path);
+HRESULT shellOpenPath(const std::wstring& path);
 // Opens Explorer and selects `path`.
-bool shellRevealPath(const std::wstring& path);
+HRESULT shellRevealPath(const std::wstring& path);
 // Moves `files` to Recycle Bin via IFileOperation.
 bool shellTrashFiles(const std::vector<std::wstring>& files, HWND owner = nullptr);
+HRESULT recycleBackup(const std::filesystem::path& path);
 // Copies or moves `files` into `targetDir` via IFileOperation (Explorer Ctrl+Z friendly).
 bool shellTransferFiles(const std::vector<std::wstring>& files, const std::wstring& targetDir, bool copy, HWND owner = nullptr);
-// Displays the native Windows Shell right-click context menu for `path` at `screenPt`.
-bool showNativeContextMenu(HWND owner, POINT screenPt, const std::wstring& path);
 // A loose icon asks for its menu on a separate STA. All Shell interfaces and
 // menu handles stay on that thread. The desktop thread only observes the result.
 struct DesktopMenu {
-    enum class State { Loading, Tracking, Canceled, Unavailable, Rename, Invoked, InvokeFailed };
+    enum class State { Loading, Tracking, Canceled, Unavailable, Rename, Open, Invoked, InvokeFailed };
     HWND owner = nullptr;
     HWND foreground = nullptr;
+    std::wstring path;
     POINT point {};
     ULONGLONG started = 0;
     std::atomic<State> state {State::Loading};
     std::atomic<HWND> popup {nullptr};
     std::atomic<ULONGLONG> loadMs {0};
     HRESULT invocation = S_OK;
+    State invoke(IContextMenu* menu, UINT offset, DWORD flags);
     bool startTracking();
     bool failWhileLoading();
     void cancel();
 };
+DesktopMenu::State showNativeContextMenu(HWND owner, POINT screenPt, const std::wstring& path);
 std::shared_ptr<DesktopMenu> openDesktopMenu(HWND owner, POINT screenPt, const std::wstring& path, bool extended, UINT readyMessage);
 
 // A desktop layout drop cancels the Shell operation before it can touch a real file.
@@ -105,7 +110,7 @@ HRESULT createFileDragData(const FilePaths& paths, IDataObject** result, const F
 FileDragResult startShellFileDrag(const FilePaths& paths, std::function<bool(POINT)> desktopHit, const FileDragImage& image);
 
 // Bounded-LRU async icon & thumbnail cache (on-demand STA worker thread with
-// 10s idle auto-exit so COM/Shell caches release when idle, <= kMaxEntries).
+// 10s idle auto-exit). Displayed icons are shared with the renderer.
 class IconCache {
 public:
     explicit IconCache(std::function<void()> onIconReady);
@@ -115,7 +120,7 @@ public:
     IconCache& operator=(const IconCache&) = delete;
 
     // Returns cached icon if available; otherwise queues async extraction and returns nullptr.
-    std::shared_ptr<const IconBitmap> getOrRequest(const std::wstring& path, bool isFolder, int pixelSize, bool desktop = false);
+    std::shared_ptr<const IconBitmap> getOrRequest(const FileEntry& entry, int pixelSize, bool desktop = false);
     void trimIdle(std::size_t maxKeep = 64);
     void clear();
 
@@ -131,7 +136,8 @@ private:
     void workerLoop();
     static std::shared_ptr<IconBitmap> extractIcon(const std::wstring& path, bool isFolder, int pixelSize, bool desktop);
 
-    static constexpr std::size_t kMaxEntries = 128;
+    void trimLocked(std::size_t keepRecent);
+    static constexpr std::size_t kRecentEntries = 128;
 
     std::function<void()> m_onReady;
     std::mutex m_mutex;

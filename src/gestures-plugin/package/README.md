@@ -7,7 +7,7 @@
 - **画手势**：上下左右组合（最多 6 段），还能**画圈**（顺时针、逆时针），或斜着画一笔（↗ ↘ ↙ ↖，2.5.0，设置了才识别；没设置时提示里写“没有设置”）。默认：← 后退，→ 前进，↑ 回到顶部，↓ 到底部，↓→ 关闭窗口，↓← 最小化，↑↓ 打开 Win顺 搜索框。画 V 就是 ↓↑，倒过来的 V 就是 ↑↓，开口大一点也认得（2.12.0）。手势列表里按住每行左边的把手拖动排序。
 - **换按键、组合手势与键鼠组合**（#436）：设置窗口“常规”页的“触发手势的鼠标按键”里，右键、中键、侧键（后退）、侧键（前进）可以同时启用几个，至少留一个；在画板上用未启用的中键或侧键画时，会直接提示并提供一键启用按钮。左键只能当组合手势的第二个键，平常的点击和拖动不受影响。组合手势支持按住手势键再点另一个鼠标键（比如按住右键点左键），也支持**按住手势键再按键盘按键**（比如按住右键按 `Q`、`Space`、`1`、`F2` 等，可连按多次执行，也可以先画一段再按键，按 `Esc` 取消；仅在配置了键鼠规则且按住手势键期间按需启用键盘拦截，平时零键盘钩子开销）。录手势时可以选它只认当时按的那个键，还是任意启用的键都算。
 - **按住 Ctrl、Alt 或 Shift 画**（#472）：同一个手势按着这些键画是另一个手势，比如平常 → 是前进，按住 Shift 画 → 可以设成切到下一个标签页。在设置窗口的画板上按住这些键画就能录。没设带键手势的地方，按着这些键点右键还是程序原来的功能（比如 Shift+右键的扩展菜单）。动作在松开按键后才执行，松开 Alt 不会打开菜单栏，松开 Shift 不会切换输入法。
-- **划词工具条**（2.9.0，默认关）：在设置窗口“选中文字时”一页打开后，拖选或双击一段文字，旁边弹出一排按钮：复制、搜索、翻译、二维码，点一下就用这段字。按钮可以增删、换顺序，也能换成别的动作（比如带 {query} 的网址）。点别处、按任意键、滚滚轮、切换窗口时收起。弹出时不读文字也不碰剪贴板，点了按钮才读。浏览器里也能用。
+- **划词工具条**（2.9.0，默认关）：在设置窗口“选中文字时”一页打开后，拖选或双击一段文字，旁边弹出一排按钮：复制、搜索或打开、翻译、二维码。选中一个网址时，点“搜索或打开”直接打开它（需要 Win顺 0.98.0 或更新版本）。选中一句话时，仍然搜索这句话。按钮可以增删、换顺序，也能换成别的动作（比如带 {query} 的网址）。点别处、按任意键、滚滚轮、切换窗口时收起。弹出时不读文字也不碰剪贴板，点了按钮才读。浏览器里也能用。
 - **仅使用划词工具条**：在“选中文字时”打开这个选项，自动开启工具条，其他手势、角落、屏幕边、滚轮动作和插件快捷键都停用。关掉选项恢复原规则，工具条继续可用。暂停或禁用插件时工具条也停用。
 - **选中文字后画**：先选中一段文字再画，手势就用这段字。默认：↓ 复制，↑ 网页搜索，→ 翻译（结果显示在气泡里，点一下复制；翻译服务的密钥不对时气泡里直接说明，#444）。没选中文字时，还是平常的手势。选中的文字由 Win顺 用 Windows 的 UI 自动化来读，不经过剪贴板，剪贴板里原来的东西不会被换掉。浏览器、VS Code、微信等用 Chromium 做的程序和 Firefox 里画的时候不读（一读它们就打开整套无障碍功能，变慢，VS Code 还会进入屏幕阅读器模式）：同一个手势平常也有动作的做平常的；只给选中文字设的手势，和翻译、搜索、二维码这类要用选中文字的动作，松手后 Win顺 替你按一下 Ctrl+C 读出来，读完把剪贴板原样放回去。
 - **选中文字后按快捷键**：在设置窗口“选中文字时”一页下面加一个快捷键（比如 Ctrl+Alt+T），选中文字后按它就翻译，动作可以改成复制、网页搜索等。这个在浏览器、VS Code、微信里也能用：Win顺 读不到时，替你按一下 Ctrl+C 读出选中的字，读完马上把剪贴板原样放回去，Win顺 自己的剪贴板历史里不会多一条（Windows 的剪贴板历史 Win+V 会记下这段字）。快捷键被别的程序占用时，设置里会标红。在浏览器里用要 Win顺 0.42.0 或更新的版本。
@@ -19,7 +19,7 @@
 - **动作**：后退、前进、刷新、回到顶部、到底部；新建、关闭、重新打开、切换标签页；关闭、最小化、最大化、置顶窗口，显示桌面、任务视图、切到上一个窗口、这个程序里不用手势（排除当前程序）；复制、剪切、粘贴、撤销、重做、全选，网页搜索、用 Win顺 搜、翻译、生成二维码、大写金额；鼠标左键、右键、中键单击，后退键、前进键，滚轮上下一格或五格（在手势起笔的地方做；贴着屏幕边滚时，边上是空的桌面，就滚前面那个窗口）；打开 Win顺 搜索框，截图、贴图、识别文字；静音、音量、亮度、播放暂停、上一首下一首；锁屏、关闭屏幕、睡眠、关机、重启、注销。也可以按任意组合键、打开文件夹或程序、打开网址、运行命令、输入一段文字。
 - **打开下载文件夹这类**：“打开文件夹或程序…”里下载、桌面、文档、此电脑、回收站点一下就设好；别的文件夹、文件、程序可以选或直接写。
 - **运行命令**（要 Win顺 0.85.0）：和在“运行”框（Win+R）里输入一样，比如 `ipconfig /all`、`D:\脚本\备份.bat`，命令行的结果留在窗口里；可以选“不显示窗口”“以管理员身份运行”。
-- **用选中的文字**：网址和命令里写 `{query}`，执行时换成选中的文字，比如 `https://search.bilibili.com/all?keyword={query}`、`ping {query}`。要经过命令提示符而选中的文字里有 `& | < > %` 这类符号时不运行。
+- **用选中的文字与当前程序路径**：网址、路径和命令里写 `{query}` 会在执行时换成选中的文字（比如 `https://search.bilibili.com/all?keyword={query}`、`ping {query}`；要经过命令提示符而选中的文字里有 `& | < > %` 这类符号时不运行）。打开和运行命令里还可以写 `{process_path}`（当前窗口所属程序的完整路径）与 `{process_dir}`（所在目录），比如运行 `explorer /select,"{process_path}"` 定位当前程序，或在“打开文件夹或程序”里直接填 `{process_dir}` 打开它所在的目录。
 - **生成二维码**：选中一段文字画手势，指针旁出现它的二维码，手机一扫就拿到；点一下复制二维码图片。
 - **大写金额**：选中数字金额（如 `123.02`、`¥1,234.50`）后点划词工具条按钮、画手势或按快捷键，自动转成人民币财务大写（如 `壹佰贰拾叁元零贰分`）并直接复制到剪贴板，指针旁同步显示结果便于核对；可在「选中文字时」把“大写金额”加进划词工具条。
 - **截图、贴图、识别文字**（要装“截图与录屏”插件和 Win顺 0.85.0）：画一下就框选截图；或把刚复制的图钉在屏幕上（剪贴板里没有图就贴最近一次截图）；或框一块屏幕，里面的字直接复制。
@@ -43,6 +43,7 @@
 
 ## 最近的版本
 
+- **2.14.2** 划词工具条的「搜索或打开」会在选中网址时打开它，选中普通文字时搜索。The selection toolbar now labels this action “Search or open” to explain how it handles links.
 - **2.14.1**（#878） 修复手势打开程序、文件、网址或运行命令后，窗口有时留在原窗口后面的问题。勾选“不显示窗口”的命令仍在后台运行。
 
 - **2.13.1**：补全手势画板 `PadReader` 重置录入状态时的属性变更通知，避免录制面板界面偶发不刷新。权限不变。
@@ -119,7 +120,7 @@ A resident C++ plugin from the plugin library (Settings → Plugins → Plugin l
 - **Actions**: page, tab, window (including “No gestures in this program”), text, WinShun, media and system actions (lock, screen off, sleep, shut down, restart, sign out), any keys, open a folder, program or address, run a command, or type some text.
 - **Downloads and the like**: Downloads, Desktop, Documents, This PC and the Recycle Bin are one click in the open panel; any other folder, file or program can be chosen or typed.
 - **Run a command** (needs WinShun 0.85.0): as in the Run box (Win+R), e.g. `ipconfig /all` or a `.bat`; a console's output stays in its window. Optionally with no window, or as administrator.
-- **With the selected text**: `{query}` in an address or command becomes the selected text, e.g. `https://search.bilibili.com/all?keyword={query}` or `ping {query}`. A command that goes through the command prompt does not run when the text has `& | < > %` and the like.
+- **With the selected text or active program path**: `{query}` in an address, path or command becomes the selected text, e.g. `https://search.bilibili.com/all?keyword={query}` or `ping {query}` (a command that goes through the command prompt does not run when the text has `& | < > %` and the like). In Open and Run actions, `{process_path}` and `{process_dir}` expand to the target window's executable path and folder — e.g. run `explorer /select,"{process_path}"` to reveal the app in Explorer, or open `{process_dir}`.
 - **QR code**: select some text and draw; its QR code appears by the pointer for your phone, and a click copies the picture.
 - **Screenshot, pin, read text** (needs the Screenshot plugin and WinShun 0.85.0): draw to take a screenshot; to pin the picture you just copied on the screen (or the last screenshot); or to box a piece of the screen and copy the text in it.
 - **Screen off without sleeping** (#636): on laptops with Modern Standby, turning the display off puts the whole computer to sleep and stops what is playing. There, “screen off” blacks the screens out instead; the computer and playback go on, and moving the mouse or pressing a key brings the screen back. Other computers turn the display off as before.

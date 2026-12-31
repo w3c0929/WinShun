@@ -309,26 +309,53 @@ Window {
         Accessible.role: Accessible.Pane
         Accessible.name: window.controller.title
 
+        readonly property bool bodyHasFill: window.controller.patchSeq >= 0
+            && window.controller.listHasVerticalFill(window.controller.body, false)
+        readonly property bool fixedHasFill: window.controller.patchSeq >= 0
+            && window.controller.listHasVerticalFill(window.controller.body, true)
+        property bool reserveScrollBar: false
+        function syncScrollBar() { reserveScrollBar = bodyScrollBar.visible }
+        readonly property real scrollRightPadding: reserveScrollBar
+            ? Math.max(window.controller.padding, bodyScrollBar.width + bodyScrollBar.anchors.rightMargin)
+            : window.controller.padding
+
         Flickable {
             id: bodyFlick
+            objectName: "pluginUiBodyFlick"
             visible: window.controller.scrollable
             anchors.fill: parent
             contentWidth: width
-            contentHeight: scrollContent.implicitHeight + window.controller.padding * 2
+            contentHeight: scrollContent.height + window.controller.padding * 2
             boundsBehavior: Flickable.StopAtBounds
-            interactive: contentHeight > height
+            acceptedButtons: Qt.NoButton
+            interactive: contentHeight > height + 0.5
+
+            function clampScroll() {
+                const maxY = Math.max(0, contentHeight - height)
+                if (contentY > maxY)
+                    contentY = maxY
+                else if (contentY < 0)
+                    contentY = 0
+            }
+            onContentHeightChanged: clampScroll()
+            onHeightChanged: clampScroll()
+            onVisibleChanged: if (visible) contentY = 0
 
             ListWheelScroll {
                 view: bodyFlick
                 animate: SystemTheme.animations
             }
 
-            ColumnLayout {
+            Item {
                 id: scrollContent
+                objectName: "pluginUiScrollContent"
                 x: window.controller.padding
                 y: window.controller.padding
-                width: Math.max(0, bodyFlick.width - window.controller.padding * 2)
-                spacing: 12
+                width: Math.max(0, bodyFlick.width - window.controller.padding - bodyHost.scrollRightPadding)
+                implicitHeight: scrollLayout.implicitHeight
+                height: bodyHost.bodyHasFill
+                        ? Math.max(scrollLayout.implicitHeight, Math.max(0, bodyFlick.height - window.controller.padding * 2))
+                        : scrollLayout.implicitHeight
 
                 transform: ScrollPixelAlignment {
                     view: bodyFlick
@@ -338,17 +365,26 @@ Window {
                     pixelBias: 0.02
                 }
 
-                Repeater {
-                    model: window.controller.scrollable ? window.controller.body : []
-                    delegate: PluginUiNode {
-                        required property var modelData
-                        Layout.fillWidth: true
-                        node: modelData
-                        controller: window.controller
-                        windowFrame: window.frame
-                        dpr: window.dpr
-                        nodeComponent: pluginUiNodeComponent
-                        availableWidth: scrollContent.width
+                ColumnLayout {
+                    id: scrollLayout
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.top: parent.top
+                    anchors.bottom: bodyHost.bodyHasFill ? parent.bottom : undefined
+                    spacing: 12
+
+                    Repeater {
+                        model: window.controller.scrollable ? window.controller.body : []
+                        delegate: PluginUiNode {
+                            required property var modelData
+                            Layout.fillWidth: true
+                            node: modelData
+                            controller: window.controller
+                            windowFrame: window.frame
+                            dpr: window.dpr
+                            nodeComponent: pluginUiNodeComponent
+                            availableWidth: scrollContent.width
+                        }
                     }
                 }
             }
@@ -356,6 +392,7 @@ Window {
 
         ListScrollBar {
             id: bodyScrollBar
+            objectName: "pluginUiBodyScrollBar"
             visible: window.controller.scrollable && scrollable
             dpr: window.dpr
             flickable: bodyFlick
@@ -363,12 +400,18 @@ Window {
             anchors.rightMargin: window.controller.resizable ? window.frame.resizeMargin(window.dpr) : 2
             anchors.top: parent.top
             anchors.bottom: parent.bottom
+            onVisibleChanged: Qt.callLater(bodyHost.syncScrollBar)
+            Component.onCompleted: Qt.callLater(bodyHost.syncScrollBar)
         }
 
         ColumnLayout {
             id: fixedContent
+            objectName: "pluginUiFixedContent"
             visible: !window.controller.scrollable
-            anchors.fill: parent
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.top: parent.top
+            anchors.bottom: bodyHost.fixedHasFill ? parent.bottom : undefined
             anchors.margins: window.controller.padding
             spacing: 10
 
@@ -377,7 +420,7 @@ Window {
                 delegate: PluginUiNode {
                     required property var modelData
                     Layout.fillWidth: true
-                    Layout.fillHeight: Boolean(modelData && (modelData.fill || modelData.type === "split" || modelData.type === "list"))
+                    Layout.fillHeight: Boolean(modelData) && window.controller.nodeFillsHeight(modelData, true)
                     node: modelData
                     controller: window.controller
                     windowFrame: window.frame

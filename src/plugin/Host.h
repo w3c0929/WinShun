@@ -65,6 +65,7 @@ public:
     struct Options {
         QString userPluginDir; // %LOCALAPPDATA%\WinShun\plugins
         QString bundledPluginDir; // <install dir>\plugins; may be empty
+        QString profileDir; // shared components stay with the profile when plugins move
         QString dataRoot; // where <id>.data folders go; empty: userPluginDir
         QString logPath; // plugins.log; empty: no file
         QString runnerExe; // WinShunPluginHost.exe
@@ -138,6 +139,8 @@ public:
     bool request(const QString& id, const QString& method, const QJsonObject& params, Reply reply, bool foreground = false);
     bool requestSettings(const QString& id, SettingsReply reply);
     bool notify(const QString& id, const QString& method, const QJsonObject& params, bool foreground = false);
+    // For async tool updates: never send an earlier caller's data to a restarted plugin.
+    std::function<void(const QJsonObject&)> notifier(const QString& id, const QString& method);
     // A plugin's data folder (<id>.data, WS_DATA_DIR), as it is told to it;
     // not made here.
     QString dataDir(const QString& id) const;
@@ -177,7 +180,10 @@ public:
     // is started and the call waits for its initialize. The call's id, for
     // cancelCommand().
     using CommandReply = std::function<void(bool ok, const ws::plugin::Items& items, const QString& error)>;
-    std::uint64_t callCommand(const QString& pluginId, const QString& commandId, const QString& text, int limit, CommandReply reply);
+    // A resident command may also send replacement snapshots before its single final reply.
+    using CommandPartial = std::function<void(const Items&)>;
+    std::uint64_t callCommand(const QString& pluginId, const QString& commandId, const QString& text, int limit, CommandReply reply,
+        CommandPartial partial = {});
     void cancelCommand(std::uint64_t callId); // the reply is not given
     void preload(); // starts the resident plugins that want starting early (eager)
     void shutdown(bool grace = true); // on exit: shutdown requests, two seconds (not without grace), then everything ends
@@ -217,6 +223,7 @@ public:
             friend bool operator==(const ChoiceAction&, const ChoiceAction&) = default;
         };
         std::optional<ChoiceAction> choiceAction; // beside this choice while it has this value
+        int badge = 0; // pending items, e.g. the clipboard sync inbox
         friend bool operator==(const Report&, const Report&) = default;
     };
     static constexpr qsizetype kReportText = 200;
@@ -343,6 +350,7 @@ signals:
     void restartScheduled(const QString& pluginId, int delayMs); // the real delay
     void disabledAfterCrashes(const QString& pluginId);
     void stateChanged(const QString& pluginId);
+    void placeholderSettingsChanged(const QString& pluginId);
     void logged(const QString& line); // what went to plugins.log
     // Developer mode: one line of traffic. `direction`: "→" (to the plugin),
     // "←" (from it), "stderr", or "·" (an event: started, exited, timed

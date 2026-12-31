@@ -1,3 +1,4 @@
+#include "FixtureIme.h"
 #include "CommandLaunch.h"
 #include "PathText.h"
 #include "platform/ComCallLimit.h"
@@ -29,6 +30,8 @@
 #include <QXmlStreamReader>
 
 #include <objbase.h>
+#include <msctf.h>
+#include <sddl.h>
 #include <commctrl.h>
 #include <shlobj.h>
 #include <shobjidl.h>
@@ -297,6 +300,20 @@ int rustyfilesFixture(const QString& ready, const QString& stateFile)
 
 int pickerProbe()
 {
+    // This one-shot child owns the hidden desktop's text services until
+    // process exit. Otherwise RichEdit releases the last reference as the
+    // picker closes, waiting indefinitely for the local MSCTF monitor
+    // when a system IME cannot register on that desktop. Only the child
+    // keeps this apartment alive, never the test runner or the application.
+    if (SUCCEEDED(::CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED))) {
+        Microsoft::WRL::ComPtr<ITfThreadMgr> manager;
+        TfClientId client = TF_CLIENTID_NULL;
+        if (SUCCEEDED(::CoCreateInstance(CLSID_TF_ThreadMgr, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&manager)))
+            && SUCCEEDED(manager->Activate(&client)))
+            manager.Detach(); // process lifetime, including destruction of the shell controls
+        else
+            ::CoUninitialize();
+    }
     QTemporaryDir fixture;
     if (!fixture.isValid())
         return 1;
@@ -2280,6 +2297,82 @@ private slots:
         QCOMPARE(QDir::cleanPath(result.value(u"cwd"_s).toString()).toLower(), QDir::cleanPath(expected).toLower());
     }
 
+    // CreateEnvironmentBlock reads HKU\<sid>, not HKCU. Redirect just this
+    // process's view to a private key. Never write the user's actual PATH.
+    void consoleFindsProgramThroughPathVariable_data()
+    {
+        QTest::addColumn<QString>("mode");
+        QTest::newRow("console") << u"console"_s;
+        QTest::newRow("silent") << u"silent"_s;
+        QTest::newRow("captured") << u"captured"_s;
+    }
+
+    void consoleFindsProgramThroughPathVariable()
+    {
+        QFETCH(QString, mode);
+        if (ws::integrity::processElevated())
+            QSKIP("Needs the test process and the console to use the same ordinary user token");
+        QTemporaryDir dir(QDir::tempPath() + u"/WinShun path-XXXXXX"_s);
+        QVERIFY(dir.isValid() && QDir(dir.path()).mkdir(u"bin"_s));
+        const QString probe = QUuid::createUuid().toString(QUuid::Id128) + u".cmd"_s;
+        QFile script(dir.filePath(u"bin/"_s + probe));
+        QVERIFY(script.open(QIODevice::WriteOnly));
+        QVERIFY(script.write("@if defined WS904_HOME (echo found) else (echo lost variable after PATH)\r\n") > 0);
+        script.close();
+
+        alignas(TOKEN_USER) BYTE user[sizeof(TOKEN_USER) + SECURITY_MAX_SID_SIZE];
+        DWORD size = 0;
+        QVERIFY(::GetTokenInformation(::GetCurrentProcessToken(), TokenUser, user, sizeof user, &size));
+        LPWSTR sid = nullptr;
+        QVERIFY(::ConvertSidToStringSidW(reinterpret_cast<TOKEN_USER*>(user)->User.Sid, &sid));
+        const std::wstring account(sid);
+        ::LocalFree(sid);
+        const std::wstring root = L"Software\\WinShun-Test-" + QUuid::createUuid().toString().toStdWString();
+        HKEY users = nullptr;
+        QCOMPARE(::RegCreateKeyExW(HKEY_CURRENT_USER, root.c_str(), 0, nullptr, REG_OPTION_VOLATILE, KEY_ALL_ACCESS,
+                     nullptr, &users, nullptr), ERROR_SUCCESS);
+        const std::wstring key = account + L"\\Environment";
+        const auto cleanup = qScopeGuard([&] {
+            ::RegOverridePredefKey(HKEY_USERS, nullptr);
+            ::RegDeleteKeyW(users, key.c_str());
+            ::RegDeleteKeyW(users, account.c_str());
+            ::RegCloseKey(users);
+            ::RegDeleteKeyW(HKEY_CURRENT_USER, root.c_str());
+        });
+        HKEY env = nullptr;
+        QCOMPARE(::RegCreateKeyExW(users, key.c_str(), 0, nullptr, REG_OPTION_VOLATILE, KEY_SET_VALUE,
+                     nullptr, &env, nullptr), ERROR_SUCCESS);
+        const auto close = qScopeGuard([&] { ::RegCloseKey(env); });
+        const auto put = [&](const wchar_t* name, const std::wstring& value) {
+            return ::RegSetValueExW(env, name, 0, REG_SZ, reinterpret_cast<const BYTE*>(value.c_str()),
+                static_cast<DWORD>((value.size() + 1) * sizeof(wchar_t)));
+        };
+        QCOMPARE(put(L"WS904_HOME", QDir::toNativeSeparators(dir.path()).toStdWString()), ERROR_SUCCESS);
+        QCOMPARE(put(L"Path", L"%WS904_UNKNOWN%\\bin;%Path%;%ws904_home%\\bin"), ERROR_SUCCESS);
+        QCOMPARE(::RegOverridePredefKey(HKEY_USERS, users), ERROR_SUCCESS);
+
+        const QString cmd = qEnvironmentVariable("ComSpec");
+        const QString args = u"/d /c "_s + probe;
+        if (mode == u"captured") {
+            const auto run = ws::shell::runUnelevatedCaptured(cmd.toStdWString(), args.toStdWString(), 10000);
+            QVERIFY(run.started && !run.timedOut);
+            QCOMPARE(run.exitCode, 0ul);
+            QCOMPARE(QByteArray::fromStdString(run.output).trimmed(), QByteArray("found"));
+            return;
+        }
+        const auto done = std::make_shared<std::atomic<int>>(-1);
+        ws::shell::runCustom(u'"' + cmd + u"\" "_s + args + u" >result.txt 2>&1"_s,
+            dir.path(), {}, [done](bool ok) { done->store(ok ? 1 : 0); }, {.silent = mode == u"silent"});
+        QTRY_COMPARE_WITH_TIMEOUT(done->load(), 1, 10000);
+        QFile output(dir.filePath(u"result.txt"_s));
+        QTRY_VERIFY_WITH_TIMEOUT(QFileInfo(output).size() > 0, 10000);
+        QVERIFY(output.open(QIODevice::ReadOnly));
+        const QByteArray result = output.readAll().trimmed();
+        output.close();
+        QTRY_VERIFY_WITH_TIMEOUT(dir.remove(), 5000); // cmd may still hold its working directory
+        QCOMPARE(result, QByteArray("found"));
+    }
+
     // A console program run for what it writes (the Skill is installed so): both
     // streams, the exit code, no window of its own.
     void capturesWhatAProgramWrites()
@@ -2487,6 +2580,7 @@ private slots:
 
 int main(int argc, char** argv)
 {
+    disableFixtureIme();
     // "--run-hidden <command line>": the helper in between, as in WinShun.exe.
     if (const int hidden = ws::shell::hiddenHelper(); hidden >= 0)
         return hidden;

@@ -62,6 +62,7 @@
 #include "WinShunUri.h"
 #include "platform/ClipboardWatcher.h"
 #include "platform/Credentials.h"
+#include "platform/DialogRules.h"
 #include "platform/DisplaySetup.h"
 #include "platform/SecuritySetup.h"
 #include "platform/ExternalPreview.h"
@@ -76,6 +77,7 @@
 #include "platform/Integrity.h"
 #include "platform/KeyListener.h"
 #include "platform/MessageWindow.h"
+#include "platform/ServiceDialogNav.h"
 #include "CaptureSurfaceProtocol.h"
 #include "platform/Shell.h"
 #include "platform/SiteIcons.h"
@@ -125,6 +127,8 @@ void App::setClipboardPaused(bool paused)
     m_clipboardPaused = paused;
     m_clipWatcher->setOptions(clipboardOptions());
     m_clipboard->setState(m_settings.clipboard, m_clipboardPaused, m_clipboardShortcut);
+    if (m_launcher)
+        m_launcher->refreshScreenshots();
 }
 
 void App::setContentIndexPaused(bool paused)
@@ -348,6 +352,7 @@ void App::showSettingsNow(const std::function<void(QQuickWindow*)>& at)
         connect(editor, &SettingsEditor::settingsPlaceRequested, this,
             [this](const QString& command) { showSettingsAt(winshunuri::parse(command)); }, Qt::QueuedConnection);
         connect(editor, &SettingsEditor::featureRequested, this, &App::tryFeature, Qt::QueuedConnection);
+        connect(editor->plugins()->gallery(), &PluginGallery::indexUpdated, this, &App::applyOwnPlaces);
         connect(editor, &SettingsEditor::giveBackRequested, this, &App::giveBackWinKey);
         connect(editor, &SettingsEditor::autostartRequested, this, &App::setAutostart);
         // 打开时显示's list: the tabs as the window has them, groups renamed, added or removed too.
@@ -452,6 +457,10 @@ void App::showSettingsNow(const std::function<void(QQuickWindow*)>& at)
                     ? tr("剪贴板历史已还原")
                     : tr("没有还原：%1").arg(started.problem),
                 true);
+        connect(editor, &SettingsEditor::pluginMoveRequested, this, [this](const QString& target) {
+            m_pluginMoveTarget = target;
+            restart({u"--settings"_s, u"--settings-at"_s, u"pluginStorage"_s});
+        });
         connect(editor, &SettingsEditor::restartRequested, this, [this] { restart({u"--settings"_s}); });
         connect(editor, &SettingsEditor::historyClearRequested, this, [this, editor] {
             m_launcher->clearHistory();
@@ -661,6 +670,11 @@ void App::showFileTypeSettings()
     showSettings([](QQuickWindow* window) { QMetaObject::invokeMethod(window, "showFileTypesPage"); });
 }
 
+void App::showUserAppsSettings()
+{
+    showSettings([](QQuickWindow* window) { QMetaObject::invokeMethod(window, "showUserAppsPage"); });
+}
+
 void App::showQuickFilterSettings(const QString& draft)
 {
     showSettings([draft](QQuickWindow* window) {
@@ -759,6 +773,10 @@ void App::showSettingsAt(const winshunuri::Request& request)
         showPluginSettings(request.plugin);
     } else if (!request.option.isEmpty() && !openAiSettings(request.option, {}).isError) {
         // there
+    } else if (!request.page.isEmpty() && request.page == u"syntax") {
+        showSettings([](QQuickWindow* window) {
+            QMetaObject::invokeMethod(window, "showSyntaxPage");
+        });
     } else if (!request.page.isEmpty() && aisettings::sectionOf(request.page)) {
         openAiSettings({}, request.page);
     } else if (std::ranges::find(aisettings::otherPages(), request.page, &aisettings::Section::id) != aisettings::otherPages().end()) {
@@ -775,6 +793,9 @@ void App::tryFeature(const QString& what)
     if (what == u"search") {
         m_launcher->setScope(Launcher::All);
         showLauncher();
+    } else if (what == u"panel") {
+        m_launcher->setScope(Launcher::All);
+        showSearchPanel();
     } else if (what == u"content") {
         m_launcher->setScope(Launcher::Content);
         showLauncher();
@@ -1009,6 +1030,25 @@ void App::exportDiagnostics(std::function<void(const QString&)> done)
     // from going back, here; where it is, on the export thread below.
     if (m_idleTrim)
         context[u"idle_trim"_s] = m_idleTrim->status();
+    // File-dialog integration switches (no paths, titles or excluded app names).
+    context[u"dialog"_s] = QJsonObject {
+        {u"bar"_s, m_settings.dialogBar},
+        {u"bar_place"_s, m_settings.dialogBarPlace},
+        {u"jump"_s, m_settings.dialogJump},
+        {u"auto_jump"_s, m_settings.dialogAutoJump},
+        {u"auto_jump_when"_s, m_settings.dialogAutoJumpWhen},
+        {u"remember_folder"_s, m_settings.dialogRememberFolder},
+        {u"typing"_s, m_settings.dialogTyping},
+        {u"hover"_s, m_settings.dialogBarHover},
+        {u"suggestions"_s, m_settings.dialogBarSuggestions},
+        {u"excluded_apps_count"_s, static_cast<int>(m_settings.dialogBarExcludedApps.size())},
+        {u"custom_rules"_s, dialogrules::any()},
+        {u"elevated_nav"_s, !m_serviceNav ? u"off"_s
+            : m_serviceNav->reach() == ServiceDialogNav::Reach::Available ? u"available"_s
+            : m_serviceNav->reach() == ServiceDialogNav::Reach::OtherCopy ? u"other-copy"_s
+            : m_serviceNav->reach() == ServiceDialogNav::Reach::NoService ? u"no-service"_s
+                                                                          : u"unavailable"_s},
+    };
     // Installed plugins: id, version, switched on (nothing else: no settings, no paths).
     if (m_pluginHost) {
         QJsonArray plugins;

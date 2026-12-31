@@ -6,6 +6,7 @@
 #include "Geometry.h"
 #include "HoverMotion.h"
 #include "KeyHintPolicy.h"
+#include "RoundedCorners.h"
 #include "SizePresets.h"
 #include "ToolbarLayout.h"
 
@@ -328,8 +329,15 @@ public:
     // Hang: onto the 晾衣绳 (F4), the clipboard left alone: where a picture goes
     // because the user sent it there, whether or not the others hang by themselves.
     // Collage: into the 拼图 window (#802, Alt+D), the clipboard left alone.
-    enum class Action { Copy, Save, Cancel, Pin, Ocr, OcrCopy, OcrSearch, OcrWeb, Long, Qr, Delay, CopyPin, Record, SavePrevious, SaveAs, OcrTranslate, Formula, Hang, SavePdf, OcrTable, Collage, HangNew };
+    // OpenQrLink: Ctrl+click on the mark next to a web link, never an entire selection.
+    enum class Action {
+        Copy, Save, Cancel, Pin, Ocr, OcrCopy, OcrSearch, OcrWeb, Long, Qr, Delay, CopyPin, Record, SavePrevious,
+        SaveAs, OcrTranslate, Formula, Hang, SavePdf, OcrTable, Collage, HangNew, OpenQrLink
+    };
     Q_ENUM(Action)
+
+    enum class Limit { MaxCornerRadius = kMaxCornerRadius };
+    Q_ENUM(Limit)
     // One-shot picking modes: a drag or click finishes immediately without the toolbar.
     // Ocr: 识别屏幕文字 / 截图翻译 (#198, #356); Pin: 截图并直接贴图 (#450);
     // Copy: 截图并直接复制 (#612), 选好就复制 for this capture alone.
@@ -463,6 +471,7 @@ public:
     // stays down for the rest of it, and Esc on the tool nobody took up or
     // drew with leaves at once, as on a bare selection.
     void setKeepTool(bool on) { m_keepTool = on; }
+    void setRecordingActive(bool on) { m_recordingActive = on; }
     bool gridLines() const { return m_gridLines; }
     void setGridLines(bool on)
     {
@@ -626,9 +635,9 @@ public:
     Q_INVOKABLE void keyReleased(int key); // a Shift alone, let go of: the colour's next format
     Q_INVOKABLE void act(int action); // the toolbar's buttons: an Action
     // The button by a code (codeMarks[index]): the capture ends as 二维码 does, with that code alone.
-    Q_INVOKABLE void readCode(int index);
+    Q_INVOKABLE void readCode(int index, int modifiers = 0);
     QVariantList codeMarks() const;
-    // The code readCode() chose for the Qr action just finished; empty for the toolbar's and Q (read the selection).
+    // The code readCode() chose for Qr or OpenQrLink; empty for the toolbar's and Q (read the selection).
     QString takePickedCode() { return std::exchange(m_pickedCode, {}); }
     // The 贴图 hotkey, the same key as 贴到屏幕 here (#469): as that key does.
     void pinByHotkey();
@@ -776,6 +785,7 @@ private:
     bool m_active = false;
     bool m_ocrAvailable = false;
     bool m_lineAvailable = false;
+    bool m_recordingActive = false;
     QStringList m_hiddenButtons;
     QStringList m_toolbarRows; // refreshToolbarRows
     QString m_toolbarOrder; // the settings'

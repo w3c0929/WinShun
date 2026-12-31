@@ -245,7 +245,7 @@ bool PluginUiController::applyUpdate(const plugin::ui::UpdateSpec& update, const
 {
     const bool hadStructureReplace = update.toolbar.has_value() || update.body.has_value();
     const bool hadChromeChange = update.title.has_value() || update.subtitle.has_value() || update.hasIcon
-        || update.collapsed.has_value() || update.alwaysOnTop.has_value();
+        || update.collapsed.has_value() || update.alwaysOnTop.has_value() || update.scrollable.has_value();
     const bool hadFooterChange = update.clearFooter || update.footer.has_value();
     const QJsonObject oldFooter = m_spec.footer;
 
@@ -370,6 +370,35 @@ QVariant PluginUiController::nodeProp(const QVariantMap& node, const QString& ke
     }
     const auto it = node.constFind(key);
     return it != node.constEnd() ? *it : fallback;
+}
+
+bool PluginUiController::nodeFillsHeight(const QVariantMap& node, bool listByDefault) const
+{
+    const QString type = node.value(u"type"_s).toString();
+    if (type == u"split")
+        return true;
+    if (type == u"spacer")
+        return node.value(u"fill"_s).toBool() || !node.contains(u"size"_s);
+    if (type == u"list")
+        return listByDefault || node.value(u"fill"_s).toBool();
+    if (!node.value(u"fill"_s).toBool())
+        return false;
+    return type == u"textarea" || type == u"code" || type == u"tabs"
+        || type == u"column" || type == u"image";
+}
+
+bool PluginUiController::listHasVerticalFill(const QVariantList& nodes, bool listByDefault) const
+{
+    for (const QVariant& item : nodes) {
+        const QVariantMap map = item.toMap();
+        if (map.isEmpty())
+            continue;
+        if (!nodeProp(map, u"visible"_s, true).toBool())
+            continue;
+        if (nodeFillsHeight(map, listByDefault))
+            return true;
+    }
+    return false;
 }
 
 QVariant PluginUiController::valueOf(const QString& id, const QVariant& fallback) const

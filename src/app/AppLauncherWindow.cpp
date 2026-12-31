@@ -570,6 +570,16 @@ void App::showLauncher(const QString& asked, const std::optional<taskbar::Spot>&
     if (front)
         ::GetWindowThreadProcessId(front, &frontPid);
     const bool externalFront = front && frontPid != ::GetCurrentProcessId();
+    m_launchFocus = nullptr;
+    if (externalFront && !launcherShown() && !inBox && !spot && !taskbar::isTaskbar(front)) {
+        GUITHREADINFO info {sizeof info};
+        if (::GetGUIThreadInfo(0, &info) && info.hwndActive == front
+            && !(info.flags & (GUI_INMENUMODE | GUI_INMOVESIZE | GUI_POPUPMENUMODE | GUI_SYSTEMMENUMODE))
+            && (!info.hwndFocus || ::GetAncestor(info.hwndFocus, GA_ROOT) == front)) {
+            m_launchFocus = info.hwndFocus ? info.hwndFocus : front;
+            m_launchPid = frontPid;
+        }
+    }
     // Optional: when opened by shortcut or double-tap from a file manager
     // window, remember it so opening a folder or Ctrl+Enter revealing a single
     // item navigates that window's current tab in place.
@@ -1106,6 +1116,7 @@ void App::launcherLostFront()
         m_launcher->systemCommandDone();
     }
     if (m_launcher->pinned()) { // stays up until Esc: over every window, or among them (PinnedStacking)
+        m_launchFocus = nullptr;
         if (m_pinnedStacking.lostFront(PinnedStacking::Clock::now()))
             applyLauncherPin(); // not to what it opened: a click elsewhere
         cancelTypingSelection();
@@ -1235,6 +1246,7 @@ void App::logLauncherLostFront(HWND front)
 void App::hideLauncher()
 {
     ++m_contextFolderAsk;
+    m_launchFocus = nullptr;
     m_runContextWindow = nullptr;
     if (m_launcher)
         m_launcher->resetContextFolder();

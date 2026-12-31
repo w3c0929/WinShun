@@ -105,9 +105,9 @@ struct Runtime {
 };
 
 struct Trigger {
-    enum class Kind { Regex, Push, Files, Clipboard };
+    enum class Kind { Regex, Push, Files };
     Kind kind = Kind::Regex;
-    QString regex; // Regex, Clipboard
+    QString regex; // Regex
     int minLength = 1;
     int maxLength = 64;
     int maxItems = 3; // Push: how many rows it may push (3 at most)
@@ -117,6 +117,19 @@ struct Trigger {
     Text title; // Files: the result menu's entry ("用局域网发送…"); empty: the command's title
     QString setting; // Files: the entry shows only while this bool setting is on ("if")
     friend bool operator==(const Trigger&, const Trigger&) = default;
+};
+
+// Lightweight content-matched command suggestion (commands[].suggest):
+// evaluated by the host without waking the plugin process or sending network
+// requests; Enter fills `<keyword> <input>` to run the command.
+struct Suggest {
+    QString regex;
+    int minLength = 1;
+    int maxLength = 4096;
+    bool whenEmpty = true; // true: only when no direct local file/app result matched
+    Text title; // empty: the command's title
+    Text subtitle; // empty: the host's default hint
+    friend bool operator==(const Suggest&, const Suggest&) = default;
 };
 
 struct Action {
@@ -154,6 +167,7 @@ struct Command {
     QString icon;
     QStringList keywords;
     QList<Trigger> triggers;
+    QList<Suggest> suggest;
     enum class Mode { List, Instant };
     Mode mode = Mode::List;
     QList<Action> actions;
@@ -245,6 +259,7 @@ struct Manifest {
     Text trayMenu;
     QStringList pictures;
     bool settingsWindow = false;
+    bool searchPlaceholder = false; // provides plain text for the empty launcher
     bool systemSwitches = false; // provider of the search UI's existing switch rows
     bool webSearch = false; // declarative URL provider; no process or static keyword commands
     // The command that translates (GitHub #340): Win顺 hands it a text as

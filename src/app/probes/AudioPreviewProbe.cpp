@@ -1,6 +1,8 @@
 #include "AudioPreviewProbe.h"
 
 #include "FilePreview.h"
+#include "PreviewParts.h"
+#include "VideoView.h"
 #include "WindowFrame.h"
 
 #include <QBuffer>
@@ -18,6 +20,7 @@
 #include <QScreen>
 #include <QTemporaryDir>
 #include <QTimer>
+#include <QWheelEvent>
 #include <QtEndian>
 
 #include <cmath>
@@ -156,9 +159,8 @@ bool writeFile(const QString& path, const QByteArray& bytes)
 
 bool checkAudioPreview(QQmlEngine* engine, const QDir& output, bool narrow)
 {
-    // Windows come up in the middle of the screen: never on the user's.
     if (QGuiApplication::platformName() != u"offscreen")
-        return false;
+        keepWindowsUnseen();
     bool passed = true;
     const auto check = [&](bool okay, const QString& what) {
         passed &= okay;
@@ -224,6 +226,76 @@ bool checkAudioPreview(QQmlEngine* engine, const QDir& output, bool narrow)
     check(!look.imageUrl().isEmpty(), u"its cover"_s);
     check(look.summary().contains(u"0:12"_s), u"its length among what is said of it: "_s + look.summary());
     grab(u"audio-mp3.png"_s);
+
+    // Exercise the shared video/audio bar on the silent MP3, never on the tone.
+    if (QCoreApplication::arguments().contains(u"--volume-controls"_s)) {
+        auto* summary = named(window->contentItem(), u"previewSummary");
+        check(summary && summary->isVisible() && !summary->property("truncated").toBool(),
+            u"the media summary fits in the header"_s);
+        auto* speaker = named(window->contentItem(), u"previewVideoMute");
+        auto* track = named(window->contentItem(), u"previewVideoVolume");
+        if (!speaker || !track || !speaker->isVisible() || !track->isVisible())
+            return false;
+        const auto click = [&](QQuickItem* item, double fraction) {
+            const auto point = item->mapToScene({fraction * item->width(), item->height() / 2});
+            systemMouse(window, QEvent::MouseButtonPress, point);
+            systemMouse(window, QEvent::MouseButtonRelease, point);
+        };
+        const auto level = [&] { return track->property("value").toDouble(); };
+        click(track, 0.5);
+        check(qFuzzyCompare(level(), 0.5), u"setting the volume unmutes"_s);
+        const QPointF at = track->mapToScene(track->boundingRect().center());
+        const QPointF left = at - QPointF(track->width() / 2, 0);
+        systemMouse(window, QEvent::MouseButtonPress, at);
+        systemMouse(window, QEvent::MouseMove, left + QPointF(2, 0));
+        systemMouse(window, QEvent::MouseMove, left);
+        systemMouse(window, QEvent::MouseButtonRelease, left);
+        check(level() == 0 && player->property("muted").toBool(), u"zero mutes"_s);
+        click(speaker, 0.5);
+        check(qFuzzyCompare(level(), 0.5), u"the speaker restores the volume after reaching zero"_s);
+        click(track, 0.25);
+        QWheelEvent wheel(at, window->mapToGlobal(at), {}, {0, -600}, {}, {}, Qt::NoScrollPhase, false);
+        QCoreApplication::sendEvent(window, &wheel);
+        check(level() == 0, u"the wheel can mute"_s);
+        click(speaker, 0.5);
+        check(qFuzzyCompare(level(), 0.25), u"the speaker restores the volume after scrolling to zero"_s);
+        VideoView other;
+        other.setMuted(true);
+        check(level() == 0, u"muting in another preview updates this bar too"_s);
+        other.setMuted(false);
+        other.setVolume(0.5);
+        check(qFuzzyCompare(level(), 0.5), u"the bar follows volume changes from another preview"_s);
+        // #923: sound persistence restores volume/mute on startup without echoing back,
+        // persists user changes, sanitizes invalid initial values, and preserves audible level when muted.
+        {
+            double savedVolume = -1.0;
+            bool savedMuted = false;
+            int saveCalls = 0;
+            VideoView::setSoundPersistence(0.35, true, [&](double v, bool m) {
+                savedVolume = v;
+                savedMuted = m;
+                ++saveCalls;
+            });
+            check(saveCalls == 0 && qFuzzyCompare(other.volume(), 0.35) && other.muted() && level() == 0,
+                u"#923: initial persisted volume and muted state load without echoing back"_s);
+            other.setMuted(false);
+            check(saveCalls == 1 && qFuzzyCompare(savedVolume, 0.35) && !savedMuted && qFuzzyCompare(level(), 0.35),
+                u"#923: unmuting persists and restores remembered volume"_s);
+            other.setVolume(0.0);
+            check(saveCalls == 2 && qFuzzyCompare(savedVolume, 0.35) && savedMuted,
+                u"#923: setting volume to zero mutes while preserving last audible level"_s);
+            other.setVolume(0.6);
+            check(saveCalls == 3 && qFuzzyCompare(savedVolume, 0.6) && savedMuted,
+                u"#923: volume change persists exact level"_s);
+            VideoView::setSoundPersistence(0.0, false, {});
+            check(qFuzzyCompare(other.volume(), 1.0) && !other.muted(),
+                u"#923: non-positive stored volume falls back to 1.0"_s);
+            other.setVolume(0.5);
+        }
+        grab(u"audio-restored.png"_s);
+        look.close();
+        return passed;
+    }
 
     showFile(tone);
     check(look.kind() == FilePreview::Audio, u"a WAV is shown as a sound"_s);

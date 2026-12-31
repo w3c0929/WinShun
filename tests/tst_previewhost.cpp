@@ -97,6 +97,8 @@ public:
     HRESULT STDMETHODCALLTYPE SetRect(const RECT* rect) override
     {
         m_rect = *rect;
+        if (m_page && !m_excelLike)
+            ::SetWindowLongPtrW(m_page, GWLP_USERDATA, ++m_resizes);
         return S_OK;
     }
     HRESULT STDMETHODCALLTYPE DoPreview() override
@@ -132,6 +134,7 @@ private:
     const bool m_excelLike;
     HWND m_parent = nullptr;
     HWND m_page = nullptr;
+    LONG_PTR m_resizes = 0;
     RECT m_rect {};
 };
 
@@ -388,6 +391,27 @@ private slots:
             host.hide();
             QTRY_VERIFY(!shownPage(host));
         }
+    }
+
+    // SetWindow already gave the handler its size. PowerPoint redraws on
+    // each SetRect, even when only the position of the popup changed.
+    void onlyAResizeRelaysANewSize()
+    {
+        ws::PreviewHost host(way());
+        Server server;
+        QVERIFY(server.ready());
+        show(host, 1);
+        QTRY_VERIFY_WITH_TIMEOUT(shownPage(host), 10'000);
+        const HWND page = shownPage(host);
+        const auto resizes = [page] { return ::GetWindowLongPtrW(page, GWLP_USERDATA); };
+        QCOMPARE(resizes(), 0);
+        host.move(-3900, 100, -3500, 500);
+        QTRY_COMPARE(host.visibleRect().value_or(QRect()), QRect(-3900, 100, 400, 400));
+        host.move(-3900, 100, -3500, 501);
+        QTRY_COMPARE(host.visibleRect().value_or(QRect()), QRect(-3900, 100, 400, 401));
+        QTRY_COMPARE(resizes(), 1);
+        host.hide();
+        QTRY_VERIFY(!shownPage(host));
     }
 
     // Nothing to start again: said once, and no going round.
@@ -699,13 +723,68 @@ private slots:
         ws::PreviewHost::Failure notReg;
         notReg.step = ws::PreviewHost::Failure::Starting;
         notReg.error = REGDB_E_CLASSNOTREG;
+        QVERIFY(ws::PreviewHost::missingRegistration(notReg));
+        QVERIFY(!ws::PreviewHost::missingRegistration({ws::PreviewHost::Failure::Drawing, REGDB_E_CLASSNOTREG}));
+        QVERIFY(!ws::PreviewHost::missingRegistration({ws::PreviewHost::Failure::Starting, E_ACCESSDENIED}));
 
-        ws::PreviewHost::HandlerInfo wpsInfo;
-        wpsInfo.extension = u".docx"_s;
-        wpsInfo.progId = u"KWPS.Document.12"_s;
-        wpsInfo.clsid = missingClsid;
-        const QString wpsNotReg = ws::PreviewHost::failureMessage(notReg, wpsInfo);
-        QVERIFY(wpsNotReg.contains(u"WPS Office 配置工具"_s) && wpsNotReg.contains(u"0x80040154"_s));
+        const auto checkWps = [&](const QString& extension, const QString& progId) {
+            ws::PreviewHost::HandlerInfo info;
+            info.extension = extension;
+            info.progId = progId;
+            info.clsid = missingClsid;
+            const QString hint = ws::PreviewHost::failureMessage(notReg, info);
+            QVERIFY(hint.contains(u"0x80040154"_s));
+            const auto settings = hint.indexOf(u"系统预览窗格设置");
+            QVERIFY(settings >= 0 && hint.indexOf(u"重新注册组件") > settings);
+        };
+        checkWps(u".docx"_s, u"KWPS.Document.12"_s);
+        checkWps(u".xlsm"_s, u"ET.Xlsm.6"_s);
+        checkWps(u".et"_s, u"KET.Workbook.9"_s);
+
+        // Presentation formats explain that built-in slide layout preview is not supported
+        // alongside WPS / Office repair guidance across failure and missing-handler paths.
+        const auto checkWpsPpt = [&](const QString& extension, const QString& progId) {
+            ws::PreviewHost::HandlerInfo info;
+            info.extension = extension;
+            info.progId = progId;
+            info.clsid = missingClsid;
+            const QString failedHint = ws::PreviewHost::failureMessage(notReg, info);
+            QVERIFY(failedHint.contains(u"0x80040154"_s));
+            QVERIFY(failedHint.contains(u"暂不支持内置幻灯片排版预览"_s));
+            const auto settings = failedHint.indexOf(u"系统预览窗格设置"_s);
+            QVERIFY(settings >= 0 && failedHint.indexOf(u"重新注册组件"_s) > settings);
+
+            const QString noHandlerHint = ws::PreviewHost::noHandlerMessage(info);
+            QVERIFY(noHandlerHint.contains(u"暂不支持内置幻灯片排版预览"_s));
+            QVERIFY(noHandlerHint.contains(u"系统预览窗格设置"_s));
+            QVERIFY(noHandlerHint.contains(u"重新注册组件"_s));
+        };
+        checkWpsPpt(u".pptx"_s, u"WPP.PPTX.6"_s);
+        checkWpsPpt(u".dps"_s, u"KWPP.Presentation.12"_s);
+
+        ws::PreviewHost::HandlerInfo msPptInfo;
+        msPptInfo.extension = u".ppsx"_s;
+        msPptInfo.progId = u"PowerPoint.SlideShow.12"_s;
+        msPptInfo.clsid = missingClsid;
+        const QString msPptFail = ws::PreviewHost::failureMessage(notReg, msPptInfo);
+        QVERIFY(msPptFail.contains(u"暂不支持内置幻灯片排版预览"_s) && msPptFail.contains(u"快速修复"_s));
+        const QString msPptNoHandler = ws::PreviewHost::noHandlerMessage(msPptInfo);
+        QVERIFY(msPptNoHandler.contains(u"暂不支持内置幻灯片排版预览"_s) && msPptNoHandler.contains(u"快速修复"_s));
+
+        ws::PreviewHost::HandlerInfo genericPptInfo;
+        genericPptInfo.extension = u".potx"_s;
+        genericPptInfo.clsid = missingClsid;
+        QVERIFY(ws::PreviewHost::failureMessage(notReg, genericPptInfo).contains(u"暂不支持内置幻灯片排版预览"_s));
+        QVERIFY(ws::PreviewHost::noHandlerMessage(genericPptInfo).contains(u"Microsoft Office"_s));
+
+        ws::PreviewHost::HandlerInfo dpsNoSuite;
+        dpsNoSuite.extension = u".dps"_s;
+        const QString dpsHint = ws::PreviewHost::noHandlerMessage(dpsNoSuite);
+        QVERIFY(dpsHint.contains(u"暂不支持内置幻灯片排版预览"_s) && dpsHint.contains(u"WPS Office"_s));
+
+        ws::PreviewHost::HandlerInfo docxNoSuite;
+        docxNoSuite.extension = u".docx"_s;
+        QVERIFY(ws::PreviewHost::noHandlerMessage(docxNoSuite).isEmpty());
 
         ws::PreviewHost::HandlerInfo msOfficeInfo;
         msOfficeInfo.extension = u".docx"_s;
@@ -716,7 +795,9 @@ private slots:
 
         ws::PreviewHost::HandlerInfo msOfficeByClsid;
         msOfficeByClsid.extension = u".xlsx"_s;
+        msOfficeByClsid.progId = u"ET.Xlsx.6"_s; // The default app need not own the chosen preview handler.
         msOfficeByClsid.clsid = QUuid(u"{00020827-0000-0000-C000-000000000046}"_s);
+        QVERIFY(!msOfficeByClsid.isWps());
         QVERIFY(ws::PreviewHost::failureMessage(notReg, msOfficeByClsid).contains(u"Microsoft Office"_s));
 
         ws::PreviewHost::HandlerInfo genericOfficeInfo;
@@ -836,6 +917,26 @@ private slots:
             }
         }
         QVERIFY(found);
+    }
+
+    // GitHub #896: Windows registers its legacy white-background TXT Previewer
+    // ({1531d583-...}) on every PerceivedType=text extension (.asm, .s, .inc, ...).
+    // PreviewHost must not hand plain-text files over to that legacy handler so
+    // WinShun's own theme-consistent text preview handles them instead.
+    void ignoresWindowsPlainTextPreviewer()
+    {
+        QFETCH_GLOBAL(bool, helper);
+        if (helper)
+            return;
+        const QUuid winTxt(u"{1531d583-8375-4d3f-b5fb-d23bbd169f22}"_s);
+        const QUuid word(u"{84F66100-FF7C-4fb4-B0C0-02CD7FB668FE}"_s);
+        QVERIFY(ws::PreviewHost::isPlainTextHandler(winTxt));
+        QVERIFY(!ws::PreviewHost::isPlainTextHandler(word));
+        QVERIFY(!ws::PreviewHost::isPlainTextHandler({}));
+        for (const QString& name : {u"startup.asm"_s, u"vectors.s"_s, u"defs.inc"_s, u"notes.txt"_s}) {
+            const std::optional<QUuid> got = ws::PreviewHost::handlerFor(name);
+            QVERIFY2(!got || *got != winTxt, qUtf8Printable(name + u" resolved to Windows TXT Previewer"_s));
+        }
     }
 
     // GitHub #795: PreviewHost::scroll delivers wheel scrolling to the hosted

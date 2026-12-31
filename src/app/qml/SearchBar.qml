@@ -78,7 +78,10 @@ Item {
         historyPicker.close()
         headerMenu.active = true
         const anchor = favoritesButton.visible ? favoritesButton : input
-        headerMenu.item.popup(-1, "favorites", launcher.favoriteMenuItems(),
+        const items = launcher.favoriteMenuItems()
+        items.push({ separator: true })
+        items.push({ text: qsTranslate("FavoriteTiles", "添加或管理收藏"), glyph: "ph:plus", action: items.length, manage: true })
+        headerMenu.item.popup(-1, "favorites", items,
                               anchor.mapToGlobal(anchor.width, anchor.height + 4), fromKeyboard, false, anchor)
     }
     function activateLogoPosition() {
@@ -129,14 +132,17 @@ Item {
             host: bar.launcher
             onTriggered: (row, action) => {
                 if (key === "favorites") {
-                    bar.launcher.openMenuFavorite(entries[action].path)
+                    if (entries[action].manage)
+                        bar.launcher.openFavoritesSettings()
+                    else
+                        bar.launcher.openMenuFavorite(entries[action].path)
                     return
                 }
                 if (key === "edit") {
                     switch (action) {
                     case SearchBar.Cut: if (bar.hasSelection) input.cut(); break
                     case SearchBar.Copy: if (bar.hasSelection) input.copy(); break
-                    case SearchBar.Paste: if (bar.launcher.clipboardHasText()) input.paste(); break
+                    case SearchBar.Paste: if (bar.launcher.clipboardHasText()) bar.pasteFromClipboard(); break
                     case SearchBar.SelectAll: input.selectAll(); bar.selectionGiven = false; break
                     case SearchBar.PickFolder: bar.launcher.pickFolderFilter(); break
                     case SearchBar.ClearFolder: bar.launcher.setFolderFilter(""); break
@@ -300,10 +306,30 @@ Item {
         input.text = completed
         return true
     }
+    function pasteFromClipboard() {
+        const pasted = launcher.clipboardPasteText()
+        if (pasted.length === 0)
+            return
+        const from = Math.min(input.selectionStart, input.selectionEnd)
+        const to = Math.max(input.selectionStart, input.selectionEnd)
+        input.remove(from, to)
+        input.insert(from, pasted)
+        selectionGiven = false
+        historyPicker.close()
+        typed()
+    }
     function handleKey(event) {
+        const mods = event.modifiers & ~Qt.KeypadModifier
         // Ctrl+A over words already all selected moves no selection, yet is the user's own.
-        if (event.key === Qt.Key_A && (event.modifiers & ~Qt.KeypadModifier) === Qt.ControlModifier)
+        if (event.key === Qt.Key_A && mods === Qt.ControlModifier)
             selectionGiven = false
+        if (!input.readOnly && input.preeditText.length === 0
+                && ((event.key === Qt.Key_V && mods === Qt.ControlModifier)
+                    || (event.key === Qt.Key_Insert && mods === Qt.ShiftModifier))) {
+            pasteFromClipboard()
+            event.accepted = true
+            return
+        }
         if (input.preeditText.length === 0 && historyPicker.handleKey(event)) { event.accepted = true; return }
         if (completeKeyword(event)) {
             historyPicker.close()
@@ -645,15 +671,18 @@ Item {
             anchors.fill: parent
             anchors.rightMargin: seasonalMascot.shown && !seasonalMascot.ducked ? seasonalMascot.mascotWidth + 4 : 0
             verticalAlignment: Text.AlignVCenter
+            objectName: "launcherPlaceholder"
             text: bar.folderMode && bar.launcher.typingFolder.length > 0
                   ? qsTr("搜索 %1").arg(bar.launcher.typingFolder)
+                  : bar.launcher.pluginPlaceholder.length > 0 ? bar.launcher.pluginPlaceholder
                   : Theme.seasonalHoliday === "christmas" ? qsTr("冬日安暖，圣诞快乐…")
                   : Theme.seasonalHoliday === "spring" ? qsTr("岁岁常欢愉，万事皆顺意…")
                   : bar.launcher.placeholder
+            textFormat: Text.PlainText
             color: fieldPart.out("placeholderColor", Theme.faint)
             opacity: 0.55
             font.family: input.font.family
-            font.pixelSize: Theme.seasonalActive && !(bar.folderMode && bar.launcher.typingFolder.length > 0)
+            font.pixelSize: Theme.seasonalActive && !bar.launcher.pluginPlaceholder && !(bar.folderMode && bar.launcher.typingFolder.length > 0)
                             ? Math.max(14, input.font.pixelSize - 3) : input.font.pixelSize
             elide: Text.ElideRight
             visible: input.text.length === 0 && input.preeditText.length === 0

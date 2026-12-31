@@ -14,6 +14,30 @@
 using Microsoft::WRL::ComPtr;
 
 namespace deskbox {
+
+const wchar_t* openInFileManagerText(Lang lang)
+{
+    return trW(lang, L"在文件管理器中打开", L"在檔案管理員中開啟", L"Open in File Manager");
+}
+
+std::vector<MenuEntry> ItemMenu::entries(Lang lang, const RenderState& state, const FileEntry& entry)
+{
+    const bool inside = state.opensInsideBox(entry);
+    return {
+        {.id = kOpen, .text = state.isSubfolder(entry) ? openInFileManagerText(lang) : trW(lang, L"打开", L"開啟", L"Open"),
+            .shortcut = inside ? L"" : L"Enter", .icon = PhIcon::ArrowSquareOut},
+        {.id = kReveal, .text = trW(lang, L"打开所在文件夹", L"開啟所在資料夾", L"Show in Folder"), .icon = PhIcon::FolderOpen},
+        MenuEntry::sep(),
+        {.id = kCopyFile, .text = trW(lang, L"复制", L"複製", L"Copy"), .shortcut = L"Ctrl+C", .icon = PhIcon::Copy},
+        {.id = kCopyPath, .text = trW(lang, L"复制完整路径", L"複製完整路徑", L"Copy Full Path"), .shortcut = L"Ctrl+Shift+C", .icon = PhIcon::LinkSimple},
+        {.id = kRename, .text = trW(lang, L"重命名…", L"重新命名…", L"Rename…"), .shortcut = L"F2", .icon = PhIcon::PencilSimple},
+        {.id = kTrash, .text = trW(lang, L"删除到回收站", L"移到資源回收筒", L"Move to Recycle Bin"), .shortcut = L"Del", .danger = true, .icon = PhIcon::Trash},
+        MenuEntry::sep(),
+        {.id = kProperties, .text = trW(lang, L"属性", L"內容", L"Properties"), .shortcut = L"Alt+Enter", .icon = PhIcon::Info},
+        {.id = kSystemMenu, .text = trW(lang, L"Windows 系统右键菜单…", L"Windows 系統右鍵選單…", L"Windows System Menu…"), .icon = PhIcon::DotsThree},
+    };
+}
+
 namespace {
 
 constexpr wchar_t kMenuClass[] = L"WinShunDeskBoxMenu";
@@ -745,10 +769,7 @@ int showThemedMenu(HWND owner, POINT screenPt, const Look& look, const std::vect
     const RECT placedCard = placePopupMenuRect(screenPt, anchorRect, session.metrics.cardW, session.metrics.cardH, work, dpi);
     const int winX = placedCard.left - session.metrics.shadowL;
     const int winY = placedCard.top - session.metrics.shadowT;
-    // Activating a popup owned by a desktop box raises Explorer's entire
-    // owner group over applications. Only detached Peek boxes may own it.
-    if (::GetWindow(owner, GW_OWNER))
-        owner = nullptr;
+    owner = detachedPopupOwner(owner);
     session.hwnd = ::CreateWindowExW(WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_TOPMOST, kMenuClass, L"",
         WS_POPUP, winX, winY, session.metrics.width, session.metrics.height, owner, nullptr, ::GetModuleHandleW(nullptr), &session);
     if (!session.hwnd)
@@ -822,12 +843,13 @@ bool renderThemedTooltip(Surface& surface, const Look& look, UINT dpi, const std
         fmtDetail->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
 
     ComPtr<IDWriteTextLayout> titleLay;
-    if (FAILED(write->CreateTextLayout(title.c_str(), static_cast<UINT32>(title.size()), fmtTitle.Get(), maxContentW, 96.f * scale, &titleLay)))
+    const float titleLimit = (detail.empty() ? 360.f : 96.f) * scale;
+    if (FAILED(write->CreateTextLayout(title.c_str(), static_cast<UINT32>(title.size()), fmtTitle.Get(), maxContentW, titleLimit, &titleLay)))
         return false;
     DWRITE_TEXT_METRICS tm {};
     titleLay->GetMetrics(&tm);
     const float titleW = std::min(maxContentW, std::ceil(tm.widthIncludingTrailingWhitespace));
-    const float titleH = std::min(56.f * scale, std::ceil(tm.height));
+    const float titleH = std::min(detail.empty() ? titleLimit : 56.f * scale, std::ceil(tm.height));
 
     float detailW = 0.f;
     float detailH = 0.f;

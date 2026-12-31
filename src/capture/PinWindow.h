@@ -23,6 +23,8 @@
 
 namespace ws::capture {
 
+namespace annot { struct Project; }
+
 // What a pin tells its owner about the keyboard and the mouse, for its key
 // card (GitHub #343, PinHintPolicy): a button down or let go, a key or the wheel.
 enum class PinInput { Press, Release, Key };
@@ -187,11 +189,12 @@ public:
     void setScreenshot(bool on) { m_screenshot = on; }
     // The annotated picture's editable form (opaque bytes, empty: none),
     // kept for the editing window of stage 4b.
-    const QByteArray& project() const { return m_project; }
+    QByteArray project() const;
+    annot::Project editingProject() const;
     void setProject(QByteArray project) { m_project = std::move(project); }
     // A pin of copied words (GitHub #388): what Ctrl+C copies instead of the
     // picture, until it is edited (setPicture); empty: a picture's pin.
-    const QString& copiedText() const { return m_copiedText; }
+    QString copiedText() const;
     void setCopiedText(QString text) { m_copiedText = std::move(text); }
     // Entry id in PinHistory (#446), 0 when untracked.
     quint64 historyId() const { return m_historyId; }
@@ -302,7 +305,7 @@ public:
     void collapse(PinForm to); // Tile or Edge
     void expand();
     // The PNG bytes kept while collapsed (empty while they are being made, or when in full).
-    const QByteArray& packed() const { return m_png; }
+    QByteArray packed() const;
     // The tab on the top edge, when it is one.
     std::optional<QRect> edgeTab() const;
     // A tab put back where it was along its edge (a pin coming back), clear of the other tabs.
@@ -327,6 +330,11 @@ public:
     bool hasPickedText() const { return !m_picked.isEmpty(); }
     QString pickedText() const; // the lines picked now
     bool copyPickedText(); // copies pickedText() and shows confirmation pill
+    enum class TextMark { Highlight, Underline, Wave };
+    bool canMarkText() const;
+    bool markPickedText(TextMark style);
+    bool canUndoTextMark(bool redo = false) const;
+    void undoTextMark(bool redo = false);
     // Copies all recognized text directly from cached lines (or runs/joins a scan);
     // returns false only when OCR is unavailable/unwired so the caller can show OCR setup.
     bool copyAllRecognizedText();
@@ -338,6 +346,7 @@ public:
     // The status/hint pill's alpha (255 while shown, 0 when hidden) and the
     // floating pills' body rects (physical, virtual desktop; empty when hidden). For tests.
     int hintAlpha() const { return m_hintAlpha; }
+    QString hintText() const { return m_hint; }
     QRect hintPillRect() const { return m_hintPill.rect(); }
     QRect textPillRect() const { return m_textPill.rect(); }
     HWND hintPillHwnd() const { return m_hintPill.hwnd(); }
@@ -359,6 +368,8 @@ private:
     LRESULT handle(UINT message, WPARAM wParam, LPARAM lParam);
     void render(); // the whole window: shadow, border, picture
     void paintBorder(); // the border alone (the focus came or went)
+    QColor borderColor() const;
+    PinFrame::Corners displayedCorners(const QSize& pictureSize, const QSize& content) const;
     void present(); // the DIB onto the screen, at the opacity
     void setZoom(double zoom, QPoint cursor);
     void releasePixels();
@@ -385,6 +396,12 @@ private:
     double minZoom() const; // the smallest step, or the fitted zoom below it
     double maxAllowedZoom() const;
     void drawTextLayer(QImage& canvas, const QRect& picture);
+    struct Marks;
+    std::unique_ptr<Marks> m_marks[2]; // original and translation have different text geometry
+    QImage rawPicture() const;
+    QImage rawTranslation() const;
+    QImage markedPicture(QImage picture, bool translated) const;
+    void marksChanged();
     void drawScrollbars(QImage& canvas, const QRect& window);
     int hitScrollbar(QPoint cursor) const; // 0: none, 1: vertical, 2: horizontal
     void updateScrollHover(QPoint cursor);
@@ -432,6 +449,8 @@ private:
     QImage m_image;
     QImage m_scaled; // the picture at m_zoom when that is not 1
     QSize m_imageSize; // the picture's size, whether or not m_image is there
+    int m_cornerRadius = 0; // detected symmetric rounded-corner radius of m_image (0 for opaque or arbitrary see-through)
+    int m_otherCornerRadius = 0; // m_other's corner radius when swapped across translation
     QPoint m_origin; // the picture's top left, physical (the tile's while collapsed)
     double m_zoom = 1.0;
     double m_fitZoom = 1.0; // the zoom it was pinned at: below 1 for a picture shown fitted (复位 goes back to it)
@@ -443,6 +462,7 @@ private:
     int m_scrollHot = 0; // 0: none, 1: vertical bar, 2: horizontal bar
     int m_scrollDrag = 0; // active scrollbar drag (1: vertical, 2: horizontal)
     int m_scrollGrab = 0; // cursor offset from thumb start when drag began
+    bool m_scrollHintShown = false; // opening or first zoom-into-scroll hint already shown
     bool m_altWheeled = false; // Alt+wheel used: swallow SC_KEYMENU on Alt release
     bool m_scrollResize = false; // corner drag is resizing the viewport rather than zooming
     double m_opacity = 1.0;
@@ -483,7 +503,10 @@ private:
     int m_revision = 0;
     bool m_hintStays = false;
     bool m_dragging = false;
+    bool m_panning = false;
+    bool m_middleDown = false;
     QPoint m_grab; // the cursor less m_origin at the press
+    QPoint m_panStartScroll; // m_scroll at the pan press
     int m_wheel = 0; // wheel delta not yet a whole notch (touchpads)
     // "150%", "透明度 80%", "正在翻译…", "Tab 看原文" in a floating pill beside the picture (#164, #191).
     QString m_hint;

@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.21)
 
 project(WinShun
-    VERSION 0.99.30
+    VERSION 0.99.39
     DESCRIPTION "Fast file, folder and text-content search launcher for Windows"
     LANGUAGES C CXX) # C: miniz
 
@@ -92,8 +92,8 @@ set_target_properties(webp PROPERTIES AUTOMOC OFF DISABLE_PRECOMPILE_HEADERS ON)
 
 foreach(folder IN ITEMS extract core mcp plugin cli
         tools-plugin kill-plugin switches-plugin # these three come with Win顺
-        archive-plugin bookmarks-plugin break-plugin cloudbackup-plugin deskbox-plugin expander-plugin explorer-tabs-plugin gestures-plugin localmodel-plugin
-        localsend-plugin otp-plugin semantic-plugin sync-plugin topmost-plugin translate-plugin web-plugin window-find-plugin
+        archive-plugin bookmarks-plugin break-plugin calendar-plugin cloudbackup-plugin deskbox-plugin expander-plugin explorer-tabs-plugin gestures-plugin localmodel-plugin
+        localsend-plugin otp-plugin semantic-plugin sync-plugin topmost-plugin translate-plugin web-plugin window-find-plugin yiyan-plugin
         capture capture-plugin ocr-search-plugin devtools-plugin modelview-plugin media-plugin
         app mic-feedback-plugin stub service updater)
     add_subdirectory(src/${folder})

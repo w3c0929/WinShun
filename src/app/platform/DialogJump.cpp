@@ -78,6 +78,19 @@ bool sameFolder(const std::wstring& a, const std::wstring& b)
     return pathtext::sameFolder(QString::fromStdWString(a), QString::fromStdWString(b));
 }
 
+// Local folder still reachable on disk; skip UNC and remote drives so a dead
+// server never stalls a freshly opened file dialog.
+bool reachableRememberedFolder(const std::wstring& folder)
+{
+    if (folder.size() < 3 || folder[1] != L':' || folder[2] != L'\\')
+        return false;
+    const std::wstring root = folder.substr(0, 3);
+    if (::GetDriveTypeW(root.c_str()) == DRIVE_REMOTE)
+        return false;
+    const DWORD attrs = ::GetFileAttributesW(folder.c_str());
+    return attrs != INVALID_FILE_ATTRIBUTES && (attrs & FILE_ATTRIBUTE_DIRECTORY) != 0;
+}
+
 QString className(HWND hwnd)
 {
     wchar_t buffer[64] {};
@@ -128,16 +141,91 @@ void recordMove(QLatin1StringView how, HWND dialog, bool went, std::chrono::stea
         {u"in_front"_s, ::GetForegroundWindow() == dialog},
         {u"focus"_s, known ? className(info.hwndFocus) : u"?"_s},
         {u"capture"_s, known ? className(info.hwndCapture) : u"?"_s}};
-    if (const std::wstring here = folder.empty() ? std::wstring() : filedialog::currentFolder(dialog); !here.empty())
-        details.insert(u"arrived"_s, sameFolder(here, folder));
+    std::optional<bool> arrived;
+    if (const std::wstring here = folder.empty() ? std::wstring() : filedialog::currentFolder(dialog); !here.empty()) {
+        arrived = sameFolder(here, folder);
+        details.insert(u"arrived"_s, *arrived);
+    }
     if (!from.isEmpty())
         details.insert(u"from"_s, from);
+    if (filedialog::kind(dialog) != filedialog::Kind::Tessoa) {
+        const filedialog::MoveTrace trace = filedialog::lastMoveTrace();
+        const auto stageEq = [](const char* s, const char* expect) {
+            return s && std::string_view(s) == expect;
+        };
+        const bool addrSame = stageEq(trace.address.stage, "same");
+        const bool addrWent = stageEq(trace.address.stage, "went");
+        const bool nameWent = stageEq(trace.name.stage, "went");
+        if (addrSame)
+            details.insert(u"via"_s, u"same"_s);
+        else if (addrWent)
+            details.insert(u"via"_s, u"addr"_s);
+        else if (nameWent)
+            details.insert(u"via"_s, u"name"_s);
+
+        const auto addStep = [&](const QString& prefix, const filedialog::MoveTrace::Step& s, bool withHadBox) {
+            if (!s.stage || !s.stage[0])
+                return;
+            details.insert(prefix + u"_step"_s, QString::fromLatin1(s.stage));
+            if (s.win32Error)
+                details.insert(prefix + u"_err"_s, static_cast<qint64>(s.win32Error));
+            if (s.setResult >= 0)
+                details.insert(prefix + u"_lresult"_s, static_cast<qint64>(s.setResult));
+            if (s.wantLen >= 0) {
+                details.insert(prefix + u"_want"_s, s.wantLen);
+                details.insert(prefix + u"_ascii"_s, s.wantAscii);
+            }
+            if (s.gotLen >= 0)
+                details.insert(prefix + u"_got"_s, s.gotLen);
+            if (s.beforeLen >= 0)
+                details.insert(prefix + u"_before"_s, s.beforeLen);
+            if (s.diff && s.diff[0])
+                details.insert(prefix + u"_diff"_s, QString::fromLatin1(s.diff));
+            details.insert(prefix + u"_vis"_s, s.boxVisible);
+            if (!s.boxUnicode)
+                details.insert(prefix + u"_unicode"_s, false);
+            if (s.boxReadOnly)
+                details.insert(prefix + u"_readonly"_s, true);
+            if (s.boxDisabled)
+                details.insert(prefix + u"_disabled"_s, true);
+            if (s.boxLimit >= 0)
+                details.insert(prefix + u"_limit"_s, s.boxLimit);
+            if (withHadBox)
+                details.insert(prefix + u"_had_box"_s, s.hadBox);
+        };
+
+        const bool failed = !went || (arrived && !*arrived);
+        if (failed) {
+            addStep(u"addr"_s, trace.address, true);
+            addStep(u"name"_s, trace.name, false);
+            addStep(u"file"_s, trace.file, false);
+        } else {
+            // Even when navigation succeeded, record compact target shape and
+            // any address-bar failure that fell back to goByName (#932).
+            if (addrSame || addrWent) {
+                if (trace.address.wantLen >= 0) {
+                    details.insert(u"addr_want"_s, trace.address.wantLen);
+                    details.insert(u"addr_ascii"_s, trace.address.wantAscii);
+                }
+                if (addrWent)
+                    details.insert(u"addr_had_box"_s, trace.address.hadBox);
+            } else if (nameWent) {
+                if (trace.address.stage && trace.address.stage[0])
+                    addStep(u"addr"_s, trace.address, true);
+                if (trace.name.wantLen >= 0) {
+                    details.insert(u"name_want"_s, trace.name.wantLen);
+                    details.insert(u"name_ascii"_s, trace.name.wantAscii);
+                }
+            }
+        }
+    }
     diagnostics::record(u"dialog-move"_s, std::move(details));
 }
 
 // A move asked for and not tried, which shows nothing: no file manager
 // folder was found ("no-folder"), the dialog was not in front ("not-front"),
-// or the file managers have not answered yet ("waiting").
+// it was hung ("hung") or still initializing ("not-ready"), or the file
+// managers have not answered yet ("waiting").
 void recordSkipped(QLatin1StringView how, HWND dialog, QLatin1StringView why)
 {
     if (diagnostics::enabled())
@@ -169,6 +257,14 @@ DialogJump::DialogJump(Callbacks callbacks)
     g_instance = this;
     m_recheck.setSingleShot(true);
     QObject::connect(&m_recheck, &QTimer::timeout, &m_recheck, [this] { recheck(); });
+    m_rememberTimer.setSingleShot(true);
+    m_rememberTimer.setInterval(500ms);
+    QObject::connect(&m_rememberTimer, &QTimer::timeout, &m_rememberTimer, [this] {
+        if (m_rememberFolder && m_dialog && ::IsWindow(m_dialog) && !integrity::higherThanOurs(m_dialog)) {
+            const HWND dialog = m_dialog;
+            m_worker.post([this, dialog] { recordCurrentFolder(dialog); });
+        }
+    });
     // Out of context: delivered through this (the GUI) thread's message loop.
     m_foregroundHook = ::SetWinEventHook(
         EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, nullptr, &DialogJump::onForeground, 0, 0, WINEVENT_OUTOFCONTEXT);
@@ -244,8 +340,17 @@ void CALLBACK DialogJump::onLocation(HWINEVENTHOOK, DWORD event, HWND hwnd, LONG
             g_instance->m_callbacks.dialogMoved();
         return;
     }
-    if (!g_instance || !hwnd || hwnd != g_instance->m_dialog)
+    if (!g_instance || !hwnd)
         return;
+    if (hwnd != g_instance->m_dialog) {
+        // Navigating inside the dialog updates its child views / crumbs:
+        // debounce a snapshot so we remember the user's manual folder choice.
+        if (g_instance->m_rememberFolder && g_instance->m_dialog && event == EVENT_OBJECT_SHOW
+            && ::IsChild(g_instance->m_dialog, hwnd)) {
+            g_instance->m_rememberTimer.start();
+        }
+        return;
+    }
     if (event == EVENT_SYSTEM_MOVESIZESTART || event == EVENT_SYSTEM_MOVESIZEEND) {
         if (g_instance->m_callbacks.dialogDragged)
             g_instance->m_callbacks.dialogDragged(event == EVENT_SYSTEM_MOVESIZESTART);
@@ -318,8 +423,16 @@ void DialogJump::follow(HWND foreground)
     // only when canFollow allows it); without the service, DialogBar copies
     // the path for manual paste, as for older Tessoa pickers.
     const bool fileDialog = fileWindow(foreground);
-    if (fileDialog && foreground == m_pending)
+    qint64 awaitMs = 0;
+    if (fileDialog && foreground == m_pending) {
+        awaitMs = std::max<qint64>(0,
+            std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - m_pendingSince).count());
         stopAwaiting(); // up, and an event said so this time
+    }
+    if (fileDialog && foreground != m_dialog)
+        m_lastAwaitMs = awaitMs;
+    else if (!fileDialog)
+        m_lastAwaitMs = 0;
     setDialog(fileDialog ? foreground : nullptr, fromManager);
     if (fileDialog)
         return;
@@ -390,7 +503,8 @@ void DialogJump::await(HWND candidate, bool fromManager)
             return;
         stopAwaiting();
         m_pending = candidate;
-        m_pendingUntil = std::chrono::steady_clock::now() + kAwaitFor;
+        m_pendingSince = std::chrono::steady_clock::now();
+        m_pendingUntil = m_pendingSince + kAwaitFor;
         m_pendingStep = kFirstLook;
         m_pendingFront = front;
         // Out of context, its thread only, and only while awaited (onPending).
@@ -417,6 +531,8 @@ void DialogJump::recheck()
     const bool front = ::GetForegroundWindow() == dialog;
     if (fileDialog && front) {
         const bool fromManager = std::erase(m_wentToManager, dialog) > 0 || m_pendingFromManager;
+        m_lastAwaitMs = std::max<qint64>(0,
+            std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - m_pendingSince).count());
         stopAwaiting();
         setDialog(dialog, fromManager);
         return;
@@ -471,7 +587,11 @@ void DialogJump::setDialog(HWND dialog, bool fromManager)
 {
     if (!dialog && !m_dialog)
         return;
+    const HWND previous = m_dialog;
     if (dialog != m_dialog) {
+        m_rememberTimer.stop();
+        if (m_rememberFolder && previous && ::IsWindow(previous) && !integrity::higherThanOurs(previous))
+            m_worker.post([this, previous] { recordCurrentFolder(previous); });
         for (HWINEVENTHOOK* hook : {&m_locationHook, &m_dragHook}) {
             if (*hook) {
                 ::UnhookWinEvent(*hook);
@@ -492,27 +612,38 @@ void DialogJump::setDialog(HWND dialog, bool fromManager)
                 &DialogJump::onLocation, process, thread, WINEVENT_OUTOFCONTEXT);
         }
     }
-    setRegistered(m_hotkeyEnabled && canFollow(dialog));
+    setRegistered(!m_hotkey.isEmpty() && canFollow(dialog));
     if (m_callbacks.dialogChanged)
         m_callbacks.dialogChanged(dialog);
 
-    if (dialog && m_autoJump && canFollow(dialog) && !(m_callbacks.keptOut && m_callbacks.keptOut(dialog))) {
+    if (dialog && (m_autoJump || m_rememberFolder) && canFollow(dialog)
+        && !(m_callbacks.keptOut && m_callbacks.keptOut(dialog))) {
         std::erase_if(m_seen, [dialog](HWND seen) { return seen != dialog && (!::IsWindow(seen) || !::IsWindowVisible(seen)); });
         const bool first = std::ranges::find(m_seen, dialog) == m_seen.end();
         if (first)
             m_seen.push_back(dialog);
-        if (jumptargets::goesByItself(first, fromManager, m_atOpen, first && filedialog::hasFolderBox(dialog))) {
-            m_worker.post([this, dialog, first = first && !fromManager, told = watchTold(&m_recheck, "auto"_L1, dialog)] {
-                autoJump(dialog, first, *told);
+        const bool ownBox = first && filedialog::hasFolderBox(dialog);
+        const bool doAuto = m_autoJump && jumptargets::goesByItself(first, fromManager, m_atOpen, ownBox);
+        const bool doRemember = jumptargets::remembersOnOpen(first, m_rememberFolder, ownBox);
+        if (doAuto) {
+            m_worker.post([this, dialog, first = first && !fromManager, doRemember,
+                              told = watchTold(&m_recheck, "auto"_L1, dialog)] {
+                autoJump(dialog, first, doRemember, *told);
             });
+        } else if (doRemember) {
+            m_worker.post([this, dialog] { rememberJump(dialog); });
         }
     }
 }
 
-void DialogJump::setHotkeyEnabled(bool on)
+void DialogJump::setHotkey(const QString& shortcut)
 {
-    m_hotkeyEnabled = on;
-    setRegistered(on && canFollow(m_dialog));
+    if (m_hotkey != shortcut) {
+        setRegistered(false);
+        m_hotkey = shortcut;
+        m_warned = false;
+    }
+    refreshElevated();
 }
 
 bool DialogJump::canFollow(HWND dialog) const
@@ -536,7 +667,7 @@ bool DialogJump::elevatedNav(HWND dialog) const
 
 void DialogJump::refreshElevated()
 {
-    setRegistered(m_hotkeyEnabled && canFollow(m_dialog));
+    setRegistered(!m_hotkey.isEmpty() && canFollow(m_dialog));
 }
 
 void DialogJump::setRegistered(bool on)
@@ -544,13 +675,16 @@ void DialogJump::setRegistered(bool on)
     if (on == m_registered)
         return;
     if (!on) {
-        m_callbacks.setHotkey(false);
+        m_callbacks.setHotkey({});
         m_registered = false;
         return;
     }
-    m_registered = m_callbacks.setHotkey(true);
-    if (!m_registered && !std::exchange(m_warned, true))
-        qWarning() << "Ctrl+G is taken by another program: no jumping to the file manager's folder in file dialogs";
+    m_registered = m_callbacks.setHotkey(m_hotkey);
+    if (!m_registered && !std::exchange(m_warned, true)) {
+        const DWORD error = ::GetLastError();
+        qWarning("DialogJump: RegisterHotKey failed (Windows error %lu)", error);
+        diagnostics::record(u"dialog-hotkey-failed"_s, {{u"win32_error"_s, static_cast<qint64>(error)}});
+    }
 }
 
 void DialogJump::noteSent(HWND dialog, const std::wstring& folder, const std::wstring& front)
@@ -561,7 +695,7 @@ void DialogJump::noteSent(HWND dialog, const std::wstring& folder, const std::ws
         m_sentTo.emplace_back(dialog, jumptargets::Sent {folder, front});
 }
 
-void DialogJump::autoJump(HWND dialog, bool first, std::atomic<bool>& told)
+void DialogJump::autoJump(HWND dialog, bool first, bool fallbackRemember, std::atomic<bool>& told)
 {
     const bool elevated = integrity::higherThanOurs(dialog);
     if (elevated && !elevatedNav(dialog)) {
@@ -573,6 +707,10 @@ void DialogJump::autoJump(HWND dialog, bool first, std::atomic<bool>& told)
     // Tessoa may have only background tabs with a path (Home in front).
     // Keep those for Ctrl+G, never silently change a Save dialog to one.
     if (folders.empty() || folders.front().manualOnly) {
+        if (fallbackRemember) {
+            rememberJump(dialog);
+            return;
+        }
         recordSkipped("auto"_L1, dialog, "no-folder"_L1);
         return;
     }
@@ -598,12 +736,24 @@ void DialogJump::autoJump(HWND dialog, bool first, std::atomic<bool>& told)
         noteSent(dialog, folder, folder);
         return;
     }
+    if (::IsHungAppWindow(dialog)) {
+        recordSkipped("auto"_L1, dialog, "hung"_L1);
+        return;
+    }
     filedialog::waitForFront(dialog);
-    if (first) // where it opened: to go back to, and not to be gone to after us
-        filedialog::waitForLocation(dialog);
+    if (first && !filedialog::waitForLocation(dialog)) {
+        // Still initializing (white-screened / empty crumbs) or hung: do not
+        // click its address bar or fall back to its file name box.
+        recordSkipped("auto"_L1, dialog, ::IsHungAppWindow(dialog) ? "hung"_L1 : "not-ready"_L1);
+        return;
+    }
     if (::GetForegroundWindow() != dialog) {
         recordSkipped("auto"_L1, dialog, "not-front"_L1);
         return; // the user has gone on
+    }
+    if (::IsHungAppWindow(dialog)) {
+        recordSkipped("auto"_L1, dialog, "hung"_L1);
+        return;
     }
     const std::wstring from = filedialog::currentFolder(dialog);
     if (sameFolder(from, folder)) {
@@ -618,8 +768,67 @@ void DialogJump::autoJump(HWND dialog, bool first, std::atomic<bool>& told)
         return;
     }
     noteSent(dialog, folder, folder);
+    if (m_rememberFolder && m_callbacks.rememberFolder)
+        m_callbacks.rememberFolder(foreground::programOf(dialog), folder);
     if (m_callbacks.autoJumped)
         m_callbacks.autoJumped(dialog, from);
+}
+
+void DialogJump::rememberJump(HWND dialog)
+{
+    if (!m_callbacks.rememberedFolder)
+        return;
+    const bool elevated = integrity::higherThanOurs(dialog);
+    if (elevated && !elevatedNav(dialog))
+        return;
+    const QString program = foreground::programOf(dialog);
+    if (program.isEmpty())
+        return;
+    const std::wstring remembered = m_callbacks.rememberedFolder(program);
+    if (!reachableRememberedFolder(remembered)) {
+        if (!remembered.empty())
+            recordSkipped("remember"_L1, dialog, "unreachable"_L1);
+        return;
+    }
+    const std::wstring folder = elevated ? remembered : jumptargets::destination(remembered, false);
+    if (elevated) {
+        m_callbacks.navigateElevated(dialog, folder);
+        return;
+    }
+    if (::IsHungAppWindow(dialog)) {
+        recordSkipped("remember"_L1, dialog, "hung"_L1);
+        return;
+    }
+    filedialog::waitForFront(dialog);
+    if (!filedialog::waitForLocation(dialog)) {
+        recordSkipped("remember"_L1, dialog, ::IsHungAppWindow(dialog) ? "hung"_L1 : "not-ready"_L1);
+        return;
+    }
+    if (::GetForegroundWindow() != dialog || ::IsHungAppWindow(dialog)) {
+        recordSkipped("remember"_L1, dialog, ::IsHungAppWindow(dialog) ? "hung"_L1 : "not-front"_L1);
+        return;
+    }
+    const std::wstring from = filedialog::currentFolder(dialog);
+    if (sameFolder(from, folder))
+        return;
+    const auto began = std::chrono::steady_clock::now();
+    const bool went = goToFolder(dialog, folder);
+    recordMove("remember"_L1, dialog, went, began, folder);
+    if (went && m_callbacks.autoJumped)
+        m_callbacks.autoJumped(dialog, from);
+}
+
+void DialogJump::recordCurrentFolder(HWND dialog)
+{
+    if (!m_rememberFolder || !m_callbacks.rememberFolder || !dialog || !::IsWindow(dialog)
+        || integrity::higherThanOurs(dialog) || ::IsHungAppWindow(dialog))
+        return;
+    const QString program = foreground::programOf(dialog);
+    if (program.isEmpty())
+        return;
+    const std::wstring current = filedialog::currentFolder(dialog);
+    if (!current.empty())
+        m_callbacks.rememberFolder(program, current);
 }
 
 void DialogJump::jump()
@@ -632,7 +841,7 @@ void DialogJump::jump()
         return;
     if (isCompanion(::GetForegroundWindow()))
         ::SetForegroundWindow(dialog); // ours is in front, so it may hand that on
-    m_worker.post([this, dialog, elevated, told = watchTold(&m_recheck, "ctrl+g"_L1, dialog)] {
+    m_worker.post([this, dialog, elevated, told = watchTold(&m_recheck, "hotkey"_L1, dialog)] {
         std::vector<std::wstring> folders;
         std::vector<filemanager::Kind> shownIn;
         for (const auto& folder : filemanager::openFolders()) {
@@ -641,7 +850,7 @@ void DialogJump::jump()
         }
         *told = true;
         if (folders.empty()) {
-            recordSkipped("ctrl+g"_L1, dialog, "no-folder"_L1);
+            recordSkipped("hotkey"_L1, dialog, "no-folder"_L1);
             return;
         }
         std::erase_if(m_sentTo, [dialog](const auto& sent) {
@@ -654,6 +863,8 @@ void DialogJump::jump()
             const std::wstring folder = jumptargets::next(folders, {}, sent);
             m_callbacks.navigateElevated(dialog, folder); // the helper drives it
             noteSent(dialog, folder, folders.front());
+            if (m_rememberFolder && m_callbacks.rememberFolder)
+                m_callbacks.rememberFolder(foreground::programOf(dialog), folder);
             return;
         }
         filedialog::waitForFront(dialog);
@@ -663,11 +874,14 @@ void DialogJump::jump()
         const auto began = std::chrono::steady_clock::now();
         const bool went = goToFolder(dialog, folder);
         const auto from = shownIn[std::ranges::find(folders, folder) - folders.begin()]; // next() is one of them
-        recordMove("ctrl+g"_L1, dialog, went, began, folder, managerId(from));
-        if (went)
+        recordMove("hotkey"_L1, dialog, went, began, folder, managerId(from));
+        if (went) {
             noteSent(dialog, folder, folders.front());
-        else
-            qWarning() << "Ctrl+G: the file dialog did not go to the folder";
+            if (m_rememberFolder && m_callbacks.rememberFolder)
+                m_callbacks.rememberFolder(foreground::programOf(dialog), folder);
+        } else {
+            qWarning() << "Dialog shortcut: the file dialog did not go to the folder";
+        }
     });
 }
 
@@ -718,17 +932,30 @@ void DialogJump::go(HWND dialog, std::wstring path, filedialog::Destination dest
         if (destination == filedialog::Destination::FileLocation) {
             const bool went = inFront && filedialog::revealFile(dialog, path);
             recordMove("bar-file-location"_L1, dialog, went, began);
+            if (went && m_rememberFolder && m_callbacks.rememberFolder) {
+                const QFileInfo info(QString::fromStdWString(path));
+                const QString folder = QDir::toNativeSeparators(info.isDir() ? info.filePath() : info.path());
+                m_callbacks.rememberFolder(foreground::programOf(dialog), folder.toStdWString());
+            }
             return;
         }
         if (destination == filedialog::Destination::Folder) {
-            const bool went = filedialog::goTo(dialog, jumptargets::destination(path, false));
+            const std::wstring dest = jumptargets::destination(path, false);
+            const bool went = filedialog::goTo(dialog, dest);
             recordMove("bar-folder"_L1, dialog, went, began, path);
+            if (went && m_rememberFolder && m_callbacks.rememberFolder)
+                m_callbacks.rememberFolder(foreground::programOf(dialog), dest);
             if (!went)
                 qWarning() << "The file dialog did not go to a folder found in it";
             return;
         }
         const bool open = destination == filedialog::Destination::OpenFile;
         const bool went = filedialog::goToFile(dialog, path, open);
+        if (went && m_rememberFolder && m_callbacks.rememberFolder) {
+            const QFileInfo info(QString::fromStdWString(path));
+            const QString folder = QDir::toNativeSeparators(info.isDir() ? info.filePath() : info.path());
+            m_callbacks.rememberFolder(foreground::programOf(dialog), folder.toStdWString());
+        }
         if (!open) // opened, the dialog is gone: nothing of it to tell
             recordMove("bar-file"_L1, dialog, went, began);
         if (!went)

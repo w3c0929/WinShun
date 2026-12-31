@@ -2,6 +2,7 @@
 
 #include "ContentPattern.h"
 #include "ContentScanner.h"
+#include "DiagnosticLog.h"
 #include "Documents.h"
 #include "TextUtil.h"
 #include "Win32Util.h"
@@ -43,7 +44,8 @@ constexpr std::size_t kOrderTail = 1024;
 // 7: texts shared by documents, segment files v5 (contents ordered by bisection);
 // 8: documents too large for the size limit flagged (kLarge; a 7 is read, its empty documents dirty)
 // 9: legacy doc/dot/wps/wpt/xls/xlt/et/ett documents re-read once (RTF/MHTML/Word-XML/Word-95 fixes)
-constexpr std::uint32_t kStateVersion = 9;
+// 10: workbooks can contain more than 16 MiB of searchable text
+constexpr std::uint32_t kStateVersion = 10;
 constexpr std::uint32_t kReadableVersion = 7; // the oldest state restore() still reads
 // The text file is rewritten once texts no document has take more than
 // this, and more than the others.
@@ -65,16 +67,22 @@ bool isDead(std::uint8_t state) noexcept
     return (state & kBase) == kDead;
 }
 
-bool isLegacyDocExtension(std::string_view name, std::size_t extLength) noexcept
+bool needsReExtraction(std::uint32_t version, std::uint8_t state, std::string_view name, std::size_t extLength) noexcept
 {
-    if (extLength < 2 || extLength > 3 || extLength > name.size())
+    if (extLength < 2 || extLength > 4 || extLength > name.size())
         return false;
-    std::array<char, 3> ext {};
+    std::array<char, 4> ext {};
     const std::size_t start = name.size() - extLength;
     for (std::size_t i = 0; i < extLength; ++i)
         ext[i] = static_cast<char>(text::fold(name[start + i]));
+    const std::string_view suffix(ext.data(), extLength);
     static constexpr std::array<std::string_view, 8> kLegacy {"doc", "dot", "et", "ett", "wps", "wpt", "xls", "xlt"};
-    return std::ranges::binary_search(kLegacy, std::string_view(ext.data(), extLength));
+    if (version < 9 && std::ranges::binary_search(kLegacy, suffix))
+        return true;
+    // The truncation flag is inside the compressed text, not the snapshot.
+    // Queue the affected types once instead of reading every cache at startup.
+    static constexpr std::array<std::string_view, 8> kBooks {"et", "ett", "xls", "xlsm", "xlsx", "xlt", "xltm", "xltx"};
+    return version < 10 && (state & kBase) == kLive && std::ranges::binary_search(kBooks, suffix);
 }
 
 // Whether a search can go by the document instead of reading the file.
@@ -154,6 +162,18 @@ struct Print {
     grams::Fingerprint fingerprint() const noexcept { return {high, low}; }
 };
 static_assert(sizeof(Print) == 16);
+
+// An older index can have the same fingerprint under two content IDs
+// across a flush (#899). Only the lookup table needs a unique key. Keep
+// both IDs in postings and documents so neither copy loses its matches.
+void sortUniquePrints(std::vector<Print>& prints)
+{
+    std::sort(prints.begin(), prints.end(), [](const Print& a, const Print& b) {
+        return std::tie(a.high, a.low, a.content) < std::tie(b.high, b.low, b.content);
+    });
+    prints.erase(std::unique(prints.begin(), prints.end(),
+        [](const Print& a, const Print& b) { return a.fingerprint() == b.fingerprint(); }), prints.end());
+}
 
 struct SegmentBlock {
     grams::Key key; // its first
@@ -486,6 +506,7 @@ public:
             static_cast<std::uint32_t>(m_table.size())};
         const std::uint64_t end
             = sizeof header + m_printCount * sizeof(Print) + m_listedCount * sizeof(std::uint32_t) + postingBytes;
+        m_bytes = aligned8(end) + (m_blocks.size() + 1) * sizeof(SegmentBlock) + m_table.size();
         constexpr char zeros[8] = {};
         m_finished = put(zeros, static_cast<std::size_t>(aligned8(end) - end))
             && put(m_blocks.data(), m_blocks.size() * sizeof(SegmentBlock)) && put(&sentinel, sizeof sentinel)
@@ -493,6 +514,8 @@ public:
         m_file.close();
         return m_finished;
     }
+
+    std::uint64_t bytes() const noexcept { return m_finished ? m_bytes : 0; }
 
 private:
     static constexpr std::size_t kBufferBytes = 1 << 20;
@@ -516,6 +539,7 @@ private:
     // reads back: about 20 ms a segment, one segment at a time.
     QFile m_file;
     bool m_finished = false;
+    std::uint64_t m_bytes = 0;
     std::uint32_t m_contentBegin;
     std::uint32_t m_contentEnd;
     std::uint32_t m_level;
@@ -971,15 +995,29 @@ Collector::Collector(TextEncoding encoding, unsigned ansiCodePage)
     , m_codePage(ansiCodePage)
     , m_trigrams((kTrigrams + 63) / 64, 0)
 {
-    if (encoding == TextEncoding::Ansi) {
-        CPINFO info {};
-        m_doubleByte = ::GetCPInfo(ansiCodePage, &info) && info.MaxCharSize > 1;
-    }
 }
 
 void Collector::feed(const char* data, std::size_t size)
 {
+    std::string joined;
+    if (!m_carry.empty() && (m_encoding == TextEncoding::Undecided || m_encoding == TextEncoding::Ansi)) {
+        joined = std::exchange(m_carry, {});
+        joined.append(data, size);
+        data = joined.data();
+        size = joined.size();
+    }
+    if (m_encoding == TextEncoding::Undecided) {
+        const auto ascii = asciiRun(reinterpret_cast<const unsigned char*>(data), size);
+        if (ascii == size)
+            return;
+        data += ascii;
+        size -= ascii;
+        m_encoding = ContentScanner::detectUnmarked({data, size});
+    }
     switch (m_encoding) {
+    case TextEncoding::Undecided:
+        m_carry.assign(data, size); // the first non-ASCII character is split
+        break;
     case TextEncoding::Utf8:
         feedUtf8(data, size);
         break;
@@ -988,7 +1026,11 @@ void Collector::feed(const char* data, std::size_t size)
         feedUtf16(data, size);
         break;
     case TextEncoding::Ansi:
-        if (m_doubleByte) {
+        if (!m_doubleByte.has_value()) {
+            CPINFO info {};
+            m_doubleByte = ::GetCPInfo(m_codePage, &info) && info.MaxCharSize > 1;
+        }
+        if (*m_doubleByte) {
             feedAnsi(data, size);
         } else {
             // A single-byte code page: ASCII below 0x80, no CJK characters.
@@ -1135,23 +1177,7 @@ void Collector::feedUtf16(const char* p, std::size_t n)
 void Collector::feedAnsi(const char* p, std::size_t n)
 {
     // Whole characters only: a lead byte at the end waits for the next chunk.
-    std::string joined;
-    if (!m_carry.empty()) {
-        joined = std::exchange(m_carry, {});
-        joined.append(p, n);
-        p = joined.data();
-        n = joined.size();
-    }
-    std::size_t end = 0;
-    while (end < n) {
-        if (::IsDBCSLeadByteEx(m_codePage, static_cast<BYTE>(p[end]))) {
-            if (end + 1 >= n)
-                break;
-            end += 2;
-        } else {
-            ++end;
-        }
-    }
+    const std::size_t end = ContentScanner::wholeBytes({p, n}, TextEncoding::Ansi, m_codePage);
     m_carry.assign(p + end, n - end);
     if (end == 0)
         return;
@@ -1208,6 +1234,10 @@ void Collector::add(char32_t c)
 
 std::vector<Key> Collector::finish()
 {
+    if (m_encoding == TextEncoding::Undecided && !m_carry.empty()) {
+        m_encoding = TextEncoding::Ansi; // no next chunk to complete a UTF-8 character
+        feed("", 0);
+    }
     std::sort(m_keys.begin(), m_keys.end());
     m_keys.erase(std::unique(m_keys.begin(), m_keys.end()), m_keys.end());
     std::size_t count = m_keys.size();
@@ -1370,7 +1400,8 @@ bool ExtensionFilter::matches(std::string_view name, std::size_t extLength) cons
 class ContentIndex::Segment {
 public:
     // `written`: just now (SegmentWriter), so maybe in the system's cache alone.
-    static std::shared_ptr<const Segment> open(const QString& path, std::uint64_t number, bool written = false);
+    static std::shared_ptr<const Segment> open(const QString& path, std::uint64_t number, bool written = false,
+        std::uint64_t outputBytes = 0);
     ~Segment()
     {
         if (m_view)
@@ -1479,7 +1510,7 @@ private:
         : m_number(number)
     {
     }
-    bool validate() const noexcept;
+    const char* validationError() const;
     // What follows a key in the table; `posting` is where its posting would
     // start, and moves past it.
     static void readEntry(NumberReader& r, Entry& e, std::uint64_t& posting) noexcept;
@@ -1500,9 +1531,23 @@ private:
 };
 
 std::shared_ptr<const ContentIndex::Segment> ContentIndex::Segment::open(
-    const QString& path, std::uint64_t number, bool written)
+    const QString& path, std::uint64_t number, bool written, std::uint64_t outputBytes)
 {
     std::shared_ptr<Segment> s(new Segment(number));
+    LARGE_INTEGER size {};
+    const auto fail = [&](const char* stage, DWORD error = ERROR_SUCCESS) -> std::shared_ptr<const Segment> {
+        using namespace Qt::StringLiterals;
+        QJsonObject details {{u"segment"_s, static_cast<qint64>(number)}, {u"stage"_s, QString::fromLatin1(stage)},
+            {u"bytes"_s, size.QuadPart}, {u"fresh"_s, written}};
+        if (outputBytes)
+            details.insert(u"output_bytes"_s, static_cast<qint64>(outputBytes));
+        if (error)
+            details.insert(u"win32_error"_s, static_cast<qint64>(error));
+        qWarning("WinShun: content index segment %llu failed at %s (bytes=%lld, output_bytes=%llu, win32=%lu)",
+            static_cast<unsigned long long>(number), stage, size.QuadPart, static_cast<unsigned long long>(outputBytes), error);
+        diagnostics::record(u"content-segment-failed"_s, std::move(details));
+        return nullptr;
+    };
     const std::wstring native = win32::longPath(QDir::toNativeSeparators(path).toStdWString());
     // Shared for writing too: makeDurable() opens it so, for a moment.
     // A freshly written segment may briefly be held by an antivirus scanner
@@ -1511,50 +1556,50 @@ std::shared_ptr<const ContentIndex::Segment> ContentIndex::Segment::open(
     for (int attempt = 0;; ++attempt) {
         s->m_file.reset(::CreateFileW(native.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
             nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr));
-        if (s->m_file.valid() || !written || attempt >= 20)
+        if (s->m_file.valid())
             break;
         const DWORD err = ::GetLastError();
-        if (err != ERROR_SHARING_VIOLATION && err != ERROR_ACCESS_DENIED)
-            break;
+        if (!written || attempt >= 20 || (err != ERROR_SHARING_VIOLATION && err != ERROR_ACCESS_DENIED))
+            return fail("open", err);
         std::this_thread::sleep_for(std::chrono::milliseconds(25));
     }
     if (written) {
         s->m_path = native;
         s->m_durable.store(false, std::memory_order_relaxed);
     }
-    LARGE_INTEGER size {};
-    if (!s->m_file.valid() || !::GetFileSizeEx(s->m_file.get(), &size)
-        || size.QuadPart < static_cast<LONGLONG>(sizeof(SegmentHeader)))
-        return nullptr;
+    if (!::GetFileSizeEx(s->m_file.get(), &size))
+        return fail("file-size", ::GetLastError());
+    if (size.QuadPart < static_cast<LONGLONG>(sizeof(SegmentHeader)))
+        return fail("short-header");
     s->m_mapping.reset(::CreateFileMappingW(s->m_file.get(), nullptr, PAGE_READONLY, 0, 0, nullptr));
     if (!s->m_mapping.valid())
-        return nullptr;
+        return fail("create-mapping", ::GetLastError());
     s->m_view = ::MapViewOfFile(s->m_mapping.get(), FILE_MAP_READ, 0, 0, 0);
     if (!s->m_view)
-        return nullptr;
+        return fail("map-view", ::GetLastError());
     s->m_size = static_cast<std::uint64_t>(size.QuadPart);
     const auto* bytes = static_cast<const std::uint8_t*>(s->m_view);
     std::memcpy(&s->m_header, bytes, sizeof(SegmentHeader));
     const SegmentHeader& h = s->m_header;
     if (std::memcmp(h.magic, kSegmentMagic, sizeof h.magic) != 0 || h.version != kSegmentVersion)
-        return nullptr;
+        return fail("header-format");
     if (h.contentBegin > h.contentEnd || h.contentEnd > kMaxIds || h.printCount > h.contentEnd - h.contentBegin
         || h.listedCount > h.contentEnd - h.contentBegin || h.postingBytes > std::numeric_limits<std::uint32_t>::max()
         || h.tableBytes > std::numeric_limits<std::uint32_t>::max())
-        return nullptr;
+        return fail("header-counts");
     const std::uint64_t listedAt = sizeof(SegmentHeader) + std::uint64_t {h.printCount} * sizeof(Print);
     const std::uint64_t postingsAt = listedAt + std::uint64_t {h.listedCount} * sizeof(ContentId);
     const std::uint64_t blocksAt = aligned8(postingsAt + h.postingBytes);
     const std::uint64_t tableAt = blocksAt + (blocksFor(h.keyCount) + 1) * sizeof(SegmentBlock);
     if (tableAt + h.tableBytes != s->m_size)
-        return nullptr;
+        return fail("layout-size");
     s->m_prints = reinterpret_cast<const Print*>(bytes + sizeof(SegmentHeader));
     s->m_listed = h.listedCount > 0 ? reinterpret_cast<const ContentId*>(bytes + listedAt) : nullptr;
     s->m_postings = bytes + postingsAt;
     s->m_blocks = reinterpret_cast<const SegmentBlock*>(bytes + blocksAt);
     s->m_table = bytes + tableAt;
-    if (!s->validate())
-        return nullptr;
+    if (const char* error = s->validationError())
+        return fail(error);
     return s;
 }
 
@@ -1574,14 +1619,14 @@ void ContentIndex::Segment::makeDurable() const
 
 // Every lookup stays inside the file, whatever it holds: the table is read
 // through once here; postings decode to numbers in range, whatever their bits.
-bool ContentIndex::Segment::validate() const noexcept
+const char* ContentIndex::Segment::validationError() const
 {
     const SegmentHeader& h = m_header;
     for (std::uint32_t j = 0; j < h.printCount; ++j) {
         const Print& p = m_prints[j];
         if (p.content < h.contentBegin || p.content >= h.contentEnd
             || (j > 0 && !(m_prints[j - 1].fingerprint() < p.fingerprint())))
-            return false;
+            return "fingerprints";
     }
     const std::uint64_t universe = h.contentEnd - h.contentBegin;
     if (m_listed) { // contents of the segment, each once
@@ -1589,7 +1634,7 @@ bool ContentIndex::Segment::validate() const noexcept
         for (std::uint32_t j = 0; j < h.listedCount; ++j) {
             const ContentId c = m_listed[j];
             if (c < h.contentBegin || c >= h.contentEnd || seen[c - h.contentBegin])
-                return false;
+                return "listed-contents";
             seen[c - h.contentBegin] = true;
         }
     }
@@ -1597,12 +1642,12 @@ bool ContentIndex::Segment::validate() const noexcept
     const auto blockCount = static_cast<std::uint32_t>(blocksFor(h.keyCount));
     if (m_blocks[0].entry != 0 || m_blocks[blockCount].entry != h.tableBytes
         || m_blocks[blockCount].posting != h.postingBytes)
-        return false;
+        return "block-sentinel";
     std::uint64_t offset = 0;
     for (std::uint32_t b = 0; b < blockCount; ++b) {
         const SegmentBlock* const block = m_blocks + b;
-        if (block->posting != offset || block->entry > block[1].entry)
-            return false;
+        if (block->posting != offset || block->entry > block[1].entry || block[1].entry > h.tableBytes)
+            return "block-offset";
         NumberReader r(m_table + block->entry, m_table + block[1].entry);
         grams::Key key = block->key;
         const std::uint32_t n = std::min(kBlockKeys, h.keyCount - b * kBlockKeys);
@@ -1610,31 +1655,31 @@ bool ContentIndex::Segment::validate() const noexcept
             if (i > 0) {
                 const std::uint64_t step = r.next();
                 if (step == 0 || step > std::numeric_limits<grams::Key>::max() - key)
-                    return false;
+                    return "key-delta";
                 key += step;
             }
             const std::uint64_t count = r.next();
             if (!r.ok() || count == 0 || count > universe)
-                return false;
+                return "posting-count";
             if (count <= kInline) {
                 std::uint64_t next = 0; // the first place the next number can stand for
                 for (std::uint64_t k = 0; k < count; ++k) {
                     const std::uint64_t skipped = r.next();
                     if (!r.ok() || skipped >= places - next)
-                        return false;
+                        return "inline-content";
                     next += skipped + 1;
                 }
             } else {
                 const std::uint64_t size = r.next();
                 if (!r.ok() || size > h.postingBytes - offset)
-                    return false;
+                    return "posting-size";
                 offset += size;
             }
         }
         if (!r.atEnd() || (b + 1 < blockCount && block[1].key <= key))
-            return false;
+            return "block-end";
     }
-    return offset == h.postingBytes;
+    return offset == h.postingBytes ? nullptr : "posting-end";
 }
 
 void ContentIndex::Segment::readEntry(NumberReader& r, Entry& e, std::uint64_t& posting) noexcept
@@ -2468,9 +2513,8 @@ bool ContentIndex::add(EntryId entry, std::span<const grams::Key> keys, bool emp
     };
     if (m_docEntry.size() >= kMaxIds)
         return refuse();
-    // As looked up before, unless the contents were numbered anew meanwhile
-    // (merge); one added meanwhile is in memory. (One added and written to a
-    // segment meanwhile is missed: the grams get a content of their own.)
+    // A copy added since the shared lookup is still in memory unless a
+    // flush finished. In that case search the segments again too (#899).
     ContentId content = known;
     if (print && generation != m_generation) {
         content = findContent(*print);
@@ -2606,7 +2650,7 @@ bool ContentIndex::flush(std::unique_lock<std::shared_mutex>& lock)
     for (const EncodedKeys& e : encoded)
         writer.add(e);
     const bool wrote = writer.finish();
-    auto segment = wrote ? Segment::open(path, number, true) : nullptr;
+    auto segment = wrote ? Segment::open(path, number, true, writer.bytes()) : nullptr;
 
     lock.lock();
     m_flushing = false;
@@ -2618,7 +2662,7 @@ bool ContentIndex::flush(std::unique_lock<std::shared_mutex>& lock)
     m_writing.reset();
     if (!segment) { // the pairs go back to memory, before those that came since
         qWarning("WinShun: content index flush segment %llu failed (%s)", static_cast<unsigned long long>(number),
-            wrote ? "open" : "write");
+            wrote ? "read-back" : "write");
         m_memory.insert(m_memory.begin(), writing->begin(), writing->end());
         m_obsolete.push_back(number);
         return false;
@@ -2630,6 +2674,7 @@ bool ContentIndex::flush(std::unique_lock<std::shared_mutex>& lock)
     m_flushBuffers = std::move(buffers);
     m_segments.push_back(std::move(segment));
     std::erase_if(m_memoryContents, [&](const auto& c) { return c.second < end; });
+    ++m_generation;
     return true;
 }
 
@@ -2791,13 +2836,12 @@ bool ContentIndex::mergeTail(std::size_t count)
     std::vector<Print> prints;
     for (const auto& s : segments)
         prints.insert(prints.end(), s->prints().begin(), s->prints().end());
-    std::sort(prints.begin(), prints.end(),
-        [](const Print& a, const Print& b) { return a.fingerprint() < b.fingerprint(); });
+    sortUniquePrints(prints);
     SegmentWriter writer(path, segments.front()->contentBegin(), segments.back()->contentEnd(), level, prints);
     forEachKey(segments, {}, 0, std::numeric_limits<grams::Key>::max(),
         [&](grams::Key key, const std::vector<ContentId>& contents) { writer.add(key, contents); });
     const bool wrote = writer.finish();
-    auto merged = wrote ? Segment::open(path, number, true) : nullptr;
+    auto merged = wrote ? Segment::open(path, number, true, writer.bytes()) : nullptr;
 
     std::unique_lock lock(m_mutex);
     // The same segments must still be there, side by side: clear() may have
@@ -2806,7 +2850,7 @@ bool ContentIndex::mergeTail(std::size_t count)
     if (!merged || static_cast<std::size_t>(m_segments.end() - at) < count
         || !std::equal(segments.begin(), segments.end(), at)) {
         qWarning("WinShun: content index tail merge segment %llu failed (%s)", static_cast<unsigned long long>(number),
-            !wrote ? "write" : !merged ? "open" : "segments-changed");
+            !wrote ? "write" : !merged ? "read-back" : "segments-changed");
         m_obsolete.push_back(number);
         return false;
     }
@@ -3015,8 +3059,7 @@ bool ContentIndex::merge(int threads)
         if (p.content < contentEnd && newId[p.content] != kNoContent)
             keptPrints.push_back({p.high, p.low, newId[p.content]});
     }
-    std::sort(keptPrints.begin(), keptPrints.end(),
-        [](const Print& a, const Print& b) { return a.fingerprint() < b.fingerprint(); });
+    sortUniquePrints(keptPrints);
     prints = {};
 
     // A key's contents numbered anew, ascending again: sorted when they are
@@ -3093,13 +3136,13 @@ bool ContentIndex::merge(int threads)
         }
     } // joins
     const bool wrote = writer.finish();
-    auto merged = wrote ? Segment::open(path, number, true) : nullptr;
+    auto merged = wrote ? Segment::open(path, number, true, writer.bytes()) : nullptr;
 
     std::unique_lock lock(m_mutex);
     const std::size_t inMemory = m_memory.size() + (m_writing ? m_writing->size() : 0); // what it took, unless more came
     if (!merged || m_docEntry.size() != docCount || inMemory != memory.size() || m_contentEnd != contentEnd) {
         qWarning("WinShun: content index full merge segment %llu failed (%s)", static_cast<unsigned long long>(number),
-            !wrote ? "write" : !merged ? "open" : "concurrent-update");
+            !wrote ? "write" : !merged ? "read-back" : "concurrent-update");
         m_obsolete.push_back(number);
         return false;
     }
@@ -3412,15 +3455,12 @@ bool ContentIndex::restore(std::span<const char> data, std::size_t entryCount, c
                 // yet: their files are opened again (not read: the size
                 // decides), as when the size limit goes up.
                 m_docState[d] |= kDirty;
-            } else if (version < 9 && !(state & kLarge) && index && m_docEntry[d] < index->slotCount()) {
-                // Legacy .doc/.xls/.wps/.et files saved as RTF, MHTML, Word 2003
-                // XML or Word 6/95 were previously indexed as raw text or empty:
-                // re-extract only those once on upgrade.
+            } else if (upgraded && !(state & kLarge) && index && m_docEntry[d] < index->slotCount()) {
                 const EntryScan& e = index->scan(m_docEntry[d]);
                 if (!e.isDeleted() && !(e.flags & EntryFlag::Directory)) {
                     std::size_t extLen = 0;
                     const std::string_view nm = index->fileName(e, extLen);
-                    if (isLegacyDocExtension(nm, extLen))
+                    if (needsReExtraction(version, state, nm, extLen))
                         m_docState[d] |= kDirty;
                 }
             }

@@ -56,9 +56,14 @@ std::string prettyFolder(const std::string& raw, bool zh)
     return raw;
 }
 
-std::string boxSummary(const Box& b, Lang lang)
+std::string boxSummary(const Box& b, Lang lang, const std::string& storageParent)
 {
     const bool zh = lang != Lang::En;
+    const auto folder = [&](const Tab& tab) {
+        if (!storageParent.empty() && !storageCategory(tab).empty())
+            return resolveTabPath(tab, storageParent);
+        return prettyFolder(tab.folderPath, zh);
+    };
     std::string parts;
     if (b.tabs.size() > 1) {
         for (std::size_t i = 0; i < b.tabs.size(); ++i) {
@@ -67,7 +72,7 @@ std::string boxSummary(const Box& b, Lang lang)
             if (!t.title.empty()) {
                 parts += t.title;
             } else if (t.kind == BoxKind::Folder) {
-                parts += prettyFolder(t.folderPath, zh);
+                parts += folder(t);
             } else if (t.kind == BoxKind::Smart) {
                 parts += zh ? "智能盒子" : "Smart Box";
             } else {
@@ -76,7 +81,7 @@ std::string boxSummary(const Box& b, Lang lang)
         }
     } else if (const Tab* t = b.currentTab()) {
         if (t->kind == BoxKind::Folder)
-            parts = (zh ? "文件夹 · " : "Folder · ") + prettyFolder(t->folderPath, zh);
+            parts = tr(lang, "文件夹 · ", "資料夾 · ", "Folder · ") + folder(*t);
         else if (t->kind == BoxKind::Smart)
             parts = (zh ? "智能 · " : "Smart · ") + (t->smartQuery.empty() ? (zh ? "最近文件" : "Recent files") : t->smartQuery);
         else
@@ -96,22 +101,50 @@ Json::Array buildBoxesTab(const LayoutState& layout, const ManagerState& ui, Lan
     const bool zh = lang != Lang::En;
     Json::Array children;
 
-    // Quick add toolbar row (concise labels so all 4 buttons stay on a single line).
+    if (layout.nativeDesktop && ui.panel == "storage") {
+        const auto current = layout.storageParent.empty() ? tr(lang, "桌面", "桌面", "Desktop") : layout.storageParent;
+        values["storage_parent"] = ui.storageDraft.value_or(layout.storageParent.empty()
+            ? resolveKnownPath("%DESKTOP%") : layout.storageParent);
+        Json::Array actions;
+        if (!layout.storageParent.empty())
+            actions.push_back(makeBtn("default_storage", tr(lang, "改用桌面", "改用桌面", "Use desktop")));
+        actions.push_back(Json::Object {{"type", "spacer"}, {"fill", true}});
+        actions.push_back(makeBtn("cancel_panel", tr(lang, "取消", "取消", "Cancel")));
+        actions.push_back(makeBtn("save_storage", tr(lang, "应用", "套用", "Apply"), "ph:check", "primary"));
+        children.push_back(Json::Object {
+            {"type", "card"},
+            {"title", tr(lang, "当前收纳位置", "目前收納位置", "Current storage location")},
+            {"children", Json::Array {
+                Json::Object {{"type", "text"}, {"text", current + (current.ends_with('\\') ? "" : "\\") + "WinShun Boxes"}},
+                Json::Object {{"type", "folder"}, {"id", "storage_parent"},
+                    {"label", tr(lang, "选择存放 WinShun Boxes 的文件夹", "選取存放 WinShun Boxes 的資料夾", "Choose a folder for WinShun Boxes")}},
+                ui.noticeText.empty() ? Json::Object {{"type", "text"}, {"tone", "muted"},
+                    {"text", tr(lang, "分类盒将显示新位置的内容。旧文件留在原处，映射盒不变。",
+                        "分類盒會顯示新位置的內容。舊檔案留在原處，映射盒不變。",
+                        "Category boxes will show the new location. Existing files and mapped folders stay in place.")}}
+                    : Json::Object {{"type", "banner"}, {"tone", ui.noticeTone}, {"text", ui.noticeText}},
+                Json::Object {{"type", "row"}, {"spacing", 8}, {"children", Json(std::move(actions))}},
+            }},
+        });
+        children.push_back(Json::Object {{"type", "spacer"}, {"fill", true}});
+        return children;
+    }
+
+    Json::Array tools;
+    tools.push_back(makeBtn("auto_categorize", layout.nativeDesktop ? tr(lang, "预览收纳", "預覽收納", "Preview moves")
+        : tr(lang, "按类型收纳…", "依類型收納…", "Organize by category…"), "ph:broom", "primary"));
+    if (layout.nativeDesktop)
+        tools.push_back(makeBtn("open_storage", tr(lang, "收纳位置", "收納位置", "Storage"), "ph:folder-open"));
+    tools.push_back(makeBtn("open_add_folder", tr(lang, "文件夹盒子", "資料夾盒子", "Folder box"), "ph:folder-plus"));
+    tools.push_back(makeBtn("open_add_smart", tr(lang, "智能盒子", "智慧盒子", "Smart box"), "ph:sparkle"));
+    tools.push_back(makeBtn("open_add_note", tr(lang, "随手记", "隨手記", "Quick note"), "ph:note-pencil"));
     children.push_back(Json::Object {
-        {"type", "row"},
-        {"spacing", 8},
-        {"wrap", true},
-        {"children", Json::Array {
-            makeBtn("auto_categorize", layout.nativeDesktop ? (zh ? "预览收纳" : "Preview Moves") : (zh ? "按类型收纳…" : "Organize by Category…"), "ph:broom", "primary"),
-            makeBtn("open_add_folder", zh ? "文件夹盒子" : "Folder Box", "ph:folder-plus"),
-            makeBtn("open_add_smart", zh ? "智能盒子" : "Smart Box", "ph:sparkle"),
-            makeBtn("open_add_note", zh ? "随手记" : "Quick Note", "ph:note-pencil"),
-        }},
+        {"type", "row"}, {"spacing", 8}, {"wrap", true}, {"children", Json(std::move(tools))},
     });
 
     if (ui.panel == "add_folder") {
-        values["folder_title"] = "";
-        values["folder_path"] = layout.nativeDesktop ? "" : "%DESKTOP%";
+        values["folder_title"] = ui.folderDraft ? ui.folderDraft->title : "";
+        values["folder_path"] = ui.folderDraft ? ui.folderDraft->path : (layout.nativeDesktop ? "" : "%DESKTOP%");
         children.push_back(Json::Object {
             {"type", "card"},
             {"title", zh ? "新建真实文件夹映射盒子" : "New Folder Portal Box"},
@@ -186,11 +219,11 @@ Json::Array buildBoxesTab(const LayoutState& layout, const ManagerState& ui, Lan
             const std::string title = t ? t->title : b.id;
             std::string badge = b.tabs.size() > 1
                 ? (std::to_string(b.tabs.size()) + (zh ? " 标签" : " tabs"))
-                : (t && t->kind == BoxKind::Smart ? (zh ? "智能" : "Smart") : t && t->kind == BoxKind::Note ? (zh ? "便签" : "Note") : (zh ? "文件夹" : "Folder"));
+                : (t && t->kind == BoxKind::Smart ? (zh ? "智能" : "Smart") : t && t->kind == BoxKind::Note ? (zh ? "便签" : "Note") : tr(lang, "文件夹", "資料夾", "Folder"));
             items.push_back(Json::Object {
                 {"id", b.id},
                 {"title", title},
-                {"subtitle", boxSummary(b, lang)},
+                {"subtitle", boxSummary(b, lang, layout.storageParent)},
                 {"badge", badge},
                 {"actions", Json::Array {
                     Json(Json::Object {{"id", "peek_box"}, {"icon", "ph:eye"}, {"tooltip", zh ? "速览置顶此盒子" : "Peek this box"}}),
@@ -229,11 +262,11 @@ Json::Array buildOrganizeTab(const LayoutState& layout, const ManagerState& ui, 
     children.push_back(Json::Object {{"type", "row"}, {"spacing", 8}, {"wrap", true}, {"children", Json(std::move(actionRow))}});
 
     if (ui.panel == "add_rule") {
-        values["rule_name"] = "";
-        values["rule_source"] = "%DESKTOP%";
-        values["rule_target"] = "";
-        values["rule_exts"] = "";
-        values["rule_pattern"] = "";
+        values["rule_name"] = ui.ruleDraft ? ui.ruleDraft->name : "";
+        values["rule_source"] = ui.ruleDraft ? ui.ruleDraft->source : "%DESKTOP%";
+        values["rule_target"] = ui.ruleDraft ? ui.ruleDraft->target : "";
+        values["rule_exts"] = ui.ruleDraft ? ui.ruleDraft->exts : "";
+        values["rule_pattern"] = ui.ruleDraft ? ui.ruleDraft->pattern : "";
         children.push_back(Json::Object {
             {"type", "card"},
             {"title", zh ? "新增自动归类规则" : "Add Organize Rule"},
@@ -254,7 +287,14 @@ Json::Array buildOrganizeTab(const LayoutState& layout, const ManagerState& ui, 
             }},
         });
     } else if (ui.panel == "preview_organize") {
-        if (ui.lastPlan.moves.empty()) {
+        if (ui.lastPlan.storageUnavailable) {
+            children.push_back(Json::Object {
+                {"type", "banner"}, {"tone", "warn"},
+                {"text", tr(lang, "收纳位置不可用。请检查磁盘和文件夹权限，或到「桌面盒子」更改收纳位置。",
+                    "收納位置無法使用。請檢查磁碟和資料夾權限，或到「桌面盒子」變更收納位置。",
+                    "Storage unavailable. Check the drive and folder permissions, or change Storage under Boxes.")},
+            });
+        } else if (ui.lastPlan.moves.empty()) {
             children.push_back(Json::Object {
                 {"type", "banner"},
                 {"tone", "ok"},
@@ -329,36 +369,90 @@ Json::Array buildOrganizeTab(const LayoutState& layout, const ManagerState& ui, 
     return children;
 }
 
+std::string backupTitle(const BackupInfo& backup)
+{
+    // listLayoutBackups validates layout-YYYYMMDD-HHMMSS[-n].
+    const auto& id = backup.name;
+    if (id.size() < 22)
+        return id;
+    return id.substr(7, 4) + "-" + id.substr(11, 2) + "-" + id.substr(13, 2) + "  "
+        + id.substr(16, 2) + ":" + id.substr(18, 2) + ":" + id.substr(20, 2)
+        + (id.size() > 23 ? "  #" + id.substr(23) : "");
+}
+
 Json::Array buildBackupsTab(const LayoutState& layout, const ManagerState& ui, const std::vector<BackupInfo>& backups, Lang lang, Json::Object& values)
 {
     const bool zh = lang != Lang::En;
 
     values["global_privacy"] = layout.privacyMode;
+    values["external_folders"] = layout.externalFolders;
     values["box_opacity"] = std::clamp(ui.boxOpacityPct, 0, 100);
     values["box_blur"] = std::clamp(ui.boxBlurPct, 0, 100);
+    values["edge_expand_delay"] = std::clamp(ui.edgeExpandDelayMs, 0, 2000);
+    values["edge_collapse_delay"] = std::clamp(ui.edgeCollapseDelayMs, 0, 3000);
 
     Json::Array children;
+    if (ui.panel == "delete_backup" && ui.pendingDeletion) {
+        const auto& backup = *ui.pendingDeletion;
+        children.push_back(Json::Object {
+            {"type", "card"},
+            {"title", tr(lang, "将这份备份移到回收站？", "將這份備份移到資源回收筒？", "Move this backup to the Recycle Bin?")},
+            {"children", Json::Array {
+                Json::Object {{"type", "text"}, {"text", backupTitle(backup)}},
+                Json::Object {{"type", "text"}, {"tone", "muted"},
+                    {"text", tr(lang, "当前布局、盒内文件和其他备份都会保留。", "目前的配置、盒內檔案和其他備份都會保留。",
+                        "Your current layout, files and other backups will stay in place.")}},
+                Json::Object {{"type", "row"}, {"spacing", 8}, {"children", Json::Array {
+                    Json::Object {{"type", "spacer"}, {"fill", true}},
+                    makeBtn("cancel_panel", tr(lang, "取消", "取消", "Cancel")),
+                    makeBtn("recycle_backup", tr(lang, "移到回收站", "移到資源回收筒", "Move to Recycle Bin"), "ph:trash", "danger"),
+                }}},
+            }},
+        });
+        children.push_back(Json::Object {{"type", "spacer"}, {"fill", true}});
+        return children;
+    }
     children.push_back(Json::Object {
         {"type", "card"},
-        {"title", zh ? "外观、毛玻璃与隐私" : "Appearance, Blur & Privacy"},
         {"children", Json::Array {
             Json(Json::Object {{"type", "settingRow"},
-                {"title", zh ? "盒子背景不透明度" : "Box Surface Opacity"},
-                {"description", zh ? "拖动实时生效；0% 为纯透/纯毛玻璃，100% 为不透明实底" : "Live preview while dragging; 0% for pure glass, 100% for solid"},
+                {"title", tr(lang, "背景不透明度", "背景不透明度", "Background opacity")},
                 {"control", Json::Object {
                     {"type", "slider"}, {"id", "box_opacity"},
                     {"min", 0}, {"max", 100}, {"step", 1}, {"unit", "%"}, {"live", true},
                 }}}),
             Json(Json::Object {{"type", "settingRow"},
-                {"title", zh ? "毛玻璃背景模糊强度" : "Frosted Wallpaper Blur"},
-                {"description", zh ? "采样壁纸实时生成高斯模糊毛玻璃，拖动流畅不掉帧；设为 0% 关闭" : "Smooth wallpaper-sampled Gaussian blur with zero drag stutter; 0% disables blur"},
+                {"title", tr(lang, "壁纸模糊强度", "桌布模糊強度", "Wallpaper blur")},
                 {"control", Json::Object {
                     {"type", "slider"}, {"id", "box_blur"},
                     {"min", 0}, {"max", 100}, {"step", 5}, {"unit", "%"}, {"live", true},
                 }}}),
             Json(Json::Object {{"type", "settingRow"},
-                {"title", zh ? "全局隐私遮蔽模式" : "Global Privacy Shield"},
-                {"description", zh ? "隐藏所有盒子里的文件名和缩略图，投屏、录屏更安心" : "Mask filenames and thumbnails across every box while sharing your screen"},
+                {"title", tr(lang, "贴边胶囊悬停展开", "貼邊膠囊懸停展開", "Edge capsule hover-open")},
+                {"description", tr(lang, "0 为碰上立刻展开；点击或拖文件始终立刻展开",
+                    "0 為碰上立刻展開；點擊或拖曳檔案始終立刻展開",
+                    "0 opens right away; click or drop opens at once")},
+                {"control", Json::Object {
+                    {"type", "slider"}, {"id", "edge_expand_delay"},
+                    {"min", 0}, {"max", 2000}, {"step", 50}, {"unit", "ms"},
+                }}}),
+            Json(Json::Object {{"type", "settingRow"},
+                {"title", tr(lang, "离开贴边盒子收起", "離開貼邊盒子收起", "Edge capsule leave-close")},
+                {"description", tr(lang, "移出贴边盒子后多久收回边缘；0 为立刻收起",
+                    "移出貼邊盒子後多久收回邊緣；0 為立刻收起",
+                    "Delay after leaving an edge box (0 = immediate)")},
+                {"control", Json::Object {
+                    {"type", "slider"}, {"id", "edge_collapse_delay"},
+                    {"min", 0}, {"max", 3000}, {"step", 50}, {"unit", "ms"},
+                }}}),
+            Json(Json::Object {{"type", "settingRow"},
+                {"title", tr(lang, "用文件管理器打开子文件夹", "用檔案管理員開啟子資料夾", "Open subfolders in file manager")},
+                {"description", tr(lang, "双击或按 Enter 时，盒子留在原处", "雙擊或按 Enter 時，盒子留在原處",
+                    "Applies to double-click and Enter")},
+                {"control", Json::Object {{"type", "toggle"}, {"id", "external_folders"}}}}),
+            Json(Json::Object {{"type", "settingRow"},
+                {"title", tr(lang, "隐私遮蔽", "隱私遮蔽", "Privacy shield")},
+                {"description", tr(lang, "隐藏所有盒子里的文件名和缩略图", "隱藏所有盒子中的檔名和縮圖", "Hide filenames and thumbnails in all boxes")},
                 {"control", Json::Object {{"type", "toggle"}, {"id", "global_privacy"}}}}),
         }},
     });
@@ -378,8 +472,8 @@ Json::Array buildBackupsTab(const LayoutState& layout, const ManagerState& ui, c
         {"type", "row"},
         {"spacing", 8},
         {"children", Json::Array {
-            makeBtn("create_backup", zh ? "立即备份当前布局" : "Backup Layout Now", "ph:floppy-disk", "primary"),
-            makeBtn("reset_layout", zh ? "恢复默认布局" : "Reset Default Layout", "ph:arrow-counter-clockwise"),
+            makeBtn("create_backup", tr(lang, "备份当前布局", "備份目前配置", "Back up layout"), "ph:floppy-disk", "primary"),
+            makeBtn("reset_layout", tr(lang, "恢复默认布局", "還原預設配置", "Reset layout"), "ph:arrow-counter-clockwise"),
             Json(Json::Object {{"type", "spacer"}, {"fill", true}}),
         }},
     });
@@ -397,10 +491,12 @@ Json::Array buildBackupsTab(const LayoutState& layout, const ManagerState& ui, c
         for (const BackupInfo& bi : backups) {
             items.push_back(Json::Object {
                 {"id", bi.name},
-                {"title", bi.name},
-                {"subtitle", std::to_string(bi.boxCount) + (zh ? " 个盒子" : " boxes")},
+                {"title", backupTitle(bi)},
+                {"subtitle", std::to_string(bi.boxCount) + tr(lang, " 个盒子", " 個盒子", bi.boxCount == 1 ? " box" : " boxes")},
                 {"actions", Json::Array {
-                    Json(Json::Object {{"id", "restore_backup"}, {"icon", "ph:arrow-counter-clockwise"}, {"tooltip", zh ? "恢复此备份" : "Restore this backup"}}),
+                    Json(Json::Object {{"id", "restore_backup"}, {"icon", "ph:arrow-counter-clockwise"}, {"tooltip", tr(lang, "恢复此备份", "還原此備份", "Restore this backup")}}),
+                    Json(Json::Object {{"id", "delete_backup"}, {"icon", "ph:trash"},
+                        {"tooltip", tr(lang, "删除此备份…", "刪除此備份…", "Delete this backup…")}}),
                 }},
             });
         }
@@ -420,21 +516,18 @@ std::string joinApps(const std::vector<std::string>& apps, bool zh)
     return out;
 }
 
-Json buildConflictBanner(const ConflictReport& conflicts, bool zh, bool inWelcome)
+Json buildConflictBanner(const ConflictReport& conflicts, Lang lang, bool inWelcome)
 {
+    const bool zh = lang != Lang::En;
     if (!conflicts.thirdPartyApps.empty()) {
         const std::string names = joinApps(conflicts.thirdPartyApps, zh);
         Json::Object o {
             {"type", "banner"},
             {"tone", "warn"},
-            {"title", zh ? ("检测到其他桌面整理软件正在运行：" + names)
-                         : ("Another desktop organizer is running: " + names)},
-            {"text", zh ? "两款桌面整理同时运行容易出现盒子叠压、原生图标开关冲突或双击互相抢占。建议先退出其他桌面整理软件。"
-                        : "Running two desktop organizers together can cause overlapping boxes and icon/double-click conflicts. Close the other organizer first."},
+            {"text", tr(lang, "为避免盒子重叠或双击冲突，请先退出", "為避免盒子重疊或雙擊衝突，請先退出",
+                "To avoid overlaps and double-click conflicts, close ") + names + (zh ? "。" : ".")},
             {"action", makeBtn(inWelcome ? "welcome_takeover" : "recheck_conflicts",
-                           inWelcome ? (zh ? "重新检测" : "Re-check")
-                                     : (zh ? "重新检测" : "Re-check"),
-                           "ph:arrows-clockwise")},
+                           tr(lang, "重新检测", "重新偵測", "Re-check"), "ph:arrows-clockwise")},
         };
         return Json(std::move(o));
     }
@@ -465,10 +558,10 @@ Json buildManagerWindow(const LayoutState& layout, const ManagerState& ui,
     // over the tab node's initial "current" value.
     Json::Object values {{"main_tabs", ui.activeTab}};
 
-    if (conflicts.any()) {
-        body.push_back(buildConflictBanner(conflicts, zh, false));
+    if (conflicts.any() && ui.panel != "delete_backup" && ui.panel != "storage" && ui.noticeText.empty()) {
+        body.push_back(buildConflictBanner(conflicts, lang, false));
     }
-    if (!ui.noticeText.empty()) {
+    if (!ui.noticeText.empty() && ui.panel != "storage") {
         body.push_back(Json::Object {
             {"type", "banner"},
             {"tone", ui.noticeTone.empty() ? "ok" : ui.noticeTone},
@@ -483,14 +576,16 @@ Json buildManagerWindow(const LayoutState& layout, const ManagerState& ui,
         {"current", ui.activeTab},
         {"tabs", Json::Array {
             Json(Json::Object {{"id", "boxes"}, {"title", zh ? "桌面盒子" : "Boxes"}, {"body", Json(buildBoxesTab(layout, ui, lang, values))}}),
-            Json(Json::Object {{"id", "organize"}, {"title", zh ? "自动整理" : "Auto-Organize"}, {"body", Json(buildOrganizeTab(layout, ui, undoHistory, lang, values))}}),
-            Json(Json::Object {{"id", "backups"}, {"title", zh ? "显示与备份" : "Display & Backups"}, {"body", Json(buildBackupsTab(layout, ui, backups, lang, values))}}),
+            Json(Json::Object {{"id", "organize"}, {"title", tr(lang, "自动整理", "自動整理", "Auto-Organize")}, {"body", Json(buildOrganizeTab(layout, ui, undoHistory, lang, values))}}),
+            Json(Json::Object {{"id", "backups"}, {"title", tr(lang, "显示与备份", "顯示與備份", "Display & Backups")}, {"body", Json(buildBackupsTab(layout, ui, backups, lang, values))}}),
         }},
     });
 
-    const std::string footer = zh
-        ? (std::to_string(layout.boxes.size()) + " 个盒子 · 真实文件夹优先，不锁文件、不注入资源管理器")
-        : (std::to_string(layout.boxes.size()) + (layout.boxes.size() == 1 ? " box" : " boxes") + " · Real folders first, zero Explorer injection");
+    const std::string footer = std::to_string(layout.boxes.size()) + tr(lang,
+        " 个盒子 · 真实文件夹优先，不锁文件、不注入资源管理器",
+        " 個盒子 · 使用真實資料夾，不鎖定檔案、不注入檔案總管",
+        layout.boxes.size() == 1 ? " box · Real folders first, zero Explorer injection"
+                                 : " boxes · Real folders first, zero Explorer injection");
 
     return Json(Json::Object {
         {"id", "main"},
@@ -500,7 +595,7 @@ Json buildManagerWindow(const LayoutState& layout, const ManagerState& ui,
         {"height", 580},
         {"minWidth", 500},
         {"minHeight", 460},
-        {"scrollable", ui.panel != "none" || ui.activeTab == "backups"},
+        {"scrollable", true},
         {"body", Json(std::move(body))},
         {"values", Json(std::move(values))},
         {"footer", Json::Object {{"text", footer}}},
@@ -582,7 +677,7 @@ Json buildWelcomeWindow(const ConflictReport& conflicts, bool doubleClickHide, L
     Json::Array body;
 
     if (conflicts.any()) {
-        body.push_back(buildConflictBanner(conflicts, zh, true));
+        body.push_back(buildConflictBanner(conflicts, lang, true));
     } else {
         body.push_back(Json::Object {
             {"type", "banner"},
@@ -590,8 +685,8 @@ Json buildWelcomeWindow(const ConflictReport& conflicts, bool doubleClickHide, L
             {"title", !native ? (zh ? "正在使用原有布局" : "Using the classic layout")
                          : zh ? "盒外图标由 Windows 管理" : "Windows manages icons outside your boxes"},
             {"text", !native ? (zh ? "在「显示与备份」中切换到原生桌面，可保留布局且不移动文件。" : "Switch to the Windows desktop under Display & Backups without moving files.")
-                        : zh ? "把文件拖入分类盒会移到桌面的 WinShun Boxes 文件夹。按住 Ctrl 拖入可复制。也可以在管理窗口预览收纳清单。"
-                        : "Drop files into category boxes to move them to WinShun Boxes on your desktop. Hold Ctrl to copy. Preview moves in the manager."},
+                        : zh ? "拖入分类盒会移动文件，按住 Ctrl 拖入可复制。管理窗口可预览收纳、选择收纳位置。"
+                        : "Drop files into category boxes to move them. Hold Ctrl to copy. Preview moves or choose Storage in the manager."},
         });
     }
 
@@ -613,9 +708,9 @@ Json buildWelcomeWindow(const ConflictReport& conflicts, bool doubleClickHide, L
                                       : "Currently off — enable anytime in Box Menu › Desktop Settings")},
                     }),
                     Json(Json::Object {
-                        {"label", zh ? "多标签合并" : "Merge & tabs"},
-                        {"value", zh ? "拖盒子到另一盒子标题栏、右键「合并到」或拖标签页均可合并；拖标签到空白处拆成独立盒子，按住 Alt 拖可自由摆放"
-                                     : "Drag a box onto another header, right-click Merge Into, or drag tabs to merge/split; hold Alt while dragging to bypass snap."},
+                        {"label", zh ? "标签与排列" : "Tabs & layout"},
+                        {"value", zh ? "拖到另一盒子的标题栏合并，拖出标签拆分。左右拖标签排序，悬停看全名。拖盒子时按住 Shift 贴齐，Alt 自由摆放"
+                                     : "Drag onto a header to merge or out to split. Drag tabs to reorder, hover for names. Hold Shift for no gap or Alt to move freely."},
                     }),
                     Json(Json::Object {
                         {"label", zh ? "贴边胶囊与隐私" : "Capsule & privacy"},

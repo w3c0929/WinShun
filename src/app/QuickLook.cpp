@@ -16,6 +16,7 @@
 #include <QElapsedTimer>
 #include <QFileInfo>
 #include <QGuiApplication>
+#include <QJsonArray>
 #include <QQuickWindow>
 #include <QScreen>
 
@@ -154,7 +155,7 @@ QuickLook::QuickLook(QString stateFile, QObject* parent)
     connect(this, &QuickLook::stateChanged, this, &QuickLook::holdKeys);
     connect(m_preview.get(), &FilePreview::closedByUser, this, &QuickLook::close);
     connect(m_preview.get(), &FilePreview::openRequested, this, [this](const QString& path) {
-        close();
+        closeWithReason("open-file");
         emit openRequested(path);
     });
     m_watch.setInterval(kWatchEvery);
@@ -228,7 +229,7 @@ void QuickLook::key(spacepreview::Act act, HWND root, HWND tab, unsigned vk)
                 open(root, tab);
             break;
         }
-        close();
+        closeWithReason("key");
         break;
     case spacepreview::Act::Follow:
         if (isShowing()) {
@@ -407,19 +408,40 @@ void QuickLook::journal(const QString& step, QJsonObject details)
     last.start();
     details[u"step"_s] = step;
     details[u"desktop"_s] = surface == u"desktop";
+    // A desktop organizer can own the focused list while Explorer answers
+    // for the desktop with an empty selection (#898). Never log its title.
+    if (surface == u"desktop" && step == u"nothing-selected" && m_root && m_root == ::GetForegroundWindow()) {
+        GUITHREADINFO gui {sizeof gui};
+        if (::GetGUIThreadInfo(::GetWindowThreadProcessId(m_root, nullptr), &gui) && gui.hwndFocus) {
+            details[u"focus_program"_s] = foreground::programOf(gui.hwndFocus);
+            wchar_t name[64] {};
+            if (::GetClassNameW(gui.hwndFocus, name, static_cast<int>(std::size(name))))
+                details[u"focus_class"_s] = QString::fromWCharArray(name);
+        }
+    }
     diagnostics::record(u"space-preview"_s, std::move(details));
 }
 
 void QuickLook::recordIgnored(const QString& why, QJsonObject details)
 {
+    // Settings takes the foreground before diagnostics are exported (#875).
+    // Keep the latest report even when the journal suppresses a repeat.
+    m_lastIgnored = details;
+    m_lastIgnored[u"why"_s] = why;
+    m_ignoredAt.restart();
     journal(u"ignored:"_s + why, std::move(details));
 }
 
 QJsonObject QuickLook::diagnosticStatus() const
 {
     const QQuickWindow* window = m_preview ? m_preview->window() : nullptr;
+    QJsonObject ignored = m_lastIgnored;
+    if (m_ignoredAt.isValid())
+        ignored[u"ms_ago"_s] = m_ignoredAt.elapsed();
     return {
         {u"showing"_s, isShowing()},
+        {u"last_ignored"_s, ignored},
+        {u"last_closed"_s, m_lastClosed},
         {u"last_open_ms_ago"_s, m_openedAt.isValid() ? m_openedAt.elapsed() : -1},
         {u"waiting"_s, m_waiting},
         {u"looking"_s, m_looking},
@@ -435,8 +457,46 @@ QJsonObject QuickLook::diagnosticStatus() const
 
 void QuickLook::close()
 {
+    closeWithReason("asked");
+}
+
+void QuickLook::closeWithReason(const char* why)
+{
     const bool was = isShowing();
     const bool hadRoot = m_root != nullptr;
+    // By the time Settings exports diagnostics the preview has usually closed,
+    // leaving only a hidden window and an empty kind (feedback b92dad7a).
+    if (was) {
+        const QQuickWindow* window = m_preview->window();
+        const HWND hwnd = window && window->handle() ? reinterpret_cast<HWND>(window->winId()) : nullptr;
+        const bool topmost = hwnd && (::GetWindowLongPtrW(hwnd, GWL_EXSTYLE) & WS_EX_TOPMOST) != 0;
+        m_lastClosed = {{u"reason"_s, QString::fromLatin1(why ? why : "asked")},
+            {u"kind"_s, static_cast<int>(m_preview->kind())}, {u"waiting"_s, m_waiting},
+            {u"reading"_s, m_preview->reading()}, {u"external"_s, m_external},
+            {u"opened_ms"_s, m_openedAt.isValid() ? m_openedAt.elapsed() : -1},
+            {u"visible"_s, hwnd && ::IsWindowVisible(hwnd)}, {u"exposed"_s, window && window->isExposed()},
+            {u"topmost"_s, topmost}, {u"preview_cloaked"_s, m_preview->cloaked()},
+            {u"reveal_pending"_s, m_preview->revealPending()}, {u"reveal_timed_out"_s, m_preview->revealTimedOut()},
+            {u"on_monitor"_s, hwnd && ::MonitorFromWindow(hwnd, MONITOR_DEFAULTTONULL)}};
+        RECT r {};
+        if (hwnd && ::GetWindowRect(hwnd, &r))
+            m_lastClosed[u"rect"_s] = QJsonArray {int(r.left), int(r.top), int(r.right - r.left), int(r.bottom - r.top)};
+        if (hwnd && m_root && ::IsWindow(m_root)) {
+            bool aboveRoot = false;
+            for (HWND below = ::GetWindow(hwnd, GW_HWNDNEXT); below; below = ::GetWindow(below, GW_HWNDNEXT)) {
+                if (below == m_root) {
+                    aboveRoot = true;
+                    break;
+                }
+            }
+            m_lastClosed[u"z_above_root"_s] = aboveRoot;
+        }
+        DWORD cloaked = 0;
+        if (hwnd && SUCCEEDED(::DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, &cloaked, sizeof cloaked))) {
+            m_lastClosed[u"cloaked"_s] = cloaked != 0;
+            m_lastClosed[u"cloaked_bits"_s] = static_cast<int>(cloaked);
+        }
+    }
     ++m_session;
     m_waiting = false;
     m_lookAgain = false;
@@ -522,7 +582,7 @@ void QuickLook::looked(quint64 session, std::optional<explorerselection::Item> i
             if ((!m_external && spacepreview::skipped(shown.path, shown.isDir, m_skipTypes, m_folders))
                 || (m_afterSpace > 0 && shown.path.isEmpty())) {
                 journal(u"skipped"_s, {{u"folder"_s, shown.isDir}, {u"after_space"_s, m_afterSpace}});
-                close();
+                closeWithReason("skipped");
                 return;
             }
             m_waiting = false;
@@ -545,7 +605,8 @@ void QuickLook::looked(quint64 session, std::optional<explorerselection::Item> i
                 const bool topmost = (::GetWindowLongPtrW(hwnd, GWL_EXSTYLE) & WS_EX_TOPMOST) != 0;
                 if (!::IsWindowVisible(hwnd) || cloaked || !topmost)
                     journal(u"not-on-screen"_s, {{u"window"_s, ::IsWindow(hwnd) != FALSE}, {u"visible"_s, ::IsWindowVisible(hwnd) != FALSE},
-                        {u"cloaked"_s, static_cast<int>(cloaked)}, {u"topmost"_s, topmost}});
+                        {u"cloaked"_s, static_cast<int>(cloaked)}, {u"topmost"_s, topmost},
+                        {u"preview_cloaked"_s, m_preview->cloaked()}, {u"reveal_pending"_s, m_preview->revealPending()}});
             });
         } else {
             m_preview->follow(shown);
@@ -556,7 +617,7 @@ void QuickLook::looked(quint64 session, std::optional<explorerselection::Item> i
         if (!unanswered && giveSpaceBack())
             return;
         journal(unanswered ? u"no-view"_s : u"nothing-selected"_s, {{u"milliseconds"_s, tookMs}});
-        close(); // nothing selected: nothing to show
+        closeWithReason(unanswered ? "no-view" : "nothing-selected"); // nothing selected: nothing to show
         return;
     }
     // Nothing selected while open (a click on blank space): what is shown stays.
@@ -580,8 +641,9 @@ void QuickLook::watch()
     };
     const auto gone = [this] { return !::IsWindow(m_root) || ::IsIconic(m_root) || !::IsWindowVisible(m_root); };
     if (!m_preview->isOpen() || (!m_pinned && gone()) || (m_follows && !::IsWindow(m_root))) {
+        const char* why = !m_preview->isOpen() ? "watch-not-open" : "watch-root-gone";
         noteEarlyClose(!m_preview->isOpen() ? u"not-open"_s : u"root-gone"_s);
-        close();
+        closeWithReason(why);
         return;
     }
     if (m_external)
@@ -617,7 +679,7 @@ void QuickLook::watch()
         } else if (m_external ? ::GetAncestor(front, GA_ROOTOWNER) != m_root // its own menus and dialogs: still there
                               : m_tab || folderview::desktopHostOf(front) != folderview::DesktopHost::Shell) {
             noteEarlyClose(u"front-changed"_s, front);
-            close();
+            closeWithReason("watch-front-changed");
             return;
         }
     }
@@ -691,7 +753,7 @@ bool QuickLook::giveSpaceBack()
 void QuickLook::typeAfterClosing(unsigned vk)
 {
     const HWND root = m_root;
-    close();
+    closeWithReason("release");
     QTimer::singleShot(kLetGo, this, [root, vk] {
         if (::GetForegroundWindow() != root)
             return;

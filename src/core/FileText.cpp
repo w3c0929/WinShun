@@ -9,8 +9,6 @@
 #include "Unc.h"
 #include "Win32Util.h"
 
-#include <QStringDecoder>
-
 #include <windows.h>
 
 #include <algorithm>
@@ -65,28 +63,6 @@ QString withPlaces(const doctext::DocText& doc)
     return QString::fromUtf8(out);
 }
 
-QString decode(std::string_view bytes, TextEncoding encoding)
-{
-    switch (encoding) {
-    case TextEncoding::Utf8:
-        return QString::fromUtf8(bytes);
-    case TextEncoding::Utf16LE:
-        return QStringDecoder(QStringConverter::Utf16LE)(QByteArrayView(bytes));
-    case TextEncoding::Utf16BE:
-        return QStringDecoder(QStringConverter::Utf16BE)(QByteArrayView(bytes));
-    case TextEncoding::Ansi: {
-        const UINT codePage = ContentScanner::legacyCodePage();
-        const int n = ::MultiByteToWideChar(codePage, 0, bytes.data(), static_cast<int>(bytes.size()), nullptr, 0);
-        if (n <= 0)
-            return {};
-        QString out(n, Qt::Uninitialized);
-        ::MultiByteToWideChar(codePage, 0, bytes.data(), static_cast<int>(bytes.size()), reinterpret_cast<wchar_t*>(out.data()), n);
-        return out;
-    }
-    }
-    return {};
-}
-
 // `file`: open for reading.
 Result readTextFile(HANDLE file, std::uint64_t size, const std::function<bool()>& cancelled)
 {
@@ -107,13 +83,19 @@ Result readTextFile(HANDLE file, std::uint64_t size, const std::function<bool()>
     }
     bytes.resize(got);
     std::size_t bom = 0;
-    const TextEncoding encoding = ContentScanner::detect(std::string_view(bytes).substr(0, ContentScanner::kChunkBytes), &bom);
+    const std::string_view data(bytes);
+    constexpr auto chunk = ContentScanner::kChunkBytes;
+    constexpr auto overlap = ContentScanner::kMaxPartial;
+    TextEncoding encoding = ContentScanner::detect(data.substr(0, chunk), &bom, size <= chunk);
+    // Revisit the start of a character split at the end of the previous chunk.
+    for (std::size_t at = chunk; encoding == TextEncoding::Undecided && at < data.size(); at += chunk)
+        encoding = ContentScanner::detectUnmarked(data.substr(at - overlap, chunk + overlap), size <= at + chunk);
     if (encoding != TextEncoding::Utf16LE && encoding != TextEncoding::Utf16BE
         && std::memchr(bytes.data(), 0, std::min(bytes.size(), kBinaryProbe))) {
         result.status = Status::NotText;
         return result;
     }
-    result.text = decode(std::string_view(bytes).substr(bom), encoding);
+    result.text = ContentScanner::decodeText(data.substr(bom), encoding);
     result.text.replace(u"\r\n"_s, u"\n"_s);
     result.cut = size > got;
     result.status = Status::Ok;
@@ -222,53 +204,17 @@ namespace {
 // characters: the rest was cut off by the read.
 std::size_t wholePart(std::string_view body, TextEncoding encoding, unsigned codePage)
 {
-    const auto at = [&](std::size_t i) { return static_cast<unsigned char>(body[i]); };
-    switch (encoding) {
-    case TextEncoding::Utf16LE:
-    case TextEncoding::Utf16BE: {
+    if (encoding == TextEncoding::Utf16LE || encoding == TextEncoding::Utf16BE) {
         const bool le = encoding == TextEncoding::Utf16LE;
         const std::size_t even = body.size() & ~std::size_t {1};
         for (std::size_t i = even; i >= 2; i -= 2) {
-            if (at(i - 2 + (le ? 0 : 1)) == '\n' && at(i - 2 + (le ? 1 : 0)) == 0)
+            if (body[i - 2 + (le ? 0 : 1)] == '\n' && body[i - 2 + (le ? 1 : 0)] == 0)
                 return i;
         }
-        // One long line: whole code units, not ending on a lead surrogate.
-        if (even >= 2) {
-            const unsigned unit = le ? at(even - 2) | (at(even - 1) << 8) : (at(even - 2) << 8) | at(even - 1);
-            if (unit >= 0xD800 && unit <= 0xDBFF)
-                return even - 2;
-        }
-        return even;
+    } else if (const std::size_t nl = body.rfind('\n'); nl != std::string_view::npos) {
+        return nl + 1;
     }
-    case TextEncoding::Utf8: {
-        if (const std::size_t nl = body.rfind('\n'); nl != std::string_view::npos)
-            return nl + 1;
-        std::size_t i = body.size();
-        while (i > 0 && (at(i - 1) & 0xC0) == 0x80)
-            --i;
-        if (i == 0)
-            return 0;
-        const unsigned lead = at(i - 1);
-        const std::size_t need = lead >= 0xF0 ? 4 : lead >= 0xE0 ? 3 : lead >= 0xC0 ? 2 : 1;
-        return body.size() - (i - 1) >= need ? body.size() : i - 1;
-    }
-    case TextEncoding::Ansi: {
-        // A trail byte of a double-byte code page is never below 0x40, so a
-        // line feed always ends a line.
-        if (const std::size_t nl = body.rfind('\n'); nl != std::string_view::npos)
-            return nl + 1;
-        std::size_t whole = 0;
-        for (std::size_t i = 0; i < body.size();) {
-            const std::size_t len = ::IsDBCSLeadByteEx(codePage, static_cast<BYTE>(at(i))) ? 2 : 1;
-            if (i + len > body.size())
-                break;
-            i += len;
-            whole = i;
-        }
-        return whole;
-    }
-    }
-    return body.size();
+    return ContentScanner::wholeBytes(body, encoding, codePage);
 }
 
 bool isDoubleByteCodePage(unsigned codePage)
@@ -319,6 +265,22 @@ unsigned ansiCodePageOf(std::string_view body)
 
 } // namespace
 
+bool looksBinary(std::string_view sample) noexcept
+{
+    const std::size_t n = std::min(sample.size(), kBinaryProbe);
+    if (n == 0)
+        return false;
+    if (std::memchr(sample.data(), 0, n))
+        return true;
+    std::size_t control = 0;
+    for (std::size_t i = 0; i < n; ++i) {
+        const auto b = static_cast<unsigned char>(sample[i]);
+        if ((b < 0x20 && b != '\t' && b != '\n' && b != '\r' && b != '\f' && b != 0x1B) || b == 0x7F)
+            ++control;
+    }
+    return control * 20 > n;
+}
+
 Head decodeHead(std::string_view bytes, std::uint64_t total)
 {
     Head head;
@@ -326,9 +288,9 @@ Head decodeHead(std::string_view bytes, std::uint64_t total)
     std::size_t bom = 0;
     // All of what was read decides it: a GBK character after the first
     // 512 KB would otherwise come out as UTF-8 gone wrong.
-    const TextEncoding encoding = ContentScanner::detect(bytes, &bom);
+    const TextEncoding encoding = ContentScanner::detect(bytes, &bom, total <= bytes.size());
     const bool wide = encoding == TextEncoding::Utf16LE || encoding == TextEncoding::Utf16BE;
-    if (!wide && std::memchr(bytes.data(), 0, std::min(bytes.size(), kBinaryProbe))) {
+    if (!wide && looksBinary(bytes)) {
         head.status = Status::NotText;
         return head;
     }
@@ -342,9 +304,10 @@ Head decodeHead(std::string_view bytes, std::uint64_t total)
     if (encoding == TextEncoding::Ansi && codePage != ContentScanner::legacyCodePage())
         head.text = strictly(body, codePage).value_or(QString());
     else
-        head.text = decode(body, encoding);
+        head.text = ContentScanner::decodeText(body, encoding);
     head.text.replace(u"\r\n"_s, u"\n"_s);
     switch (encoding) {
+    case TextEncoding::Undecided:
     case TextEncoding::Utf8: head.encoding = bom > 0 ? HeadEncoding::Utf8Bom : HeadEncoding::Utf8; break;
     case TextEncoding::Utf16LE: head.encoding = HeadEncoding::Utf16LE; break;
     case TextEncoding::Utf16BE: head.encoding = HeadEncoding::Utf16BE; break;
@@ -381,15 +344,35 @@ Head readHead(const std::wstring& path, std::size_t maxBytes)
     if (!file.valid())
         return head;
     const std::size_t want = static_cast<std::size_t>(std::min<std::uint64_t>(size, maxBytes));
-    std::string bytes(want, '\0');
+    const std::size_t probeWant = std::min(want, kBinaryProbe);
+    std::string bytes(probeWant, '\0');
     std::size_t got = 0;
-    while (got < want) {
-        DWORD n = 0;
-        if (!::ReadFile(file.get(), bytes.data() + got, static_cast<DWORD>(want - got), &n, nullptr))
+    const auto readMore = [&](std::size_t target) {
+        if (bytes.size() < target)
+            bytes.resize(target);
+        while (got < target) {
+            DWORD n = 0;
+            if (!::ReadFile(file.get(), bytes.data() + got, static_cast<DWORD>(target - got), &n, nullptr))
+                return false;
+            if (n == 0)
+                break;
+            got += n;
+        }
+        return true;
+    };
+    if (!readMore(probeWant))
+        return head;
+    if (want > got && got == probeWant) {
+        const auto b0 = static_cast<unsigned char>(bytes[0]);
+        const auto b1 = got >= 2 ? static_cast<unsigned char>(bytes[1]) : 0;
+        const bool utf16Bom = (b0 == 0xFF && b1 == 0xFE) || (b0 == 0xFE && b1 == 0xFF);
+        if (!utf16Bom && looksBinary(std::string_view(bytes.data(), got))) {
+            head.status = Status::NotText;
+            head.size = std::max<std::uint64_t>(size, got);
             return head;
-        if (n == 0)
-            break;
-        got += n;
+        }
+        if (!readMore(want))
+            return head;
     }
     bytes.resize(got);
     return decodeHead(bytes, std::max<std::uint64_t>(size, got));

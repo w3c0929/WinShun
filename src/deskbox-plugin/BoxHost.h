@@ -37,10 +37,16 @@ struct HostSettings {
     bool desktopContextMenu = true;
     int boxOpacityPct = 72;
     int boxBlurPct = 60;
+    int edgeExpandDelayMs = 0;
+    int edgeCollapseDelayMs = 350;
 };
+
+enum class PathAction { Open, Reveal, Terminal };
 
 struct HostCallbacks {
     std::function<void(const LayoutState&)> onLayoutChanged;
+    std::function<void(const std::wstring& path, PathAction action)> onOpenPath;
+    std::function<void(HWND owner, const std::wstring& path)> onPreview;
     std::function<void(const std::string& boxId, const std::string& tabId)> onEditNote;
     std::function<void(const std::string& boxId)> onOpenManager;
     std::function<void()> onAddNewBox;
@@ -118,12 +124,20 @@ private:
     void syncAnimationTimerResolution();
     void syncLayoutFromWindowsLocked();
     void watchDesktopParent();
+    void reconcileDesktopLayer(HWND host = nullptr);
     void updateDesktopHook();
     void handleDesktopBlankDoubleClick();
     void startFadeIn(BoxWindow& bw);
+    bool canEdgeTuck(const BoxWindow& bw) const;
+    int edgeExpandDelayMs();
+    int edgeCollapseDelayMs();
+    void cancelEdgeExpand(BoxWindow& bw);
+    void scheduleEdgeTuckIfOutside(BoxWindow& bw);
+    void scheduleEdgeTuckForId(const std::string& boxId);
     void setEdgeCapsuleState(BoxWindow& bw, bool capsule);
     BoxWindow* findBoxWindowAtScreen(POINT pt, const std::string& excludeId = {});
     BoxWindow* findBoxHeaderAtScreen(POINT pt, const std::string& excludeId = {});
+    std::vector<RectI> siblingRects(const BoxWindow& bw, UINT dpi) const;
     void clearTabDropHighlights();
     void switchActiveTab(BoxWindow& bw, int nextIndex);
     void showTabOverflowMenu(BoxWindow& bw, const RECT& anchorClientRect);
@@ -145,7 +159,10 @@ private:
     void cancelDesktopMenu();
     void checkDesktopMenu(BoxWindow& bw);
     void showItemContextMenu(BoxWindow& bw, const FileEntry& entry, POINT screenPt);
+    void openItem(const std::wstring& path);
+    void activateItem(BoxWindow& bw, const FileEntry& entry);
     void beginRename(BoxWindow& bw, const FileEntry& entry);
+    void toggleRollUp(BoxWindow& bw);
     void openBoxSearch(BoxWindow& bw);
     void closeBoxSearch(BoxWindow& bw, bool clearQuery);
     void updateOtherTabSearchHint(BoxWindow& bw);
@@ -156,6 +173,7 @@ private:
 
     std::mutex m_mutex;
     LayoutState m_layout;
+    std::string m_storageParent; // UI thread: location used by the current set of windows
     Look m_look;
     HostSettings m_settings;
     std::map<std::string, std::vector<FileEntry>> m_smartCache;
@@ -179,7 +197,9 @@ private:
     HWND m_hostHwnd = nullptr;
     UINT m_taskbarMsg = 0;
     HWINEVENTHOOK m_desktopParentHook = nullptr;
+    HWINEVENTHOOK m_zOrderHook = nullptr;
     HHOOK m_mouseHook = nullptr;
+    int m_reconcilingZOrder = 0;
     bool m_hidIconsForDesktopDblClick = false;
     bool m_menuOpen = false;
     std::shared_ptr<DesktopMenu> m_desktopMenu;

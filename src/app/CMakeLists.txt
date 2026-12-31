@@ -58,6 +58,7 @@ qt_add_executable(WinShun WIN32
     probes/ArchivePreviewProbe.cpp probes/ArchivePreviewProbe.h
     probes/PdfPreviewProbe.cpp probes/PdfPreviewProbe.h
     probes/AudioPreviewProbe.cpp probes/AudioPreviewProbe.h
+    probes/HexPreviewProbe.cpp probes/HexPreviewProbe.h
     probes/ContentPaneProbe.cpp probes/ContentPaneProbe.h
     probes/ForegroundMemoryProbe.cpp probes/ForegroundMemoryProbe.h
     probes/ForegroundUseProbe.cpp probes/ForegroundUseProbe.h
@@ -164,7 +165,8 @@ qt_add_executable(WinShun WIN32
     platform/MonoLogo.cpp platform/MonoLogo.h
     platform/TrayBadge.cpp platform/TrayBadge.h
     platform/NetworkNotifier.cpp platform/NetworkNotifier.h
-    platform/NumberKeys.cpp platform/NumberKeys.h
+    platform/NumberKeys.cpp platform/NumberKeys.h platform/KeyboardHook.h
+    platform/CopilotKey.cpp platform/CopilotKey.h
     platform/Paster.cpp platform/Paster.h
     platform/PointerWatch.cpp platform/PointerWatch.h
     platform/Power.cpp platform/Power.h
@@ -202,6 +204,7 @@ set(qml_files
     qml/AppTile.qml
     qml/AppsGrid.qml
     qml/TrayGrid.qml
+    qml/AppsLetterRail.qml
     qml/SearchKeys.qml
     qml/Theme.qml
     qml/Hook.qml
@@ -216,6 +219,7 @@ set(qml_files
     qml/ScopeTabSub.qml
     qml/ScopeTabPluginSub.qml
     qml/HealthPage.qml
+    qml/MemoryBar.qml
     qml/GuidePage.qml
     qml/TypeStrip.qml
     qml/ResultRow.qml
@@ -282,6 +286,8 @@ set(qml_files
     qml/MarkdownOutlineButton.qml
     qml/PdfPreview.qml
     qml/PdfTextButton.qml
+    qml/SpreadsheetButton.qml
+    qml/HexButton.qml
     qml/PdfThumbnailsButton.qml
     qml/VideoPreview.qml
     qml/HoverTip.qml
@@ -372,6 +378,7 @@ set(qml_files
     qml/UserAppsSection.qml
     qml/FileManagerCommandField.qml
     qml/PluginsSection.qml
+    qml/PluginStorageRow.qml
     qml/OcrPackageRow.qml
     qml/OcrModelRow.qml
     qml/OcrLanguageRow.qml
@@ -398,6 +405,7 @@ set(qml_files
     qml/ScreenshotConfirm.qml
     qml/SettingsConfirm.qml
     qml/SettingsNoResults.qml
+    qml/SettingsPluginMatches.qml
     qml/SettingsNotice.qml
     qml/PointerNote.qml
 )
@@ -487,6 +495,7 @@ qt_add_qml_module(WinShun
         KeyPresser.cpp KeyPresser.h
         FilePreview.cpp FilePreview.h
         ArchiveRows.cpp ArchiveRows.h # the tree in the preview of an archive (#739)
+        HexRows.cpp HexRows.h # read-only hex dump rows for binary preview (#895)
         PdfPageModel.cpp PdfPageModel.h # a PDF's pages in the preview (#813): where they are
         PdfPageRenderer.cpp PdfPageRenderer.h # ... and their pictures
         MarkdownPreview.cpp MarkdownPreview.h
@@ -529,7 +538,8 @@ qt_add_qml_module(WinShun
         FolderSizes.cpp FolderSizes.h
         PanelColumns.cpp PanelColumns.h
         SettingsCommand.h
-        SettingsEditor.cpp SettingsEditorAi.cpp SettingsEditorFolders.cpp SettingsEditor.h
+        PluginStorage.cpp PluginStorage.h
+        SettingsEditor.cpp SettingsEditorDialogs.cpp SettingsEditorAi.cpp SettingsEditorFolders.cpp SettingsEditor.h
         ReceivedFolders.cpp ReceivedFolders.h # where chat programs keep the files somebody sent
         Diagnostics.cpp Diagnostics.h
         DisplayDiagnostics.cpp DisplayDiagnostics.h # how Win顺 draws, for display problems (GitHub #70)

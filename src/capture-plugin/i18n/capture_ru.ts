@@ -4,6 +4,10 @@
 <context>
     <name>AnnotateLayer</name>
     <message>
+        <source>点数字选字号 · 点箭头看更多 · 滚轮微调</source>
+        <translation>Выберите размер. Стрелка открывает список, колесо меняет размер.</translation>
+    </message>
+    <message>
         <source>再按一次关掉 · 滚轮或 [ ] 改粗细 · H 隐藏工具条</source>
         <translation>Нажмите клавишу снова, чтобы выключить · колесо или [ ] — толщина · H скрывает панель инструментов</translation>
     </message>
@@ -129,12 +133,20 @@
         <translation>Размер шрифта %1</translation>
     </message>
     <message>
+        <source>更多字号，滚轮微调</source>
+        <translation>Другие размеры шрифта. Колесо мыши для точной настройки.</translation>
+    </message>
+    <message>
         <source>粗体</source>
         <translation>Жирный</translation>
     </message>
     <message>
-        <source>底框</source>
-        <translation>Контур</translation>
+        <source>底框：已开启，色块改底框颜色；关闭后改文字颜色</source>
+        <translation>Подложка (вкл.): палитра меняет цвет подложки; выключите для цвета текста</translation>
+    </message>
+    <message>
+        <source>底框：给文字加背景框（开启后色块改底框颜色）</source>
+        <translation>Подложка: цветной фон под текстом (палитра меняет цвет подложки)</translation>
     </message>
     <message>
         <source>描边</source>
@@ -432,12 +444,8 @@
         <translation>Показать / скрыть курсор мыши на снимке (только для этого снимка)</translation>
     </message>
     <message>
-        <source>圆角 %1 像素：再点一下换下一档，右键改回直角</source>
-        <translation>Радиус %1 пикс. Нажмите ещё раз, чтобы увеличить, или правой кнопкой, чтобы убрать скругление</translation>
-    </message>
-    <message>
-        <source>圆角：点一下，复制、保存、贴图的图片四角变圆（6、12、20 像素三档）；默认圆角可在截图设置里固定</source>
-        <translation>Скруглить углы при копировании, сохранении и закреплении (6, 12 или 20 пикс.); значение по умолчанию задаётся в настройках скриншота</translation>
+        <source>点击换档，滚轮微调，右键恢复直角</source>
+        <translation>Щелчок — шаг, колесо — ±1, ПКМ — сброс</translation>
     </message>
     <message>
         <source>另存为：选择保存位置</source>
@@ -545,7 +553,7 @@
     </message>
     <message>
         <source>复制颜色并结束截图；单按 Shift 换颜色格式（HEX 带或不带 #、RGB、HSL）</source>
-        <translation>Скопируйте цвет и завершите снимок; удержание Shift меняет формат (HEX с или без #, RGB, HSL)</translation>
+        <translation>Скопировать цвет и завершить снимок. Нажмите и отпустите Shift для смены формата (HEX с # или без, RGB, HSL)</translation>
     </message>
     <message>
         <source>识别选区里的文字并复制</source>
@@ -816,10 +824,6 @@
         <translation>Чтение текста: откройте окно результатов</translation>
     </message>
     <message>
-        <source>识别文字：打开识别结果窗口（按 Shift+C 直接识别并复制）</source>
-        <translation>Чтение текста: открыть окно результатов (Shift+C — сразу скопировать)</translation>
-    </message>
-    <message>
         <source>识别表格</source>
         <translation>Чтение таблицы</translation>
     </message>
@@ -969,6 +973,10 @@
 </context>
 <context>
     <name>CaptureCodeMarks</name>
+    <message>
+        <source>Ctrl + 单击直接打开</source>
+        <translation>Ctrl + щелчок, чтобы открыть сразу</translation>
+    </message>
     <message>
         <source>二维码里的链接：%1</source>
         <translation>Ссылка в QR-коде: %1</translation>
@@ -1529,8 +1537,8 @@
         <translation>Также действует для «Копировать сразу». Для редкого использования назначьте «Копировать и закрепить» во вкладке «Мышь»</translation>
     </message>
     <message>
-        <source>复制、保存、贴图均生效；截图时仍可在工具条临时换档或右键改回直角</source>
-        <translation>Действует для копирования, сохранения и закрепления; можно временно менять на панели или сбросить ПКМ</translation>
+        <source>0 为直角。复制、保存、贴图时生效，截图时可在工具条上临时调整</source>
+        <translation>0 — прямые углы. Применяется при копировании, сохранении и закреплении. Для одного снимка радиус можно изменить на панели инструментов.</translation>
     </message>
     <message>
         <source>复制、贴图、挂到晾衣绳或完成长截图时自动存一份</source>
@@ -1601,8 +1609,8 @@
         <translation>Восстанавливает полный экран, выделение и разметку прошлых снимков; выключение не затрагивает поиск по истории скриншотов</translation>
     </message>
     <message>
-        <source>复位：恢复原大小；收起：缩成小方块，单击再展开。贴图快捷键见“按键”分类</source>
-        <translation>Сброс: исходный размер. Свернуть: уменьшает до плитки (клик разворачивает). Клавиши см. во вкладке «Клавиши»</translation>
+        <source>复位会恢复原大小，收起会缩成小块。开启下方的自动识别后，“不做”变为“选整行”，双击文字以外的地方仍无动作</source>
+        <translation>Сброс возвращает исходный размер, а «Свернуть» уменьшает картинку до плитки. При автораспознавании вместо «Ничего» появится «Выделить строку». Двойной щелчок вне текста по-прежнему ничего не делает.</translation>
     </message>
     <message>
         <source>可在贴图上直接拖选复制文字，拖空白处或按住 Alt 仍可移动；关闭后可按选取文字键或右键开启</source>
@@ -1797,8 +1805,8 @@
         <translation>Сначала щёлкните по закреплённому снимку. После сброса действие останется в его контекстном меню</translation>
     </message>
     <message>
-        <source>打开图片编辑时。贴图按“编辑”就在贴图上编辑：Enter 完成，Esc 关闭编辑、贴图保持原样。撤销、打码等和截图时一样</source>
-        <translation>При открытии изображения для редактирования. Редактирование на закрепленном редактирует его прямо на закрепленном: Enter завершает, Esc останавливает редактирование и оставляет закрепленное как есть. Отмена, маскировка и подобное работают так же, как при захвате</translation>
+        <source>贴图上右键选“编辑与裁剪”，拖动图片的边或角就能裁剪。Enter 完成，Esc 退出编辑。撤销、打码等和截图时一样</source>
+        <translation>Щёлкните правой кнопкой по закреплённой картинке и выберите «Правка и обрезка». Для обрезки потяните за край или угол. Enter применяет изменения, Esc выходит из редактора. Отмена и маскировка работают как при захвате.</translation>
     </message>
     <message>
         <source>贴图窗口里的其他按键</source>
@@ -2017,22 +2025,6 @@
         <translation>скругление;углы;прямые;радиус;по умолчанию;пикс</translation>
     </message>
     <message>
-        <source>直角</source>
-        <translation>Прямые</translation>
-    </message>
-    <message>
-        <source>6 像素</source>
-        <translation>6 пикс.</translation>
-    </message>
-    <message>
-        <source>12 像素</source>
-        <translation>12 пикс.</translation>
-    </message>
-    <message>
-        <source>20 像素</source>
-        <translation>20 пикс.</translation>
-    </message>
-    <message>
         <source>HDR 屏幕上同时保存 HDR 图片</source>
         <translation>Сохранять HDR-изображение на экранах с HDR</translation>
     </message>
@@ -2175,6 +2167,10 @@
         <translation>Ничего</translation>
     </message>
     <message>
+        <source>选整行</source>
+        <translation>Выделить строку</translation>
+    </message>
+    <message>
         <source>保留原位置、大小、分组和标注；贴图图片存放在本机插件数据里，关闭贴图后立即删除</source>
         <translation>Восстанавливает позицию, размер, группу и разметку после перезапуска; хранится локально и удаляется при закрытии снимка</translation>
     </message>
@@ -2305,8 +2301,8 @@
         <translation>Если буфер не менялся, повторные нажатия возвращают прошлые снимки с разметкой; «Выкл.» закрепляет только текущее</translation>
     </message>
     <message>
-        <source>全部：贴剪贴板图片/文字并找回历史；不贴文字：忽略剪贴板文字；仅历史贴图：只找回已关闭的贴图。托盘和 cap 的“贴图”同步生效，截图时按它仍贴选区</source>
-        <translation>Все: закрепляет картинки/текст из буфера и историю. Без текста: игнорирует текст буфера. Только история: возвращает закрытые закрепления. Действует для трея и cap; во время снимка закрепляет выделение</translation>
+        <source>全部：贴剪贴板图片/文字并找回历史贴图与最近截图；不贴文字：忽略剪贴板文字；仅历史贴图：只保留并找回真正贴到屏幕上的图。托盘、cap 的“贴图”和历史贴图窗口同步生效，截图时按它仍贴选区</source>
+        <translation>Все: закрепляет картинки/текст из буфера и возвращает закрепления и недавние снимки. Без текста: игнорирует текст буфера. Только пины: сохраняет и возвращает только закреплённые снимки. Действует для трея, cap и окна истории; во время снимка закрепляет выделение</translation>
     </message>
     <message>
         <source>切换分组仅显示当前组贴图；删组后贴图归入“默认”</source>
@@ -2493,11 +2489,13 @@
     </message>
     <message>
         <source>C 复制 · Shift 换格式</source>
-        <translation>C — копировать · Shift — сменить формат</translation>
+        <translation>C — копировать
+Shift — формат</translation>
     </message>
     <message>
         <source>单击取色 · Esc 取消</source>
-        <translation>Клик для выбора · Esc отмена</translation>
+        <translation>Щелчок — выбор
+Esc — отмена</translation>
     </message>
     <message>
         <source>截图</source>
@@ -2722,8 +2720,8 @@
         <translation>Коллаж</translation>
     </message>
     <message>
-        <source>%1 张，拖动调整顺序</source>
-        <translation>Картинок: %1; перетащите, чтобы изменить порядок</translation>
+        <source>%1 张，拖动缩略图排序</source>
+        <translation>Порядок снимков (%1) меняется перетаскиванием миниатюр</translation>
     </message>
     <message>
         <source>图片</source>
@@ -2886,6 +2884,14 @@
     <message>
         <source>拖动边或角，裁剪图片</source>
         <translation>Потяните край или угол, чтобы обрезать изображение</translation>
+    </message>
+    <message>
+        <source>拖动边或角裁剪 · 按 %1 更新回晾衣绳</source>
+        <translation>Потяните край для обрезки · %1 — обновить на верёвке</translation>
+    </message>
+    <message>
+        <source>拖动边或角裁剪 · 点衣架更新回晾衣绳</source>
+        <translation>Потяните край для обрезки · кнопка вешалки обновит на верёвке</translation>
     </message>
     <message>
         <source>编辑图片</source>
@@ -3183,8 +3189,10 @@
         <translation>Вернуться к захвату с той же областью: перетащите границы и начните заново; снятое не сохранится</translation>
     </message>
     <message>
-        <source>滚过头了？停在想要的位置，点“截到这里”去掉多出来的那段</source>
-        <translation>Прокрутили лишнее? Остановитесь на нужном месте и нажмите «Обрезать здесь»</translation>
+        <source>停在想要的位置，点“截到这里”去掉多出的部分。
+滚轮停不准？点“编辑”，拖动图片边缘裁剪。</source>
+        <translation>«Обрезать здесь» уберёт лишнюю часть за границей видимой области.
+Для точной обрезки нажмите «Редактировать» и потяните за край снимка.</translation>
     </message>
     <message>
         <source>预览里变暗的那段会去掉，长图以选区里这一屏为界；要找回就再滚过去</source>
@@ -3431,6 +3439,10 @@
         <translation>История закреплений</translation>
     </message>
     <message>
+        <source>截图与贴图历史</source>
+        <translation>История снимков и закреплений</translation>
+    </message>
+    <message>
         <source>贴图历史已关闭</source>
         <translation>История отключена</translation>
     </message>
@@ -3439,8 +3451,40 @@
         <translation>История пуста</translation>
     </message>
     <message>
+        <source>暂无记录</source>
+        <translation>История пуста</translation>
+    </message>
+    <message>
+        <source>全部</source>
+        <translation>Все</translation>
+    </message>
+    <message>
+        <source>仅截图</source>
+        <translation>Снимки</translation>
+    </message>
+    <message>
+        <source>仅贴图</source>
+        <translation>Пины</translation>
+    </message>
+    <message>
+        <source>搜索图中文字或贴图文字…</source>
+        <translation>Поиск текста на снимках и пинах…</translation>
+    </message>
+    <message>
         <source>仅历史贴图</source>
         <translation>Только закрытые</translation>
+    </message>
+    <message>
+        <source>含未贴截图</source>
+        <translation>Со снимками</translation>
+    </message>
+    <message>
+        <source>当前只收集贴到屏幕上过的图；点击可前往截图设置调整</source>
+        <translation>Сохраняются только закреплённые на экране снимки; нажмите, чтобы открыть настройки</translation>
+    </message>
+    <message>
+        <source>当前同时包含未贴过的截图；点击前往“截图设置 › 贴图 › 贴图快捷键内容”可改为仅历史贴图</source>
+        <translation>Также включает незакреплённые снимки; нажмите, чтобы переключить в «Настройки захвата › Пины › Источник клавиши пина»</translation>
     </message>
     <message>
         <source>确认清空？</source>
@@ -3459,6 +3503,14 @@
         <translation>Закрепление %1, %2</translation>
     </message>
     <message>
+        <source>未贴截图 %1，%2</source>
+        <translation>Снимок %1, %2</translation>
+    </message>
+    <message>
+        <source>截图 %1，%2</source>
+        <translation>Снимок %1, %2</translation>
+    </message>
+    <message>
         <source>显示中</source>
         <translation>На экране</translation>
     </message>
@@ -3475,8 +3527,16 @@
         <translation>Снимок</translation>
     </message>
     <message>
-        <source>磁盘</source>
-        <translation>Диск</translation>
+        <source>历史截图</source>
+        <translation>История</translation>
+    </message>
+    <message>
+        <source>磁盘截图</source>
+        <translation>С диска</translation>
+    </message>
+    <message>
+        <source>未贴截图</source>
+        <translation>Без пина</translation>
     </message>
     <message>
         <source>复制</source>
@@ -3499,8 +3559,28 @@
         <translation>Пока нет истории закреплений</translation>
     </message>
     <message>
+        <source>没有找到包含“%1”的记录</source>
+        <translation>Ничего не найдено по «%1»</translation>
+    </message>
+    <message>
+        <source>当前筛选下暂无记录</source>
+        <translation>В этой вкладке пусто</translation>
+    </message>
+    <message>
+        <source>还没有截图或贴图记录</source>
+        <translation>Пока нет снимков и закреплений</translation>
+    </message>
+    <message>
         <source>在“截图设置 › 贴图”里开启保留张数后，关掉的贴图和截图会列在这里，方便直接找回或删除。</source>
         <translation>Включите хранение истории в «Настройки снимков › Закрепления», чтобы просматривать и удалять записи здесь.</translation>
+    </message>
+    <message>
+        <source>换个关键词试试，或切换到“全部”查看所有记录。</source>
+        <translation>Попробуйте другой запрос или переключитесь на «Все».</translation>
+    </message>
+    <message>
+        <source>可以切换到“全部”查看其余截图与贴图。</source>
+        <translation>Переключитесь на «Все», чтобы увидеть остальные записи.</translation>
     </message>
     <message>
         <source>当前为“仅历史贴图”模式，贴到屏幕后再关闭的贴图会列在这里，可点击贴回或单条删除。</source>
@@ -3511,12 +3591,28 @@
         <translation>Снимки и закрытые закрепления показаны в порядке возврата — нажмите на карточку, чтобы вернуть её на экран.</translation>
     </message>
     <message>
+        <source>完成截图或关闭贴图后会列在这里，支持点击贴回、复制、编辑或按图中文字搜索。</source>
+        <translation>Снимки и закрытые закрепления появятся здесь — их можно вернуть на экран, скопировать, изменить или найти по тексту.</translation>
+    </message>
+    <message>
+        <source>清空搜索</source>
+        <translation>Сбросить поиск</translation>
+    </message>
+    <message>
+        <source>查看全部</source>
+        <translation>Показать все</translation>
+    </message>
+    <message>
         <source>前往截图设置</source>
         <translation>Открыть настройки</translation>
     </message>
     <message>
         <source>截图历史</source>
         <translation>Снимки</translation>
+    </message>
+    <message>
+        <source>搜索框查找</source>
+        <translation>В поиске</translation>
     </message>
     <message>
         <source>在搜索框里打开截图历史（支持按图中文字搜索）</source>
@@ -3952,8 +4048,8 @@
         <translation>Остановить и сохранить</translation>
     </message>
     <message>
-        <source>按 Enter 开始；再次按截图快捷键停止。控制条不会录入视频。</source>
-        <translation>Нажмите Enter, чтобы начать; снова нажмите горячую клавишу для остановки. Контроли не будут записываться в видео.</translation>
+        <source>按 Enter 开始；可点此按钮或在托盘“截图 › 停止录屏”结束。控制条不会录入视频。</source>
+        <translation>Нажмите Enter, чтобы начать; нажмите эту кнопку или выберите «Скриншот › Остановить запись» в трее, чтобы завершить. Панель управления не попадает в видео.</translation>
     </message>
     <message>
         <source>再录一段</source>
@@ -4118,6 +4214,10 @@
         <translation>Перевод: перетащите область или нажмите окно · Esc отмена</translation>
     </message>
     <message>
+        <source>没有可用的屏幕画面。请确认桌面已解锁、远程连接正常，切换显示器后稍等再试。若仍异常，请在“设置 › 常规 › 诊断日志”导出 WinShun-diagnostics.zip。</source>
+        <translation>Нет изображения экрана. Разблокируйте рабочий стол, проверьте удалённое подключение или подождите после смены монитора. Если это не помогло, экспортируйте WinShun-diagnostics.zip в разделе «Настройки › Общие › Журнал диагностики».</translation>
+    </message>
+    <message>
         <source>全屏的应用挡住了截图，请先退出全屏再截图</source>
         <translation>Полный экран мешает сделать снимок. Сначала выйдите из полноэкранного режима, затем сделайте снимок.</translation>
     </message>
@@ -4275,8 +4375,8 @@
         <translation>Закрыть закреплённый</translation>
     </message>
     <message>
-        <source>编辑</source>
-        <translation>Редактировать</translation>
+        <source>编辑与裁剪</source>
+        <translation>Правка и обрезка</translation>
     </message>
     <message>
         <source>识别文字</source>
@@ -4473,6 +4573,10 @@
         <translation>Верёвка для скриншотов выключена; включите её в настройках скриншота, чтобы вешать картинки</translation>
     </message>
     <message>
+        <source>正在录屏，请先结束当前录屏</source>
+        <translation>Запись экрана уже идёт; сначала завершите текущую запись</translation>
+    </message>
+    <message>
         <source>%1 : %2</source>
         <translation>%1 : %2</translation>
     </message>
@@ -4529,20 +4633,28 @@
 <context>
     <name>ws::capture::LongCapture</name>
     <message>
-        <source>正在自动滚动，移动鼠标可暂停。Ctrl+C 复制，Enter 编辑（可裁剪、打码），Esc 取消</source>
-        <translation>Авто-прокрутка (переместите мышь, чтобы поставить на паузу). Ctrl+C — копировать, Enter — редактировать (обрезка, маскировка), Esc — отменить</translation>
+        <source>正在自动滚动，移动鼠标可暂停。Ctrl+C 复制，Esc 取消。
+点“编辑”（Enter）后，可拖动图片边缘裁剪，也能打码。</source>
+        <translation>Автопрокрутка. Для паузы сдвиньте мышь. Ctrl+C — копировать, Esc — отмена.
+В редакторе (Enter) потяните за край для обрезки или скройте данные.</translation>
     </message>
     <message>
-        <source>在区域内左右滚动（Shift+滚轮），滚完按 Ctrl+C 复制，Enter 编辑（可裁剪、打码）</source>
-        <translation>Прокрутите влево или вправо в области (Shift+колесо). Ctrl+C — копировать, Enter — редактировать (обрезка, маскировка)</translation>
+        <source>在区域内左右滚动（Shift+滚轮）。Ctrl+C 复制，Esc 取消。
+点“编辑”（Enter）后，可拖动图片边缘裁剪，也能打码。</source>
+        <translation>Прокручивайте вбок (Shift+колесо). Ctrl+C — копировать, Esc — отмена.
+В редакторе (Enter) потяните за край для обрезки или скройте данные.</translation>
     </message>
     <message>
-        <source>在区域内上下滚动，滚完按 Ctrl+C 复制，Enter 编辑（可裁剪、打码），Esc 取消</source>
-        <translation>Прокрутите вверх или вниз в области. Ctrl+C — копировать, Enter — редактировать (обрезка, маскировка), Esc — отменить</translation>
+        <source>在区域内上下滚动。Ctrl+C 复制，Esc 取消。
+点“编辑”（Enter）后，可拖动图片边缘裁剪，也能打码。</source>
+        <translation>Прокручивайте область вверх или вниз. Ctrl+C — копировать, Esc — отмена.
+В редакторе (Enter) потяните за край для обрезки или скройте данные.</translation>
     </message>
     <message>
-        <source>已暂停：把鼠标移回要滚动的区域继续，截够了就点“编辑”或“复制”</source>
-        <translation>Приостановлено: переместите мышь обратно в область для продолжения или нажмите «Редактировать» либо «Копировать», когда снято достаточно</translation>
+        <source>已暂停，把鼠标移回选区继续滚动。截够了可点“复制”。
+点“编辑”（Enter）后，可拖动图片边缘裁剪，也能打码。</source>
+        <translation>Пауза. Верните указатель в область для продолжения или нажмите «Копировать».
+В редакторе (Enter) потяните за край для обрезки или скройте данные.</translation>
     </message>
     <message>
         <source>这个程序以管理员身份运行，请手动滚动，滚完点“编辑”或“复制”</source>
@@ -4575,6 +4687,18 @@
 </context>
 <context>
     <name>ws::capture::PictureWrite</name>
+    <message>
+        <source>画质</source>
+        <translation>Качество</translation>
+    </message>
+    <message>
+        <source>自动</source>
+        <translation>Авто</translation>
+    </message>
+    <message>
+        <source>文件大小</source>
+        <translation>Размер файла</translation>
+    </message>
     <message>
         <source>PNG 图片</source>
         <translation>PNG-картинка</translation>
@@ -4686,12 +4810,28 @@
         <translation>Зум / прозрачность</translation>
     </message>
     <message>
+        <source>中键拖动</source>
+        <translation>СКМ+перетаск.</translation>
+    </message>
+    <message>
+        <source>Shift+拖动</source>
+        <translation>Shift+перетаск.</translation>
+    </message>
+    <message>
+        <source>平移图片</source>
+        <translation>Сдвиг изображения</translation>
+    </message>
+    <message>
         <source>Alt+滚轮</source>
         <translation>Alt+колесо</translation>
     </message>
     <message>
-        <source>滚动浏览</source>
-        <translation>Прокрутка</translation>
+        <source>Shift+滚轮</source>
+        <translation>Shift+колесо</translation>
+    </message>
+    <message>
+        <source>上下 / 左右滚动</source>
+        <translation>Прокрутка (верт. / гориз.)</translation>
     </message>
     <message>
         <source>截图设置里可关闭</source>
@@ -4889,6 +5029,30 @@
         <translation>Копировать текст</translation>
     </message>
     <message>
+        <source>标注文字</source>
+        <translation>Разметка текста</translation>
+    </message>
+    <message>
+        <source>高亮</source>
+        <translation>Выделить цветом</translation>
+    </message>
+    <message>
+        <source>下划线</source>
+        <translation>Подчеркнуть</translation>
+    </message>
+    <message>
+        <source>波浪线</source>
+        <translation>Волнистая линия</translation>
+    </message>
+    <message>
+        <source>撤销标注</source>
+        <translation>Отменить разметку</translation>
+    </message>
+    <message>
+        <source>重做标注</source>
+        <translation>Повторить разметку</translation>
+    </message>
+    <message>
         <source>复制选中文字</source>
         <translation>Копировать выделенный текст</translation>
     </message>
@@ -4977,16 +5141,87 @@
         <translation>Сохранить как PDF</translation>
     </message>
     <message>
-        <source>编辑</source>
-        <translation>Редактировать</translation>
+        <source>编辑与裁剪</source>
+        <translation>Правка и обрезка</translation>
     </message>
     <message>
         <source>识别文字（安装增强识别…）</source>
-        <translation>Распознать текст (установить улучшенное распознавание…)</translation>
+        <translation>Установить OCR…</translation>
     </message>
     <message>
         <source>加入拼图</source>
         <translation>Добавить в коллаж</translation>
+    </message>
+</context>
+<context>
+    <name>ws::capture::PinTranslateBar</name>
+    <message>
+        <source>自动</source>
+        <translation>Авто</translation>
+    </message>
+    <message>
+        <source>中文</source>
+        <translation>Китайский</translation>
+    </message>
+    <message>
+        <source>英文</source>
+        <translation>Английский</translation>
+    </message>
+    <message>
+        <source>日文</source>
+        <translation>Японский</translation>
+    </message>
+    <message>
+        <source>韩文</source>
+        <translation>Корейский</translation>
+    </message>
+    <message>
+        <source>法文</source>
+        <translation>Французский</translation>
+    </message>
+    <message>
+        <source>德文</source>
+        <translation>Немецкий</translation>
+    </message>
+    <message>
+        <source>西文</source>
+        <translation>Испанский</translation>
+    </message>
+    <message>
+        <source>俄文</source>
+        <translation>Русский</translation>
+    </message>
+    <message>
+        <source>原文</source>
+        <translation>Оригинал</translation>
+    </message>
+    <message>
+        <source>译文</source>
+        <translation>Перевод</translation>
+    </message>
+    <message>
+        <source>正在翻译…</source>
+        <translation>Переводим…</translation>
+    </message>
+    <message>
+        <source>翻译失败</source>
+        <translation>Ошибка перевода</translation>
+    </message>
+    <message>
+        <source>设置翻译…</source>
+        <translation>Настройки перевода…</translation>
+    </message>
+    <message>
+        <source>重试</source>
+        <translation>Повторить</translation>
+    </message>
+    <message>
+        <source>复制</source>
+        <translation>Копировать</translation>
+    </message>
+    <message>
+        <source>对照</source>
+        <translation>Сравнить</translation>
     </message>
 </context>
 <context>
@@ -5020,8 +5255,8 @@
         <translation>Текст скопирован · Esc для выхода</translation>
     </message>
     <message>
-        <source>拖选文字 · Esc 退出</source>
-        <translation>Перетащить текст · Esc для выхода</translation>
+        <source>拖选复制 · 双击复制整行 · Esc 退出</source>
+        <translation>Копировать выделением · Двойной щелчок копирует строку · Esc для выхода</translation>
     </message>
     <message>
         <source>识别文字中…</source>
@@ -5036,8 +5271,12 @@
         <translation>После редактирования больше не прозрачный фон</translation>
     </message>
     <message>
-        <source>Alt+滚轮 滚动 · PgUp/PgDn 翻页</source>
-        <translation>Alt+колесо: прокрутка · PgUp/PgDn: листание</translation>
+        <source>中键或 Shift+拖动 平移 · Alt+滚轮 滚动</source>
+        <translation>СКМ / Shift+перетаск.: сдвиг · Alt+колесо: прокрутка</translation>
+    </message>
+    <message>
+        <source>%1% · 中键或 Shift+拖动 平移 · Alt+滚轮 滚动</source>
+        <translation>%1% · СКМ / Shift+перетаск.: сдвиг · Alt+колесо</translation>
     </message>
 </context>
 <context>
@@ -5209,6 +5448,14 @@
     <message>
         <source>框选区域录成 MP4 或 GIF</source>
         <translation>Выберите область и запишите её как MP4 или GIF</translation>
+    </message>
+    <message>
+        <source>停止录屏</source>
+        <translation>Остановить запись</translation>
+    </message>
+    <message>
+        <source>结束当前录屏并保存</source>
+        <translation>Остановить и сохранить текущую запись</translation>
     </message>
     <message>
         <source>截下来直接复制</source>
@@ -5820,12 +6067,20 @@
         <translation>Просмотр, восстановление и удаление закреплённых снимков</translation>
     </message>
     <message>
+        <source>查看、恢复或删除历史贴图与最近截图</source>
+        <translation>Просмотр, возврат и удаление истории закреплений и недавних снимков</translation>
+    </message>
+    <message>
         <source>截图历史</source>
         <translation>История снимков</translation>
     </message>
     <message>
         <source>在搜索框列出截过的图，支持按图中文字查找与删除</source>
         <translation>Список прошлых снимков в поиске с OCR-поиском и удалением</translation>
+    </message>
+    <message>
+        <source>直观查看全部截图与贴图，支持按图中文字搜索</source>
+        <translation>Визуальный просмотр всех снимков и закреплений с поиском по тексту</translation>
     </message>
     <message>
         <source>打开录屏文件夹</source>
@@ -5850,6 +6105,14 @@
     <message>
         <source>没能打开历史贴图窗口。</source>
         <translation>Не удалось открыть окно истории закреплений.</translation>
+    </message>
+    <message>
+        <source>截图与贴图历史</source>
+        <translation>История снимков и закреплений</translation>
+    </message>
+    <message>
+        <source>没能打开截图与贴图历史窗口。</source>
+        <translation>Не удалось открыть окно истории снимков и закреплений.</translation>
     </message>
     <message>
         <source>已定位到屏幕上的贴图</source>

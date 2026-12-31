@@ -481,6 +481,26 @@ Window {
         numberHints.release(event)
     }
 
+    // Settings::typeKeywordSpace (GitHub #599, feedback 557c2fe5): space after
+    // a prefix puts its colon in; a second space right then takes it back.
+    property string spaceCompleted
+    function completeKeyword(event): bool {
+        if (event.key !== Qt.Key_Space || event.modifiers !== Qt.NoModifier || input.preeditText.length > 0
+                || input.selectedText.length > 0 || input.cursorPosition !== input.length)
+            return false
+        if (spaceCompleted.length > 0 && input.text === spaceCompleted) {
+            spaceCompleted = ""
+            input.text = input.text.slice(0, -2) + " "
+            return true
+        }
+        const completed = window.bar.keywordSpaceCompletion(input.text)
+        if (completed.length === 0)
+            return false
+        spaceCompleted = completed
+        input.text = completed
+        return true
+    }
+
     function handleKey(event) {
         nameTip.dismiss() // as Windows' tips go on a key
         barTip.dismiss()
@@ -588,6 +608,10 @@ Window {
                 event.accepted = true
                 return
             }
+        }
+        if (completeKeyword(event)) {
+            event.accepted = true
+            return
         }
         if (input.preeditText.length === 0 && (event.modifiers & ~Qt.KeypadModifier) === Qt.AltModifier) {
             if (event.key === Qt.Key_B && window.bar.hasFavorites) {
@@ -875,7 +899,8 @@ Window {
                       : window.bar.appsView ? qsTr("搜索应用")
                       : window.bar.quickView === DialogBar.FavoritesView ? qsTr("收藏 · 直接打字即可搜索")
                       : window.bar.quickView === DialogBar.RecentView ? qsTr("最近 · 直接打字即可搜索")
-                      : window.bar.foldersOnly ? qsTr("搜索文件夹，或输入路径") : qsTr("搜索文件或文件夹，或输入路径")
+                      : window.bar.foldersOnly ? qsTr("搜索文件夹，或输入路径")
+                      : window.width < 560 && chip.visible ? qsTr("搜索或输入路径") : qsTr("搜索文件或文件夹，或输入路径")
                 color: Theme.faint
                 font: input.font
                 elide: Text.ElideRight
@@ -987,7 +1012,8 @@ Window {
                         font.pixelSize: Theme.uiCaption
                     }
                     Item { // the key that does the same; not where the box would be too short (beside the dialog)
-                        visible: !chip.toOrigin && window.width >= 560
+                        visible: !chip.toOrigin && window.bar.jumpHotkey.length > 0
+                                 && window.width >= 560 + Math.max(0, width - 56)
                         anchors.verticalCenter: parent.verticalCenter
                         width: keyText.implicitWidth + 10
                         height: Theme.keycapHeight - 2
@@ -1003,7 +1029,7 @@ Window {
                             id: keyText
                             anchors.centerIn: parent
                             anchors.verticalCenterOffset: capPart.out("contentOffsetY", 0)
-                            text: "Ctrl+G"
+                            text: window.bar.jumpHotkey
                             color: capPart.out("foreground", Theme.subtext)
                             font.pixelSize: Theme.uiSmall
                         }

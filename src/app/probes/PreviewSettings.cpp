@@ -22,6 +22,9 @@
 #include "ClipboardDisplay.h"
 #include "DisplayRows.h"
 #include "DiagnosticLog.h"
+#include "DialogBar.h"
+#include "platform/DialogJump.h"
+#include "SearchEngine.h"
 #include "AppCatalog.h"
 #include "UserAppsSettings.h"
 #include "IndexService.h"
@@ -824,14 +827,19 @@ bool checkSettingsSearch(QQuickWindow* window, QQuickItem* input, QObject* setti
         // 快捷键 › 搜索语法 (GitHub #516): by its name, and by what one of its rows does
         {QCoreApplication::translate("SettingsWindow", "搜索语法"), syntaxPage, syntaxTab},
         {QCoreApplication::translate("SearchSyntax", "按正则表达式匹配名字"), syntaxPage, syntaxTab},
+        // Searching for screen-OCR hotkeys reaches the capture hotkey entry under 快捷键.
+        {chinese ? u"识别屏幕文字"_s : traditional ? u"辨識螢幕文字"_s : english ? u"OCR hotkeys"_s : u"Клавиши снимков и OCR"_s,
+            syntaxPage, 0},
         {QCoreApplication::translate("SettingsWindow", "插件"), pluginsPage, 0},
         {QCoreApplication::translate("SettingsWindow", "插件库"), pluginsPage, 1},
         {QCoreApplication::translate("PluginDevSection", "消息记录"), pluginsPage, 2}, // the 开发者 tab
         {PluginSettings::tr("API 密钥"), pluginsPage, 0}, // a plugin's own setting
+        {chinese ? u"子进程"_s : traditional ? u"子處理程序"_s : u"PID"_s, pluginsPage, 0}, // an installed plugin's description remains searchable after install
         {QCoreApplication::translate("PasteFileCard", "粘贴为文件"), pluginsPage, 0}, // a built-in card
         // Shown as 内置功能 cards too, the rows of their own page first (open_settings searches them by title).
         {QCoreApplication::translate("SettingsWindow", "在空白处弹出文件夹快捷菜单"), integrationPage, 2}, // 文件夹菜单
         {QCoreApplication::translate("SettingsWindow", "菜单里列出的内容"), integrationPage, 2},
+        {chinese ? u"快速启动"_s : traditional ? u"快速啟動"_s : english ? u"quick launch"_s : u"быстрый запуск"_s, integrationPage, 2},
         {QCoreApplication::translate("SettingsWindow", "收藏夹里显示的类型"), integrationPage, 2},
         {QCoreApplication::translate("SettingsWindow", "收藏夹显示方式"), integrationPage, 2},
         {QCoreApplication::translate("SettingsWindow", "文件夹的子列也列出文件"), integrationPage, 2}, // GitHub #384
@@ -839,8 +847,12 @@ bool checkSettingsSearch(QQuickWindow* window, QQuickItem* input, QObject* setti
         {QCoreApplication::translate("SettingsWindow", "在 Directory Opus 里直接打字搜索"), integrationPage, 1},
         {QCoreApplication::translate("SettingsWindow", "在 Arke 里直接打字搜索"), integrationPage, 1},
         {QCoreApplication::translate("SettingsWindow", "结果行按钮"), resultsPage, 1}, // its keys, with their icons
+        {chinese ? u"只搜应用"_s : traditional ? u"只搜尋應用程式"_s : english ? u"apps only"_s : u"только приложения"_s,
+            resultsPage, 1}, // the optional Apps tab (#909)
         // Apart from 自动检查更新 since 0.56.0; "自动更新" finds both.
         {QCoreApplication::translate("SettingsWindow", "自动更新插件"), window->property("generalPage").toInt(), 0},
+        {chinese ? u"静默启动"_s : traditional ? u"靜默啟動"_s : english ? u"silent startup"_s : u"тихий запуск"_s,
+            window->property("generalPage").toInt(), 0},
         {u"AI"_s, aiPage, 0},
         {keepsChinese ? u"命令行"_s : traditional ? u"命令列"_s : QString(), aiPage, 0},
         {u"ws"_s, aiPage, 0}, // the word itself before the WSL folders it starts (Russian: "Команда ws")
@@ -929,12 +941,97 @@ bool checkSettingsSearch(QQuickWindow* window, QQuickItem* input, QObject* setti
     }
     if (countsConn)
         QObject::disconnect(countsConn);
+    // Uninstalled plugin library fallback in Settings search (SettingsNoResults + SettingsPluginMatches).
+    if (onlyPage < 0) {
+        const QString galleryWord = QCoreApplication::translate("ws::PluginGallery", "天气");
+        input->setProperty("text", galleryWord);
+        settle(window, 3);
+        pump(200);
+        const QVariantList matches = window->property("gallerySearchMatches").toList();
+        const bool foundWeather = std::ranges::any_of(matches, [](const QVariant& item) {
+            return item.toMap().value(u"id"_s).toString() == u"lingcore.weather";
+        });
+        if (!foundWeather) {
+            passed = false;
+            qWarning("preview: gallery search fallback for '%s' missed lingcore.weather (got %lld)",
+                qUtf8Printable(galleryWord), static_cast<long long>(matches.size()));
+        }
+        if (pictures)
+            saved = saveGrab(window, out.filePath(u"search-gallery-fallback.png"_s)) && saved;
+        input->setProperty("text", QString());
+        settle(window, 2);
+
+        // GuidePage colloquial phrasing is searchable and Enter lands on 功能一览.
+        const QString guideWord = QCoreApplication::translate("GuidePage", "展开完整搜索面板筛选和看大图");
+        const int guidePage = window->property("guidePage").toInt();
+        input->setProperty("text", guideWord);
+        settle(window, 3);
+        pump(200);
+        QMetaObject::invokeMethod(window, "goToCurrent");
+        pump(100);
+        if (window->property("currentPage").toInt() != guidePage) {
+            passed = false;
+            qWarning("preview: guide search '%s' went to page %d, not %d",
+                qUtf8Printable(guideWord), window->property("currentPage").toInt(), guidePage);
+        }
+        input->setProperty("text", QString());
+        settle(window, 2);
+    }
     say(u"settings search: %1 word(s) tried, max countsChanged/query=%2, %3"_s.arg(tried).arg(maxCountsPerQuery)
             .arg(passed ? u"all landed"_s : u"FAILED"_s));
     return passed && tried > 0;
 }
 
 } // namespace
+
+struct DialogJumpProbe {
+    static bool check(QQmlEngine* engine, QQuickWindow* dialog, const QDir& out)
+    {
+        // Exercise replacement and release without taking any real system
+        // shortcut. The preview window stands in for the followed dialog.
+        QStringList changes;
+        DialogJump::Callbacks callbacks;
+        callbacks.setHotkey = [&](const QString& keys) { changes.append(keys); return true; };
+        {
+            DialogJump jump(std::move(callbacks));
+            jump.setHotkey(u"Ctrl+G"_s);
+            if (jump.registered())
+                return false;
+            const auto hwnd = reinterpret_cast<HWND>(dialog->winId());
+            jump.setDialog(hwnd, false);
+            jump.setHotkey(u"Ctrl+Q"_s);
+            jump.setHotkey(u"Ctrl+Q"_s);
+            jump.setHotkey({}); // clipboard takes the keys
+            jump.setHotkey(u"Ctrl+Q"_s);
+            jump.setDialog(nullptr, false);
+        }
+        if (changes != QStringList {u"Ctrl+G"_s, {}, u"Ctrl+Q"_s, {}, u"Ctrl+Q"_s, {}})
+            return false;
+
+        QTemporaryDir dir;
+        if (!dir.isValid())
+            return false;
+        IndexService index(dir.path(), {});
+        SearchEngine search(&index);
+        DialogBar bar(&search, nullptr, nullptr, {});
+        bar.m_explorer = {u"C:\\Documents\\Project files"_s};
+        bar.setJumpHotkey(u"Ctrl+Q"_s);
+        QQmlComponent component(engine, u"WinShun"_s, u"DialogBarWindow"_s);
+        std::unique_ptr<QObject> object(component.createWithInitialProperties({{u"bar"_s, QVariant::fromValue(&bar)}}));
+        auto* window = qobject_cast<QQuickWindow*>(object.get());
+        if (!window)
+            return false;
+        bar.setWindow(window);
+        window->resize(760, bar.barHeight());
+        showOffScreen(window);
+        settle(window);
+        if (!saveGrab(window, out.filePath(u"bar.png"_s)))
+            return false;
+        window->setWidth(480);
+        settle(window);
+        return saveGrab(window, out.filePath(u"bar-narrow.png"_s));
+    }
+};
 
 int runSettings(const QStringList& args)
 {
@@ -982,7 +1079,7 @@ int runSettings(const QStringList& args)
     settings.pasteFileEnabled = true; // its card's two ways in
     settings.dialogBar = true; // the rows they keep away when off, whatever the defaults
     settings.folderMenu = u"auto"_s;
-    settings.favoriteTiles = true; // 收藏图标最多显示行数 shows only for the icons
+    settings.favoriteStyle = u"tiles"_s; // 收藏图标最多显示行数 shows only for the icons
     settings.homeAppsHidden = {uR"(C:\Windows\System32\cmd.exe)"_s, uR"(C:\Windows\regedit.exe)"_s}; // the row that restores them shows
     settings.pluginBuiltinsExpanded = args.contains(u"--builtins"_s); // 内置功能's cards on show
     const QString shareOnline = u"\\\\192.168.1.10\\资料"_s;
@@ -999,7 +1096,10 @@ int runSettings(const QStringList& args)
         settings.shares.append({u"\\\\nas\\video"_s, {}});
         settings.excludedPaths.append(u"\\\\nas\\video"_s);
     }
-    settings.hotkey = u"Alt+Space"_s;
+    // --launcher-hotkey Win+Shift+F23: the dedicated key in the recorder and shortcut list.
+    settings.hotkey = valueAfter(args, u"--launcher-hotkey", u"Alt+Space"_s);
+    // --folder-menu-hotkey Ctrl+Alt+Shift+F12: the assigned key on the Shortcuts page and in the folder menu recorder.
+    settings.folderMenuHotkey = valueAfter(args, u"--folder-menu-hotkey");
     settings.doubleCtrlExcludedApps = {u"TheFinals.exe"_s};
     settings.clipboardHotkey = u"Win+Alt+V"_s;
     if (args.contains(u"--clipboard-disabled"_s))
@@ -1055,6 +1155,8 @@ int runSettings(const QStringList& args)
         ocr::setComponentsRoot(none);
         editor->useOcrPackage(new OcrPackage(editor, none));
         editor->setScreenshotPlugin(true, false, {});
+    } else {
+        editor->setScreenshotPlugin(true, true, {u"Ctrl+Alt+A"_s});
     }
     auto* frame = new WindowFrame(true, editor);
     auto* updater = new Updater(editor); // never setAutomatic() or check(): no network
@@ -1126,6 +1228,10 @@ int runSettings(const QStringList& args)
     indexState.folder = u"C:\\Users\\me\\AppData\\Local\\WinShun"_s;
     indexState.size = u"112 MB"_s;
     editor->setIndexFolderState(indexState);
+    editor->setProperty("pluginFolder", u"C:\\Users\\me\\AppData\\Local\\WinShun\\plugins"_s);
+    // --plugin-move: the relocation confirmation at minimum window width, no disk changes.
+    if (args.contains(u"--plugin-move"_s))
+        editor->setProperty("pluginTarget", u"D:\\Apps and data\\WinShun\\plugins"_s);
     editor->setContentIndexStatus(u"已收录 337,215 个文件，其中 5,815 个文档"_s);
     // The 运行状况 page (settings page 10): made-up current readings, indexing content or (--health-idle) at rest;
     // --health-memory-load <percent>: Windows' memory that much in use (IdleTrim::kShortOfMemoryLoad and up: the
@@ -1241,6 +1347,40 @@ int runSettings(const QStringList& args)
     QMetaObject::invokeMethod(window, "loadAllPages");
     settle(window);
 
+    if (args.contains(u"--dialog-jump-recorder"_s)) {
+        QMetaObject::invokeMethod(window, "showPage", Q_ARG(QVariant, window->property("integrationPage")), Q_ARG(QVariant, 3));
+        settle(window);
+        auto* recorder = visualNamed(window->contentItem(), u"dialogJumpRecorder"_s);
+        if (!recorder || !recorder->isVisible() || !saveGrab(window, out.filePath(u"jump.png"_s)))
+            return finish(window, false);
+        // A chord held by another program. Do not probe the user's real shortcuts.
+        editor->setHotkeyProbe([](unsigned, unsigned vk) { return vk != 'W'; });
+        const auto press = [&](int key, Qt::KeyboardModifiers mods) {
+            recorder->forceActiveFocus();
+            QKeyEvent down(QEvent::KeyPress, key, mods);
+            QKeyEvent up(QEvent::KeyRelease, key, mods);
+            QCoreApplication::sendEvent(window, &down);
+            QCoreApplication::sendEvent(window, &up);
+            settle(window);
+            return !editor->recordingHotkey();
+        };
+        const auto shows = [&](QStringView keys) {
+            return editor->dialogJumpHotkey() == keys && recorder->property("hotkey").toString() == keys;
+        };
+        bool ok = shows(u"Ctrl+G") && press(Qt::Key_Q, Qt::ControlModifier) && shows(u"Ctrl+Q")
+            && press(Qt::Key_Escape, Qt::NoModifier) && shows(u"Ctrl+Q")
+            && press(Qt::Key_W, Qt::ControlModifier) && !editor->dialogJumpHotkeyError().isEmpty() && shows(u"Ctrl+Q")
+            && saveGrab(window, out.filePath(u"jump-conflict.png"_s));
+        editor->setDialogJump(false);
+        ok = ok && !recorder->isVisible();
+        editor->setDialogJump(true);
+        ok = ok && recorder->isVisible() && shows(u"Ctrl+Q") && press(Qt::Key_Backspace, Qt::NoModifier)
+            && shows(u"Ctrl+G") && editor->dialogJumpHotkeyError().isEmpty();
+        ok = ok && DialogJumpProbe::check(&engine, window, out);
+        if (!ok)
+            qWarning("dialog jump: recording, conflict, toggle or reset failed");
+        return finish(window, ok);
+    }
     if (args.contains(u"--entry-recorder"_s)) {
         QString recorded;
         const auto connection = QObject::connect(editor, &SettingsEditor::clipboardEntryHotkeyRequested, window,
@@ -1350,6 +1490,40 @@ int runSettings(const QStringList& args)
         return finish(window, previewWebForms(window, editor, out, tree));
     }
 
+    if (args.contains(u"--content-formats"_s)) {
+        // #916: turning off the built-in set still leaves explicitly listed
+        // documents subject to the document size limit.
+        QMetaObject::invokeMethod(window, "showPage", Q_ARG(QVariant, QVariant(u"scope"_s)), Q_ARG(QVariant, QVariant(4)));
+        settle(window);
+        auto* limit = visualNamed(window->contentItem(), u"documentSizeRow"_s);
+        if (!limit || !limit->isVisible())
+            return finish(window, false);
+        editor->setContentDocuments(false);
+        settle(window);
+        bool ok = !limit->isVisible() && editor->addContentExtensions(u"*.DOCX, xlsx, pptx"_s);
+        settle(window);
+        Settings saved;
+        saved.load();
+        if (saved.contentDocuments || !saved.contentExtensions.contains(u"docx"_s)
+            || !limit->isVisible() || !limit->property("description").toString().contains(u".docx")) {
+            qWarning("content formats: document size limit missing or wrong for explicitly selected formats");
+            ok = false;
+        }
+        window->setHeight(qCeil(flick->property("contentHeight").toReal() + flick->property("y").toReal()));
+        settle(window);
+        ok = saveGrab(window, out.filePath(u"formats.png"_s)) && ok;
+        window->resize(window->minimumWidth(), window->minimumHeight());
+        settle(window);
+        auto* folders = visualNamed(window->contentItem(), u"contentFoldersRow"_s);
+        if (!folders)
+            return finish(window, false);
+        flick->setProperty("contentY", folders->mapToItem(qobject_cast<QQuickItem*>(flick), {0, folders->height()}).y());
+        settle(window);
+        ok = saveGrab(window, out.filePath(u"formats-narrow.png"_s)) && ok;
+        editor->setContentDocuments(true);
+        settle(window);
+        return finish(window, saveGrab(window, out.filePath(u"formats-all.png"_s)) && ok);
+    }
     if (args.contains(u"--wsl-folders"_s)) {
         bool saved = true;
         const auto check = [](bool condition, const char* message) {
@@ -2041,6 +2215,16 @@ int runSettings(const QStringList& args)
         editor->setClipboardWinV(winVBefore);
         editor->setTaskbarWinS(winSBefore);
         editor->setFolderMenuHotkey(fmKeyBefore);
+        // PluginSettings::canShowSettings distinguishes healthy standalone-settings cards from crashed/missing/windowless ones.
+        if (PluginSettings* ps = editor->plugins()) {
+            const bool healthy = ps->canShowSettings(u"winshun.web"_s);
+            const bool noWindow = ps->canShowSettings(u"lingcore.kill"_s);
+            const bool crashed = ps->canShowSettings(u"winshun.tools"_s);
+            const bool missing = ps->canShowSettings(u"nonexistent.plugin"_s);
+            if (!healthy || noWindow || crashed || missing)
+                qWarning("preview: canShowSettings unexpected (healthy=%d noWindow=%d crashed=%d missing=%d)",
+                    int(healthy), int(noWindow), int(crashed), int(missing));
+        }
         // 序号提示 stays accessible whenever either number keys or 字母直达 is enabled.
         {
             const QString numKeysBefore = editor->numberKeys();

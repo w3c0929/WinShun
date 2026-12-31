@@ -6,6 +6,7 @@
 #include "Phosphor.h"
 #include "RenameCheck.h"
 #include "Wsl.h"
+#include "ClipStore.h"
 #include "CommandLaunch.h"
 #include "Details.h"
 #include "WebFavorites.h"
@@ -39,6 +40,7 @@
 
 #include <QDateTime>
 #include <QFileInfo>
+#include <QClipboard>
 #include <QGuiApplication>
 #include <QHash>
 #include <QPointer>
@@ -477,6 +479,8 @@ void Launcher::perform(const SearchResult& result, Action action, bool fileCheck
     if (const auto files = fromSearch && action == Open && fileRow(r) ? commandFiles() : std::nullopt) {
         const Favorite& command = files->command;
         remember(command.path, m_shownText);
+        if (!command.runAsAdmin)
+            emit launchingExternal();
         shell::runCustom(command.command, command.workingDirectory, r.path, reportFailure(command.name),
             {command.silent, command.runAsAdmin});
         emit dismissRequested();
@@ -497,6 +501,14 @@ void Launcher::perform(const SearchResult& result, Action action, bool fileCheck
             case windowsearch::Activation::Refused:
                 flash(tr("无法切换到此窗口，请从任务栏打开"));
                 break;
+            }
+        } else if (action == CloseWindow) {
+            if (windowsearch::closeWindow(r)) {
+                flash(tr("已请求关闭“%1”").arg(r.name));
+                if (m_scope == Apps && m_appsView == RunningApps)
+                    QTimer::singleShot(180, this, &Launcher::runningTicked);
+            } else {
+                flash(tr("窗口已关闭或内容已改变，请重新搜索"));
             }
         } else if (action == CopyItem || action == CopyName || action == CopyPath) {
             copyText(r.name);
@@ -667,6 +679,7 @@ void Launcher::perform(const SearchResult& result, Action action, bool fileCheck
     switch (action) {
     case OpenWithProgram:
         remember(r.path, m_shownText);
+        emit launchingExternal();
         shell::openWith(program, r.path, reportFailure(QFileInfo(program).fileName()));
         if (fromSearch)
             markOpened(r);
@@ -680,8 +693,11 @@ void Launcher::perform(const SearchResult& result, Action action, bool fileCheck
             contentopen::open(r.path, r.line, reportFailure(r.name)); // at the matching line, in an editor that can
         else if (fromSearch && openTerminalTypedIn(r, action == RunAsAdmin))
             ; // a terminal's program, typed in a folder: opened there (GitHub #430)
-        else if (action != Open || !r.isDir || !m_folderOpener || !m_folderOpener(r.path))
+        else if (action != Open || !r.isDir || !m_folderOpener || !m_folderOpener(r.path)) {
+            if (action == Open && !r.isDir)
+                emit launchingExternal();
             shell::open(r.path, action == RunAsAdmin, reportFailure(r.name));
+        }
         if (fromSearch)
             markOpened(r);
         if (fromSearch && action == Open)
@@ -747,6 +763,9 @@ void Launcher::perform(const SearchResult& result, Action action, bool fileCheck
     case Rename:
     case SetAlias:
     case SetHotkey:
+    case ExcludeFolder:
+    case HideFrequentApp:
+    case CloseWindow:
         break; // not for a file, or done above (SystemMenu: trigger; Rename, SetAlias, SetHotkey: Main.qml's box)
     }
 }
@@ -769,8 +788,11 @@ void Launcher::performApp(const SearchResult& app, Action action, bool fromSearc
             break;
         }
         // A terminal found while typing in a folder opens in that folder (terminalTypedIn).
-        if (!fromSearch || !openTerminalTypedIn(app, action == RunAsAdmin))
+        if (!fromSearch || !openTerminalTypedIn(app, action == RunAsAdmin)) {
+            if (action != RunAsAdmin)
+                emit launchingExternal();
             shell::launchApp(app.path, action == RunAsAdmin, reportFailure(app.name));
+        }
         emit dismissRequested();
         break;
     case Reveal:
@@ -806,6 +828,14 @@ void Launcher::performApp(const SearchResult& app, Action action, bool fromSearc
     case ForgetRecent:
         forgetRecent({app.path});
         break;
+    case HideFrequentApp: {
+        QStringList hidden = m_homeHidden;
+        hidden.append(app.path);
+        setHomeAppsHidden(hidden);
+        flash(tr("常用应用里不再显示“%1”，可在设置里恢复").arg(app.name));
+        break;
+    }
+    case CloseWindow:
     case Recycle: // apps are uninstalled in Windows Settings
     case EditWebShortcuts:
     case AddFavorite:
@@ -897,12 +927,15 @@ void Launcher::performPlace(const SearchResult& place, Action action, bool fromS
             emit keysRequested(place.target, place.name);
         else if (place.isCommand() && isWebAddress(place.target)) // a web favorite: as its site's row opens
             openWebPage(place.target);
-        else if (runline::isPath(place.path))
-            shell::runLine(place.target, place.runAsAdmin || action == RunAsAdmin, reportFailure(place.name), place.workingDirectory);
-        else if (place.isCommand())
-            shell::runCustom(place.target, place.workingDirectory, place.words, reportFailure(place.name),
-                {place.silent, place.runAsAdmin || action == RunAsAdmin});
-        else
+        else if (const bool runLine = runline::isPath(place.path); runLine || place.isCommand()) {
+            const bool admin = place.runAsAdmin || action == RunAsAdmin;
+            if (!admin)
+                emit launchingExternal();
+            if (runLine)
+                shell::runLine(place.target, admin, reportFailure(place.name), place.workingDirectory);
+            else
+                shell::runCustom(place.target, place.workingDirectory, place.words, reportFailure(place.name), {place.silent, admin});
+        } else
             shell::run(place.target, reportFailure(place.name));
         emit dismissRequested();
         break;
@@ -1275,6 +1308,11 @@ void Launcher::performMany(const SearchResults& items, Action action, const Serv
     switch (action) {
     case Open:
     case RunAsAdmin: {
+        constexpr qsizetype kMaxBulkOpen = 20;
+        if (items.size() > kMaxBulkOpen) {
+            flash(tr("一次最多打开 %1 项，请减少选中数量").arg(kMaxBulkOpen));
+            return;
+        }
         const bool admin = action == RunAsAdmin;
         int started = 0;
         for (const SearchResult& r : items) {
@@ -1563,6 +1601,13 @@ bool Launcher::clipboardHasText() const
     // Clipboard change signals are blocked app-wide. Ask Windows on demand
     // without opening the clipboard or making its owner render the text.
     return ::IsClipboardFormatAvailable(CF_UNICODETEXT) != FALSE;
+}
+
+QString Launcher::clipboardPasteText() const
+{
+    if (!clipboardHasText())
+        return {};
+    return normalizePastedQuery(QGuiApplication::clipboard()->text());
 }
 
 } // namespace ws

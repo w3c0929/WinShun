@@ -94,6 +94,46 @@ bool isAsciiAlnum(char c) noexcept
     return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9');
 }
 
+QChar asciiUpperLetter(char32_t cp) noexcept
+{
+    if (cp >= U'a' && cp <= U'z')
+        return QChar::fromLatin1(static_cast<char>(cp - U'a' + U'A'));
+    if (cp >= U'A' && cp <= U'Z')
+        return QChar::fromLatin1(static_cast<char>(cp));
+    return {};
+}
+
+} // namespace
+
+QChar appIndexLetter(QStringView name)
+{
+    const QStringView trimmed = name.trimmed();
+    if (trimmed.isEmpty())
+        return QChar(u'#');
+    char32_t cp = trimmed[0].unicode();
+    if (trimmed[0].isHighSurrogate() && trimmed.size() > 1 && trimmed[1].isLowSurrogate())
+        cp = QChar::surrogateToUcs4(trimmed[0], trimmed[1]);
+    if (const QChar ascii = asciiUpperLetter(cp); !ascii.isNull())
+        return ascii;
+    if (pinyin::isHan(cp)) {
+        const pinyin::Readings r = pinyin::readings(cp);
+        if (r.count > 0 && !r.items[0].empty()) {
+            if (const QChar initial = asciiUpperLetter(static_cast<unsigned char>(r.items[0][0])); !initial.isNull())
+                return initial;
+        }
+    }
+    if (cp <= 0xFFFF) {
+        const QString decomposed = QChar(static_cast<char16_t>(cp)).decomposition();
+        if (!decomposed.isEmpty()) {
+            if (const QChar base = asciiUpperLetter(decomposed[0].unicode()); !base.isNull())
+                return base;
+        }
+    }
+    return QChar(u'#');
+}
+
+namespace {
+
 bool isAsciiLetterOrDigit(QChar c) noexcept
 {
     return c.unicode() < 128 && isAsciiAlnum(static_cast<char>(c.unicode()));
@@ -1398,12 +1438,15 @@ AppList withUserApps(const AppList& shell, const AppList& programs, const UserAp
     AppList apps;
     apps.reserve(shell.size() + programs.size());
     QSet<QString> listed; // the programs the Start menu has
-    QSet<QString> started; // and each with what it is passed (runKey)
+    QHash<QString, std::size_t> started; // runKey -> the app that already starts it this way
+    QSet<QString> hidden;
+    for (const QString& path : user.hidden)
+        hidden.insert(path.toCaseFolded());
     for (const AppInfo& app : shell) {
         apps.push_back(app);
         if (app.kind == AppKind::Desktop && !app.target.isEmpty()) {
             listed.insert(app.target.toCaseFolded());
-            started.insert(runKey(app.target, app.arguments));
+            started.insert(runKey(app.target, app.arguments), apps.size() - 1);
         }
     }
     // A program file is the Start menu's app of it, whatever that passes it.
@@ -1411,23 +1454,34 @@ AppList withUserApps(const AppList& shell, const AppList& programs, const UserAp
     // "Chrome (work profile)" on the desktop is not the Start menu's Chrome.
     // Program files first, so that one and the shortcut to it are one app,
     // whichever was found first.
-    for (const bool links : {false, true}) {
-        for (const AppInfo& program : programs) {
-            if (links == program.linkTarget.isEmpty())
-                continue;
-            const QString key = links ? runKey(program.linkTarget, program.linkArguments) : program.target.toCaseFolded();
-            if (links ? started.contains(key) : listed.contains(key))
-                continue;
-            (links ? started : listed).insert(key);
-            if (!links)
-                started.insert(runKey(program.target, {}));
-            apps.push_back(program);
+    for (const AppInfo& program : programs) {
+        if (!program.linkTarget.isEmpty())
+            continue;
+        const QString key = program.target.toCaseFolded();
+        if (listed.contains(key))
+            continue;
+        listed.insert(key);
+        started.insert(runKey(program.target, {}), apps.size());
+        apps.push_back(program);
+    }
+    for (const AppInfo& link : programs) {
+        if (link.linkTarget.isEmpty())
+            continue;
+        const QString key = runKey(link.linkTarget, link.linkArguments);
+        if (const auto it = started.constFind(key); it != started.cend()) {
+            // #909: one launch, but the name on the user's shortcut is
+            // still a name they can type, just like the app's own name.
+            AppInfo& app = apps[*it];
+            if (!sameFolded(link.name, app.name) && !hidden.contains(link.launchPath().toCaseFolded())
+                && !app.otherNames.contains(link.name, Qt::CaseInsensitive)
+                && std::ranges::find(app.aliases, link.nameUtf8) == app.aliases.end())
+                app.aliases.push_back(link.nameUtf8);
+            continue;
         }
+        started.insert(key, apps.size());
+        apps.push_back(link);
     }
 
-    QSet<QString> hidden;
-    for (const QString& path : user.hidden)
-        hidden.insert(path.toCaseFolded());
     if (!hidden.isEmpty())
         std::erase_if(apps, [&](const AppInfo& app) { return hidden.contains(app.launchPath().toCaseFolded()); });
 

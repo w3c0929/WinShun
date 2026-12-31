@@ -779,6 +779,31 @@ private slots:
         QCOMPARE(ClipMatcher(u"net e"_s).spans(u"cabinet"), (Spans {{4, 3}, {5, 1}})); // nowhere else: inside it
     }
 
+    void pinyinInLongEntries()
+    {
+        const ClipMatcher matcher(u"hy"_s);
+        // 会议 straddles the old 512-code-point buffer. Highlight offsets
+        // are UTF-16 units, including both halves of the preceding emoji.
+        Clip clip;
+        clip.text = QString(510, u'.') + u"📅会议"_s;
+        QVERIFY(matcher.matches(clip));
+        using Spans = QList<std::pair<qsizetype, qsizetype>>;
+        QCOMPARE(matcher.spans(clip.text), (Spans {{512, 2}}));
+        QVERIFY(matcher.spans(u"会📅议").isEmpty());
+
+        clip.kind = ClipKind::Image;
+        clip.ocr = QString(4094, u'.') + u"会议"_s;
+        QVERIFY(matcher.matches(clip));
+        clip.ocr.prepend(u'.'); // only the first 4096 UTF-16 units are searched by pinyin
+        QVERIFY(!matcher.matches(clip));
+        QVERIFY(ClipMatcher(u"会议"_s).matches(clip));
+        clip.ocr = QString(4095, u'.') + u"HY"_s;
+        QVERIFY(matcher.matches(clip)); // literal text can cross that boundary
+        clip.ocr = u"DiſK"_s;
+        QVERIFY(ClipMatcher(u"disk"_s).matches(clip));
+        QCOMPARE(matcher.spans(u"会议 HY"), (Spans {{3, 2}})); // the literal is highlighted first
+    }
+
     // "固定" listed first in its own order (pinnedFirst), a group in its own
     // order, moved by the user; pasting or copying again does not move them.
     void pinnedFirstAndOwnOrder()
@@ -865,6 +890,19 @@ private slots:
         QCOMPARE(searchFillOf(link + u"\r\n"_s), link);
         QVERIFY(searchFillOf(u"https://a.com/ "_s + QString(300, u'x')).isEmpty()); // words after it: a sentence
         QVERIFY(searchFillOf(u"https://a.com/"_s + QString(2048, u'x')).isEmpty()); // longer than a link is
+    }
+
+    // Pasting multi-line text into the single-line search box collapses line breaks
+    // into spaces while leaving single-line text untouched.
+    void pasteIntoSearchBox()
+    {
+        QCOMPARE(normalizePastedQuery(u"plain text"_s), u"plain text"_s);
+        QCOMPARE(normalizePastedQuery(u"  keep spaces  "_s), u"  keep spaces  "_s);
+        QCOMPARE(normalizePastedQuery(u"Unified stat\r\nlog guard"_s), u"Unified stat log guard"_s);
+        QCOMPARE(normalizePastedQuery(u"Unified stat \r\n log guard\r\n"_s), u"Unified stat log guard"_s);
+        QCOMPARE(normalizePastedQuery(u"First paragraph\n\nSecond paragraph\n"_s), u"First paragraph Second paragraph"_s);
+        QCOMPARE(normalizePastedQuery(u"\r\n\n"_s), QString());
+        QCOMPARE(normalizePastedQuery(u"{\r\n  \"a\": 1,\r\n  \"b\": 2\r\n}"_s), u"{  \"a\": 1,  \"b\": 2 }"_s);
     }
 
     // An entry's text changed by the user (GitHub #267).
@@ -968,6 +1006,9 @@ private slots:
             // No longer than a line of the list.
             store.setNote(other, QString(200, u'注'));
             QCOMPARE(store.clip(other)->note.size(), ClipStore::kNoteLength);
+            const QString note(ClipStore::kNoteLength - 1, u'注');
+            store.setNote(other, note + u"📅"_s);
+            QCOMPARE(store.clip(other)->note, note);
             store.setNote(other, u"   "_s); // empty: none
             QVERIFY(store.clip(other)->note.isEmpty());
             store.setNote(987654, u"nobody's"_s); // no such entry: nothing happens
@@ -1172,7 +1213,9 @@ private slots:
         QTemporaryDir dir;
         qint64 kept = 0;
         qint64 group = 0;
-        QString longText(ClipStore::kTextInMemory + 10, u'字');
+        const QString prefix(ClipStore::kTextInMemory - 1, u'字');
+        const QString longText = prefix + u"📅会议原文"_s;
+        QString before;
         {
             ClipStore store(dir.path());
             QVERIFY(store.open(kStart));
@@ -1180,7 +1223,8 @@ private slots:
             formatted.html = "Version:0.9\r\n<b>粗体</b>";
             formatted.rtf = "{\\rtf1 \\b 粗体}";
             kept = store.add(formatted, kStart);
-            store.add(text(longText), kStart + 1);
+            const auto added = store.add(text(longText), kStart + 1);
+            before = store.clip(added)->text;
             group = store.addGroup(u"常用回复"_s);
             QVERIFY(group > ClipStore::kPinned);
             store.setGroup(std::span(&kept, 1), group);
@@ -1202,7 +1246,11 @@ private slots:
         // Only the start of a long text is kept in memory; pasting reads all of it.
         const Clip& big = store.clips().front();
         QVERIFY(big.truncated());
-        QCOMPARE(big.text.size(), ClipStore::kTextInMemory);
+        // SQLite counts code points, QString counts UTF-16 units. The
+        // preview must stop before the same whole character on reopening.
+        QCOMPARE(big.text.size(), prefix.size());
+        QCOMPARE(big.text, prefix);
+        QCOMPARE(before, prefix);
         QCOMPARE(store.payload(big.id).text, longText);
 
         // Removed and put back, as it was.
@@ -1213,6 +1261,7 @@ private slots:
         store.restore(std::move(removed));
         QCOMPARE(store.clips().size(), std::size_t(2));
         QCOMPARE(store.clips().front().textLength, longText.size());
+        QCOMPARE(store.payload(store.clips().front().id).text, longText);
         QCOMPARE(store.clip(kept)->group, group);
         QCOMPARE(store.payload(kept).rtf, QByteArray("{\\rtf1 \\b 粗体}"));
 

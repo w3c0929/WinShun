@@ -606,13 +606,16 @@ QVariantList CaptureSession::codeMarks() const
     return marks;
 }
 
-void CaptureSession::readCode(int index)
+void CaptureSession::readCode(int index, int modifiers)
 {
     const QList<QrCode>& codes = m_codes.codes();
     if (!m_active || index < 0 || index >= codes.size())
         return;
-    m_pickedCode = codes[index].text;
-    finish(Action::Qr);
+    const QString& text = codes[index].text;
+    // Only an explicit Ctrl+click on this mark may bypass the results panel.
+    const QString link = modifiers == Qt::ControlModifier ? qrLink(text) : QString();
+    m_pickedCode = link.isEmpty() ? text : link;
+    finish(link.isEmpty() ? Action::Qr : Action::OpenQrLink);
 }
 
 void CaptureSession::retireAnnotation()
@@ -2578,6 +2581,10 @@ void CaptureSession::finish(Action action)
     // then; a key or a mouse button set to it still is).
     if (action == Action::Hang && !m_lineAvailable) {
         showNotice(tr("截图晾衣绳已关闭，在截图设置里打开后才能挂"));
+        return;
+    }
+    if (action == Action::Record && m_recordingActive) {
+        showNotice(tr("正在录屏，请先结束当前录屏"));
         return;
     }
     // A save folder chosen: Save (button, key, mouse) goes straight into it,

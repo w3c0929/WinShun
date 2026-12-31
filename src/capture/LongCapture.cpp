@@ -375,12 +375,12 @@ QString LongCapture::hintText(Hint hint, bool horizontal, bool elevated)
 {
     switch (hint) {
     case Hint::Auto:
-        return tr("正在自动滚动，移动鼠标可暂停。Ctrl+C 复制，Enter 编辑（可裁剪、打码），Esc 取消");
+        return tr("正在自动滚动，移动鼠标可暂停。Ctrl+C 复制，Esc 取消。\n点“编辑”（Enter）后，可拖动图片边缘裁剪，也能打码。");
     case Hint::Manual:
-        return horizontal ? tr("在区域内左右滚动（Shift+滚轮），滚完按 Ctrl+C 复制，Enter 编辑（可裁剪、打码）")
-                          : tr("在区域内上下滚动，滚完按 Ctrl+C 复制，Enter 编辑（可裁剪、打码），Esc 取消");
+        return horizontal ? tr("在区域内左右滚动（Shift+滚轮）。Ctrl+C 复制，Esc 取消。\n点“编辑”（Enter）后，可拖动图片边缘裁剪，也能打码。")
+                          : tr("在区域内上下滚动。Ctrl+C 复制，Esc 取消。\n点“编辑”（Enter）后，可拖动图片边缘裁剪，也能打码。");
     case Hint::MouseOutside:
-        return tr("已暂停：把鼠标移回要滚动的区域继续，截够了就点“编辑”或“复制”");
+        return tr("已暂停，把鼠标移回选区继续滚动。截够了可点“复制”。\n点“编辑”（Enter）后，可拖动图片边缘裁剪，也能打码。");
     case Hint::Elevated:
         // Not Enter: with an administrator's window in front, Windows gives
         // our hotkeys only with Ctrl, Alt, Shift or Win (tested 2026-10-22),
@@ -480,28 +480,34 @@ void LongCapture::updateExclusion()
 // Keep the controls by the original selection, as the capture toolbar was.
 // The optional preview takes separate room beside it and never displaces
 // the actions. Both stay on the selected monitor's work area.
-void LongCapture::placePanel(const QRect& region, HMONITOR monitor)
+QQuickWindow* LongCapture::placePanel(const QRect& region, HMONITOR monitor)
 {
     MONITORINFO info {sizeof info};
     QScreen* screen = screenOf(monitor);
-    if (!m_panel || !screen || !::GetMonitorInfoW(monitor, &info))
-        return;
-    m_panel->setScreen(screen);
+    if (!screen || !::GetMonitorInfoW(monitor, &info) || !panel())
+        return nullptr;
     const qreal ratio = screen->devicePixelRatio();
+    // A hidden window moved by setPosition can keep the old monitor's pixel size.
+    // Let WM_DPICHANGED run first, then restore the size the content needs in DIPs.
+    const auto prepare = [screen, ratio](QQuickWindow* window) {
+        win::moveToMonitorOf(window, screen->geometry().center());
+        const QSize size = window->property("layoutSize").toSize();
+        window->resize(size);
+        return size * ratio;
+    };
     const QRect work = toRect(info.rcWork);
-    const QSize box(qRound(m_panel->width() * ratio), qRound(m_panel->height() * ratio));
+    const QSize box = prepare(m_panel);
     const int gap = qRound(8 * ratio);
     const int border = std::max(1, qRound(ratio)) + 1;
     const QRect bounds = work.adjusted(gap, gap, -gap, -gap);
     const QRect anchor = region.adjusted(-border, -border, border, border);
     const QPoint at = placeLongCapturePanel(anchor, box, bounds, gap);
     const auto place = [&](QQuickWindow* window, QPoint position) {
-        window->setScreen(screen);
         window->setPosition(screen->geometry().topLeft() + (position - toRect(info.rcMonitor).topLeft()) / ratio);
     };
     place(m_panel, at);
     if (m_previewWindow) {
-        const QSize previewBox(qRound(m_previewWindow->width() * ratio), qRound(m_previewWindow->height() * ratio));
+        const QSize previewBox = prepare(m_previewWindow);
         const QPoint previewAt = placeBeside(anchor, previewBox, bounds, gap);
         const QRect previewRect(previewAt, previewBox);
         // When the selection fills the screen, show the actions first. The
@@ -509,6 +515,7 @@ void LongCapture::placePanel(const QRect& region, HMONITOR monitor)
         m_panel->setProperty("previewVisible", !previewRect.intersects(anchor) && !previewRect.intersects(QRect(at, box)));
         place(m_previewWindow, previewAt);
     }
+    return m_panel;
 }
 
 void LongCapture::setKeys(const CaptureKeys& keys)
@@ -1343,6 +1350,8 @@ void LongCapture::engine(Run& r)
         }
         // The picture, then the memory back (the stream and UI Automation go with this scope).
         if (r.stop != 2 && stitcher->height() > 0) {
+            log(u"fixed %1 in output: %2/%3 px"_s.arg(sideways ? u"top/bottom"_s : u"left/right"_s)
+                    .arg(stitcher->activeFixedLeft()).arg(stitcher->activeFixedRight()));
             picture = stitcher->result();
             if (picture.isNull())
                 how = u"image allocation failed"_s;
