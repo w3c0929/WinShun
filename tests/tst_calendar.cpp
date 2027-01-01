@@ -1,6 +1,7 @@
 #include "Calendar.h"
 #include "Clock.h"
 #include "ClockLink.h"
+#include "DiagnosticLog.h"
 #include "Planner.h"
 #include "Manifest.h"
 
@@ -27,6 +28,44 @@ private slots:
         planner.move(0, 1);
         planner.select({});
         QCOMPARE(changed.size(), 2);
+    }
+
+    void savingReminderNotifiesEvenWhenSelectedDateUnchanged()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        Planner planner(dir.path());
+        const QString todayIso = QDate::currentDate().toString(Qt::ISODate);
+        QCOMPARE(planner.month().value(u"selected"_s).toString(), todayIso);
+
+        QSignalSpy changed(&planner, &Planner::changed);
+        const QJsonObject first {{u"title"_s, u"提醒测试"_s}, {u"date"_s, todayIso}, {u"kind"_s, Countdown},
+            {u"moon"_s, false}, {u"lead"_s, 0}, {u"time"_s, u"23:59"_s}};
+        QVERIFY(planner.save(-1, first));
+        QCOMPARE(changed.size(), 1);
+        QCOMPARE(planner.agenda().size(), 1);
+        QVERIFY(planner.month().value(u"hasSelectedEvents"_s).toBool());
+
+        auto edited = first;
+        edited.insert(u"title"_s, u"已修改"_s);
+        QVERIFY(planner.save(0, edited));
+        QCOMPARE(changed.size(), 2);
+        QCOMPARE(planner.agenda().first().toMap().value(u"title"_s).toString(), u"已修改"_s);
+
+        const QString otherIso = QDate::currentDate().addDays(3).toString(Qt::ISODate);
+        const QJsonObject other {{u"title"_s, u"三天后"_s}, {u"date"_s, otherIso}, {u"kind"_s, Countdown},
+            {u"moon"_s, false}, {u"lead"_s, 0}, {u"time"_s, u"09:00"_s}};
+        QVERIFY(planner.save(-1, other));
+        QCOMPARE(changed.size(), 3);
+        QCOMPARE(planner.month().value(u"selected"_s).toString(), otherIso);
+
+        const QString pastIso = QDate::currentDate().addDays(-2).toString(Qt::ISODate);
+        planner.select(pastIso);
+        QCOMPARE(changed.size(), 4);
+        const QJsonObject past {{u"title"_s, u"过去"_s}, {u"date"_s, pastIso}, {u"kind"_s, Countdown},
+            {u"moon"_s, false}, {u"lead"_s, -1}, {u"time"_s, u"09:00"_s}};
+        QVERIFY(planner.save(-1, past));
+        QCOMPARE(changed.size(), 5);
     }
 
     void clockFormat()
@@ -372,6 +411,91 @@ private slots:
         QVERIFY(!invalidCtrl.valid());
     }
 
+    void clockReusedReceiverFailureAndRecovery()
+    {
+        QTemporaryDir folder;
+        QVERIFY(folder.isValid());
+        ws::diagnostics::initialize(folder.path());
+        const auto done = qScopeGuard([] { ws::diagnostics::initialize({}); });
+        ULONGLONG now = 90'000;
+        Clock::Hooks hooks;
+        hooks.taskbarProcess = [] { return DWORD(41); };
+        hooks.endpoint = [](DWORD) { return reinterpret_cast<HWND>(0x10101); };
+        hooks.send = [](HWND, HWND, link::Face*) { return true; };
+        hooks.now = [&] { return now; };
+        Clock clock(std::move(hooks));
+        QSignalSpy changes(&clock, &Clock::availability);
+        clock.apply({{u"enabled"_s, true}, {u"top"_s, u"HH:mm"_s}});
+        const auto status = [&](link::NativeResult result) {
+            SendMessageW(clock.windowHandle(), link::status, result.packed(), result.code);
+        };
+        link::NativeResult subscription(E_UNEXPECTED, S_OK);
+        // An already resident receiver used to skip the grace period altogether.
+        status(subscription);
+        QVERIFY(changes.isEmpty());
+        now += 5100;
+        status(subscription);
+        QCOMPARE(changes.size(), 1);
+        QVERIFY(changes.last().first().toString().contains(u"0x8000FFFF"));
+        QVERIFY(changes.last().first().toString().contains(u"WinShun-diagnostics.zip"));
+        status(subscription);
+        QCOMPARE(changes.size(), 1);
+        const auto first = changes.last().first().toString();
+        link::NativeResult style(S_OK, S_OK);
+        style.applied(false, E_UNEXPECTED);
+        status(style);
+        QCOMPARE(changes.size(), 2);
+        QVERIFY(changes.last().first().toString() != first);
+        QVERIFY(changes.last().first().toString().contains(u"0x8000FFFF"));
+        status({S_OK, S_OK});
+        QCOMPARE(changes.size(), 3);
+        QVERIFY(!changes.last().first().toString().contains(u"0x00000000"));
+        style.applied(true, S_OK); // a second monitor succeeded
+        status(style);
+        QCOMPARE(changes.size(), 4);
+        QVERIFY(changes.last().first().toString().isEmpty());
+        status(subscription);
+        QCOMPARE(changes.size(), 4); // a new outage gets its own grace period
+        clock.apply({{u"enabled"_s, false}});
+        now += 6000;
+        status(subscription);
+        QCOMPARE(changes.size(), 4);
+        const auto logs = ws::diagnostics::current()->snapshot();
+        QCOMPARE(logs.size(), 1u);
+        const auto& events = logs.front().bytes;
+        QCOMPARE(events.count("\"stage\":\"native\""), 3);
+        QVERIFY(events.contains("\"phase\":\"subscribe\""));
+        QVERIFY(events.contains("\"phase\":\"apply\""));
+        QVERIFY(events.contains("\"phase\":\"find\""));
+        QVERIFY(events.contains("\"stage\":\"active\""));
+        QVERIFY(!events.contains("HH:mm"));
+    }
+
+    void clockNativeStagesAndSubscriptionBackoff()
+    {
+        link::NativeResult result(S_OK, E_UNEXPECTED);
+        QCOMPARE(result.stage, link::Stage::Find);
+        QCOMPARE(result.code, E_UNEXPECTED);
+        result.applied(false, S_OK);
+        QCOMPARE(result.stage, link::Stage::Detached);
+        result.applied(false, E_UNEXPECTED);
+        result.applied(false, S_OK);
+        QCOMPARE(result.stage, link::Stage::Apply);
+        QCOMPARE(result.code, E_UNEXPECTED);
+        QCOMPARE(LOWORD(result.packed()), 0);
+        link::SubscriptionRetry retry;
+        QVERIFY(!retry.due(E_UNEXPECTED, 100));
+        QVERIFY(!retry.due(E_UNEXPECTED, 1099));
+        QVERIFY(retry.due(E_UNEXPECTED, 1100));
+        QVERIFY(!retry.due(E_PENDING, 3500));
+        QVERIFY(!retry.due(S_OK, 4000));
+        QVERIFY(!retry.due(E_ACCESSDENIED, 5000));
+        QVERIFY(!retry.due(E_FAIL, 5100));
+        QVERIFY(retry.due(E_FAIL, 7100));
+        QVERIFY(!retry.due(E_UNEXPECTED, 8800));
+        QVERIFY(!retry.due(E_UNEXPECTED, 18000));
+    }
+
     void clockSenderReceivesBroadcastsAndRecoversAfterExplorerRestart()
     {
         std::atomic<DWORD> currentPid {101};
@@ -628,6 +752,94 @@ private slots:
         clock.apply({{u"enabled"_s, true}, {u"top"_s, u"HH:mm"_s}, {u"bottom"_s, u"M/d ddd"_s}, {u"font"_s, 0},
             {u"tone"_s, 0}, {u"align"_s, 1}});
         QCOMPARE(sentAlign, 1);
+    }
+
+    void persistentAlertsSnoozeDismissAndEditSync()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const auto restore = qScopeGuard([locale = QLocale()] { QLocale::setDefault(locale); });
+        QLocale::setDefault(QLocale(QLocale::Chinese, QLocale::China));
+
+        Planner p(dir.path());
+        QSignalSpy alertsChanged(&p, &Planner::alertsChanged);
+        QVERIFY(p.save(-1,
+            {{u"title"_s, u"交房租"_s}, {u"date"_s, u"2027-02-13"_s}, {u"kind"_s, Countdown}, {u"moon"_s, false},
+                {u"lead"_s, 0}, {u"time"_s, u"09:30"_s}}));
+        QVERIFY(p.save(-1,
+            {{u"title"_s, u"妈妈生日"_s}, {u"date"_s, u"1968-02-06"_s}, {u"kind"_s, Birthday}, {u"moon"_s, true},
+                {u"lead"_s, 0}, {u"time"_s, u"09:00"_s}}));
+
+        // 1968-02-06 is lunar 1/8 -> 2027 occurrence is 2027-02-13; both fire by 09:30.
+        const QDateTime fireAt({2027, 2, 13}, {9, 30});
+        p.tick(fireAt);
+        QVERIFY(alertsChanged.size() >= 1);
+        const auto due1 = p.dueAlertsAt(fireAt);
+        QCOMPARE(due1.size(), 2);
+        QCOMPARE(due1.at(0).toMap().value(u"title"_s).toString(), u"妈妈生日"_s);
+        QCOMPARE(due1.at(0).toMap().value(u"milestone"_s).toInt(), 59);
+        QVERIFY(due1.at(0).toMap().value(u"whenLabel"_s).toString().contains(u"正月初八"_s));
+        QCOMPARE(due1.at(1).toMap().value(u"title"_s).toString(), u"交房租"_s);
+        QVERIFY(due1.at(1).toMap().value(u"whenLabel"_s).toString().contains(u"今天"_s));
+
+        // Unacknowledged alerts survive a restart without re-triggering remind().
+        {
+            Planner restarted(dir.path());
+            QSignalSpy repeated(&restarted, &Planner::remind);
+            QCOMPARE(restarted.dueAlertsAt(fireAt).size(), 2);
+            restarted.tick(fireAt);
+            QCOMPARE(repeated.size(), 0);
+            QCOMPARE(restarted.dueAlertsAt(fireAt).size(), 2);
+        }
+
+        // Snoozing 10 minutes hides due alerts, sets nextAlertWake, and survives restart.
+        p.snoozeAlertsAt(10, fireAt);
+        QCOMPARE(p.dueAlertsAt(fireAt).size(), 0);
+        QCOMPARE(p.nextAlertWake(fireAt), fireAt.addSecs(600));
+        {
+            Planner restarted(dir.path());
+            QCOMPARE(restarted.dueAlertsAt(fireAt.addSecs(599)).size(), 0);
+            QCOMPARE(restarted.nextAlertWake(fireAt), fireAt.addSecs(600));
+            restarted.tick(fireAt.addSecs(599));
+            QCOMPARE(restarted.dueAlertsAt(fireAt.addSecs(599)).size(), 0);
+            restarted.tick(fireAt.addSecs(600));
+            QCOMPARE(restarted.dueAlertsAt(fireAt.addSecs(600)).size(), 2);
+        }
+
+        // Wake in original instance and dismiss one alert individually.
+        p.tick(fireAt.addSecs(600));
+        const auto afterWake = p.dueAlertsAt(fireAt.addSecs(600));
+        QCOMPARE(afterWake.size(), 2);
+        p.dismissAlert(afterWake.first().toMap().value(u"id"_s).toString());
+        QCOMPARE(p.dueAlertsAt(fireAt.addSecs(600)).size(), 1);
+        QCOMPARE(p.dueAlertsAt(fireAt.addSecs(600)).first().toMap().value(u"title"_s).toString(), u"交房租"_s);
+
+        // Renaming the underlying event updates the active alert's title in place.
+        QVERIFY(p.save(0,
+            {{u"title"_s, u"交房租和水电"_s}, {u"date"_s, u"2027-02-13"_s}, {u"kind"_s, Countdown}, {u"moon"_s, false},
+                {u"lead"_s, 0}, {u"time"_s, u"09:30"_s}}));
+        QCOMPARE(p.dueAlertsAt(fireAt.addSecs(600)).size(), 1);
+        QCOMPARE(p.dueAlertsAt(fireAt.addSecs(600)).first().toMap().value(u"title"_s).toString(), u"交房租和水电"_s);
+
+        // Dismissing all clears alerts and omits "alerts" from calendar.json.
+        p.dismissAlertsAt(fireAt.addSecs(600));
+        QCOMPARE(p.dueAlertsAt(fireAt.addSecs(600)).size(), 0);
+        QVERIFY(!p.hasPendingAlerts());
+        {
+            QFile f(dir.filePath(u"calendar.json"_s));
+            QVERIFY(f.open(QIODevice::ReadOnly));
+            QVERIFY(!f.readAll().contains("\"alerts\""));
+        }
+
+        // Deleting an event removes its active alert as well.
+        QVERIFY(p.save(-1,
+            {{u"title"_s, u"临时事项"_s}, {u"date"_s, u"2027-02-14"_s}, {u"kind"_s, Countdown}, {u"moon"_s, false},
+                {u"lead"_s, 0}, {u"time"_s, u"08:00"_s}}));
+        const QDateTime nextDay({2027, 2, 14}, {8, 0});
+        p.tick(nextDay);
+        QCOMPARE(p.dueAlertsAt(nextDay).size(), 1);
+        QVERIFY(p.remove(2));
+        QCOMPARE(p.dueAlertsAt(nextDay).size(), 0);
     }
 };
 

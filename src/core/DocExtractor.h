@@ -111,7 +111,8 @@ public:
         std::string bytes; // when Ok
         bool retry = false;
     };
-    Member readArchiveMember(std::wstring_view path, const std::string& member, std::uint32_t index,
+    // No index: a design plugin's small PNG, by name in the ZIP directory.
+    Member readArchiveMember(std::wstring_view path, const std::string& member, std::optional<std::uint32_t> index,
         const std::function<bool()>& cancelled);
     // Structured cells of a spreadsheet (.xlsx, .xls, .et, HTML/XML .xls),
     // preserving column indices and formatted dates for the content pane's
@@ -156,7 +157,8 @@ public:
         bool retry = false;
     };
     // As extractFile for what cannot be opened or is not on this computer.
-    Opened openPages(std::wstring_view path, const std::vector<std::u16string>& words, const std::function<bool()>& cancelled);
+    Opened openPages(std::wstring_view path, const std::vector<std::u16string>& words, const std::function<bool()>& cancelled,
+        const std::string& member = {}, std::uint32_t index = 0);
 
     void closeIdle(); // ends the extractor processes not reading now
 

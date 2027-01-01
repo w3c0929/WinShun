@@ -55,6 +55,7 @@ winshun_test(tst_mojibake LIBRARIES wscore)
 # No mojibake: text files are UTF-8, PowerShell scripts with Chinese carry a
 # BOM, and only listed sources meet the ANSI / OEM code page.
 winshun_test(tst_encoding LIBRARIES Qt6::Core)
+winshun_test(tst_clockreport SOURCES plugin/runner/Json.cpp INCLUDES . ../tools/clockreport)
 # Exercise the same embedded catalogs as the application and plugin processes.
 winshun_test(tst_uilanguage INCLUDES app LIBRARIES Qt6::Core)
 foreach(catalog IN ITEMS app/i18n/winshun capture-plugin/i18n/capture devtools-plugin/i18n/devtools
@@ -163,6 +164,7 @@ winshun_test(tst_contentdetails
 winshun_app_test(tst_contentpane 120 --preview-results --content-pane --renderer d3d11)
 winshun_app_test(tst_spreadsheetpreview 60 --preview-results --spreadsheet-preview --renderer d3d11 --russian --size roomy --width 580)
 winshun_app_test(tst_hexpreviewui 60 --preview-results --hex-preview --renderer d3d11)
+winshun_app_test(tst_designpreview 45 --preview-results --design-preview "${CMAKE_BINARY_DIR}/generated/winshun.design.json" --renderer d3d11 --narrow)
 winshun_app_test(tst_hexpreviewnarrow 60 --preview-results --hex-preview --renderer d3d11 --narrow --russian --size roomy)
 winshun_app_test(tst_previewvolume 45 --preview-results --audio-preview --volume-controls --renderer d3d11 --narrow)
 
@@ -192,6 +194,7 @@ winshun_test(tst_panelcolumns SOURCES app/PanelColumns.cpp app/platform/IniStore
 
 winshun_test(tst_explorerview SOURCES app/platform/FolderViewHit.cpp INCLUDES app LIBRARIES oleacc oleaut32 ole32 user32)
 winshun_test(tst_explorerselection
+    DEFINITIONS WINSHUN_ARCHIVE_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/fixtures/archives"
     SOURCES app/platform/ExplorerSelection.cpp app/platform/FileDialog.cpp app/platform/DialogRules.cpp
         app/platform/BlenderFileDialog.cpp app/platform/FileManagers.cpp app/platform/IniStore.cpp
         app/platform/FolderViewHit.cpp app/platform/Integrity.cpp app/platform/Shell.cpp
@@ -1455,7 +1458,7 @@ function(winshun_describe_programs)
     set(description "")
     foreach(target IN LISTS targets)
         get_target_property(type ${target} TYPE)
-        if(NOT type MATCHES "EXECUTABLE|STATIC_LIBRARY|SHARED_LIBRARY" OR target MATCHES "^(wsbench|WinShunMemReport|WinShunOcrTest|WinShunShipped|recording-probe)$")
+        if(NOT type MATCHES "EXECUTABLE|STATIC_LIBRARY|SHARED_LIBRARY" OR target MATCHES "^(wsbench|WinShunMemReport|WinShunClockReport|WinShunOcrTest|WinShunShipped|recording-probe)$")
             continue()
         endif()
         get_target_property(links ${target} LINK_LIBRARIES)

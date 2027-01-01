@@ -320,7 +320,11 @@ private slots:
                 child.waitForFinished();
             }
         });
-        QTRY_VERIFY_WITH_TIMEOUT((window = ::FindWindowW(L"#32770", reinterpret_cast<LPCWSTR>(title.utf16()))) != nullptr, 6000);
+        // The title is set before Show. As in selectionInOpenAndSaveDialogs,
+        // hand off the foreground only once the native picker is visible.
+        QTRY_VERIFY_WITH_TIMEOUT((window = ::FindWindowW(L"#32770", reinterpret_cast<LPCWSTR>(title.utf16()))) != nullptr
+                && ::IsWindowVisible(window) && fd::kind(window) == Kind::Save,
+            6000);
         DWORD pid = 0;
         ::GetWindowThreadProcessId(window, &pid);
         QCOMPARE(pid, DWORD(child.processId()));
@@ -1065,6 +1069,10 @@ private slots:
             QCOMPARE(dialog.nameAccepted(), 1);
             QCOMPARE(QString::fromStdWString(fd::currentFolder(dialog.handle())), target);
             QCOMPARE(QString::fromStdWString(dialog.fileName()), QStringLiteral("draft.cdr"));
+            // A responsive window can still take a full path when navigation fails.
+            const std::wstring path = target.toStdWString() + L"\\missing\\draft.cdr";
+            QVERIFY(fd::goToFile(dialog.handle(), path, false));
+            QCOMPARE(dialog.fileName(), path);
         }
 
         // 2. Unresponsive cross-process dialog (both with an existing hidden
@@ -1087,8 +1095,11 @@ private slots:
 
             QElapsedTimer elapsed;
             elapsed.start();
-            const bool went = fd::goTo(hwnd, target.toStdWString());
+            // The file action calls goTo first. A timeout there must stop the
+            // whole action, including the full-path fallback and Open (#932).
+            const bool went = fd::goToFile(hwnd, target.toStdWString() + L"\\new.cdr", hasBox);
             const qint64 tookMs = elapsed.elapsed();
+            qInfo() << "Unresponsive dialog: address box" << hasBox << "elapsed" << tookMs << "ms";
 
             child.closeWriteChannel();
             QVERIFY(child.waitForFinished(5000));
@@ -1102,11 +1113,14 @@ private slots:
             QCOMPARE(QByteArray(trace.address.stage),
                 QByteArray(hasBox ? "set-send-fail" : "no-box-unresponsive"));
             QCOMPARE(QByteArray(trace.name.stage), QByteArray(""));
+            QVERIFY2(!*trace.file.stage,
+                qPrintable(QStringLiteral("File fallback after timeout: %1 (%2 ms)")
+                               .arg(QString::fromLatin1(trace.file.stage)).arg(tookMs)));
             QCOMPARE(accepted, 0);
             QCOMPARE(finalDraft, QStringLiteral("keep-me.cdr"));
             const qint64 limitMs = hasBox ? 3200 : 2200;
             QVERIFY2(tookMs < limitMs,
-                qPrintable(QStringLiteral("Unresponsive goTo (hasBox=%1) fell back to goByName (%2 ms)")
+                qPrintable(QStringLiteral("Unresponsive goToFile (hasBox=%1) took %2 ms")
                                .arg(hasBox).arg(tookMs)));
         }
     }

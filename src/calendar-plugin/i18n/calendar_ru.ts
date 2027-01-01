@@ -550,9 +550,32 @@
         <translation>Панель задач не отвечает. Часы Windows сохранены. Повторим попытку позже.</translation>
     </message>
     <message>
-        <location filename="../Clock.cpp" line="398" />
-        <source>未识别系统时钟，已保留原样。可搜索 cal 打开日历。</source>
-        <translation>Часы не распознаны и не изменены. Введите cal для открытия календаря.</translation>
+        <source>无法监听任务栏时钟</source>
+        <translation>Не удалось подписаться на события часов</translation>
+    </message>
+    <message>
+        <source>读取任务栏时钟出错</source>
+        <translation>Не удалось прочитать часы на панели задач</translation>
+    </message>
+    <message>
+        <source>未找到时钟，请确认任务栏已显示时间</source>
+        <translation>Часы не найдены. Проверьте, видны ли они на панели задач</translation>
+    </message>
+    <message>
+        <source>时钟控件尚未就绪</source>
+        <translation>Элемент часов ещё не готов</translation>
+    </message>
+    <message>
+        <source>无法应用时钟样式</source>
+        <translation>Не удалось применить стиль часов</translation>
+    </message>
+    <message>
+        <source>任务栏时钟不可用</source>
+        <translation>Часы панели задач недоступны</translation>
+    </message>
+    <message>
+        <source>%1。可搜索 cal 打开日历。请尝试重启 Windows 资源管理器，若仍异常，请到设置 › 常规 › 诊断日志导出 WinShun-diagnostics.zip。</source>
+        <translation>%1. Календарь — cal. Перезапустите Проводник. При повторе экспортируйте WinShun-diagnostics.zip в «Настройки › Общие › Диагностика».</translation>
     </message>
 </context>
 <context>
@@ -687,6 +710,53 @@
         <location filename="../Planner.cpp" line="572" />
         <source>%1 天前</source>
         <translation>%1 дн. назад</translation>
+    </message>
+    <message>
+        <source>已过 %1 天 (%2)</source>
+        <translation>Прошло %1 дн. (%2)</translation>
+    </message>
+</context>
+<context>
+    <name>ReminderAlert</name>
+    <message>
+        <source>日历提醒</source>
+        <translation>Напоминание</translation>
+    </message>
+    <message>
+        <source>打开日历</source>
+        <translation>Открыть календарь</translation>
+    </message>
+    <message>
+        <source>%1岁</source>
+        <translation>%1 л.</translation>
+    </message>
+    <message>
+        <source>%1周年</source>
+        <translation>%1 г.</translation>
+    </message>
+    <message>
+        <source>知道了</source>
+        <translation>Понятно</translation>
+    </message>
+    <message>
+        <source>全部知道了</source>
+        <translation>Закрыть все</translation>
+    </message>
+    <message>
+        <source>10 分钟后</source>
+        <translation>10 мин</translation>
+    </message>
+    <message>
+        <source>10 分钟后再次提醒</source>
+        <translation>Напомнить через 10 минут</translation>
+    </message>
+    <message>
+        <source>1 小时后</source>
+        <translation>1 ч</translation>
+    </message>
+    <message>
+        <source>1 小时后再次提醒</source>
+        <translation>Напомнить через 1 час</translation>
     </message>
 </context>
 </TS>

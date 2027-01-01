@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.21)
 
 project(WinShun
-    VERSION 0.99.39
+    VERSION 0.99.41
     DESCRIPTION "Fast file, folder and text-content search launcher for Windows"
     LANGUAGES C CXX) # C: miniz
 
@@ -94,7 +94,7 @@ foreach(folder IN ITEMS extract core mcp plugin cli
         tools-plugin kill-plugin switches-plugin # these three come with Win顺
         archive-plugin bookmarks-plugin break-plugin calendar-plugin cloudbackup-plugin deskbox-plugin expander-plugin explorer-tabs-plugin gestures-plugin localmodel-plugin
         localsend-plugin otp-plugin semantic-plugin sync-plugin topmost-plugin translate-plugin web-plugin window-find-plugin yiyan-plugin
-        capture capture-plugin ocr-search-plugin devtools-plugin modelview-plugin media-plugin
+        capture capture-plugin ocr-search-plugin devtools-plugin modelview-plugin media-plugin design-plugin
         app mic-feedback-plugin stub service updater)
     add_subdirectory(src/${folder})
 endforeach()
@@ -121,6 +121,9 @@ add_custom_target(bundled_plugins ALL
     VERBATIM)
 install(DIRECTORY "${bundled_plugins_dir}/" DESTINATION plugins)
 
+# Standalone support tool for a file dialog on the user's installed version.
+add_subdirectory(tools/dialogreport EXCLUDE_FROM_ALL)
+
 # Developer tool: index memory and search timings on the real snapshot.
 qt_add_executable(wsbench tools/wsbench.cpp src/app/Settings.cpp src/app/platform/IniStore.cpp src/app/platform/Http.cpp
     src/app/platform/RegistryWatch.cpp src/app/platform/SettingBroadcast.cpp src/switches-plugin/platform/SwitchAudio.cpp
@@ -142,6 +145,12 @@ target_include_directories(WinShunMemReport PRIVATE ${PROJECT_SOURCE_DIR}/third_
 target_compile_definitions(WinShunMemReport PRIVATE MINIZ_NO_STDIO MINIZ_NO_TIME MINIZ_NO_ZLIB_COMPATIBLE_NAMES)
 target_link_libraries(WinShunMemReport PRIVATE winshun_options advapi32 ole32 pdh psapi shell32 user32 version wevtapi)
 winshun_standalone(WinShunMemReport "Win顺 内存诊断 · WinShun memory report")
+
+# Standalone, read-only support tool. Never shipped with the clock extension.
+add_executable(WinShunClockReport EXCLUDE_FROM_ALL tools/clockreport/main.cpp src/plugin/runner/Json.cpp resources/plugin.manifest)
+target_include_directories(WinShunClockReport PRIVATE src)
+target_link_libraries(WinShunClockReport PRIVATE winshun_options advapi32 ole32 oleaut32 shell32 user32 version)
+winshun_standalone(WinShunClockReport "Win顺 时钟诊断 · WinShun clock report")
 
 # What reading the clipboard history's pictures does on a user's PC
 # (tools/ocrtest/README.md): their pictures and OCR component, each reading
