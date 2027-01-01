@@ -187,7 +187,7 @@ struct Settings {
     // The bar's results as a grid of icons, as the launcher's app grid looks
     // (the 应用 view's follow-up, GitHub #569); off: the list. Also turned on
     // and off in the bar's own menu.
-    bool dialogBarGrid = false;
+    bool dialogBarGrid = true; // 网格显示默认；选择过的（列表）照旧记住
     // Which sources populate the dialog bar's empty-query list (GitHub #438).
     // Unchecked sources never appear, even on ↓, without affecting search.
     bool dialogBarSuggestOpen = true;
